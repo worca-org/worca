@@ -2,8 +2,9 @@
 // result on the branch record (br.baseCheck, like br.published / br.checkout), Update branch (a merge commit), and
 // settle a resolution (re-check, then a fast-forward push when the branch is published). DB-aware like
 // checkout.mjs; the git work is git-sync.mjs's. Nothing here force-pushes, rebases or resets.
-import { findPipelineRowById, appendAuditById } from './artifacts.mjs';
-import { membersOfRow, updateBranchRecords, withRunLock, isTestRow, assertNotTestRow } from './checkout.mjs';
+import { findPipelineRowById } from './runs/run-rows.mjs';
+import { appendAuditById } from './runs/run-record.mjs';
+import { forgetDeletedCheckouts, membersOfRow, updateBranchRecords, withRunLock, isTestRow, assertNotTestRow } from './checkout.mjs';
 import { checkBaseMerge, mergeBaseInto, scrubGitTail, INTERACTIVE_TTL_MS } from './git-sync.mjs';
 import { branchPushedTo, branchTips, pushBranch, leftoverMarkers } from './git-info.mjs';
 import { conflictBrief } from './pr-watch.mjs';
@@ -158,6 +159,7 @@ export function updateRunBranch({ id, member = null, by = null, isLive, isFinish
       if (c.status === 'no-branch') throw cerr(`The branch \`${m.br.feature}\` is no longer in the repository.`, 'NO_BRANCH', { baseCheck: rec });
       throw cerr(c.error || 'The conflict check failed.', 'CHECK_FAILED', { baseCheck: rec });
     }
+    await forgetDeletedCheckouts({ projectDir: m.projectDir, branch: m.br.feature });
     const merged = await mergeBaseInto(m.projectDir, { feature: m.br.feature, baseSha: c.baseSha, headSha: c.headSha,
       baseRef: c.baseRef, tree: c.tree, remote: c.remote });
     if (!merged.ok) {
@@ -168,7 +170,7 @@ export function updateRunBranch({ id, member = null, by = null, isLive, isFinish
       throw cerr(msg, code);
     }
     const after = { ...rec, status: 'up-to-date', behind: 0, headSha: merged.to, files: [], fileCount: 0, at: new Date().toISOString() };
-    updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseCheck = after; delete br.baseResolve; });
+    updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseCheck = after; br.tipSha = merged.to; delete br.baseResolve; });
     const push = await pushIfPublished(row.id, m, { by });
     appendAuditById(row.id, `Merged \`${c.baseRef}\` into \`${m.br.feature}\`${whereOf(row, m)} (${short(merged.to)})${pushNote(push)}.`, { actor: by });
     return { member: m.projectKey, branch: m.br.feature, from: merged.from, to: merged.to, via: merged.via, baseCheck: after, push };

@@ -60,9 +60,8 @@ test('a dropped connection says once that the server could not be reached', asyn
   await assert.rejects(jsonFetch('GET', '/x', null, failing(cause)), { message: UNREACHABLE_READ, status: 0 });
   await assert.rejects(jsonFetch('POST', '/x', null, failing(cause)), (e) => {
     assert.deepEqual([e.message, e.status, e.cause], [UNREACHABLE_DETAIL, 0, cause]);
-    assert.deepEqual(actionError('stop the run', e), { tone: 'err', title: 'Could not stop the run', detail: UNREACHABLE_DETAIL });
-    assert.equal(actionError('undo the archive', e, { next: 'Restore them by hand.' }).detail,
-      "Worca's server could not be reached. Restore them by hand.");
+    assert.deepEqual(actionError('stop the run', e, { lost: 'The run may not have been stopped' }),
+      { tone: 'err', title: 'The run may not have been stopped', detail: UNREACHABLE_DETAIL });
     return true;
   });
   // No words in the result itself: each caller puts refusalText where its own readers look.
@@ -203,7 +202,7 @@ test('Chats: a group change says the server\'s words, or that the server could n
   };
   assert.deepEqual(await archive([409, { error: 'a chat of this group is answering' }]), ['err', 'Could not archive the group', 'a chat of this group is answering']);
   assert.deepEqual(await archive([502, {}]), ['err', 'Could not archive the group', 'The server answered 502.']);
-  assert.deepEqual(await archive(null), ['err', 'Could not archive the group', UNREACHABLE_DETAIL]);
+  assert.deepEqual(await archive(null), ['err', 'The group may not have been archived', UNREACHABLE_DETAIL]);
 });
 
 test('File preview: a refusal with a broken body still says why, and an answer that comes after the person moved on paints nothing', async () => {

@@ -2,7 +2,7 @@
 // CRUD for USER scripts: <worcaHome()>/scripts/<key>.meta.json + the program
 // file the sidecar names (+ an optional <key>.tests.json), layered under the
 // read-only built-in scripts/ dir and the plugin layers by script-registry.mjs.
-// The sibling of agent-store.mjs: same err.code vocabulary, so ui/server.mjs
+// The sibling of agent-store.mjs: same err.code vocabulary, so ui/server/agent-jobs.mjs
 // reuses agentErrorStatus. Validation + persistence live here (thin-core
 // pattern); HTTP mapping is the route's.
 //

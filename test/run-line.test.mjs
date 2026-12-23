@@ -112,7 +112,7 @@ test('the line has every field, and each step every field', () => {
 
 test('state by the latest run', () => {
   const two = (specs, over = {}) => line({ stepper: chain(2), status: 'running', active: [], steps: ledger(specs), ...over });
-  // An error in an earlier run does not stick (run-decor's statusOf would keep it).
+  // An error in an earlier run does not stick (statusOf of run-steps.mjs would keep it).
   assert.deepEqual(states(two([{ node: 'n_s1', status: 'error' }, { node: 'n_s1' }, { node: 'n_s2', status: 'start' }],
     { active: act('x:n_s2:1') })), ['done', 'running']);
   assert.deepEqual(states(two([{ node: 'n_s1' }, { node: 'n_s1', status: 'error' }], { status: 'error' })),

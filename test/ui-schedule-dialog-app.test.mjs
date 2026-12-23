@@ -5,6 +5,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const MIN = 60_000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -214,6 +215,25 @@ test('a needsPolicyAck answer asks and posts again', async () => {
   assert.equal(app.window.location.hash, '#schedules/t:tk_new');
 });
 
+test('Cancel on the team cap question leaves the dialog open with the server\'s words, and asks again on the next press', async () => {
+  box.runAnswers.push([{ error: 'Over the team cap', needsPolicyAck: true, policy: {} }, 403], [{ error: 'A reason is required', code: 'reason_required' }, 403]);
+  await openNew();
+  type(q('#sx-ns-task'), 'Upgrade deps');
+  onceTomorrow();
+  q('.sx-ns-ok').click();
+  await app.settle(6);
+  doc().getElementById('confirm-cancel').click();
+  await app.settle(12);
+  assert.deepEqual([box.runBodies.length, q('.sx-ns-err').textContent, q('.sx-ns-ok').disabled], [1, 'Over the team cap', false]);
+  q('.sx-ns-ok').click();
+  await app.settle(6);
+  assert.match(doc().getElementById('confirm-fields').textContent, /Reason \(required/);
+  doc().getElementById('confirm-cancel').click();
+  await app.settle(12);
+  assert.equal(q('.sx-ns-err').textContent, 'A reason is required');
+  await cancelDialog();
+});
+
 test('a refusal shows the server\'s words in the dialog', async () => {
   box.runAnswers.push([{ error: 'That workflow is not allowed here.' }, 400]);
   await openNew();
@@ -232,7 +252,7 @@ test('a refusal shows the server\'s words in the dialog', async () => {
   q('.sx-ns-ok').click();
   await app.settle(12);
   assert.equal(box.runBodies.length, 2);
-  assert.equal(q('.sx-ns-err').textContent, 'Worca could not be reached. Try again.');
+  assert.equal(q('.sx-ns-err').textContent, `No answer from Worca. ${UNREACHABLE_DETAIL}`, 'it may have been saved: the person checks first');
   await cancelDialog();
   assert.equal(app.window.location.hash, '#schedules');
 });

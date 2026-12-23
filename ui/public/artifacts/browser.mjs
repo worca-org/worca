@@ -229,7 +229,7 @@ export function createArtifactBrowser({
   // ── rows ───────────────────────────────────────────────────────────────────
   let navAt = -Infinity;
   function folderRow(f) {
-    const b = h('button', `afb-folder is-${f.kind}`);
+    const b = h('button', `row-btn afb-folder is-${f.kind}`);
     b.type = 'button';
     b.dataset.folder = f.key;
     b.dataset.focusKey = `d:${f.key}`;

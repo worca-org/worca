@@ -3524,12 +3524,12 @@ test('New run: a setting that was refused or never reached the server says so, a
   assert.equal(fanOut().checked, !stored, 'saved: the row shows the config the server answered with');
   doc.getElementById('toasts').replaceChildren();
   await change(doc.getElementById('workflowSelect'), (el) => { el.value = 'wf_old'; }, null);
-  assert.deepEqual([writes[0], lastToast(doc)?.title, lastToast(doc)?.detail], [['PATCH', { projectDir: '/tmp/proj', activeWorkflowId: 'wf_old' }], 'Could not select the workflow', UNREACHABLE_DETAIL]);
+  assert.deepEqual([writes[0], lastToast(doc)?.title, lastToast(doc)?.detail], [['PATCH', { projectDir: '/tmp/proj', activeWorkflowId: 'wf_old' }], 'The workflow choice may not have been saved', UNREACHABLE_DETAIL]);
   await change(doc.getElementById('workflowSelect'), (el) => { el.value = 'wf_auto'; }, [200, {}]);
   const human = doc.getElementById('humanInLoop');
   const asked = human.checked;
   await change(human, (el) => { el.checked = !asked; }, null);
-  assert.deepEqual([writes[0][1].humanInLoop, human.checked, lastToast(doc)?.title, lastToast(doc)?.detail], [!asked, asked, 'Could not change human-in-the-loop', UNREACHABLE_DETAIL]);
+  assert.deepEqual([writes[0][1].humanInLoop, human.checked, lastToast(doc)?.title, lastToast(doc)?.detail], [!asked, asked, 'Human-in-the-loop may not have changed', UNREACHABLE_DETAIL]);
 });
 
 test('a page the server does not answer says so in words, never "HTTP 0"', async () => {
@@ -3561,5 +3561,5 @@ test('Runs: a waiting run the server would not start or cancel says why and what
     return [tone, title, detail];
   };
   assert.deepEqual(await pick('Start now', [409, { error: 'the run already started' }]), ['err', 'Could not start the run now', 'the run already started. Reload the list, then try again.']);
-  assert.deepEqual(await pick('Cancel', null), ['err', 'Could not cancel the waiting run', UNREACHABLE_DETAIL]);
+  assert.deepEqual(await pick('Cancel', null), ['err', 'The waiting run may not have been cancelled', UNREACHABLE_DETAIL]);
 });

@@ -6,7 +6,7 @@
 // a small inline text, a PDF, a PNG, a text over 24 KB, an image over the API's size limit, and a text that injects the
 // same escape. A sandbox WORCA_HOME (the store lands in `<sandbox>/.worca-cc`, so the read deny rules meet it as they meet
 // the real one); the real HOME keeps Claude Code signed in. Worca's settings file stays the real HOME's
-// (settings.mjs#settingsFile), so its model entries apply. Routing to another endpoint (a base URL, Vertex, Bedrock,
+// (home.mjs#settingsFile), so its model entries apply. Routing to another endpoint (a base URL, Vertex, Bedrock,
 // an API key...) is refused before any call unless --allow-routed, since that endpoint is who gets billed. The sources
 // checked: this shell's environment; Claude Code's user settings (CLAUDE_CONFIG_DIR's settings.json, else
 // ~/.claude/settings.json) and its managed settings (managed-settings.json at the platform's managed path), each by

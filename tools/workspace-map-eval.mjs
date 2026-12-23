@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { evaluate, labelsFromMap, labelsFromOverrides, formatReport } from '../src/core/workspace-map/eval.mjs';
-import { findPipelineRowById, runDirForRow } from '../src/core/artifacts.mjs';
+import { findPipelineRowById, runDirForRow } from '../src/core/runs/run-rows.mjs';
 import { readWorkspaceMap, isWorkspaceMap, WORKSPACE_KEY_RE } from '../src/core/workspaces.mjs';
 import { WORKSPACE_MAP_FILE } from '../src/core/workspace-scan-run.mjs';
 

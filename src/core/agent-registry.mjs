@@ -209,7 +209,7 @@ export function normalizeMeta(raw, { warn = console.warn, onDropForm = null } = 
  * Directory of USER agents: <worcaHome()>/agents (~/.worca-cc/agents). Resolved
  * fresh on every call (mirrors worcaHome's read-fresh contract). Returns null
  * when the home cannot be resolved (e.g. under the node:test runner with no
- * WORCA_HOME — projects.mjs throws there to protect the real store), so module
+ * WORCA_HOME — home.mjs throws there to protect the real store), so module
  * import and registry loads never throw.
  */
 export function userAgentsDir() {

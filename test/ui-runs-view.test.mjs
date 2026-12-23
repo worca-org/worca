@@ -453,7 +453,7 @@ test('an archived run’s detail offers Restore, not Archive, and hides Resume a
   assert.equal(doc.getElementById('confirm-title').textContent, 'Restore this run?');
   click(window, doc.getElementById('confirm-ok')); await settle(window);
   assert.deepEqual(posts, [{ url: `/api/runs/cccc0009/restore?projectKey=${KEY}`, method: 'POST' }],
-    'the restore posts the runActionQuery-scoped URL');
+    'the restore posts the runScopeQuery-scoped URL');
   assert.equal(window.location.hash, '#runs', 'back to the Runs list');
   assert.ok(doc.getElementById('confirm-modal').classList.contains('hidden'), 'the modal is down');
 });
@@ -1839,6 +1839,28 @@ test('list keys: E archives an idle finished row with Undo; on a working row it 
   assert.equal(toast.querySelector('.toast-act').textContent, 'Undo');
 });
 
+test('list keys: E asks first for a run that has just ended with Folder changes nobody applied, before History says so', async () => {
+  const copy = { workMode: 'folder', copyDir: '/r/copy', changes: { state: 'pending' } };
+  const stale = { id: 'f01d0002', projectKey: KEY, projectName: 'proj', projectDir: PROJECT, title: 'Read while it ran', status: 'running', startedAt: '2026-09-29T10:00:00Z', mtime: 4 };
+  const { window, doc, recv, posts, confirmWith } = await boot({ history: [...HIST, stale] });
+  recv({ type: 'hello', runs: [live('r-ws', { target: 'workspace' }), live('r-old')] });
+  recv({ type: 'state', runId: 'r-ws', id: 'f01d0001', status: 'done', target: 'workspace',
+    projects: [{ projectKey: 'a-1', projectName: 'a', workMode: 'folder' }, { projectKey: 'b-2', projectName: 'b', workMode: 'folder' }], branches: { 'a-1': { ...copy, changes: { state: 'applied' } }, 'b-2': copy } });
+  recv({ type: 'state', runId: 'r-old', id: 'f01d0002', status: 'done', workMode: 'folder', branch: copy });
+  for (const runId of ['r-ws', 'r-old']) recv({ type: 'done', runId, status: 'done' });
+  go(window, 'runs'); await settle(window);
+  for (const [name, sel] of [['a workspace run no list has yet', '[data-run-id="r-ws"]'], ['a run whose History row was read while it was going', '[data-run-id="r-old"], [data-pipeline-id="f01d0002"]']]) {
+    const row = rowEl(doc, sel);
+    assert.ok(row, name);
+    row.focus();
+    press(window, row, 'e'); await settle(window, 8);
+    assert.match(doc.getElementById('confirm-modal').textContent, /1 run holds changes that were not applied to your folder; they are deleted for good/, name);
+    assert.equal(doc.activeElement.id, 'confirm-cancel', name);
+    await confirmWith(false);
+  }
+  assert.equal(posts.length, 0);
+});
+
 test('list keys: in Show = Archived, E restores and the ⋯ reads Restore with hint E', async () => {
   const { window, doc, posts } = await boot({ show: 'Archived',
     bulk: () => ({ ok: true, action: 'restore', done: [{ id: 'cccc0009', title: 'Archived thing' }], cancelled: [], skipped: [] }) });
@@ -2188,11 +2210,11 @@ test('a run that gets further moves its ring in place: the row is not drawn agai
   assert.notEqual(fill(), was);
 });
 
-test('app.js wiring: a row is drawn again when its ring takes another form', async () => {
+test('the Runs page wiring: a row is drawn again when its ring takes another form', async () => {
   // A source check on purpose: a ring changes form only together with the run's state, which the row's signature holds
   // too, so no state of the page shows this field alone.
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../ui/public/runs/runs-page.mjs', import.meta.url), 'utf8');
   assert.match(src, /r\.ring \? r\.ring\.form : ''/);
 });
 

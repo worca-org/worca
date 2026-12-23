@@ -8,7 +8,11 @@
 // `serverFacts` answers as `widgetView`'s `facts(kind, id)` does: `undefined` (not loaded), `null` (gone) or the facts.
 // It is synchronous, so `tierOfFor` can run inside the store's transaction; a run's files need an index read, so
 // they are only loaded by `loadServerFacts`.
-import { findPipelineRowById, readPipelineStateById, readPrState, listTasks, listRunArtifacts } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
+import { readPipelineStateById } from '../runs/run-lookup.mjs';
+import { readPrState } from '../runs/run-record.mjs';
+import { listTasks } from '../runs/run-parts.mjs';
+import { listRunArtifacts } from '../runs/artifact-index.mjs';
 import { runPrUnknown, runModelFor } from '../run-status.mjs';
 import { readRunSequence } from '../run-sequences.mjs';
 import { runFactsOf, stepFactsOf, fileFactsOf, taskEntryOf, groupFactsOf } from '../../shared/chat-widgets/facts.mjs';

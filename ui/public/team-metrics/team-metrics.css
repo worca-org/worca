@@ -173,7 +173,7 @@ button.tl-tile[aria-pressed="true"]{border-color:var(--ink);}
 .tl-lg-sw .tl-span,.tl-lg-sw .tl-run{height:12px;margin-top:-6px;}
 .tl-foot{display:block;color:var(--ink-2);}
 
-.tl-pop{position:fixed;z-index:60;width:340px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);
+.tl-pop{width:340px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);
   box-shadow:var(--shadow-sheet);padding:16px 18px;display:flex;flex-direction:column;gap:10px;}
 .tl-pop h3{margin:0;font-size:15px;font-weight:600;line-height:1.3;text-wrap:balance;}
 .tl-pop-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}

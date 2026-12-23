@@ -1,5 +1,5 @@
-// Which engine a Workspace scan runs on, and the models it runs with there. Server-side logic kept out of
-// ui/server.mjs (its size cap): the server's scanModelsFor / workspacePickUsable delegate here.
+// Which engine a Workspace scan runs on, and the models it runs with there. The scan starter
+// (workspace-map/start.mjs) and the workspace routes ask here.
 import { assertWorkspaceScanInput } from './settings.mjs';
 import { resolveScanModels, pickEngine } from './workspace-scan-run.mjs';
 import { scanFallbackPicks } from './model-roles.mjs';

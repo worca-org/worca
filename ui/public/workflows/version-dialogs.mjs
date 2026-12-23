@@ -1,6 +1,6 @@
 // ui/public/workflows/version-dialogs.mjs — Save version and Use dialogs + the top-bar status line
 // (plans/workflow-tests-plan.md Task 7; canvas boards 7 and 8). Pure DOM on the shared dialog layout.
-import { createDialog } from '../marketplace/layers.mjs';
+import { createDialog } from '../design-system/layers.mjs';
 import { h as el } from '../dom.mjs';
 
 /** The top-bar line next to the name (D10 words). */

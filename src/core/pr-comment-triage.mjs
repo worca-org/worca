@@ -10,7 +10,7 @@ import { resolveModelEnv } from './config.mjs';
 import { helperCost } from './title.mjs';
 import { modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
-import { upsertSubAgent } from './artifacts.mjs';
+import { upsertSubAgent } from './runs/run-parts.mjs';
 import { worcaHome } from './projects.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';

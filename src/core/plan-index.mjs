@@ -5,9 +5,8 @@
 // The run folder is agent-writable, so the file is found only by its exact path in the run's file index and opened
 // with openArtifactUnder (no link anywhere below the run folder, a regular file, the inode it checked), with no other
 // hard link, and read no further than its cap.
-import {
-  findPipelineRowById, listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow,
-} from './artifacts.mjs';
+import { findPipelineRowById } from './runs/run-rows.mjs';
+import { listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow } from './runs/artifact-index.mjs';
 import { RUN_PLAN_ERRORS, RUN_PLAN_FILES_MAX } from '../shared/plan-input.mjs';
 
 export const PLAN_INDEX_FILE = 'plans.json';

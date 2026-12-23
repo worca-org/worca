@@ -3,10 +3,9 @@
 import { JobModelRefusal } from '../../../src/core/model-roles.mjs';
 import { AGENT_KEY_RE, createAgent, deleteAgent, listAgents, readAgent, updateAgent } from '../../../src/core/agent-store.mjs';
 import { MOCK_WRITER_ROLES } from '../../../src/core/claude-runner.mjs';
-import { agentErrorStatus, badRequest, isTruthy, refuseSignedOutClaude, runs, startAgentGen } from '../../server.mjs';
-import { sendError, sendMapped } from '../http.mjs';
+import { badRequest, sendError, sendMapped } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // /api/agents* -> agent registry + user-agent CRUD, delegated to
@@ -19,7 +18,7 @@ app.get('/api/agents', async (req, res) => {
   const all = await listAgents(); // merged builtin+user, origin stamped, .order ascending
   // §6.6: workspace-only agents stay out of the Composer palette by default;
   // the Agents management view passes ?all=1 to see them too.
-  const agents = isTruthy(req.query.all) ? all : all.filter((m) => m.scope !== 'workspace-only');
+  const agents = ctx.isTruthy(req.query.all) ? all : all.filter((m) => m.scope !== 'workspace-only');
   // mockWriterRoles drives ONE select in the agent form. It is a CLOSED list
   // (the mock switch in claude-runner.mjs), unlike the open channel vocabulary
   // it replaces in Task 12: an unknown mockRole is dropped by the registry
@@ -30,7 +29,7 @@ app.get('/api/agents', async (req, res) => {
 /** The store's failure: `{ error }`, plus the structured `errors` list when the store produced one (gate 1). Never
  *  adds an empty `errors`. */
 function sendAgentError(res, err) {
-  sendMapped(res, err, agentErrorStatus(err && err.code), Array.isArray(err?.errors) && err.errors.length ? { errors: err.errors } : {});
+  sendMapped(res, err, ctx.agentErrorStatus(err && err.code), Array.isArray(err?.errors) && err.errors.length ? { errors: err.errors } : {});
 }
 
 // POST /api/agents/generate. Registered BEFORE GET /api/agents/:key so the
@@ -51,8 +50,8 @@ app.post('/api/agents/generate', async (req, res) => {
     const allAgents = await listAgents();
     const byKey = Object.fromEntries(allAgents.map((m) => [m.key, m]));
     const pick = (keys) => (Array.isArray(keys) ? keys : []).map((k) => byKey[k]).filter(Boolean);
-    if (await refuseSignedOutClaude(res)) return;
-    const genId = await startAgentGen({
+    if (await ctx.refuseSignedOutClaude(res)) return;
+    const genId = await ctx.startAgentGen({
       name, purpose: String(body.purpose || ''), details: String(body.details || ''),
       expectedBefore: pick(body.expectedBefore), expectedAfter: pick(body.expectedAfter),
       userMarkdown,
@@ -69,7 +68,7 @@ app.post('/api/agents/generate', async (req, res) => {
 // entry 'stopped'. Idempotent: an unknown/finished generation still returns ok.
 app.post('/api/agents/generate/stop', (req, res) => {
   const genId = req.body && typeof req.body.genId === 'string' ? req.body.genId : '';
-  const entry = genId ? runs.get(genId) : null;
+  const entry = genId ? ctx.runs.get(genId) : null;
   if (entry && entry.kind === 'agentgen' && entry.orch && typeof entry.orch.stop === 'function') {
     try { entry.orch.stop(); } catch { /* best-effort */ }
     entry.status = 'stopped';

@@ -14,7 +14,7 @@ import { isGitRepo, _isGitRepoTesting } from '../src/core/workspaces.mjs';
 import { blockedGitFile } from '../src/core/git-pointer.mjs';
 import { guardedGitEnv, guardedGitEnvSync, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { assembleRunContext, tracksPath } from '../src/core/run-context.mjs';
-import { onlyOnThisBranch } from '../src/core/run-retention.mjs';
+import { onlyOnThisBranch } from '../src/core/runs/branch-keep.mjs';
 import { runGraphifyUpdate } from '../src/core/preflight.mjs';
 import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';

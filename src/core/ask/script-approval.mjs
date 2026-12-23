@@ -3,7 +3,7 @@
 // machine — test_script with an unsaved `draft`; test_script by key when the call sets a `command`/`code` param or
 // the script is not the user's own (a built-in `shell`/`js`/`py` takes its whole program as a param, a plugin's
 // script is the plugin's code); and save_script (which only ever replaces a saved script).
-// The MCP child checks the request and answers "pending" (tools.mjs); the parent turn mints this card from the
+// The MCP child checks the request and answers "pending" (script-tools.mjs); the parent turn mints this card from the
 // tool INPUT (turn.mjs _scriptCard); the card route (ui/routes/chat/thread-cards.mjs) runs or saves behind the user's
 // click through applyScriptCard and starts the event turn with scriptEventPrompt. Running the user's own saved
 // script by its key, with no command/code param set, needs no card. The card shows every value that decides

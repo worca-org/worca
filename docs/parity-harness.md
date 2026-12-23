@@ -189,7 +189,7 @@ readiness parity row runs it as dev against the migrated tree.
   light/simple, dark/simple and light/advanced, so each UI level is covered. All of it runs twice: every Labs flag off,
   then every flag on.
 - **Routes** (`tools/parity/crawl-routes.mjs`), read in the running app: `PAGE_TITLES`, `SETTING_ENTRIES`, `GROUP_TABS`,
-  marketplace `TABS`, and every `const *_TABS = [...]` in the served `app.js` (an unmapped list throws). Hashes found while
+  marketplace `TABS`, and every `const *_TABS = [...]` in the modules `TAB_SOURCES` names (an unmapped list throws). Hashes found while
   crawling (links and the hash after each action) are added when every id in them is a seed id. Routes are patterns
   (`#history/{projectKey}/{pipelineId}`); each worker fills its own template's ids. A route is *visited* when, in some
   variant and flag pass, it renders its own view without the "Unknown address" fallback. An unvisited route, or one

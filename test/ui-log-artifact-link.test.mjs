@@ -184,7 +184,7 @@ test('the repainted and the run-detail log panes both carry the artifact click c
     // delegated click handler walks up from the link for `_artifactCtx`. It was stamped
     // only when a LIVE line arrived, so links in a pane painted from the model found
     // no context and did nothing when clicked. Every pane is rebuilt by
-    // repaintFilteredLog, so the context is stamped there.
+    // renderLines (run-page/live-log.mjs), so the context is stamped there.
     { name: 'a repainted log pane carries the artifact click context', run: async () => {
       const { pane } = await openLogs(ctx, { runId: 'r1', pipelineId: 'p1', logLines: [{
         ts: 1, source: 'artifact', level: 'artifact', text: 'deck: deck/deck.html',

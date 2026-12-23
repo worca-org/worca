@@ -86,8 +86,8 @@ signed in.**, **Checked just now: still not signed in.** or **Checked just now: 
   drawn and still, its mark filled with ink, its label struck. Done tiles stay
   clickable so any guide can be replayed. The page itself is always available
   (Hide only removes the pill; Settings › General › Getting started reopens it).
-- **Sidebar pill** at the top of the sidebar, above its rows (mounted by app.js, not shipped in the
-  shell): `Getting started · 3/9`, in the guide's violet with a pulsing halo
+- **Sidebar pill** at the top of the sidebar, above its rows (mounted by `getting-started/guides.mjs`, not
+  shipped in the shell): `Getting started · 3/9`, in the guide's violet with a pulsing halo
   (still under reduced motion); it routes to the page and reads as the current
   view while it is open. Gone once the checklist is hidden or complete.
 - **Welcome** (`#welcome-modal`): shown once, on the first visit to Chat or

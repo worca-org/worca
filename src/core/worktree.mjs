@@ -20,31 +20,25 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { injectedRecordsOf, openCheckoutParent } from './mount-folder.mjs';
 import { openFolder, removeTreeEntry } from './real-folder.mjs';
 
-import { slugify } from './artifacts.mjs';
+import { slugify } from '../shared/slug.mjs';
 import { clearStaleGitLocks } from './git-lock.mjs';
 import { readStagedChanges } from './commit-message.mjs';
-// settings.mjs is a leaf (node builtins only), so importing the §10 flag reader here
-// adds no dependency on the DB layer — worktree.mjs stays DB-free.
 import { runRootMode } from './settings.mjs';
 import {
   readRunManifest, rmGuarded, rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, liveRetainMembers,
-  removeInjectedPaths, removeRunMcpConfig,
+  removeInjectedPaths, removeRunMcpConfig, removeRunScratch,
 } from './run-manifest.mjs';
-import { removeRunScratch } from './run-manifest.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
-import { canonicalProjectRoot, testCopyKeyOf } from './store.mjs';
-import { tryGitEnv } from './workflow-tests/try-guard-env.mjs';
+import { canonicalProjectRoot } from './store.mjs';
+import { branchHolder, copyEnvOr, forgetGoneWorktrees, forgetHalfMade, gitCommonDir, holderText, removingWorktreesIn, worktreePathForBranch } from './worktree-registry.mjs';
 import { guardedWorktreeAdd } from './git-guard.mjs';
+import { asGitWrites } from './fs-scope.mjs';
 import { runGit } from './git-run.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
 import { abortError } from './async-util.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
 import { sanitizeBranchName, branchWithSuffix } from '../shared/branch-name.mjs';
 export { sanitizeBranchName, branchWithSuffix };
-
-/** Round 4: Worca's git in its workflow-test copy of a project always runs under the try env (the guard; no hook, fsmonitor
- *  or signing program of the copy), whoever calls: a try's teardown, an archive of a try, the boot sweep of a try's run. */
-const copyEnvOr = (projectDir, gitEnv) => gitEnv || (projectDir && testCopyKeyOf(projectDir) ? tryGitEnv() : null);
 
 const WORKTREES_DIRNAME = join('.worca-cc', 'worktrees');
 const BRANCH_PREFIX = 'worca-cc/';
@@ -72,7 +66,21 @@ const SLOW_GIT_TIMEOUT_MS = 120_000;
  *  a try's guarded env as the base env of both git calls (null = process.env). */
 export function worktreeAdd(projectDir, dir, commitish, { branch, detach = false, signal, env = null } = {}) {
   if (!gitAvailable()) return Promise.resolve(gitMissingResult());
-  return guardedWorktreeAdd(projectDir, dir, commitish, { branch, detach, signal, timeout: SLOW_GIT_TIMEOUT_MS, ...(env ? { env } : {}) });
+  return guardedWorktreeAdd(projectDir, dir, commitish, {
+    branch, detach, signal, timeout: SLOW_GIT_TIMEOUT_MS, ...(env ? { env } : {}),
+    undo: ({ replaced }) => (replaced ? undoReplaced(projectDir, dir, env) : removeWorktree({ projectDir, worktreeDir: dir, force: true, gitEnv: env })),
+  });
+}
+
+/** Undoes a checkout whose place something else took while it was being made: a real folder there is somebody's and stays
+ *  as it is, a link goes, and git forgets the half-made one. */
+async function undoReplaced(projectDir, dir, gitEnv) {
+  const parent = await openCheckoutParent(dir).catch(() => null);
+  try {
+    const at = parent?.at(basename(dir));
+    if (at && (await lstat(at).catch(() => null))?.isSymbolicLink()) await unlink(at).catch(() => {});
+  } finally { await parent?.close(); }
+  await forgetHalfMade(projectDir, dir, { gitEnv });
 }
 
 /** runGit for this module: { ok, stdout, stderr, code }, never throws, repository-local hooks and config commands never
@@ -216,27 +224,6 @@ export async function isValidSourceRef(projectDir, ref) {
   return r.ok && !!r.stdout.trim();
 }
 
-/**
- * Parse `git worktree list --porcelain` and return the path of the worktree
- * that currently has `branch` checked out, or null. Used to detect the
- * "branch already in use" conflict before a reuse `worktree add` (M2).
- */
-export async function worktreePathForBranch(projectDir, branch) {
-  const r = await git(projectDir, ['worktree', 'list', '--porcelain']);
-  if (!r.ok) return null;
-  let curPath = null;
-  for (const line of r.stdout.split(/\r?\n/)) {
-    // git prints '/'-separated paths even on Windows; resolve() gives callers the
-    // native form they compare against (createWorktree's own worktreeDir).
-    if (line.startsWith('worktree ')) curPath = resolve(line.slice('worktree '.length).trim());
-    else if (line.startsWith('branch ')) {
-      const ref = line.slice('branch '.length).trim().replace(/^refs\/heads\//, '');
-      if (ref === branch) return curPath;
-    }
-  }
-  return null;
-}
-
 // git's fsmonitor daemon binds `<git common dir>/worktrees/<checkout name>/fsmonitor--daemon.ipc`
 // and its client connects by that ABSOLUTE path. Past AF_UNIX's sun_path the daemon still binds (it
 // chdirs first) but no client ever connects, so with core.fsmonitor on every index refresh in the
@@ -281,13 +268,6 @@ export function checkoutNameIn(name, projectDir) {
 export function memberCheckoutDir(members, key, reposDir) {
   const m = (members || []).find((x) => x?.projectKey === key);
   return m?.worktreeDir || join(reposDir, checkoutNameIn(key, m?.projectDir));
-}
-
-/** The realpath'd git common dir of `projectDir` (what git builds the fsmonitor socket path from), or null. */
-async function gitCommonDir(projectDir) {
-  const r = await git(projectDir, ['rev-parse', '--git-common-dir']);
-  const out = r.ok ? r.stdout.trim() : '';
-  return out ? realpath(resolve(projectDir, out)).catch(() => null) : null;
 }
 
 /**
@@ -350,13 +330,13 @@ export async function createWorktree({
 
   let add;
   if (reusedExisting) {
-    // M2: git forbids checking out one branch in two worktrees at once. Reap
-    // stale registrations first; if a *live* worktree still holds it, fail with
+    // M2: git forbids checking out one branch in two worktrees at once. Drop a
+    // registration whose folder is gone first; if a *live* worktree still holds it, fail with
     // an actionable message rather than a raw exit-128 mid-pipeline.
-    await git(projectDir, ['worktree', 'prune'], { fullEnv: gitEnv });
+    await forgetGoneWorktrees(projectDir, { dir: worktreeDir, branch, gitEnv });
     const inUse = await worktreePathForBranch(projectDir, branch);
-    if (inUse && resolve(inUse) !== resolve(worktreeDir)) {
-      throw new Error(`branch "${branch}" is already checked out in worktree ${inUse}`);
+    if (inUse && inUse !== asGitWrites(resolve(worktreeDir))) {
+      throw new Error(`branch "${branch}" is already checked out in worktree ${holderText(inUse)}`);
     }
     add = { commitish: branch };
   } else {
@@ -387,7 +367,7 @@ export async function createWorktree({
  * Removes the checkout folder `worktreeDir` with everything in it, never through a link. An agent, or a process of its that
  * outlived the run, can put one at that path or above it at any moment, and git's own `worktree remove --force` or a
  * recursive `rm` by path would then delete what it leads to. So the folder goes through the open one it stands in, and the
- * registration goes with `git worktree prune`.
+ * registration goes after it (forgetGoneWorktrees).
  * @returns {Promise<string|null>} why something still stands there, null when it is gone
  */
 async function removeCheckoutFolder(worktreeDir) {
@@ -415,30 +395,31 @@ async function removeCheckoutFolder(worktreeDir) {
  * refuses to remove a worktree with modified/untracked files. It is for a folder
  * no agent run can swap (a branch terminal's). Agents always edit files, so
  * teardown of an agent-run worktree MUST pass force:true or it leaks: the dir is
- * then removed without git (removeCheckoutFolder), and the registration is
- * pruned so a later reuse of the branch won't trip M2.
+ * then removed without git (removeCheckoutFolder), and its registration is
+ * dropped so a later reuse of the branch won't trip M2, with those of the worktrees
+ * an agent made below it. A `worktreeDir` that is already gone counts as removed,
+ * and its registration goes the same way.
+ *
+ * Git refuses to delete a `branch` that another worktree holds, reachable or not:
+ * that refusal is the answer (step 'branch-delete'), never something to clear away.
  */
 export async function removeWorktree({ projectDir, worktreeDir, branch, force = false, gitEnv = null } = {}) {
   const steps = [];
   gitEnv = copyEnvOr(projectDir, gitEnv);
   if (worktreeDir) {
-    let why = null;
-    if (force) {
-      // An agent, or a try of a workflow test, may have locked it: `prune` keeps a locked registration, folder or not.
-      if (projectDir) await git(projectDir, ['worktree', 'unlock', worktreeDir], { fullEnv: gitEnv });
-      why = await removeCheckoutFolder(worktreeDir);
-    } else if ((await lstat(worktreeDir).catch(() => null))?.isSymbolicLink()) {
-      why = `${worktreeDir} is reached through a link; what it leads to was left alone`;
-    } else {
+    const stood = !!(await lstat(worktreeDir).catch(() => null))?.isDirectory() && existsSync(join(worktreeDir, '.git'));
+    const why = await removingWorktreesIn(worktreeDir, [projectDir], async () => {
+      if (force) return removeCheckoutFolder(worktreeDir);
+      if ((await lstat(worktreeDir).catch(() => null))?.isSymbolicLink()) return `${worktreeDir} is reached through a link; what it leads to was left alone`;
       const r = await git(projectDir, ['worktree', 'remove', worktreeDir], { timeout: SLOW_GIT_TIMEOUT_MS, fullEnv: gitEnv });
       // Git for Windows routinely reports success and leaves the directory behind (a read-only packed object, or a file a
       // scanner or a just-exited git still holds). A refusal (a dirty checkout) must keep it: deleting it would discard
       // uncommitted work.
-      why = r.ok ? await removeCheckoutFolder(worktreeDir) : r.stderr.trim() || `exit ${r.code}`;
-    }
+      return r.ok ? removeCheckoutFolder(worktreeDir) : r.stderr.trim() || `exit ${r.code}`;
+    }, { gitEnv });
     steps.push({ step: 'worktree-remove', ok: why === null, stderr: why ?? '' });
-    // Reap the (now-missing) registration so it can't collide on reuse.
-    await git(projectDir, ['worktree', 'prune'], { fullEnv: gitEnv });
+    // An agent, or a try of a workflow test, may have locked it: `removed` drops the entry all the same.
+    await forgetGoneWorktrees(projectDir, { dir: worktreeDir, removed: force, stood, gitEnv });
   }
   if (branch) {
     const r = await git(projectDir, ['branch', force ? '-D' : '-d', branch], { fullEnv: gitEnv });
@@ -448,34 +429,42 @@ export async function removeWorktree({ projectDir, worktreeDir, branch, force = 
 }
 
 /**
- * Delete local branch `branch` ONLY while it still points at `sha` — the proof that a
- * run left nothing on it — and no worktree has it checked out. Used by workspace
- * teardown to drop the branch of a member the run never changed. The delete is a
+ * Delete local branch `branch` ONLY while it still points at `sha` and git keeps it for no
+ * worktree (branchHolder), one whose folder cannot be seen right now included. The caller's own
+ * checkout goes first (removeWorktree). Used by workspace teardown to drop the branch of a
+ * member the run never changed, `sha` being the proof that the run left nothing on it, and by
+ * Archive, `sha` being where the branch was when it was asked for. `keep` is asked last, right
+ * before the delete, and answers why the branch must stay, or null. The delete is a
  * compare-and-swap (`update-ref -d <ref> <old>`): a commit landing between the check and
- * the delete makes git refuse, so a branch carrying work is never discarded. Every
- * doubt (unknown base, moved tip, live checkout, git failure) keeps the branch.
- * Never throws.
- * @returns {Promise<{deleted:true}|{deleted:false, reason:string, stderr?:string}>}
+ * the delete makes git refuse, so a commit nobody asked to delete is never discarded. Every
+ * doubt (unknown base, moved tip, live checkout, git failure) keeps the branch. Its section of
+ * the repository's config goes with it, as with `git branch -D`.
+ * Never throws, unless `keep` does.
+ * @returns {Promise<{deleted:true}|{deleted:false, reason:string, stderr?:string, holder?:string, why?:string}>}
  */
-export async function deleteBranchIfAt({ projectDir, branch, sha } = {}) {
+export async function deleteBranchIfAt({ projectDir, branch, sha, keep = null, gitEnv = null } = {}) {
   if (!projectDir || typeof branch !== 'string' || !branch || /^-/.test(branch)
       || typeof sha !== 'string' || !sha || /^-/.test(sha)) {
     return { deleted: false, reason: 'invalid' };
   }
+  const fullEnv = copyEnvOr(projectDir, gitEnv);
   const ref = `refs/heads/${branch}`;
-  const tip = await git(projectDir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  const tip = await git(projectDir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { fullEnv });
   const tipSha = tip.ok ? tip.stdout.trim() : '';
   if (!tipSha) return { deleted: false, reason: 'missing' };
-  const base = await git(projectDir, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
+  const base = await git(projectDir, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { fullEnv });
   const baseSha = base.ok ? base.stdout.trim() : '';
   if (!baseSha) return { deleted: false, reason: 'unknown-base' };
   if (tipSha !== baseSha) return { deleted: false, reason: 'moved' };
-  // Reap stale registrations first: worktreePathForBranch does not skip prunable entries,
-  // so a just-removed checkout could otherwise read as "in use".
-  await git(projectDir, ['worktree', 'prune']);
-  if (await worktreePathForBranch(projectDir, branch)) return { deleted: false, reason: 'checked-out' };
-  const r = await git(projectDir, ['update-ref', '-d', ref, tipSha]);
-  return r.ok ? { deleted: true } : { deleted: false, reason: 'update-ref', stderr: r.stderr.trim() };
+  let holder;
+  try { holder = await branchHolder(projectDir, branch, { gitEnv: fullEnv }); } catch (err) { return { deleted: false, reason: 'unknown-holder', stderr: err.message }; }
+  if (holder) return { deleted: false, reason: 'checked-out', holder };
+  const why = keep && await keep();
+  if (why) return { deleted: false, reason: 'needed', why };
+  const r = await git(projectDir, ['update-ref', '--no-deref', '-d', ref, tipSha], { fullEnv });
+  if (!r.ok) return { deleted: false, reason: 'update-ref', stderr: r.stderr.trim() };
+  await git(projectDir, ['config', '--local', '--remove-section', `branch.${branch}`], { fullEnv });   // it may have none
+  return { deleted: true };
 }
 
 /**
@@ -493,7 +482,7 @@ export async function createDetachedWorktree({ projectDir, worktreeDir, ref, sig
   if (!(await isValidSourceRef(projectDir, ref))) {
     throw new Error(`ref is not a valid commit-ish: ${JSON.stringify(ref ?? null)}`);
   }
-  await git(projectDir, ['worktree', 'prune']);
+  await forgetGoneWorktrees(projectDir, { dir: worktreeDir });
   // Never spawn with an already-aborted signal: Node kills the child only on the next tick,
   // and a fast git can register the worktree first — a checkout no caller knows to remove.
   if (signal?.aborted) throw abortError('git worktree add --detach aborted before it started');
@@ -503,15 +492,26 @@ export async function createDetachedWorktree({ projectDir, worktreeDir, ref, sig
     if (signal?.aborted) {
       // Killed mid-way: git may already have registered (or even finished) the checkout.
       // Undo it only when this add created the dir — a dir that existed before may be
-      // someone's worktree with uncommitted work — then prune any registration left dangling.
-      if (!existed) await removeCheckoutFolder(worktreeDir);
-      await git(projectDir, ['worktree', 'prune']);
+      // someone's worktree with uncommitted work — then drop the registration it left.
+      if (!existed && !r.replaced) await removeCheckoutFolder(worktreeDir);
+      await forgetGoneWorktrees(projectDir, { dir: worktreeDir });
       throw abortError(`git worktree add --detach aborted: ${r.stderr.trim() || `exit ${r.code}`}`);
     }
     throw new Error(`git worktree add --detach failed: ${r.stderr.trim() || `exit ${r.code}`}`);
   }
   const head = await git(worktreeDir, ['rev-parse', 'HEAD']);
   return { worktreeDir, commit: head.ok ? head.stdout.trim() : null };
+}
+
+/** Those of the checkouts `dirs` that are there and hold work nobody committed, or where git cannot tell. An empty folder holds none. */
+export async function withUncommittedWork(dirs) {
+  const out = [];
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    const st = await git(dir, ['status', '--porcelain'], { timeout: 15_000 });
+    if (st.ok ? st.stdout.trim() : (await readdir(dir).catch(() => [dir])).length) out.push(dir);
+  }
+  return out;
 }
 
 /** HEAD commit sha of any checkout (worktree or repo), or null. */
@@ -882,7 +882,7 @@ export const RUN_ROOT_REMOVE = ENDED_SET;
  * @param {string}   args.worcaHome        worcaHome() — `<home>/.worca-cc`
  * @param {Function} args.statusOf         (id) => status string | null (null = row
  *                                         verifiably absent); THROWS on lookup failure
- * @param {Function} [args.membersOf]      (id) => Promise<[{projectDir, worktreeDir}]> | null
+ * @param {Function} [args.membersOf]      (id) => Promise<[{projectDir, worktreeDir, checkout}]> | null
  *                                         DB fallback used only when run.json is
  *                                         missing; THROWS on lookup failure
  * @param {Function} [args.pipelineDirOf]  (id) => Promise<string|null> — the durable
@@ -894,12 +894,14 @@ export const RUN_ROOT_REMOVE = ENDED_SET;
  * @param {Function} [args.retainOf]       (id) => retained-work record | null. DB
  *                                         fallback when the manifest is absent or
  *                                         its recorded worktrees are no longer live.
+ * @param {Function} [args.lock]           (id, fn) => fn's answer: the server's per-run lock, so
+ *                                         no Check out, Apply or Archive works in a root meanwhile
  * @param {Function} [args.log]            (level, message) sink; defaults to console
  * @returns {Promise<{keep:string[], removed:string[], quarantined:string[],
  *                    failed:string[], warnings:string[]}>}
  */
 export async function sweepRunRoots({
-  worcaHome, statusOf, membersOf, pipelineDirOf, retainOf, harvestWorkOf, log,
+  worcaHome, statusOf, membersOf, pipelineDirOf, retainOf, harvestWorkOf, log, lock = (_id, fn) => fn(),
 } = {}) {
   const out = { keep: [], removed: [], quarantined: [], failed: [], warnings: [] };
   const say = typeof log === 'function'
@@ -910,11 +912,11 @@ export async function sweepRunRoots({
   let entries;
   try { entries = await readdir(runsBase, { withFileTypes: true }); } catch { return out; }
 
-  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    if (!entry.isDirectory()) continue;
+  const sweepOne = async (entry) => {
+    if (!entry.isDirectory()) return;
     // A previously quarantined root is skipped entirely, so nothing is re-logged
     // forever and nothing is deleted on a guess.
-    if (/\.orphan-/.test(entry.name)) continue;
+    if (/\.orphan-/.test(entry.name)) return;
     const dir = join(runsBase, entry.name);
     const manifest = await readRunManifest(dir);              // may be null
     const id = basename(dir);                                 // never run.json's word: an agent can write it
@@ -936,24 +938,27 @@ export async function sweepRunRoots({
       out.failed.push(dir);
       out.warnings.push(reason);
       say('warn', reason);
-      continue;   // never guess: a lookup failure removes and renames nothing
+      return;   // never guess: a lookup failure removes and renames nothing
     }
 
     if (status && RUN_ROOT_KEEP.has(status)) {
       out.keep.push(dir);
       say('info', `keep ${dir} (${status})`);
-      continue;
+      return;
     }
+    // What an archive left. It looked for work to keep before its claim, so this goes, whatever is missing in it: renamed on a
+    // guess, no later Delete of the run would find it. But for work that it could not see then: the database says so (retainOf).
+    const left = status === 'archived';
     // G22: the run is over (or its row is gone), so its MCP config and any literal secret in it go now, whatever
     // becomes of the root below (a retained or quarantined root is kept). Unknown statuses are left alone.
-    if (!status || RUN_ROOT_REMOVE.has(status)) await removeRunMcpConfig(dir).catch(() => {});
+    if (!status || left || RUN_ROOT_REMOVE.has(status)) await removeRunMcpConfig(dir).catch(() => {});
 
     // A manifest retain record is live only while at least one named checkout
     // still exists. This makes manual recovery/removal self-clearing instead of
     // leaking the run root forever. The DB callback is an independent fallback.
     const manifestRetain = manifest?.retain;
     // P1 (P1b S17): a Folder run's pending copy (`copyDir`) keeps its root the same way.
-    let retained = liveRetainMembers(manifestRetain).length ? manifestRetain : null;
+    let retained = !left && liveRetainMembers(manifestRetain).length ? manifestRetain : null;
     // Same three-state doctrine as statusOf/membersOf: "retention unknown" must
     // never collapse into "remove", so a lookup throw skips this root untouched
     // and is reported in `failed` + logged loudly (it must NOT abort the sweep —
@@ -966,42 +971,57 @@ export async function sweepRunRoots({
         out.failed.push(dir);
         out.warnings.push(reason);
         say('warn', reason);
-        continue;
+        return;
       }
     }
     if (retained) {
       await removeRunScratch(dir);
       out.keep.push(dir);
-      say('info', `keep ${dir} (${status || 'no row'}, retained: ${retained.reason || 'unknown'})`);
-      continue;
+      const why = `keep ${dir} (${status || 'no row'}, retained: ${retained.reason || 'unknown'})`;
+      if (left) {
+        const back = `${why}: ${retained.members.map((m) => m.worktreeDir || m.copyDir).join(', ')} came back after the run was archived; ${retained.wayOut}`;
+        out.warnings.push(back);
+        say('warn', back);
+      } else say('info', why);
+      return;
     }
-    if (status && !RUN_ROOT_REMOVE.has(status)) {
+    if (status && !left && !RUN_ROOT_REMOVE.has(status)) {
       out.quarantined.push(dir);
       say('warn', `quarantine ${dir}: unknown status ${status}`);
-      continue;
+      return;
+    }
+
+    // The three-state rule for the members too: if we cannot enumerate them we must not remove anything, or the run
+    // root would be rm -rf'd while its worktrees stayed registered in the real repos.
+    let members = null;                                      // the database first: run.json is agent-writable
+    if (membersOf) {
+      try {
+        members = await membersOf(id);
+      } catch (err) {
+        const reason = `skip ${dir}: member lookup FAILED (${err?.message || err}); leaving it untouched`;
+        out.failed.push(dir);
+        out.warnings.push(reason);
+        say('warn', reason);
+        return;
+      }
     }
 
     // 3.7: `done` is persisted before the teardown commit, so a crash in between leaves a terminal row whose
     // checkout holds the run's only copy of its work. A terminal root that is still here was never torn down:
     // keep it while any member checkout has uncommitted changes (the next sweep reclaims it once clean).
-    if (status) {
-      const dirty = [];
-      for (const m of own(manifest?.members)) {
-        if (!existsSync(m.worktreeDir)) continue;
-        const st = await git(m.worktreeDir, ['status', '--porcelain'], { timeout: 15_000 });
-        if (!st.ok || String(st.stdout || '').trim()) dirty.push(m.worktreeDir);
-      }
+    if (status && !left) {
+      const dirty = await withUncommittedWork(new Set([...own(members), ...own(manifest?.members)].map((m) => m.worktreeDir)));
       if (dirty.length) {
         const reason = `keep ${dir} (${status}): uncommitted work in ${dirty.join(', ')}; the run ended before its work was committed`;
         out.keep.push(dir);
         out.warnings.push(reason);
         say('warn', reason);
-        continue;
+        return;
       }
     }
 
     // status ∈ REMOVE, or the row is gone (deleted pipeline): reclaim.
-    if (status) {
+    if (status && !left) {
       // rescue-before-remove runs ONLY when a pipelines row exists (its artifact
       // dir is derivable). Row-less roots skip it — the pipeline was deliberately
       // deleted and its artifact dir is gone.
@@ -1038,19 +1058,19 @@ export async function sweepRunRoots({
           out.failed.push(dir);
           out.warnings.push(reason);
           say('warn', reason);
-          continue;
+          return;
         }
         if (!h?.ok) {
           out.keep.push(dir);
           say('info', `keep ${dir} (work/ not copied${h?.error ? `: ${h.error}` : ''})`);
-          continue;
+          return;
         }
       }
       const strays = await scanStrayEntries({ runRoot: dir, pipelineDir });
       out.warnings.push(...strays);
       for (const line of strays) say('warn', `${id}: ${line}`);
       await copyRunManifestTo(dir, pipelineDir);
-    } else if (!manifest) {
+    } else if (!left && !manifest) {
       // Row-less AND no readable manifest: quarantine ONCE by renaming, rather
       // than deleting on a guess. Later sweeps skip `*.orphan-*` entirely.
       const dest = `${dir}.orphan-${Date.now()}`;
@@ -1062,30 +1082,19 @@ export async function sweepRunRoots({
         out.warnings.push(`quarantine rename failed for ${dir}: ${err?.message || err}`);
         say('warn', `quarantine rename failed for ${dir}: ${err?.message || err}`);
       }
-      continue;
+      return;
     }
 
-    // Same three-state rule for the DB fallback: if we cannot enumerate the members
-    // we must not remove anything, or the run root would be rm -rf'd while its
-    // worktrees stayed registered in the real repos.
-    let members = null;                                      // the database first: run.json is agent-writable
-    if (membersOf) {
-      try {
-        members = await membersOf(id);
-      } catch (err) {
-        const reason = `skip ${dir}: member lookup FAILED (${err?.message || err}); leaving it untouched`;
-        out.failed.push(dir);
-        out.warnings.push(reason);
-        say('warn', reason);
-        continue;
-      }
-    }
     members = own(members?.length ? members : manifest?.members);                  // a copy is no git worktree (P5 S-P5-a)
-    for (const m of members) {
-      if (!m?.projectDir) continue;
-      await removeWorktree({ projectDir: m.projectDir, worktreeDir: m.worktreeDir, branch: null, force: true });
-    }
-    const res = await rmGuarded(dir, { worcaHome, pipelineId: basename(dir) });
+    const res = await removingWorktreesIn(dir, members.map((m) => m?.projectDir), async () => {
+      for (const m of members) {
+        // One that is gone from here may be a checkout a person moved away: its registration still protects its branch.
+        // Only the record can say that it never was one (`checkout: false`).
+        if (!m?.projectDir || (m.checkout !== false && !existsSync(m.worktreeDir))) continue;
+        await removeWorktree({ projectDir: m.projectDir, worktreeDir: m.worktreeDir, branch: null, force: true });
+      }
+      return rmGuarded(dir, { worcaHome, pipelineId: basename(dir) });
+    });
     if (res.removed) {
       out.removed.push(dir);
       say('info', `removed ${dir}${status ? ` (${status})` : ' (no pipelines row)'}`);
@@ -1093,7 +1102,8 @@ export async function sweepRunRoots({
       out.warnings.push(res.reason || `removal refused for ${dir}`);
       say('warn', res.reason || `removal refused for ${dir}`);
     }
-  }
+  };
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) await lock(entry.name, () => sweepOne(entry));
   return out;
 }
 
@@ -1187,6 +1197,13 @@ export async function sweepLegacyWorktrees(projectDir, {
       say('warn', `quarantine ${dir}: ${status ? `unknown status ${status}` : 'no pipelines row'}`);
       continue;
     }
+    if (existsSync(join(dir, '.git')) && (await withUncommittedWork([dir])).length) {
+      const reason = `keep ${dir} (${status}): uncommitted work in it; the run ended before its work was committed`;
+      out.keep.push(dir);
+      out.warnings.push(reason);
+      say('warn', reason);
+      continue;
+    }
     const res = await removeWorktree({ projectDir, worktreeDir: dir, branch: null, force: true });
     out.removed.push(dir);
     for (const s of res.steps.filter((x) => !x.ok)) {
@@ -1199,11 +1216,11 @@ export async function sweepLegacyWorktrees(projectDir, {
 
 /**
  * Fan `sweepLegacyWorktrees` out over a list of project dirs — the projects registry
- * (`projects.mjs#listProjects`) at server boot and in `worca doctor` — aggregating
+ * (`project-registry.mjs#listProjects`) at server boot and in `worca doctor` — aggregating
  * every disposition into one report. Both wirings share this so the aggregation and
  * the mode gate can never drift between them, while each keeps its own printing.
  *
- * Takes plain dirs plus the INJECTED lookups (`artifacts.mjs#legacySweepLookups`), so
+ * Takes plain dirs plus the INJECTED lookups (`runs/run-lookup.mjs#legacySweepLookups`), so
  * worktree.mjs stays DB-free. `mode` is resolved ONCE here and passed down verbatim:
  * one boot can never sweep half the registry in one mode and half in the other.
  *

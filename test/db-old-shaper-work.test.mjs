@@ -8,8 +8,10 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getDb, OLD_SHAPER_IDS, oldShaperWork, closeOldShaperWork, removeClosedFeatureFiles, migrate, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { getDb, migrate, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { OLD_SHAPER_IDS, oldShaperWork, closeOldShaperWork, removeClosedFeatureFiles } from '../src/core/migrations/old-shaper.mjs';
 import { reconcileStaleRunning } from '../src/core/artifacts.mjs';
+import { importClosure } from '../tools/import-graph.mjs';
 import { seedOldShaperWork, addOldShaperSchema, SEED_NOW, SEEDED, dumpTables, stagedDir } from './helpers/old-shaper-seed.mjs';
 
 useTempHome(after);
@@ -19,6 +21,12 @@ const NOW = SEED_NOW;
 test('OLD_SHAPER_IDS holds the seven old ids, frozen', () => {
   assert.deepEqual([...OLD_SHAPER_IDS], ['wf_shape', 'wf_shape_ux', 'wf_shape_req', 'wf_shape_ux_req', 'wf_shape_slice_req', 'wf_shape_ux_slice_req', 'wf_shape_verify']);
   assert.ok(Object.isFrozen(OLD_SHAPER_IDS));
+});
+
+test('the step works on the database it is given: it never loads db.mjs, which would open the one of this home', () => {
+  const { modules } = importClosure('src/core/migrations/old-shaper.mjs');
+  assert.ok(modules.includes('src/core/home.mjs'), 'the closure was walked');
+  assert.equal(modules.includes('src/core/db.mjs'), false);
 });
 
 test('oldShaperWork counts each kind', () => {

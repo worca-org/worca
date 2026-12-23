@@ -1,5 +1,5 @@
 // test/ui-marketplace-install.test.mjs — P4 in the real app: a Browse tile opens the install sheet (never #plugin-modal);
-// the whole Review → Install → Set up → Done path; the Done chip follows channel-status frames (app.js onChannelStatus);
+// the whole Review → Install → Set up → Done path; the Done chip follows channel-status frames (settings/ask-cards.mjs onChannelStatus);
 // Done returns focus to the live tile.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';

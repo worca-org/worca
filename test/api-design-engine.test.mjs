@@ -82,9 +82,9 @@ test('a design keeps its engine', async () => {
 });
 
 test('the model cannot consent', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
-  const { defaultDesignDeps } = await import('../src/core/ask/design-deps.mjs');
+  const { defaultDesignDeps } = await import('../src/core/design/chat/design-deps.mjs');
   const { threadId, design } = (await post({ kind: 'web' })).body;
   const tools = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, ...defaultDesignDeps({ threadId }) });
   assert.equal(tools.list().find((t) => t.name === 'start_design_build').inputSchema.additionalProperties, false);

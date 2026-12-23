@@ -7,7 +7,7 @@
 
   var NS = 'worca-design';
   var VERSION = 1;
-  // P1's section id rule and section cap (src/core/design/ids.mjs); a classic script cannot import them.
+  // The section id rule and section cap of src/shared/design-names.mjs; a classic script cannot import them.
   var SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
   var MAX_SECTIONS = 40;
   var ERR_MESSAGE_MAX = 300;

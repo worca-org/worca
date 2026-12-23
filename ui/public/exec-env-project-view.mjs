@@ -3,6 +3,7 @@
 // in use, the environment spec form (exec-env-spec-editor.mjs, once above the backends that build), the last build
 // (stale, or made on another server), and Build / Rebuild (the server builds; a failed build keeps the previous
 // template). Polls while a build runs.
+import { failedTitle } from './action-errors.mjs';
 import { notify, cardAlert } from './feedback.mjs';
 import { renderSpecEditor } from './exec-env-spec-editor.mjs';
 import { h as el } from './dom.mjs';
@@ -87,7 +88,7 @@ export function mountExecEnvPanel(host, { projectKey, fetchFn = (u, o) => fetch(
     cardAlert(box, null);
     const values = Object.fromEntries([...box.querySelectorAll('.exec-env-field')].map((i) => [i.dataset.field, i.value.trim() || null]));
     try { render(await call('PATCH', `${base}/config`, { backend: b.name, values })); notify({ tone: 'ok', title: 'Saved', detail: 'New runs of this project use it.' }, { doc }); }
-    catch (err) { cardAlert(box, { title: 'Not saved', detail: err.message }); }
+    catch (err) { cardAlert(box, { title: failedTitle(err), detail: err.message }); }
   };
   // Save / Clear of the spec form: a refusal throws, and the form shows the server's message under it.
   const saveSpec = async (spec) => {
@@ -106,7 +107,7 @@ export function mountExecEnvPanel(host, { projectKey, fetchFn = (u, o) => fetch(
   const build = async (b, box) => {
     cardAlert(box, null);
     try { await call('POST', `${base}/build`, { backend: b.name }); await reload(); }
-    catch (err) { cardAlert(box, { title: 'Build not started', detail: err.message }); }
+    catch (err) { cardAlert(box, { title: failedTitle(err, 'Build not started', 'The build may not have started'), detail: err.message }); }
   };
   const reload = async () => { if (stopped) return; try { render(await call('GET', base)); } catch { host.replaceChildren(); } };
   void reload();

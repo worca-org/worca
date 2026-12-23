@@ -18,9 +18,10 @@ import { WORKTREE_STAGE } from '../setup-stages.mjs';
 import { releaseCopy } from './project-copy.mjs';
 import { beforeSpecOf } from './before-run.mjs';
 import { CHECKING_TEXT } from '../../shared/workflow-tests/criteria-text.mjs';
+import { TRIES_AT_ONCE as MAX_PARALLEL } from '../../shared/workflow-tests/compare.mjs';
 import { errText } from '../../shared/error-text.mjs';
 
-export const MAX_PARALLEL = 3;   // D36. Library script checks stay one at a time (result.mjs), inside runBenchOnce's limit of 2.
+export { MAX_PARALLEL };   // Library script checks stay one at a time (result.mjs), inside runBenchOnce's limit of 2.
 export const COST_POLL_MS = 2000;
 /** D37, G19: the refusal of a second start, and the hint the UI shows on its disabled buttons. */
 export const BUSY_TEXT = 'A test of this workflow is running. Wait for it, or stop it first.';

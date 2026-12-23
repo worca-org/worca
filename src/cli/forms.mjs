@@ -1,8 +1,8 @@
 // src/cli/forms.mjs
 //
 // The CLI's kind:'form' asker (spec §8): prints P1's text projection, then prompts
-// field by field in layout order through an injected `question`. worca-cc.mjs
-// builds one asker from its globals (`out`, `c`, and the readline `question` that
+// field by field in layout order through an injected `question`. shared.mjs
+// builds one asker from what it holds (`out`, `c`, and the readline `question` that
 // night mode can abort); test/cli-forms-unit.test.mjs drives it with a scripted one.
 
 import { formatFormField, formatCoerceError, formatFormErrors, FORM_REPROMPT_MAX } from './render.mjs';

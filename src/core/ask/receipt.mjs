@@ -2,7 +2,7 @@
 // worca Chat P2 (U1, R6–R9): the chat's action cards as data — the receipt a direct action posts (applied →
 // reverted), one-line summaries for the [worca context] block, the actor a chat action is recorded as, and
 // POST /api/pr's ask-link rules for the pull-request card. Pure: settings-registry.mjs, action-deps.mjs and
-// ui/server.mjs share it. Its imports are the stopped run sequence's words (plan 04 C8, the `sequence-stop` card).
+// the server (ui/server/ask-tools.mjs, ask-context.mjs) share it. Its imports are the stopped run sequence's words (plan 04 C8, the `sequence-stop` card).
 import { reviewReasonLine } from '../../shared/reviewer-stop-words.mjs';
 import { sequenceStopHead, sequenceVerbWord } from '../../shared/run-sequence-words.mjs';
 
@@ -22,7 +22,7 @@ export function receiptCard({ kind, label, target = {}, before = '', after = '',
 }
 
 /** The [worca context] line of a receipt, a stop warning, a pull-request offer, a Changes card or a stopped run sequence's card
- *  (`sequence-stop`: its head while proposed, then "{answer}: {title}") (ui/server.mjs resolveAskContext). */
+ *  (`sequence-stop`: its head while proposed, then "{answer}: {title}") (ui/server/ask-context.mjs resolveAskContext). */
 /** Shaper s5: an applied changes card's outcome. A round's number is the one taken at Start (result.round). */
 function changesDone(c) {
   const r = c.result || {};

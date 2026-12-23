@@ -3,12 +3,12 @@
 // the placeholder asks for a direction and the next send goes to the run (POST /api/ask/threads/:id/directions)
 // instead of to Ask. The server keeps the direction in the thread (a user row + a notice) and broadcasts both, so
 // nothing is echoed here.
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { registerComposerAddon } from './extensions.mjs';
+import { DIRECTION_MAX_CHARS } from '../../../src/shared/run-limits.mjs';
 
 export const DIRECTION_ADDON_ID = 'direction';
 export const DIRECTION_PLACEHOLDER = 'Tell the run what to change. The next step reads it';
-/** src/core/directions.mjs DIRECTION_MAX_CHARS — the browser never imports src/core; test/ui-chat-direction.test.mjs pins the two equal. */
-export const DIRECTION_MAX_CHARS = 4000;
 /** What a direction still reaches: the server refuses done/error/stopped (DIRECTIONS_CLOSED); a paused or
  *  interrupted run reads it when it resumes. */
 const DIRECTABLE = new Set(['starting', 'running', 'pausing', 'paused', 'interrupted']);
@@ -144,7 +144,7 @@ export function createDirectionAddon() {
             return 'keep';
           } catch {
             // A dropped connection: the chip's own words, never the browser's TypeError ("Failed to fetch", "Load failed").
-            showErr('Not sent: network error');
+            showErr(`It may not have been sent: ${UNREACHABLE_DETAIL}`);
             return 'keep';
           } finally {
             sending = false;

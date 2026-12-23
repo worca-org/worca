@@ -1,22 +1,15 @@
 // src/core/diff-anchor.mjs
 // The ONE anchor resolver behind POST /api/history/:key/:id/comments and the
-// add_diff_comment MCP tool. It imports the SAME parser the browser renders with:
-// ui/public/diff-view.mjs is DOM-free by design (its own header says so, and
-// test/diff-view.test.mjs already drives it under node:test), so validation and
-// rendering can never disagree — including MAX_FILE_SECTION_CODE_UNITS, where a row
-// past the cap fails validation here exactly as it fails to render there.
-//
-// This is the ONE place in src/ that reaches into ui/public. ui/server.mjs already
-// imports ./public/hljs-loader.mjs, so the direction is established; concentrating
-// it here keeps it legible. The module is NOT moved: ui/public is the only directory
-// express.static serves, so relocating it under src/ would need a new static route
-// plus edits to app.js, index.html and two test files, for nothing.
+// add_diff_comment MCP tool. It imports the SAME parser the browser renders with,
+// src/shared/diff-view.mjs, so validation and rendering can never disagree —
+// including MAX_FILE_SECTION_CODE_UNITS, where a row past the cap fails validation
+// here exactly as it fails to render there.
 //
 // isProtectedBasename is the secret-path owner's matcher (secret-paths.mjs isSecretPath),
 // and the floor below is the secure guardrail preset, which builds on its
 // DEFAULT_SECRET_PATHS. secret-paths.mjs imports nothing of worca's, so this can
 // never close a cycle.
-import { splitPatchSections, patchIndex, sectionKey, parseFileSection, MAX_FILE_SECTION_CODE_UNITS } from '../../ui/public/diff-view.mjs';
+import { splitPatchSections, patchIndex, sectionKey, parseFileSection, MAX_FILE_SECTION_CODE_UNITS } from '../shared/diff-view.mjs';
 import { isSecretPath as isProtectedBasename } from './secret-paths.mjs';
 import { GUARDRAIL_PRESETS } from './guardrails.mjs';
 
@@ -60,7 +53,7 @@ function findSection(text, member, path) {
  * '"', '\\', a tab or a control byte — and, in patches persisted before
  * core.quotePath=false was pinned (diffPatch in git-info.mjs), any non-ASCII name — as
  * `"a/old\tsecret.pem"`. splitPatchSections keeps that literal, quotes and all
- * (its DESCOPED note in diff-view.mjs: graceful for RENDERING), so
+ * (its DESCOPED note in src/shared/diff-view.mjs: graceful for RENDERING), so
  * isProtectedBasename tests the string `"a/old\tsecret.pem"` against `*.pem` and
  * answers FALSE. get_run_diff has no such hole — splitUnifiedDiff un-C-quotes
  * (unquoteDiffPath in ask/tools.mjs) — so this is the ONE place the two disagree, and it

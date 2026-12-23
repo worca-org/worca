@@ -406,7 +406,7 @@ const states = [
   // History opens on the glance (like the Running detail); Details is its own state.
   ['history-detail', async () => { await go(`history/${projectKey}/${pipelineId}`); await until(`document.querySelector('.hd-glance:not([hidden]) .hd-result .rd-sgroup')`, 'the history glance'); }],
   // The run header's ⋯ menu, open (measured by CONTROL_CHECKS; the page behind it is audited as history-detail-details). (the shared .menu: 8px corner, the menu shadow, rows of 30px or more).
-  // The ⋯ lives in the Details pane. Its trigger and rows stay hidden for a run that can be neither archived nor reported (app.js setupHdActions): the
+  // The ⋯ lives in the Details pane. Its trigger and rows stay hidden for a run that can be neither archived nor reported (history/saved-actions.mjs setupHdActions): the
   // proof un-hides them to measure the menu's CSS.
   ['history-menu', async () => { await go(`history/${projectKey}/${pipelineId}/details`); await until(`document.querySelector('.hd-details:not([hidden]) .hd-tabs .hd-tab')`, 'history tabs'); await clickSel('#hist-detail .hd-bar-more'); await until(`document.querySelector('body > .wfv-menu')`, 'the ⋯ menu'); },
     async () => { await ev(`document.querySelector('#hist-detail .hd-bar-more').click()`); }],
@@ -587,7 +587,7 @@ const states = [
   ['team-policy', async () => { await go('team-policy'); }],
   ['getting-started', async () => { await go('getting-started'); await until(`document.querySelector('#getting-started-host:not([hidden])')`, 'the tiles'); }],
   ['settings-general', async () => { await go('settings'); await until(`document.querySelector('.settings-pane[data-tab="general"]:not(.hidden) .card')`, 'general pane'); }],
-  // Tooltips open on mouseover / focusin (app.js TIP_SELECTOR handlers), not on click: a bubbling
+  // Tooltips open on mouseover / focusin (settings/info-tips.mjs TIP_SELECTOR handlers), not on click: a bubbling
   // synthetic mouseover reaches the document listener whatever the page's focus state.
   // The tip is named, not "the first one": document order is not the audit's business, and a
   // card inserted above the root-folder one would silently swap which bubble the identity
@@ -632,7 +632,7 @@ const states = [
   // Every index.html dialog, opened alone at 1440px: 24px card padding, 32px footer and head actions.
   ['dialog-sizes', async () => {
     await go('new');
-    // .mk-layer: the Marketplace's sheet and dialog hosts are built by marketplace/layers.mjs, not index.html, and carry no .card.
+    // .mk-layer: the Marketplace's sheet and dialog hosts are built by design-system/layers.mjs, not index.html, and carry no .card.
     const ids = await ev(`[...document.querySelectorAll('.viewer-modal[id]:not(.mk-layer)')].map((m) => m.id)`);
     for (const id of ids) {
       if (id === 'model-editor-modal') { await go('models'); await clickSel('#model-create-btn'); await until(`document.querySelector('#model-editor-modal:not(.hidden) .mdl-add')`, 'Add model'); }

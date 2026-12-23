@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { testCopiesRoot, testCopyDirFor, testCopyKeyOf, PROJECT_KEY_RE } from '../store.mjs';
 import { uncommittedPatch } from '../git-info.mjs';
@@ -18,6 +18,8 @@ import { isSafeBranchName } from '../git-sync.mjs';
 import { rmGuarded } from '../run-manifest.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
 import { createKeyedQueue } from '../keyed-queue.mjs';
+import { openFolder, removeFolderTree } from '../real-folder.mjs';
+import { worktreeEntryOf } from '../git-pointer.mjs';
 import { readRegularBytes, readRegularText } from '../regular-file.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { testError, PIN_MAX_CHANGES } from './store.mjs';
@@ -30,9 +32,10 @@ const firstLine = (s) => String(s || '').trim().split(/\r?\n/)[0].slice(0, 300) 
 const WORCA_ID = Object.freeze({ GIT_AUTHOR_NAME: 'Worca', GIT_AUTHOR_EMAIL: 'worca@localhost', GIT_COMMITTER_NAME: 'Worca', GIT_COMMITTER_EMAIL: 'worca@localhost' });
 const RM = Object.freeze({ recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES']);
-/** Round 7: the realpath git agrees with. On Windows only the native one expands 8.3 short names (C:\USERS\ABC~1), as git
- *  does in what it prints; Node's JS realpath keeps them, and the same folder would read as two. */
-const realpathNative = process.platform === 'win32' ? realpathSync.native : realpathSync;
+/** Round 7: the realpath git agrees with. Only the native one expands Windows 8.3 short names (C:\USERS\ABC~1), as git
+ *  does in what it prints, and gives an accent on macOS the one spelling that is on the disk, however git wrote it down;
+ *  Node's JS realpath keeps them, and the same folder would read as two. */
+const realpathNative = realpathSync.native;
 
 async function git(cwd, args, { env = null, timeout = GIT_TIMEOUT_MS } = {}) {
   const e = { ...(env || process.env) };
@@ -270,10 +273,40 @@ const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const realOrNull = (p) => { try { return realpathNative(p); } catch { return null; } };
 const within = (child, parent) => { const c = fold(child); const b = fold(parent); return c !== b && c.startsWith(b.endsWith(sep) ? b : b + sep); };
 
+/** Removes a folder below <worcaHome>/runs. A try's agents write there, and one that outlived its try can put a link at the
+ *  path or above it at any moment: git, or an `rm` by path, would empty what the link leads to. */
+const removeRunFolder = (dir) => {
+  const runs = join(worcaHome(), 'runs');
+  const real = realOrNull(runs);
+  return removeFolderTree(real && within(dir, real) ? real : runs, dir);
+};
+
+/** The names from `runs` (a real path) down to `dir`, which may spell the way to it with links; null when it is not below. */
+function partsBelow(runs, dir) {
+  const above = [];
+  for (let up = dirname(dir); above[0] !== up; up = dirname(up)) above.unshift(up);
+  const top = above.find((p) => { const real = realOrNull(p); return real && fold(real) === fold(runs); });
+  return top ? relative(top, dir).split(sep) : null;
+}
+
 /**
- * P40 (round 6): with no try running, every checkout registration of the copy goes. Each is unlocked; one whose folder
- * (realpath of its gitdir's folder; a relative gitdir is read against its admin folder) is inside realpath(<worcaHome>/runs)
- * is removed with `worktree remove -f -f`; any other one only loses its registration, its folder is never touched (also
+ * Removes the checkout `dir` that the copy's registration `admin` names, when it is that registration's own: below
+ * <worcaHome>/runs with no link on the way, and with a `.git` file that names `admin`. A try's agents write the copy's
+ * registrations and its checkout, so the path alone says nothing: it can be another run's checkout, or a whole run folder.
+ */
+async function removeOwnCheckout(admin, dir) {
+  const runs = realOrNull(join(worcaHome(), 'runs'));
+  const parts = runs && partsBelow(runs, resolve(dir));
+  const folder = parts && await openFolder(runs, parts);
+  if (!folder) return;
+  try { if (await worktreeEntryOf(folder) !== realpathNative(admin)) return; } finally { await folder.close(); }
+  await removeFolderTree(runs, join(runs, ...parts));
+}
+
+/**
+ * P40 (round 6): with no try running, every checkout registration of the copy goes. Each is unlocked; its checkout (the
+ * folder of its gitdir; a relative gitdir is read against its admin folder) goes with it when it is its own
+ * (removeOwnCheckout); any other one only loses its registration, its folder is never touched (also
  * when Worca cannot tell). Then prune. A `.git/worktrees` that is not a real folder is removed as itself, never followed.
  */
 async function clearCheckouts(dir) {
@@ -281,7 +314,6 @@ async function clearCheckouts(dir) {
   let st = null;
   try { st = await lstat(wts); } catch { return; }
   if (!st.isDirectory()) { await rm(wts, { force: true }); return; }
-  const runs = realOrNull(join(worcaHome(), 'runs'));
   let entries = [];
   try { entries = (await readdir(wts, { withFileTypes: true })).filter((e) => e.isDirectory()); } catch { entries = []; }
   for (const e of entries) {
@@ -292,9 +324,9 @@ async function clearCheckouts(dir) {
       const raw = (await readRegularText(join(admin, 'gitdir'))).trim();
       wt = raw ? dirname(isAbsolute(raw) ? raw : resolve(admin, raw)) : null;
     } catch { wt = null; }
-    const real = wt ? realOrNull(wt) : null;
-    if (real && runs && within(real, runs) && (await copyGit(dir, ['worktree', 'remove', '-f', '-f', real])).ok) continue;
-    if (!wt || real) {   // a folder that is there (outside, or a remove that failed) or unknown: the registration only
+    const seen = wt && realOrNull(wt);
+    if (seen) await removeOwnCheckout(admin, wt).catch(() => {});
+    if (!wt || seen) {   // its folder went just now, or stays (outside, or it could not be removed), or is unknown
       const why = await removeTree(admin);
       if (why) console.warn(`workflow tests: could not drop the checkout registration ${admin}: ${why}`);
     }
@@ -384,7 +416,7 @@ async function ensureTestCopyLocked(key, { projectDir, reset = true }) {
   if (existsSync(dir) && copyBusy(key)) {
     throw testError("Worca cannot read its copy of the project while a test of this project is running. Try again once it has finished.", 'NOT_READY');
   }
-  try { await rm(dir, RM); }
+  try { await removeCopyFolder(dir); }
   catch (e) { throw testError(`Worca could not remove its broken copy of the project: ${e.message}`, 'NOT_READY'); }
   await mkdir(testCopiesRoot(), { recursive: true });
   const tmp = await mkdtemp(join(testCopiesRoot(), `.clone-${key}-`));   // never matches PROJECT_KEY_RE; the boot sweep removes a leftover
@@ -564,7 +596,7 @@ export async function ensureStartCommit({ key, projectDir, project, changes = nu
  *  is removed. Call it inside the key's lock, with no try of the project running. */
 async function remakeCopy(key, dir, projectDir) {
   const aside = await mkdtemp(join(testCopiesRoot(), `.clone-old-${key}-`));   // `.clone-`: a leftover goes at boot
-  await rm(aside, RM);
+  await removeCopyFolder(aside);
   try { await renameRetry(dir, aside); }
   catch (e) { throw testError(`Worca could not set aside its damaged copy of the project: ${e.message}`, 'NOT_READY'); }
   const pins = (await copyGit(aside, ['for-each-ref', '--format=%(objectname)', 'refs/worca-tests/'])).stdout.split(/\r?\n/).filter(Boolean);
@@ -656,8 +688,12 @@ export async function listBranches(projectDir, { max = 50 } = {}) {
   return out.sort((x, y) => Number(y.current) - Number(x.current));
 }
 
+/** Removes a folder in Worca's copies, or one that stands in a folder no agent writes in, never through a link: a try's agents
+ *  write in the `.git` of a copy. */
+const removeCopyFolder = (dir) => removeFolderTree(testCopiesRoot(), dir);
+
 /** Remove a folder, riding out a Windows file lock (EPERM, EBUSY). null = gone; else why it stayed. Never throws. */
-export async function removeTree(dir, { rmImpl = rm, attempts = 5, waitMs = 500 } = {}) {
+export async function removeTree(dir, { rmImpl = removeCopyFolder, attempts = 5, waitMs = 500 } = {}) {
   for (let i = 1; ; i += 1) {
     try { await rmImpl(dir, RM); return null; }
     catch (e) {
@@ -668,9 +704,9 @@ export async function removeTree(dir, { rmImpl = rm, attempts = 5, waitMs = 500 
 }
 
 /**
- * D61: after a try's checks, or on any other end: its checkout, its branch in the copy and its run root. Node's rm removes
- * the checkout first (it never follows a junction, as the test proves); `git worktree prune` then drops the registration.
- * This rm-then-prune intentionally replaces `git worktree remove --force`, whose own walk is not proved junction-safe.
+ * D61: after a try's checks, or on any other end: its checkout, its branch in the copy and its run root. The checkout goes
+ * first, never through a link or a junction (removeRunFolder); `git worktree prune` then drops the registration. This
+ * intentionally replaces `git worktree remove --force`, which acts on whatever stands at the path by then.
  * The checkout folder goes first, outside the lock (a long removal never holds up another try's start); only the copy
  * writes (prune, the branch delete) take its key's lock. A copy that is not a repository of its own is skipped and reported.
  * Takes the key's lock, and is not re-entrant: never call it from inside withKeyLock for the same key.
@@ -684,7 +720,7 @@ export async function removeTryCheckout({ copyDir, worktreeDir = null, branch = 
     worktreeDir = null;
   }
   if (worktreeDir && existsSync(worktreeDir)) {
-    const e = await removeTree(worktreeDir, rmImpl ? { rmImpl } : {});
+    const e = await removeTree(worktreeDir, { rmImpl: rmImpl || removeRunFolder });
     if (e) errors.push(e);
   }
   const inCopy = async () => {

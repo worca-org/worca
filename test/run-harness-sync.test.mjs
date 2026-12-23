@@ -17,6 +17,8 @@ import { getDb } from '../src/core/db.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { checkoutRun } from '../src/core/checkout.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -197,6 +199,19 @@ test('behind + sync on: fast-forwards dev, moves the diff base, records the sync
       assert.ok(syncRow(orch).activeMs >= 250, `activeMs ${syncRow(orch).activeMs}`);
     } },
   ]);
+});
+
+test('a run from another run\'s branch whose checkout was deleted by hand: the branch is fast-forwarded, not left behind', { timeout: 60000 }, async () => {
+  const w = world();
+  teammate(w, ['mate1.txt'], 'feat/earlier');
+  git(w.a, ['fetch', '-q', 'origin']); git(w.a, ['branch', '-q', '--track', 'feat/earlier', 'origin/feat/earlier']);
+  const tip = teammate(w, ['mate2.txt'], 'feat/earlier');
+  const { id } = await seedPipeline(w.a, { status: 'done', branch: { source: 'dev', feature: 'feat/earlier', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  const { members: [m] } = await checkoutRun({ id });
+  rmSync(m.worktreeDir, { recursive: true, force: true });
+  const orch = orchFor(w, { sync: on(w.key), branch: { source: 'feat/earlier' } });
+  assert.equal((await orch.run()).status, 'done');
+  assert.deepEqual([orch.getState().branch.sync.result, sha(w.a, 'feat/earlier')], ['fast-forwarded', tip]);
 });
 
 test('up to date + sync on: no Sync row, result up-to-date, baseSha set', { timeout: 60000 }, async () => {

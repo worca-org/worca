@@ -47,11 +47,14 @@ const TITLES = Object.freeze({
   review: ['Check your choices and apply them'],
   apply: ['Applying your setup', 'Your settings are saved first. Then each step runs in order.'],
 });
-/** Applying's title once the job ended without finishing (a failed step, or lost). */
+/** Applying's title once the job ended without finishing: a failed step, or no answer (it may still be running). */
 const STOPPED_TITLE = 'Setup stopped';
+const MAY_RUN_TITLE = 'Setup may still be running';
 // Only a team's notice: how the guide was opened (Settings, a fix-it link) is something the person just did.
 const ENTRY_TAGS = Object.freeze({ team: 'Your team has a recommended setup' });
 const UNREACHABLE = 'Worca could not be reached. Check that it is still running.';
+/** A change without an answer: it may have been made. */
+const UNANSWERED = 'Worca could not be reached. Check that it is still running, then check what was changed before you try again.';
 const LOST = 'Worca lost track of this setup. Check the rows, then go back to review.';
 const RETRY_PASSWORD = 'Type the proxy password again to retry';
 const KEPT_LINE = 'What ran before the failed step stays saved.';
@@ -83,8 +86,14 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   const finishSetup = typeof deps?.finishSetup === 'function' ? deps.finishSetup : async () => null;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
   const btn = (text, cls, on) => makeButton(doc, text, cls, on);
-  // A rejected fetch becomes an answer, so no await can leave the guide loading or busy (A18).
-  const call = async (url, opts) => { try { return await fetchJson(url, opts); } catch { return { ok: false, status: 0, data: { error: UNREACHABLE } }; } };
+  // A rejected fetch becomes an answer, so no await can leave the guide loading or busy (A18). `asks`: a POST that
+  // stores nothing (a test, a draft).
+  const call = async (url, opts) => {
+    try { return await fetchJson(url, opts); } catch {
+      const changes = opts?.method && opts.method !== 'GET' && !opts.asks;
+      return { ok: false, status: 0, data: { error: changes ? UNANSWERED : UNREACHABLE } };
+    }
+  };
   const S = { step: stepId(step), saved: null, detect: null, answers: null, opened: null, loadError: '', tested: null, testing: false, testResults: [],
     detecting: false, detectLine: '', expanded: false, more: false, posture: null, team: null, teamHomes: [], teamSets: null,
     applying: false, early: [], job: null, results: new Map(), body: null, done: null, error: '', errField: null, pollT: null, pollFails: 0, passT: null,
@@ -240,7 +249,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       b.disabled = navLocked();
     });
     const [t, s = ''] = S.step === 'ready' ? [readyInfo().title, readyInfo().sub]
-      : S.step === 'apply' && S.done && !S.done.ok && !S.readyWait ? [STOPPED_TITLE, TITLES.apply[1]] : TITLES[S.step] || TITLES.welcome;
+      : S.step === 'apply' && S.done && !S.done.ok && !S.readyWait ? [S.done.lost ? MAY_RUN_TITLE : STOPPED_TITLE, TITLES.apply[1]] : TITLES[S.step] || TITLES.welcome;
     title.textContent = t;
     sub.textContent = s; sub.hidden = !s;
     side.replaceChildren();
@@ -465,7 +474,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   async function shareDraft() {
     if (S.sharing) return;
     S.sharing = true; S.error = ''; S.note = 'Preparing the team setup…'; paintFoot(); refocusShare();
-    const r = await call('/api/setup/team/draft', { method: 'POST', body: {} });
+    const r = await call('/api/setup/team/draft', { method: 'POST', body: {}, asks: true });
     if (closed) return;
     S.sharing = false;
     if (!r.ok || typeof r.data?.text !== 'string') { S.note = ''; S.error = r.data?.error || "Couldn't prepare the team setup."; paintFoot(); refocusShare(); return; }
@@ -589,7 +598,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     const n = S.answers.network; const key = proxyKey(n);
     S.testing = true; S.tested = null; S.error = ''; paint();
     const { networkProxy, login } = networkOnScreen();
-    const r = await call('/api/proxy/test', { method: 'POST', body: { networkProxy, ...(login ? { login } : {}) } });
+    const r = await call('/api/proxy/test', { method: 'POST', body: { networkProxy, ...(login ? { login } : {}) }, asks: true });
     if (closed) return;
     S.testing = false;
     S.testResults = r.ok ? (r.data.results || []) : [];
@@ -643,7 +652,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     paint();
     return r;
   }
-  function testPictures(patch) { return call('/api/images/test', { method: 'POST', body: patch }); }
+  function testPictures(patch) { return call('/api/images/test', { method: 'POST', body: patch, asks: true }); }
 
   /**
    * Continue on Network: the network group takes effect now, so the later steps (the Copilot sign-in) already go
@@ -770,7 +779,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     // A Try again refused goes back to Ready with the server's line: the setup it retried a test of is done.
     if (ready && S.step === 'apply') { S.done = ready.done; S.results = ready.results; goTo('ready'); S.error = r.data.error || `HTTP ${r.status}`; paintFoot(); return; }
     // A Retry refused on Applying ends that attempt there: Close, and Retry for the same step.
-    if (S.step === 'apply') S.done = { ok: false, retry: fromStep || null };
+    if (S.step === 'apply') S.done = { ok: false, retry: fromStep || null, lost: r.status === 0 };
     paintHead();
     S.error = r.data.error || `HTTP ${r.status}`; paintFoot();
   }
@@ -786,7 +795,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     else S.results.set(res.id, { ...S.results.get(res.id), ...res });
   }
   function finish(done) {
-    S.done = { ok: done.ok === true, retry: done.retry || null }; delete card.dataset.fbState;
+    S.done = { ok: done.ok === true, retry: done.retry || null, lost: done.lost === true }; delete card.dataset.fbState;
     timers.clearTimeout(S.pollT);
     if (S.netJob) { void finishNetwork(S.done); return; }
     // Setup is finished when the job ended ok, or when only role tests failed (Ready then reads "Almost ready").
@@ -801,7 +810,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       if (closed || S.done || S.job !== job) return;
       if (r.ok) { S.pollFails = 0; for (const res of r.data.results || []) paintResult(res); if (r.data.done) { finish(r.data); return; } paintBody(); }
       // Five misses in a row (a restarted server forgets its jobs): end with Close and Back to review (ux-2-3).
-      else if (++S.pollFails >= 5) { S.error = LOST; finish({ ok: false, retry: null }); return; }
+      else if (++S.pollFails >= 5) { S.error = LOST; finish({ ok: false, retry: null, lost: r.status === 0 }); return; }
       schedulePoll();
     }, ms);
   }

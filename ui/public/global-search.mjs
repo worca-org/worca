@@ -4,8 +4,8 @@
 // /api/workflows + /api/schedules reads into the arrays below; topnav-search.mjs renders them.
 //
 //   sources = {
-//     live:       runs-list.mjs live items (app.js runsLiveItem)
-//     history:    runs-list.mjs hist items (app.js runsHistItem; an archived row is skipped)
+//     live:       runs-list.mjs live items (runs/run-items.mjs runsLiveItem)
+//     history:    runs-list.mjs hist items (runs/run-items.mjs runsHistItem; an archived row is skipped)
 //     projects:   [{ key, name }]
 //     workspaces: [{ id, name, projectCount }]
 //     workflows:  [{ id, name, builtin }]

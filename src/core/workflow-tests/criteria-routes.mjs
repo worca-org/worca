@@ -4,7 +4,7 @@ import { requireFlag, flagEnabled } from '../flags.mjs';
 import * as store from './store.mjs';
 import * as cs from './criteria-store.mjs';
 import { trustFor, byCriterionOf, likedFromPipeline, trustReportOf, trustOfExample } from './criteria-read.mjs';
-import { findPipelineRowById } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { pastRunSummary, usablePastRun, workflowRowOf, NOT_TESTABLE_REASONS } from './service.mjs';
 import { mainResult } from './result.mjs';
 import { suggestCriteria } from './suggest.mjs';

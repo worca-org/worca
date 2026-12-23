@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { savedRunNeedsCard } from '../src/core/ask/script-approval.mjs';
 import { createTurnReducer } from '../src/core/ask/events.mjs';
 import { defaultScriptDeps } from '../src/core/ask/script-deps.mjs';

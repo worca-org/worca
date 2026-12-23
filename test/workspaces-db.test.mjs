@@ -4,7 +4,7 @@
 // recomputed on read. Members must be real git repos (createWorkspace validates).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,8 @@ import {
   workspaceKey, listWorkspaces, readWorkspace, createWorkspace, saveWorkspaceScanResult, setWorkspaceScanPick, recordScanConsent,
 } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
+import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -83,7 +85,6 @@ test('listWorkspaces marks a vanished member exists=false but keeps the workspac
 
 // ---- Task 2.10: updateWorkspace (+ thin setters) and deleteWorkspace ----
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
 import {
   updateWorkspace, updateWorkspaceDescription, renameWorkspace, deleteWorkspace,
 } from '../src/core/workspaces.mjs';
@@ -144,11 +145,14 @@ test('deleteWorkspace: unknown id NOT_FOUND removes nothing; a real delete casca
     } },
     { name: 'deleteWorkspace removes the row, cascades member rows, and removes the store dir', run: async () => {
       const storeDir = workspaceStorePath(ws.id);
-      await mkdir(join(storeDir, 'pipelines'), { recursive: true });
-      assert.ok(existsSync(storeDir));
+      const run = await seedWorkspacePipeline(a, ws.id, { status: 'done' });
+      await writeFile(join(run.dir, 'checkout-discard-a-1.patch'), 'x');
+      assert.ok(run.dir.startsWith(storeDir) && existsSync(run.dir));
 
       const res = await deleteWorkspace(ws.id);
       assert.equal(res.ok, true);
+      const at = join(worcaHome(), 'actions', 'patches', run.id);
+      assert.deepEqual([existsSync(join(at, 'checkout-discard-a-1.patch')), res.warnings], [true, [`the saved patches of run ${run.id} are kept in ${at}`]], 'a patch can be all that is left of work that was discarded');
       assert.equal(await readWorkspace(ws.id), null, 'registry row gone');
       assert.equal(existsSync(storeDir), false, 'store dir removed');
       // FK ON DELETE CASCADE removed the member rows too.
@@ -439,7 +443,6 @@ test('removeWorkspaceMember clears the metrics / policy home it removes; other h
 });
 
 test('a finished workspace run keeps reading its own primary member after the member set changes', async () => {
-  const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
   const { listWorkspacePipelines } = await import('../src/core/artifacts.mjs');
   const a = await freshRepo();
   const b = await freshRepo();

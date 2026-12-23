@@ -1,7 +1,7 @@
 // Changes is parked. To turn it on, import createChangesKind from ui/public/tool-changes.mjs in app.js and register it with toolKinds.
 // ui/public/tool-changes.mjs — the Changes tool (issue 1064): a run's own diff (live while it runs, its final diff after),
 // or a project's or chat's uncommitted work (git diff HEAD plus new files). The server picks the source
-// (GET /api/tools/changes); app.js lends the Diff tab's renderer (paintDiffGrid), so both draw the same rows.
+// (GET /api/tools/changes); app.js lends the Diff tab's renderer (diff-pane.mjs), so both draw the same rows.
 import { scopeQuery } from './tool-tabs.mjs';
 import { h } from './dom.mjs';
 import { jsonFetch } from './http.mjs';

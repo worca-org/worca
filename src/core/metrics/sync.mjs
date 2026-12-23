@@ -5,6 +5,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm, copyFile, stat } from 'node:fs/promises';
 import { join, dirname, basename, resolve, sep } from 'node:path';
 import { readGitPointer } from '../git-pointer.mjs';
+import { asGitWrites } from '../fs-scope.mjs';
 import { randomBytes } from 'node:crypto';
 import { worcaHome, listProjects } from '../projects.mjs';
 import { projectKey, canonicalProjectRoot } from '../store.mjs';
@@ -939,8 +940,7 @@ export async function pruneMetricsWorktreesFor(projectPath) {
     try { pointer = readGitPointer(join(dir, '.git')); } catch { /* no worktree of ours */ }
     const worktreeGitDir = pointer ? resolve(dir, pointer) : null;
     // <common>/worktrees/<name> → <common>
-    const owned = worktreeGitDir && safeReal(dirname(dirname(worktreeGitDir))) === want;
-    if (!owned) continue;
+    if (!worktreeGitDir || asGitWrites(safeReal(dirname(dirname(worktreeGitDir)))) !== asGitWrites(want)) continue;
     // try/catch per entry: withSlugLock -> outboxDir -> slugDirName throws BAD_REQUEST for any
     // metrics/repos/ entry whose name is not a valid slug, and one stray directory must not abort
     // the prune for every other worktree of this repository.

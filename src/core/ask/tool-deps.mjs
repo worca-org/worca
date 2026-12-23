@@ -4,10 +4,12 @@
 // is wired here and injected. Used by mcp-stdio.mjs (the child) and by tests.
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  listAllPipelines, lookupPipelineRow, findPipelineRowById, totalsFor, readStoreMeta, runDirForRow, readMemoryLedger,
-  listRunArtifacts, readRunProgress, resolveIndexedArtifactForRow, listRunPrIndex, readPrState, readMemberPrStates,
-} from '../artifacts.mjs';
+import { listAllPipelines } from '../runs/run-history.mjs';
+import { lookupPipelineRow, findPipelineRowById, readStoreMeta, runDirForRow } from '../runs/run-rows.mjs';
+import { totalsFor } from '../runs/run-state.mjs';
+import { readMemoryLedger, readRunProgress } from '../runs/run-lookup.mjs';
+import { listRunArtifacts, resolveIndexedArtifactForRow } from '../runs/artifact-index.mjs';
+import { listRunPrIndex, readPrState, readMemberPrStates } from '../runs/run-record.mjs';
 import { parsePrRef, prRefMatches } from '../forge.mjs';
 import { watchFixRuns, watchFixRunOf } from '../pr-watch.mjs';
 import { DIFF_PATCH_FILE } from '../results.mjs';
@@ -97,7 +99,7 @@ export async function hasDiffPatch(row) {
   }
 }
 
-/** The run's memory changes from its ledger (artifacts.mjs#readMemoryLedger) as { changes, totals },
+/** The run's memory changes from its ledger (runs/run-lookup.mjs#readMemoryLedger) as { changes, totals },
  *  or null when the run has none — get_run then carries no `memory` key at all. The mount path is
  *  dropped: it is a directory of THIS machine, never something the model should see. Read-only. */
 export async function readRunMemory(row) {
@@ -144,7 +146,7 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     readRunMemory,
     listRunArtifacts: (row, filter) => listRunArtifacts(row.id, filter),
     readRunArtifact: (row, rel) => resolveIndexedArtifactForRow(row, rel), // {rel, text}|null
-    // Night mode decisions ride the progress report (artifacts.mjs stays free of the night store).
+    // Night mode decisions ride the progress report (the run store stays free of the night store).
     readRunProgress: async (row) => ({ ...(await readRunProgress(row.id)), nightDecisions: readNightDecisions(row.id) }),
     // Ask forms (spec D9, ruling X17): a persisted form round as text for the model.
     // Injected, never imported — tools.mjs stays import-free by house rule.

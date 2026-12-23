@@ -26,7 +26,7 @@ export function createThreadModel({ threadId }) {
   let staleReply = null;   // the reply something happened after (a row, its card acted on): its suggestion is spent
 
   function newDirty() {
-    // runLinks dirt: the panel's progress cards re-resolve their run identity on it (ask-panel.mjs flushExtra).
+    // runLinks dirt: the panel's progress cards re-resolve their run identity on it (chat/stream.mjs flushExtra).
     return { structure: false, messages: new Set(), blocks: new Map(), answer: new Set(), label: false, meters: false, title: false, runLinks: false, worktrees: false, suggestion: false };
   }
 

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 
 import { validateRunSource, checkTask, runSourceOf, shapeTask, shapeSources } from '../src/core/ask/source-spec.mjs';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { shapeSources as realShapeSources, shapeTask as realShapeTask } from '../src/core/ask/source-spec.mjs';
 import { checkRows } from './helpers/rows.mjs';
 

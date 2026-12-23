@@ -7,15 +7,15 @@ import { GraphOrchestrator } from '../src/core/orchestrator.mjs';
 
 useTempHome(after);
 
-test('a v2 resume point dispatches to the graph engine, and an already-read template is a hint only', async () => {
+test('a v2 resume point and a fresh run both get the graph engine', async () => {
   const o = await createOrchestratorFor({
     projectDir: process.cwd(), claude: { mock: true },
     resume: { row: { id: 'p', status: 'paused' }, resumePoint: { version: 2 }, steps: [] },
   });
   assert.ok(o instanceof GraphOrchestrator);
-  const hinted = await createOrchestratorFor({ projectDir: process.cwd(), workflowId: 'wf_whatever', template: { id: 'wf_whatever', version: 2, nodes: [], wires: [] }, claude: { mock: true } });
-  assert.ok(hinted instanceof GraphOrchestrator, 'the template hint skips the row read');
-  assert.equal(hinted.opts.template, undefined, 'the hint is not an orchestrator option');
+  const fresh = await createOrchestratorFor({ projectDir: process.cwd(), workflowId: 'wf_whatever', claude: { mock: true } });
+  assert.ok(fresh instanceof GraphOrchestrator, 'building it does not ask that the workflow exists');
+  assert.deepEqual([o.engine, fresh.engine], ['graph', 'graph']);
 });
 
 test('a v1 resume point is refused with a 409, not silently re-run on the graph engine', async () => {

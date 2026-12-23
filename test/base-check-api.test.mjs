@@ -10,11 +10,12 @@ import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
 import { writeStoreMeta, findPipelineRowById, persistMemberPrState, persistPrState } from '../src/core/artifacts.mjs';
 import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
-import { updateBranchRecords } from '../src/core/checkout.mjs';
+import { checkoutRun, updateBranchRecords } from '../src/core/checkout.mjs';
 import { insertRunTags, readRunTags } from '../src/core/run-tags-store.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
+import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'WORCA_MOCK', 'HOME', 'USERPROFILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'WORCA_RUN_ROOT'];
@@ -176,6 +177,34 @@ test('resolve-pipeline refuses a clean branch, a checked-out branch and a name s
   const un = await seedRun(wu, { feature: 'Feat_Upper' });
   r = await post('resolve-pipeline', un.id, { projectKey: un.key });
   assert.equal(r.status, 409); assert.equal(r.json.code, 'UNSUPPORTED_BRANCH');
+});
+
+test('a checkout deleted by hand blocks neither Update branch nor Resolve; a worktree out of reach elsewhere blocks both', async () => {
+  const seed = async (theirs) => {
+    const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, theirs, 'u\n');
+    const run = await seedRun(w);
+    const { members: [m] } = await checkoutRun({ id: run.id });
+    await rm(m.worktreeDir, { recursive: true, force: true });
+    return run;
+  };
+  const clean2 = await seed('g.txt');
+  let r = await post('update-branch', clean2.id, { projectKey: clean2.key });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.via, 'commit-tree');
+
+  const conflicting = await seed('f.txt');
+  r = await post('resolve-pipeline', conflicting.id, { projectKey: conflicting.key });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  await stopAndSettle(mod.runs, (e) => e === mod.runs.get(r.json.runId));
+
+  for (const [verb, theirs, code] of [['update-branch', 'g.txt', 'IN_USE'], ['resolve-pipeline', 'f.txt', 'BRANCH_CHECKED_OUT']]) {
+    const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, theirs, 'u\n');
+    const own = worktreeOutOfReach(w.a, 'feat');
+    const run = await seedRun(w);
+    r = await post(verb, run.id, { projectKey: run.key });
+    assert.deepEqual([r.status, r.json.code], [409, code], verb);
+    own.assertKept(verb);
+  }
 });
 
 test('an open PR: resolve-pipeline defers to its Resolve (PR_OPEN); a live Watch PR fix run blocks the rest (PR_FIXING)', async () => {

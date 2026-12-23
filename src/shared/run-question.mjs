@@ -15,7 +15,7 @@ export const CLOSED_WORDS = Object.freeze({
   other: 'Not answered.' });
 
 /** Whether a run followed through a link of this origin gets its questions as cards: every origin does (chat flow D16;
- *  plan 06 D2 had only a card's Start and a sequence's member). Only those two wake the chat (ui/routes/chat/run-events.mjs
+ *  plan 06 D2 had only a card's Start and a sequence's member). Only those two wake the chat (ui/server/run-events.mjs
  *  gateOf). Kept as the one place that says so: the server and the chat panel ask it. */
 export function runQuestionsAsCards() {
   return true;

@@ -52,7 +52,7 @@ export function shipNotice() {
   return { tone: 'ok', title: PR_CREATED };
 }
 
-/** Paint the zone and wire the radios; `setLabel(label)` sets the dialog's title and confirm (app.js setShipItLabel).
+/** Paint the zone and wire the radios; `setLabel(label)` sets the dialog's title and confirm (history/ship-it.mjs setShipItLabel).
  *  → { mode, count, first, markCreated(k), checking(), setCheck(c) }: markCreated records that the server made the next
  *  k runs' PRs (a part-way ship, D21), so the dialog matches what a retry will do; setCheck takes a user group's combine
  *  check (slice 3), and checking() says whether one is still wanted. */

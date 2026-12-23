@@ -1236,7 +1236,7 @@ test('runChains: a member with a run carries its run status, and its run clock w
   const members = () => runChains()[0].members;
   let [run, waits] = members();
   assert.deepEqual([run.state, run.runStatus, run.runningSince], ['current', 'running', T0 - 12 * MIN]);
-  // Never `status`: the Runs list reads that as a /api/run-groups member's (app.js memberRun) and drops the chain's prUrl.
+  // Never `status`: the Runs list reads that as a /api/run-groups member's (runs/run-items.mjs memberRun) and drops the chain's prUrl.
   assert.equal('status' in run, false);
   assert.equal('runStatus' in waits, false, 'a waiting ticket has no run');
   assert.equal('runningSince' in waits, false);

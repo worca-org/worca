@@ -15,7 +15,7 @@ import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const openDetailPage = detailOn(app).detail;
 
-// Each boot opens a run of its own: app.js keeps a run's base-check result lines (hdBaseMsgs) until another run opens,
+// Each boot opens a run of its own: history/base-check-item.mjs keeps a run's base-check result lines (hdBaseMsgs) until another run opens,
 // and the one shared app outlives the tests. The row and the detail of ROW are that run's.
 let runs = 0;
 const bootDetail = async ({ rows = [ROW], detail = DETAIL, arms = null } = {}) => {

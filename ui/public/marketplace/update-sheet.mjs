@@ -1,7 +1,7 @@
 // ui/public/marketplace/update-sheet.mjs — the Update review sheet (marketplace P6, board 3.2): one card per update,
 // previewed one at a time; apply one by one, each bound to the previewed candidateSha; a STALE_PREVIEW re-previews its
 // card in place. On P3's shared sheet host (createSheet); errors stay in their card; every dependency is injected.
-import { createSheet } from './layers.mjs';
+import { createSheet } from '../design-system/layers.mjs';
 import { newCard, needsTick, isIncluded, isReady, isUpToDate, footState, sheetTitle, previewedLabel } from './update-model.mjs';
 import { renderUpdateCard, renderUpdateFoot } from './update-view.mjs';
 import { h as make } from '../dom.mjs';

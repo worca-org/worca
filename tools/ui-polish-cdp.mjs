@@ -77,7 +77,7 @@ async function main(argv) {
   const { server } = await import(new URL('../ui/server.mjs', import.meta.url).href);
   const { getDb } = await import(new URL('../src/core/db.mjs', import.meta.url).href);
   const { projectKey } = await import(new URL('../src/core/store.mjs', import.meta.url).href);
-  const { writeStoreMeta } = await import(new URL('../src/core/artifacts.mjs', import.meta.url).href);
+  const { writeStoreMeta } = await import(new URL('../src/core/runs/run-rows.mjs', import.meta.url).href);
   const { createRunGroup } = await import(new URL('../src/core/run-groups.mjs', import.meta.url).href);
   srv = server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

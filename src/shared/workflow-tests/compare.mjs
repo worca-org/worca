@@ -6,7 +6,7 @@ import { fmtUsd, fmtUsdFine } from './checks.mjs';
 
 export { fmtUsd };
 export const LUCK_MAX_DIFF = 1;
-/** The runner's limit (src/core/workflow-tests/runner.mjs MAX_PARALLEL, D36), for the time estimate. A test pins them equal. */
+/** At most this many tries of a test run at once: the runner's limit, which the time and disk estimates count with. */
 export const TRIES_AT_ONCE = 3;
 const FINISHED = new Set(['passed', 'failed']);
 const cap1 = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);

@@ -100,6 +100,7 @@ test('updateRunBranch: clean -> merge commit, record up-to-date, ff push when pu
   const br = brOf(id);
   assert.equal(br.baseCheck.status, 'up-to-date');
   assert.equal(br.published.sha, r.to);
+  assert.equal(br.tipSha, r.to, 'Archive can tell that the run left the branch there');
   assert.ok(auditOf(id).some((t) => /Merged `origin\/dev` into `feat`.*pushed to `origin`/.test(t)));
 });
 
@@ -109,6 +110,7 @@ test('updateRunBranch: an unpublished branch merges locally and is not pushed', 
   const r = await updateRunBranch({ id });
   assert.equal(r.push.pushed, false); assert.equal(r.push.reason, 'unpublished');
   assert.equal(g(w.a, 'rev-parse', 'feat'), r.to);
+  assert.equal(brOf(id).tipSha, r.to);
 });
 
 test('updateRunBranch refuses conflicts (CONFLICTS) and an up-to-date branch (UP_TO_DATE)', async () => {

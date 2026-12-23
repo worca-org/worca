@@ -21,7 +21,7 @@ import {
 } from 'node:fs';
 import { join, resolve, dirname, relative } from 'node:path';
 
-import { worcaHome } from './projects.mjs';
+import { worcaHome } from './home.mjs';
 import { vcsAtUpgrade } from './project-kind.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
 import { parseJsonOr } from './json-file.mjs';

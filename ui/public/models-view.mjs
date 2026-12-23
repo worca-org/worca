@@ -2,9 +2,9 @@
 // Pure DOM renderers for the Models view (configurable-models-design.md §4.10).
 // Mirrors guardrails-view.mjs: every function takes `doc` via opts (defaults to
 // the browser global) and returns DETACHED elements — no fetch, no listeners
-// outside the returned tree. app.js owns endpoint calls and mounting.
+// outside the returned tree. The modules in models/ own endpoint calls and mounting.
 // Buttons carry a routing class (mv-save, mv-cancel, mv-back, mv-rewhere,
-// mv-env-*, mvx-*) so app.js wires ONE delegated click listener on the model
+// mv-env-*, mvx-*) so models/model-dialog.mjs wires ONE delegated click listener on the model
 // dialog (onModelDialogClick); an edit form's root carries data-id.
 
 import { renderConnectionSection, collectConnection, applyConnectionMode, connectionWhere, setConnectionWhere, wheresFor, infoTip, tippedField } from './bridge-view.mjs';
@@ -177,7 +177,7 @@ function stepNames(doc) {
  * Returns detached DOM: section.card.mv-editor[data-mode][data-where][data-engine][data-effort-lists] (data-id and
  * data-env-keys on edit, data-copy-from on a copy) > div.mv-editor-head (the model's mark on edit and copy, the title,
  * the step names with `steps`, Close), div.mv-editor-grid (the fields by where; the connection's folds after Pricing),
- * p.mv-editor-msg, div.mv-editor-btns (Back with `steps`, "Change where it runs" on edit, Cancel, Save last). app.js
+ * p.mv-editor-msg, div.mv-editor-btns (Back with `steps`, "Change where it runs" on edit, Cancel, Save last). models/model-dialog.mjs
  * lays it out (layoutDialog), wires the buttons and calls collectModelEditor on save.
  * `where`: 'provider' | 'signin' | 'env' (an existing model's connectionOf kind, else a sign-in); `steps`: reached through
  * step 1; `provider`: a new provider form's choice; `takenIds`: every listed id, refused on add and copy; `copyFrom`: a
@@ -337,7 +337,7 @@ export function renderModelEditor(model, efforts, { doc = globalThis.document, p
   pricingField.classList.add('mv-wide');
   grid.appendChild(pricingField);
 
-  // The connection's folds (FRM-4) after Pricing, which stays outside the connection (app.js onModelsConnChange).
+  // The connection's folds (FRM-4) after Pricing, which stays outside the connection (models/model-dialog.mjs onModelsConnChange).
   const more = connEl.querySelector('.mv-conn-more');
   if (more) grid.appendChild(more);
   root.appendChild(grid);
@@ -389,7 +389,7 @@ function effortBoxes(doc, list, selected) {
  * checked) when the engine changes, the routing env hides for every harness but Claude Code, the ID's
  * placeholder follows the harness, and the Connection offers the engine only what it can reach (bridge-view
  * applyConnectionMode, wheresFor). The ONE place that knows the rule — the initial render, the select's change
- * handler (app.js) and "+ Add model…" from a Codex New pipeline all go through it. Safe on any editor.
+ * handler (models/model-dialog.mjs) and "+ Add model…" from a Codex New pipeline all go through it. Safe on any editor.
  * @param {Element} rootEl the .mv-editor root
  * @param {'claude'|'codex'|'copilot'|'cursor'|'gemini'|'goose'|'opencode'|'qwen'} engine
  */

@@ -15,6 +15,7 @@ import { sharedPersonKey } from '../src/core/metrics/record.mjs';
 import {
   isGateName, sharedActorNames, labelSharedActors, migrationNames, migrateRecordActor, migrateSharedActors,
 } from '../src/core/metrics/shared-actors.mjs';
+import { METRICS_HELP } from '../src/cli/metrics.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 
 useGitSandbox(before, after);
@@ -177,6 +178,5 @@ test('the docs describe both ways of naming a person, and the CLI help matches t
   const privacy = team.slice(team.indexOf('## Privacy'), team.indexOf('## v1 limits'));
   assert.ok(/git user name/.test(privacy) && /HASH@shared/.test(privacy), 'both shapes');
   assert.ok(team.includes('worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]'));
-  const cli = readFileSync(new URL('../src/cli/worca-cc.mjs', import.meta.url), 'utf8');
-  assert.ok(cli.includes('worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]'));
+  assert.ok(METRICS_HELP.includes('worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]'));
 });

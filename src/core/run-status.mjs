@@ -2,7 +2,9 @@
 // no live run map: the CLI's run detail and Ask Worca's run tools (spec §5a.7, one wording everywhere). The DB has no
 // pendingQuestion (memory-only), so a run waiting for an answer reads its stage here. Nothing here asks a PR host:
 // "PR status unknown" comes from the shared stored answers (pr-status-cache.mjs's unread mark).
-import { readPipelineStateById, readPrState, prTargetsOfRun } from './artifacts.mjs';
+import { readPipelineStateById } from './runs/run-lookup.mjs';
+import { readPrState } from './runs/run-record.mjs';
+import { prTargetsOfRun } from './runs/run-history.mjs';
 import { prUnknownFromStore } from './pr-status-read.mjs';
 import { runModel } from '../shared/run-model.mjs';
 

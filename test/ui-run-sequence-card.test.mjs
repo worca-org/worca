@@ -320,7 +320,7 @@ function bothCards(answers) {
 test('a run card and a sequence card take a refused start the same way: live again, with the reason or the branch to pick', async () => {
   const cases = [
     { name: 'a refusal in words', answer: () => ({ ok: false, status: 403, error: 'total cost limit reached' }), extra: () => 'total cost limit reached', branch: 'main', blocked: false },
-    { name: 'a lost connection', answer: () => new TypeError('Failed to fetch'), extra: (what) => new RegExp(`^Could not ${what}: `), branch: 'main', blocked: false },
+    { name: 'a lost connection', answer: () => new TypeError('Failed to fetch'), extra: (what) => new RegExp(`^The ${what.slice('start the '.length)} may not have started: `), branch: 'main', blocked: false },
     { name: 'a branch the server asks for', answer: () => ({ ok: false, status: 400, error: 'pick', code: 'source-branch-required', members: [] }), extra: () => SOURCE_BRANCH_TEXT.pick, branch: 'Pick a branch', blocked: true },
   ];
   for (const { name, answer, extra, branch, blocked } of cases) {
@@ -385,7 +385,7 @@ test("400 'The branch dev does not exist in acme-web.' shows on the extra line; 
   const net = await paint(SEQ, { startSequence: () => { throw new TypeError('Failed to fetch'); } });
   click(net.q('.rpc-start'));
   await settle();
-  assert.match(net.q('.rpc-extra').textContent, /^Could not start the runs/);
+  assert.match(net.q('.rpc-extra').textContent, /^The runs may not have started/);
 });
 
 test('the open-plans warning is the amber line and Start stays on', async () => {

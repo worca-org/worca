@@ -2,19 +2,15 @@
 // The browser's reader (ui/public/chat/widget-facts.mjs) and the server's (src/core/chat-widgets/server-facts.mjs)
 // both call it, so `get_widgets` and the screen agree. Pure: data in, data out; imports only src/shared.
 //
-// `stepStatesOf` follows the rules of `decorFromState` (ui/public/graph/run-decor.mjs `statusOf` and its active
-// filter), which no module under src/ may import; test/chat-widgets-facts.test.mjs pins that the two agree.
+// `stepStatesOf` asks the rule the graph asks (run-steps.mjs `statusOf`) and says its answer in the widgets' words. Which
+// active entries count repeats `decorFromState` (ui/public/graph/run-decor.mjs), which no module under src/ may import;
+// test/chat-widgets-facts.test.mjs pins that the two agree.
 import { runModel } from '../run-model.mjs';
 import { rankNodes } from '../graph/layout.mjs';
 import { classifyLoops } from '../graph/loops.mjs';
 import { manifestPortsFn } from '../graph/manifest.mjs';
-import { KEYED_KINDS, BOOKEND_EXECUTION_IDS } from '../graph/constants.mjs';
-
-/** Run statuses that mean "nothing is running any more" (decor's TERMINAL_RUN, lower-cased). */
-const TERMINAL_RUN = new Set(['done', 'stopped', 'error', 'paused']);
-/** Row statuses that mean "this execution is over" (decor's TERMINAL_ROW). */
-const TERMINAL_ROW = new Set(['done', 'error', 'stopped', 'paused']);
-const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
+import { KEYED_KINDS } from '../graph/constants.mjs';
+import { ledgerRows, statusOf, TERMINAL_RUN, TERMINAL_ROW } from '../run-steps.mjs';
 
 /** Any run, step, decor or engine word → a member state (StepState or `canceled`), else null. */
 const STEP_STATE = Object.freeze({
@@ -30,16 +26,6 @@ const isGraph = (stepper) => !!(stepper && stepper.version === 2 && stepper.grap
 const graphNodes = (stepper) => (isGraph(stepper) ? stepper.graph.nodes.filter((n) => n && typeof n === 'object') : []);
 const isStep = (n) => !!n && KEYED_KINDS.includes(n.kind);
 const nameOf = (n) => String(n.label || n.key || n.id);
-
-/** The run's ledger rows in arrival order, bookends dropped (decor's `ledgerRows`). */
-function ledgerOf(run) {
-  const out = [];
-  for (const s of Array.isArray(run && run.steps) ? run.steps : []) {
-    if (!s || !s.executionId || BOOKENDS.has(s.executionId)) continue;
-    out.push(s);
-  }
-  return out;
-}
 
 /**
  * @param {*} state  a run state, a step state, a decor status, `canceled` or an engine word
@@ -73,7 +59,7 @@ export function stepOrderOf(stepper) {
  */
 export function stepStatesOf(run) {
   const r = run || {};
-  const rows = ledgerOf(r);
+  const rows = ledgerRows(r);
   const byNode = new Map();
   for (const row of rows) {
     if (row.nodeId == null) continue;
@@ -86,20 +72,9 @@ export function stepStatesOf(run) {
     .filter((a) => a && !(byExec.has(a.executionId) && TERMINAL_ROW.has(byExec.get(a.executionId).status)))
     .map((a) => a.nodeId));
   const runStatus = String(r.status || '').toLowerCase();
-  const over = TERMINAL_RUN.has(runStatus);
+  const ctx = { active, runStatus, resolved: TERMINAL_RUN.has(runStatus) };
   const states = new Map();
-  for (const id of stepOrderOf(r.stepper)) {
-    const list = byNode.get(id) || [];
-    const last = list[list.length - 1];
-    let state;
-    if (active.has(id)) state = 'working';
-    else if (!list.length) state = runStatus === 'done' ? 'skipped' : 'waiting';
-    else if (last.status === 'paused' || last.status === 'stopped') state = last.status;
-    else if (list.some((row) => row.status === 'error')) state = 'failed';
-    else if (last.status === 'done') state = 'done';
-    else state = over ? 'stopped' : 'working';
-    states.set(id, state);
-  }
+  for (const id of stepOrderOf(r.stepper)) states.set(id, toStepState(statusOf({ id }, byNode.get(id) || [], ctx)));
   const pq = r.pendingQuestion;
   if (pq != null) {
     for (const [id, state] of states) {
@@ -145,7 +120,7 @@ export function stepFactsOf(run, { tasks = null } = {}) {
   const states = stepStatesOf(r);
   const nodes = new Map(graphNodes(stepper).map((n) => [n.id, n]));
   const sizes = (r.progressFacts && r.progressFacts.tasks && typeof r.progressFacts.tasks === 'object') ? r.progressFacts.tasks : {};
-  const rows = ledgerOf(r);
+  const rows = ledgerRows(r);
   return stepOrderOf(stepper).map((id) => {
     const n = nodes.get(id);
     const out = { name: nameOf(n), state: states.get(id), count: null, items: null };

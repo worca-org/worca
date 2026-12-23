@@ -190,7 +190,7 @@ export function nextCopyKey(key, list) {
 }
 
 /**
- * The page controller (C2). app.js mounts ONE of these in showView('scripts') and
+ * The page controller (C2). app.js mounts ONE of these when the Scripts page opens (mountScriptsView) and
  * destroys it on leave; it owns the endpoint calls and exactly four delegated
  * listeners on `host`. `inferDelayMs` is the editor → interface debounce (S13).
  */

@@ -1,7 +1,8 @@
 // src/shared/run-bulk.mjs — which runs a Runs-list bulk action applies to (runs redesign §3.2). Pure, no imports:
 // the action bar's preview (ui/public/runs-selection.mjs) and the server (src/core/run-bulk.mjs) both use it, so the
 // counts the bar shows are the runs the server acts on. A target is { id, title, state (run-model.mjs state id),
-// status? (raw), prNeeds? (a finished run raised to Needs you by its PR, D31), members? (a group) }.
+// status? (raw), prNeeds? (a finished run raised to Needs you by its PR, D31), unapplied? (its own folder has the only copy
+// of its work: Folder changes nobody applied, or with noProject? the files of a run without a project), members? (a group) }.
 const STOPPABLE = new Set(['starting', 'working', 'needs-you', 'paused']);
 const ENDED = new Set(['failed', 'stopped', 'ready', 'in-review', 'merged']);
 export const BULK_ACTIONS = Object.freeze(['stop', 'archive', 'delete', 'restore']);
@@ -73,14 +74,20 @@ export function skipText(plan) {
 }
 
 /** The one confirm for Stop and Delete (§3.2, §5a.3). Restore has none. Archive has none (it shows Undo, null here) unless it takes an
- *  interrupted run that could still resume: Undo brings back the record, never the resume point. */
+ *  interrupted run that could still resume, or the only copy of a run's work: Undo brings back the record, never the
+ *  resume point or the files. */
 export function bulkConfirm(action, plan) {
   const skipped = skipText(plan);
   const parked = plan.apply.filter(resumableInterrupted);
-  const lost = parked.length ? `${parked.length} interrupted run${parked.length === 1 ? '' : 's'} can't be resumed afterwards: ${names(parked)}.` : '';
+  const unapplied = plan.apply.filter((t) => t.unapplied && !t.noProject);
+  const files = plan.apply.filter((t) => t.unapplied && t.noProject);
+  const hold = (list) => `${runs(list.length)} hold${list.length === 1 ? 's' : ''}`;
+  const lost = [parked.length ? `${parked.length} interrupted run${parked.length === 1 ? '' : 's'} can't be resumed afterwards: ${names(parked)}.` : '',
+    unapplied.length ? `${hold(unapplied)} changes that were not applied to your folder; they are deleted for good: ${names(unapplied)}.` : '',
+    files.length ? `${hold(files)} files that are nowhere else; they are deleted for good: ${names(files)}.` : ''].filter(Boolean).join(' ');
   if (action === 'restore') return null;   // Restore brings a record back: nothing to lose, nothing to ask
   if (action === 'archive') {
-    return lost ? { title: `Archive ${runs(plan.apply.length)}?`, confirmLabel: 'Archive', danger: true, message: [lost, skipped].filter(Boolean).join(' ') } : null;
+    return lost ? { title: `Archive ${runs(plan.apply.length)}?`, confirmLabel: 'Archive', danger: true, focus: 'cancel', message: [lost, skipped].filter(Boolean).join(' ') } : null;
   }
   if (action === 'stop') {
     const c = plan.cancel.length;
@@ -88,7 +95,7 @@ export function bulkConfirm(action, plan) {
     return { title: `Stop ${runs(plan.apply.length + c)}?`, confirmLabel: 'Stop', danger: true,
       message: [c ? `${c} waiting run${c === 1 ? ' is' : 's are'} cancelled: ${names(plan.cancel)}.` : '', skipped, 'Stopping cannot be undone.'].filter(Boolean).join(' ') };
   }
-  // Issue #948: the Delete confirm opens on Cancel, so a stray Enter keeps the runs.
+  // Issue #948: the Delete confirm opens on Cancel, as Archive's does, so a stray Enter keeps the runs.
   return { title: `Delete ${runs(plan.apply.length + plan.cancel.length)} permanently?`, confirmLabel: 'Delete', danger: true, focus: 'cancel',
     message: ['Deletes the run records, their files and local branches.',
       'Keeps remote branches, pull requests and their cost in Statistics (as "deleted run").', lost, skipped, 'There is no undo.'].filter(Boolean).join(' ') };

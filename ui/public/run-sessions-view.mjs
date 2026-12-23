@@ -9,7 +9,8 @@ import { engineLabel, engineReportsCost } from '../../src/shared/engine-switch.m
 import { manifestTemplate, manifestPortsFn } from '../../src/shared/graph/manifest.mjs';
 import { sessionsOf } from '../../src/shared/graph/sessions.mjs';
 import { copyButton } from './copy-button.mjs';
-import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from '../../src/shared/graph/constants.mjs';
+import { KEYED_KINDS } from '../../src/shared/graph/constants.mjs';
+import { ledgerRows, sessionHistoryShown } from '../../src/shared/run-steps.mjs';
 import { h as el } from './dom.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
@@ -278,12 +279,9 @@ export function renderSessionCard(session, { doc, labelOf = (id) => id, engineCo
     card.appendChild(el(doc, 'p', 'rs-integrity', `In this session's trace, ${parts.filter(Boolean).join('; ')}.`));
   }
 
-  // History: rotations, restarts, resumes, pauses and a degrade (not the one the why line above already says: a session
-  // separate from the start; nor, for a session that never had a host, the resume or restart every restore writes for
-  // it; the CLI drops them too).
-  const repeats = (h) => s.mode === 'separate' && !(s.turns > 0) && h.kind === 'degrade' && (h.reason ?? null) === (s.modeReason ?? null);
-  const never = s.mode === 'separate' && s.hostSessionId == null && !(s.turns > 0);
-  const hist = (Array.isArray(s.history) ? s.history : []).filter((h) => !repeats(h) && !(never && (h.kind === 'resume' || h.kind === 'restart')));
+  // History: rotations, restarts, resumes, pauses and a degrade, without what the why line above already says and the
+  // restores of a session that never had a host (the CLI's report drops them too).
+  const hist = (Array.isArray(s.history) ? s.history : []).filter((h) => sessionHistoryShown(s, h));
   if (hist.length) {
     const ul = el(doc, 'ul', 'rs-history');
     for (const h of hist) {
@@ -307,8 +305,7 @@ export function outsideRows(state, report) {
   const bySid = new Map(((report && report.sessions) || []).map((x) => [x.sid, x]));
   const out = [];
   const parents = new Map();
-  for (const r of Array.isArray(st.steps) ? st.steps : []) {
-    if (!r || !r.executionId || BOOKEND_EXECUTION_IDS.includes(r.executionId)) continue;
+  for (const r of ledgerRows(st)) {
     const node = nodes.get(r.nodeId);
     if (!node || !KEYED_KINDS.includes(node.kind) || node.kind === 'script') continue;   // flow cards and scripts start no harness
     if (r.session && r.session.sid) continue;                                            // it ran inside a host turn

@@ -35,7 +35,7 @@ cropping. Each shot uses the lowest interface mode that shows its view (see
 
 - **`HOME`, `USERPROFILE` and `WORCA_HOME` all point at one temp dir.** `WORCA_HOME` alone is
   not enough: it moves the database and store, but `settings.json` lives under
-  `HOME`/`USERPROFILE` (`settingsFile()` in `src/core/settings.mjs`). That file holds the theme,
+  `HOME`/`USERPROFILE` (`settingsFile()` in `src/core/home.mjs`). That file holds the theme,
   the interface mode, the model catalog, budgets and provider tokens. `~/.claude.json` and
   `~/.claude/skills` sit under `HOME` too.
 - **Demo identity.** Every demo repo gets a local `user.name`/`user.email`, and the sandbox

@@ -1,7 +1,8 @@
 // tools/split-by-feature/after-split.mjs — guards for a tree that is already split (#919). A PR that started before the
 // split must not slip the old layout in quietly: a movable route left in the residual ui/server.mjs, a route above its
-// static mount that is not central, or a monolith kept next to ui/public/parts.json, is a problem that names the
-// catch-up command.
+// static mount that is not central, a route a function registers, or a monolith kept next to ui/public/parts.json, is a
+// problem that names the catch-up command. An export of ui/server.mjs that server-exports.json does not list is one too: the
+// parts of the server share through the context, so the hub grows no new names.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -10,6 +11,9 @@ import { featureForRoute } from './plan.mjs';
 
 /** The first statement of the old move region on a split tree: patchServer's parts-aware static mount (ASSET_BLOCK). */
 export const SPLIT_START_ANCHOR = 'app.use(function servePublic(';
+/** The exports ui/server.mjs keeps: what starts it, and what the tests drive it with. Every other one is in the list. */
+const SERVER_EXPORTS = Object.freeze(['app', 'server', 'runs', '_testing']);
+export const SERVER_EXPORTS_REL = 'tools/split-by-feature/server-exports.json';
 const MONOLITHS = Object.freeze({ 'style.css': '/style.css', 'index.html': 'the page' });
 
 /** `npm run split:catch-up -- BRANCH` for the branch checked out at `root`, or the placeholder outside a branch. */
@@ -58,6 +62,58 @@ export function topZoneRouteProblems(serverSrc, map, centralKeys, cmd) {
   return out;
 }
 
+/** Every child node of `n`, in source order. */
+const childNodes = (n) => Object.keys(n).filter((k) => k !== 'loc' && k !== 'range').flatMap((k) => n[k]).filter((v) => v && typeof v.type === 'string');
+
+/** Route calls inside a function of ui/server.mjs. The two checks above read top-level statements, so a route there is seen by neither. */
+export function functionRouteProblems(serverSrc, map, cmd) {
+  let ast;
+  try { ({ ast } = parseModule(serverSrc)); } catch { return []; }   // residualRouteProblems reports the same source
+  const out = [];
+  (function walk(n, inFunction) {
+    const { callee } = n;
+    if (inFunction && n.type === 'CallExpression' && callee.type === 'MemberExpression' && callee.object.name === 'app' && VERBS.has(callee.property.name)
+        && n.arguments.length > 1) {                       // app.get('name') alone reads a setting
+      const [p] = n.arguments;
+      const path = typeof p.value === 'string' ? p.value : serverSrc.slice(p.start, p.end);
+      const f = typeof p.value === 'string' ? featureForRoute(map, p.value) : null;
+      out.push(`route ${callee.property.name.toUpperCase()} ${path} (ui/server.mjs:${n.loc.start.line}) is registered inside a function, where no other check sees it: it belongs in ui/routes/${f ?? '<feature>'}/ — run ${cmd}`);
+    }
+    for (const c of childNodes(n)) walk(c, inFunction || /Function/.test(n.type));
+  })(ast, false);
+  return out;
+}
+
+/** The names a pattern binds: `a`, `{ a, b: c = 1, ...d }`, `[a, [b]]`. */
+function boundNames(p) {
+  if (!p) return [];
+  if (p.type === 'Identifier') return [p.name];
+  if (p.type === 'ObjectPattern') return p.properties.flatMap((x) => boundNames(x.type === 'RestElement' ? x.argument : x.value));
+  if (p.type === 'ArrayPattern') return p.elements.flatMap(boundNames);
+  return boundNames(p.type === 'RestElement' ? p.argument : p.left);   // …rest, or a default
+}
+
+/**
+ * Exports of ui/server.mjs that `listed` (server-exports.json) does not name, and listed names it no longer exports, so the
+ * list only shrinks. `export *` counts as the name `*`.
+ */
+export function serverExportProblems(serverSrc, listed) {
+  let ast;
+  try { ({ ast } = parseModule(serverSrc)); } catch { return []; }   // residualRouteProblems reports the same source
+  const found = new Map();
+  for (const s of ast.body) {
+    const names = s.type === 'ExportDefaultDeclaration' ? ['default'] : s.type === 'ExportAllDeclaration' ? [s.exported?.name ?? '*']
+      : s.type !== 'ExportNamedDeclaration' ? [] : [...s.specifiers.map((x) => x.exported.name ?? x.exported.value),
+        ...(s.declaration?.declarations?.flatMap((d) => boundNames(d.id)) ?? boundNames(s.declaration?.id))];
+    for (const name of names) found.set(name, s.loc.start.line);
+  }
+  return [
+    ...[...found].filter(([name]) => !SERVER_EXPORTS.includes(name) && !listed.includes(name)).map(([name, line]) =>
+      `ui/server.mjs exports ${name} (ui/server.mjs:${line}), which ${SERVER_EXPORTS_REL} does not list: put it on the context (ui/server/context.mjs) and read it there, or move it to the module that uses it`),
+    ...listed.filter((name) => !found.has(name)).map((name) => `${SERVER_EXPORTS_REL} lists ${name}, which ui/server.mjs no longer exports: remove it from the list`),
+  ];
+}
+
 /** style.css or index.html kept next to parts.json: the app builds both from the parts, so the kept file is never served. */
 export function keptMonolithProblems(publicDir, cmd) {
   if (!existsSync(join(publicDir, 'parts.json'))) return [];
@@ -75,13 +131,13 @@ const EXPRESS4_SYNTAX = [
 const ROUTE_METHODS = new Set([...VERBS, 'use', 'route']);
 
 /**
- * Route paths in ui/server.mjs and ui/routes/** written in Express 4 syntax (a bare `*`, `:p?`, `:p(re)`, reserved
+ * Route paths in ui/server.mjs, ui/server/** and ui/routes/** written in Express 4 syntax (a bare `*`, `:p?`, `:p(re)`, reserved
  * characters). dev is on Express 5, which throws on them when the server starts, so a caught-up Express 4 branch fails
  * here with the fix instead of at runtime. String and template paths starting with / of any x.METHOD(…) call; RegExp paths pass.
  */
 export function express4SyntaxProblems(root) {
-  const files = ['ui/server.mjs', ...(existsSync(join(root, 'ui/routes')) ? readdirSync(join(root, 'ui/routes'), { recursive: true })
-    .map((f) => `ui/routes/${String(f).split('\\').join('/')}`).filter((f) => f.endsWith('.mjs')).sort() : [])];
+  const files = ['ui/server.mjs', ...['ui/server', 'ui/routes'].flatMap((top) => (existsSync(join(root, top)) ? readdirSync(join(root, top), { recursive: true })
+    .map((f) => `${top}/${String(f).split('\\').join('/')}`).filter((f) => f.endsWith('.mjs')).sort() : []))];
   const out = [];
   for (const rel of files) {
     let ast;

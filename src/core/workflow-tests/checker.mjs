@@ -18,7 +18,7 @@ import * as cs from './criteria-store.mjs';
 import { NOT_CHECKED, NO_SOURCE_TEXT, NO_PASSED_TRY_TEXT, LIMIT_TEXT, ROUND_NOT_FINISHED_TEXT, TOO_LONG_TEXT } from '../../shared/workflow-tests/criteria-text.mjs';
 import { useLabel } from '../../shared/workflow-tests/compare.mjs';
 import { liveVersionNo, latestVersion } from '../workflow-revisions.mjs';
-import { findPipelineRowById } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 
 /** P4-M3's empty state, board 59 A's (tried, no try passed), the limit refusal and (user decision 2026-11-22) a result too long to break:
  *  shared words, so the page can tell the 422s apart. */

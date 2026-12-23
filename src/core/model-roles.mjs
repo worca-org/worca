@@ -186,7 +186,7 @@ export function resolveJobModel(jobId, {
 const lazyProjectRolesFor = async (engine, projectDir) => (await import('./config.mjs')).projectRolesFor(engine, projectDir);
 const lazyClaudeAuthForRoles = async () => (await import('./config.mjs')).claudeAuthForRoles();
 const lazyStoreDir = async (key) => {
-  try { return (await import('./artifacts.mjs')).readStoreMeta(key)?.path || null; } catch { return null; }
+  try { return (await import('./runs/run-rows.mjs')).readStoreMeta(key)?.path || null; } catch { return null; }
 };
 
 /**

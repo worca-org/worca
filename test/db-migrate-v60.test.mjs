@@ -11,9 +11,8 @@ import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { realPortsFn } from './helpers/graph-ports.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import {
-  GRAPH_PROMO_VIDEO_WORKFLOW as CUR, PROMO_VIDEO_WORKFLOW_ID as ID, promoVideoGraphFingerprint,
-} from '../src/core/graph/promo-video-workflow.mjs';
+import { GRAPH_PROMO_VIDEO_WORKFLOW as CUR, PROMO_VIDEO_WORKFLOW_ID as ID } from '../src/core/graph/promo-video-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 useTempHome(after);
 
@@ -35,7 +34,7 @@ test('a fresh home lists wf_promo_video under the video domain, and the stored g
     assert.equal(row.origin, null, 'a worca seed, not a plugin row');
     assert.equal(row.archived_at, null);
     const graph = JSON.parse(row.graph);
-    assert.equal(promoVideoGraphFingerprint(graph), promoVideoGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(graph), presentationGraphFingerprint(CUR));
     const { errors } = validateGraph({ ...CUR, nodes: graph.nodes, wires: graph.wires }, realPortsFn());
     assert.deepEqual(errors, [], JSON.stringify(errors, null, 1));
   } finally { db.close(); }
@@ -52,7 +51,7 @@ test('a DB stamped at v59 migrates to the current version and gains the seed; th
     const row = rowFor(db);
     assert.ok(row, 'seeded on the ladder');
     assert.equal(row.domain, 'video');
-    assert.equal(promoVideoGraphFingerprint(JSON.parse(row.graph)), promoVideoGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(JSON.parse(row.graph)), presentationGraphFingerprint(CUR));
     assert.deepEqual(db.prepare("SELECT id, graph FROM workflows WHERE id <> ? ORDER BY id").all(ID), before,
       'the Presentation and Architecture seeds are byte-identical');
   } finally { db.close(); }

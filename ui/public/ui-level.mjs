@@ -12,6 +12,7 @@
 //   keep      keepVisible(el, true)                         (a non-default value stays on screen)
 //
 // Levels are cumulative: advanced shows everything simple shows, expert shows all.
+import { failedTitle } from './action-errors.mjs';
 import { guardModal } from './modal-guard.mjs';
 import { escapeHtml as esc } from '../../src/shared/html.mjs';
 
@@ -228,7 +229,7 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     if (!out || !out.ok) {
       paint(previous);
       const error = (out && out.error) || 'unknown error';
-      if (msg) { msg.textContent = `Could not save the mode: ${error}`; msg.className = 'hint err'; }
+      if (msg) { msg.textContent = `${failedTitle(error, 'Could not save the mode', 'The mode may not have been saved')}: ${error}`; msg.className = 'hint err'; }
       // The dialog shows that line. A pick from the account menu's side menu has no line of its
       // own, so the app is told (it toasts); never both.
       if (report && onError && (!modal || modal.classList.contains('hidden'))) onError(error);

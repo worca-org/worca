@@ -4,6 +4,7 @@
 // (`createDesignChat`): what a design adds to its chat on the Chat page, in studio.mjs's `.dz-chat-slot`. The chat draws the messages and sends them; the dock
 // draws the design's cards into the chat's hosts (paintCard), shows the plan, the build's questions and its feed under the
 // newest round's card, and lends the chat's composer its pins, Point and gear. Nothing runs when this file loads.
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { fmtElapsed } from './stage-model.mjs';
 import { button, h as node } from '../dom.mjs';
 import { safeJson } from '../http.mjs';
@@ -12,7 +13,7 @@ import { makeSwitch } from '../switch.mjs';
 import { buildChatQuestion, buildChatReceipt } from '../chat/question.mjs';
 import { createSurfaceChatClient } from '../chat/surface-client.mjs';
 import { createDotOrbs } from '../dot-orb.mjs';
-import { DESIGN_FAST_LABEL, DESIGN_PICTURES_DEFAULT } from '../../../src/shared/design-names.mjs';
+import { DESIGN_FAST_LABEL, DESIGN_PICTURES_DEFAULT, OPEN_BUILD_STATUSES } from '../../../src/shared/design-names.mjs';
 import { fmtUsd } from '../../../src/shared/format.mjs';
 import { createModelPills } from './model-pills.mjs';
 import { createComposerSettings, createPicturesRow, createSoundRow } from './composer-settings.mjs';
@@ -23,6 +24,10 @@ import { renderAskForm } from '../ask/form-renderer.mjs';
 
 const enc = encodeURIComponent;
 const postJson = (fetchFn, url, body) => fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+/** The post of an answer: with no reply it throws the words its card shows. */
+const sendAnswer = async (...a) => {
+  try { return await postJson(...a); } catch (err) { throw new Error(`It may not have been sent. ${UNREACHABLE_DETAIL}`, { cause: err }); }
+};
 /** A question card's picks (`Map<qid, value>`, as buildChatQuestion hands them) as C-2 answers. */
 const answersOf = (picks) => [...(picks instanceof Map ? picks : new Map())].map(([id, value]) => ({ id, value }));
 /** What a pin sends (L5.2, Task 3's validator): P4's `label` and box stay in the dock. */
@@ -57,7 +62,7 @@ export function createDesignChatClient({ designId, threadId: initial = null, fet
   async function postAnswers(cardId, answers) {
     const threadId = client.threadId();
     if (!threadId) throw new Error('Answer not sent');
-    const r = await postJson(fetchFn, `/api/ask/threads/${enc(threadId)}/cards/${enc(cardId)}`, { answers });
+    const r = await sendAnswer(fetchFn, `/api/ask/threads/${enc(threadId)}/cards/${enc(cardId)}`, { answers });
     const body = await safeJson(r);
     if (!r.ok) throw Object.assign(new Error(body.error || 'Answer not sent'), Array.isArray(body.errors) ? { errors: body.errors } : {});
     return body;
@@ -122,7 +127,7 @@ export function createQuestionState({ designId } = {}) {
  * @returns {Promise<'answered'|'closed'>}
  */
 export async function answerBuildQuestion({ designId, fetch: fetchFn }, q, picks) {
-  const r = await postJson(fetchFn, `/api/design/${enc(designId)}/builds/${enc(q.buildId)}/answer`, { askId: q.askId, answers: answersOf(picks) });
+  const r = await sendAnswer(fetchFn, `/api/design/${enc(designId)}/builds/${enc(q.buildId)}/answer`, { askId: q.askId, answers: answersOf(picks) });
   if (r.ok) return 'answered';
   const body = await safeJson(r);
   if (r.status === 409 && body?.code !== 'credential-missing') return 'closed';
@@ -162,8 +167,6 @@ export function canGoBack(block, { buildLive } = {}) {
 
 /** At most six pins per message (L5.2): a seventh is refused in the dock and leaves the stage too. */
 const MAX_PINS = 6;
-// The build statuses with a round open, `paused` included (P4's LIVE_BUILD leaves it out): no going back meanwhile.
-const BUILD_LIVE = Object.freeze(['planning', 'building', 'integrating', 'paused']);
 // M6: the crew Build fast allows, shown off too (board BuildCalm). P8: the server's caps (`GET /api/design/limits`,
 // `limits`) once it has answered, else DESIGN_FAST_LABEL on and `up to 3` off.
 const LIMITS_URL = '/api/design/limits';
@@ -212,7 +215,8 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   let pointing = false;
   let fast = row0.fast === true;
   let limits = null;            // the server's Build fast caps (P8), asked once per dock: null until they answer
-  let buildLive = BUILD_LIVE.includes(row0.status);
+  // A round is open, `paused` included (P4's LIVE_BUILD leaves it out): no going back meanwhile.
+  let buildLive = OPEN_BUILD_STATUSES.includes(row0.status);
   // The build the stage's round belongs to: `design.currentBuild` stays set after a round ends (store.mjs).
   let roundBuild = typeof row0.currentBuild === 'string' && row0.currentBuild ? row0.currentBuild : null;
   let queued = false;
@@ -287,8 +291,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
         if (!destroyed) setNote(error);
         return error;
       } catch {
-        if (!destroyed) setNote('The model was not saved.');
-        return 'The model was not saved.';
+        const error = `The model may not have been saved. ${UNREACHABLE_DETAIL}`;
+        if (!destroyed) setNote(error);
+        return error;
       }
     } });
   settings.fill(pills.el, settings.divider(), sw.row, pics.el, sound.divider, sound.el);
@@ -353,7 +358,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
   /** P4's stage starts a fresh round on a new build (stage-model.mjs freshRound: no pins, no pick): so does the dock. */
   function onBuildFrame(f) {
     if (typeof f.buildId !== 'string' || !f.buildId || typeof f.status !== 'string') return;
-    buildLive = BUILD_LIVE.includes(f.status);
+    buildLive = OPEN_BUILD_STATUSES.includes(f.status);
     if (f.buildId === roundBuild) return;
     roundBuild = f.buildId;
     if (pins.length) { pins = []; paintPins(); }
@@ -363,7 +368,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
    *  rows' Back follows it. Only the dock's own round: the stage takes only its own build's snapshot. */
   function onSnapshotFrame(f) {
     if (typeof f.buildId === 'string' && f.buildId === roundBuild && f.build && typeof f.build.status === 'string') {
-      buildLive = BUILD_LIVE.includes(f.build.status);
+      buildLive = OPEN_BUILD_STATUSES.includes(f.build.status);
     }
   }
   /** What a design frame can change on screen: the mid-build questions (their cards, the `sr` line), the build's feed and
@@ -396,7 +401,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       const r = await fetchFn(`/api/design/${enc(designId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fast: want }) });
       if (!r.ok) error = errorOf(await safeJson(r), `Build fast was not saved (HTTP ${r.status}).`);
     } catch {
-      error = 'Build fast was not saved.';
+      error = `Build fast may not have been saved. ${UNREACHABLE_DETAIL}`;
     }
     if (destroyed) return;
     sw.input.disabled = false;
@@ -418,7 +423,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       const r = await fetchFn(`/api/design/${enc(designId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pictures: want }) });
       if (!r.ok) error = errorOf(await safeJson(r), `The Pictures switch was not saved (HTTP ${r.status}).`);
     } catch {
-      error = 'The Pictures switch was not saved.';
+      error = `The Pictures switch may not have been saved. ${UNREACHABLE_DETAIL}`;
     }
     if (destroyed) return;
     pics.input.disabled = false;
@@ -483,7 +488,7 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
       body = await safeJson(r);
       if (!r.ok) error = errorOf(body, `The page was not restored (HTTP ${r.status}).`);
     } catch {
-      error = 'The page was not restored.';
+      error = `The page may not have been restored. ${UNREACHABLE_DETAIL}`;
     }
     restoring.delete(b.id);
     if (destroyed) return;

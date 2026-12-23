@@ -144,7 +144,7 @@ test('an after-ticket waiting on an interrupted run says it waits for a Resume; 
 
 test('the Running group row reads starts after ‘X’, never a countdown to the year 9999', async () => {
   const { view } = await boot();
-  // app.js runsSchedItem's shape: the Runs list's Scheduled row is drawn from the page view's upcoming().
+  // runs/run-items.mjs runsSchedItem's shape: the Runs list's Scheduled row is drawn from the page view's upcoming().
   const scheduled = view.upcoming(24 * 3600 * 1000).map((t) => ({ id: t.id, scheduleId: t.scheduleId || '', title: t.title, status: t.status,
     after: t.after ? { ...t.after } : null, queued: !!t.queued, retryAt: t.retryAt || null, runAt: t.runAt, createdAt: t.createdAt || null, groupKey: '', groupName: '', by: '' }));
   const rows = buildRunsModel({ scheduled }).sections.flatMap((s) => s.rows);

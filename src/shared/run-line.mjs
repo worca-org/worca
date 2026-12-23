@@ -6,16 +6,14 @@
 // has no state, never changes its input and never throws.
 import { stepOrder, loopSpans } from './graph/steps.mjs';
 import { sanitizeIcon } from './graph/manifest.mjs';
-import { DEFAULT_MAX_CYCLES, BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
+import { DEFAULT_MAX_CYCLES, KEYED_KINDS } from './graph/constants.mjs';
 import { askWhat } from './run-progress.mjs';
 import { runModel } from './run-model.mjs';
 import { ENDED_SET } from './run-status.mjs';
+import { ledgerRows, TERMINAL_ROW } from './run-steps.mjs';
 import { isObj } from './is.mjs';
 import { plural } from './text.mjs';
 
-const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
-/** A row in one of these has finished: an `active` entry whose own row reads so is no longer in flight. */
-const TERMINAL_ROW = new Set(['done', 'error', 'stopped', 'paused']);
 /** Run statuses in which an in-flight step runs. */
 const LIVE_STATUS = new Set(['running', 'starting', 'pausing']);
 const PARKED_STATUS = new Set(['paused', 'pausing', 'interrupted']);
@@ -143,9 +141,8 @@ export function runLine(input) {
   const full = FULL_TONES.has(tone);
   const status = String(run.status || '');
 
-  // Execution rows: bookends and rows with no execution or node dropped (run-progress's ledger, restated).
-  const rows = (Array.isArray(run.steps) ? run.steps : [])
-    .filter((r) => isObj(r) && r.executionId && r.nodeId != null && !BOOKENDS.has(r.executionId));
+  // The execution rows that name a step: a stop of the line is a step.
+  const rows = ledgerRows(run).filter((r) => r.nodeId != null);
   // Per node, its executions in the order they began (a fanned-out parent's slices are one), and its last row.
   const execs = new Map();
   const lastAt = new Map();

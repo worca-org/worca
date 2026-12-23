@@ -5,22 +5,22 @@
 // steps then one stop per plan), and its planning run's card comes with the plans that run writes (planRowsOf).
 // Pure: data in, data out; imports only src/shared. The browser builds the cards; the server shares the words.
 //
-// Two rules of ui/public are restated here, as run-progress.mjs and chat-widgets/facts.mjs restate theirs (shared code
-// cannot import ui/): the ledger rows (`ledgerRows`, ui/public/graph/run-decor.mjs) and which rows are agents at work
-// (the rule of `nowModel`, ui/public/run-overview.mjs: an agent or script step, or a node the graph does not name; a
-// role review's slices are none). The check counts are read from the pull request facts stored on the run
-// (`run.pr.checks`, the rollup of src/core/git-info.mjs `rollupChecks`, which shared code cannot import either).
+// One rule of ui/public is restated here (shared code cannot import ui/): which rows are agents at work (the rule of
+// `nowModel`, ui/public/run-overview.mjs: an agent or script step, or a node the graph does not name; a role review's
+// slices are none). The check counts are read from the pull request facts stored on the run (`run.pr.checks`, the
+// rollup of src/core/git-info.mjs `rollupChecks`, which shared code cannot import either).
 import { runQuestionHeading, runStepLabel } from './run-question.mjs';
 import { runHeadlineMs } from './run-elapsed.mjs';
 import { growStopText, sequenceStopHead } from './run-sequence-words.mjs';
-import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
+import { KEYED_KINDS } from './graph/constants.mjs';
 import { RUN_RECORD_KINDS, readsLikeDocument } from './artifact-kinds.mjs';
 import { pauseWord } from './pause-words.mjs';
 import { ENDED_SET } from './run-status.mjs';
+import { CREATE_PR_LABEL, VIEW_PR_LABEL } from './ship-words.mjs';
+import { clockAt, ledgerRows } from './run-steps.mjs';
 import { isObj } from './is.mjs';
 import { clip, plural } from './text.mjs';
 
-const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
 const WORK_KINDS = new Set(KEYED_KINDS);
 /** Run statuses in which steps run, so their rows' clocks run too (a draining pause still runs its steps). */
 const TICKING = new Set(['starting', 'running', 'pausing']);
@@ -160,19 +160,11 @@ export function lineEndFor({ run, model } = {}) {
   };
 }
 
-/** run-model's clock rule (restated: it is not exported): "14:30" on the day of `now`, "Sat 14:30" on another. */
-function clockText(ms, now) {
-  const day = (t) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
-  const hm = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(ms);
-  const ref = Number.isFinite(now) ? now : ms;
-  return day(ms) === day(ref) ? hm : `${new Intl.DateTimeFormat('en-GB', { weekday: 'short' }).format(ms)} ${hm}`;
-}
-
 /** The pause row's text: when the usage limit behind the pause resets, else '' (the caller says the default). */
 function resetText(iso, now) {
   const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
   if (!Number.isFinite(t)) return '';
-  const at = clockText(t, now);
+  const at = clockAt(t, { now: Number.isFinite(now) ? now : t });   // not told the time: the hour alone, no weekday
   return !Number.isFinite(now) || t > now ? `It resets at ${at}` : `It reset at ${at}`;
 }
 
@@ -209,10 +201,10 @@ function nodesOf(stepper) {
   return map;
 }
 
-/** The rows at work: the ledger's execution rows (bookends dropped) still in flight on an agent or script step. */
+/** The rows at work: the ledger's execution rows still in flight on an agent or script step. */
 function workingRows(run, nodes) {
-  return (Array.isArray(run.steps) ? run.steps : []).filter((x) => {
-    if (!isObj(x) || !x.executionId || BOOKENDS.has(x.executionId) || x.status !== 'start') return false;
+  return ledgerRows(run).filter((x) => {
+    if (x.status !== 'start') return false;
     const n = nodes.get(x.nodeId);
     return (!n || WORK_KINDS.has(n.kind || 'agent')) && !/^role-/.test(String(x.taskId || ''));
   });
@@ -256,18 +248,18 @@ function workersOf(r, l, activity, pq) {
  *  the head says how the run ended. */
 function resultOf(m, { canCreatePr }) {
   const pr = isObj(m.pr) ? m.pr : null;
-  const viewPr = () => (webUrl(pr.url) ? { id: 'view-pr', label: 'View PR', href: pr.url } : open());
+  const viewPr = () => (webUrl(pr.url) ? { id: 'view-pr', label: VIEW_PR_LABEL, href: pr.url } : open());
   if (pr && pr.id === 'conflicts') return { act: { id: 'fix-conflicts', label: 'Fix conflicts' } };
   if (pr && pr.id !== 'closed') return { act: viewPr() };
   // A finished run with nothing to ship (the model offers no action: a run that changed nothing, a Folder run, one
   // without a project) only opens.
   const ships = !Array.isArray(m.actions) || m.actions.length > 0;
-  if (m.state === 'ready' && canCreatePr && ships) return { act: { id: 'create-pr', label: 'Create PR' } };
+  if (m.state === 'ready' && canCreatePr && ships) return { act: { id: 'create-pr', label: CREATE_PR_LABEL } };
   return { act: open() };
 }
 
 /** What a run is started with, never its card's file: its prompt, a workspace's description, and the plan and the files
- *  handed to it (copied under `extras/`, src/core/artifacts.mjs). */
+ *  handed to it (copied under `extras/`, src/core/runs/run-create.mjs). */
 export const START_KINDS = Object.freeze(new Set(['prompt', 'workspace-description']));
 const startedWith = (f) => START_KINDS.has(str(f.kind)) || /^extras[\\/]/.test(str(f.relPath || f.path));
 /** Worca's own record about the run (C8): a record kind written with no step. A step's file is the run's, whatever its

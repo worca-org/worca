@@ -271,10 +271,30 @@ test('on the split tree, --check fails on a movable route left in ui/server.mjs 
   assert.match(errs.at(-1), HINT);
 });
 
-test('size-caps-raises.json: the last raise of ui/server.mjs is the cap in size-caps.json; every raise goes up and says why', () => {
+test('on the split tree, --check fails on a route in a function of ui/server.mjs, on an export the list lacks and on a listed name that is gone', { skip: SPLIT_ONLY }, async (t) => {
+  const d = plannerCopy(t);
+  const s = readFileSync(join(d, 'ui/server.mjs'), 'utf8');
+  writeFileSync(join(d, 'ui/server.mjs'), `${s}\nfunction zzLate() { app.get('/api/settings/zz-late', (q, r) => r.json({})); }\nexport const zzNew = zzLate;\n`);
+  const LIST = join(d, 'tools/split-by-feature/server-exports.json');
+  writeFileSync(LIST, JSON.stringify([...JSON.parse(readFileSync(LIST, 'utf8')), 'zzGone']));
+  const errs = [];
+  assert.equal(await main(['--check', '--root', d], { out: () => {}, err: (m) => errs.push(m) }), 1);
+  assert.deepEqual(errs.filter((e) => /zz/.test(e)).map((e) => e.split(/ \(|, /)[0]), ['route GET /api/settings/zz-late', 'ui/server.mjs exports zzNew',
+    'tools/split-by-feature/server-exports.json lists zzGone'], errs.join('\n'));
+});
+
+test('server-exports.json only loses names: a new reader takes a server name from the context, or from the module that has it', () => {
+  const names = JSON.parse(readFileSync(join(ROOT, 'tools/split-by-feature/server-exports.json'), 'utf8'));
+  assert.ok(names.length <= 38, `${names.length} names, 38 at most`);
+  assert.deepEqual(names, [...new Set(names)].sort());
+});
+
+test('size-caps-raises.json: a cap is at most the last raise of its file; every raise goes up and says why', () => {
   const raises = JSON.parse(readFileSync(join(ROOT, 'tools/split-by-feature/size-caps-raises.json'), 'utf8'));
   const caps = JSON.parse(readFileSync(join(ROOT, 'tools/split-by-feature/size-caps.json'), 'utf8'));
-  assert.equal(raises.filter((r) => r.file === 'ui/server.mjs').at(-1).to, caps['ui/server.mjs']);
+  const last = new Map(raises.map((r) => [r.file, r.to]));
+  assert.ok(last.has('ui/server.mjs'));
+  for (const [file, to] of last) if (file in caps) assert.ok(caps[file] <= to, `${file}: cap ${caps[file]} is above its last raise ${to}; record the raise`);
   for (const r of raises) { assert.ok(r.from < r.to, JSON.stringify(r)); assert.ok(typeof r.why === 'string' && r.why.trim(), JSON.stringify(r)); }
   for (const r of raises) assert.match(String(r.commit ?? ''), /^[0-9a-f]{9,40}$/, `every raise names the dev commit behind it: ${JSON.stringify(r)}`);
 });

@@ -139,7 +139,7 @@ export function switchEffort(m, engine, picks, defaults) {
   if (d && efforts.includes(d.effort)) return d.effort;
   return efforts.includes('medium') ? 'medium' : (efforts[0] || 'medium');
 }
-/** The confirm (app.js confirmModal options) for a switch the server previewed (POST /api/ask/threads/:id/engine with
+/** The confirm (shell/modals.mjs confirmModal options) for a switch the server previewed (POST /api/ask/threads/:id/engine with
  *  dryRun): what stays, what changes, what the new engine will not see. Dropped turns make it a danger confirm.
  *  `noEffort`: the model takes no effort (the button hides it), so none is named. */
 export function engineSwitchConfirm(plan, modelLabel, { noEffort = false } = {}) {

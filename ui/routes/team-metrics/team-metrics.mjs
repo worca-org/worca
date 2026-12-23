@@ -10,7 +10,7 @@ import { joinPeople } from '../../../src/shared/team-metrics/people.mjs';
 import { isSharedIdentity, resolveIdentity } from '../../../src/core/identity.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
 import { parseTag } from '../../../src/shared/run-tags.mjs';
-import { badRequest, sendMetricsError } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
 /**
  * Who the page's viewer is, as the names and key their runs are recorded under — so the page can mark
@@ -32,11 +32,11 @@ async function viewerOf(req, projectDir) {
   return { names, actorKey: personKey(gitEmail) };
 }
 
-export function register(app) {
+export function register(app, ctx) {
 
 app.get('/api/team-metrics/scopes', async (req, res) => {
   try { res.json(await listScopes({ discover: req.query.discover === '1' })); }
-  catch (err) { sendMetricsError(res, err); }
+  catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 app.get('/api/team-metrics', async (req, res) => {
@@ -78,7 +78,7 @@ app.get('/api/team-metrics', async (req, res) => {
       fetchError: read.fetchError,
       viewer: await viewerOf(req, read.identityProjectDir),
     });
-  } catch (err) { sendMetricsError(res, err); }
+  } catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 // Timeline (docs/team-metrics.md "Timeline"): the pull requests behind the runs on screen.
@@ -93,7 +93,7 @@ app.post('/api/team-metrics/prs', async (req, res) => {
   try {
     const { sources } = await scopeSources(scope);
     res.json(await resolveRunPrs({ runs: body.runs, sinks: sources.map((s) => ({ slug: s.slug, projectDir: s.projectDir })) }));
-  } catch (err) { sendMetricsError(res, err); }
+  } catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 // Timeline: every PR the merge-tracking Action recorded for the scope's repositories in
@@ -109,7 +109,7 @@ app.get('/api/team-metrics/pr-events', async (req, res) => {
     const { sources, meta } = await scopeSources(scope);
     const repos = meta.kind === 'project' ? [meta.slug] : sources.map((s) => s.slug);
     res.json(await listPrEvents({ sinks: sources.map((s) => ({ slug: s.slug, projectDir: s.projectDir })), repos, from, to }));
-  } catch (err) { sendMetricsError(res, err); }
+  } catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 // "Push now" / "Retry": body { slug } flushes one outbox, { scope } flushes that scope's sinks,
@@ -137,12 +137,12 @@ app.post('/api/team-metrics/flush', async (req, res) => {
       }
     } else results = await flushAll();
     res.json({ results });
-  } catch (err) { sendMetricsError(res, err); }
+  } catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 // Empty state "Check now" (§4.10): force discovery everywhere.
 app.post('/api/team-metrics/discover', async (_req, res) => {
   try { await discoverAll({ force: true }); res.json(await listScopes()); }
-  catch (err) { sendMetricsError(res, err); }
+  catch (err) { ctx.sendMetricsError(res, err); }
 });
 }

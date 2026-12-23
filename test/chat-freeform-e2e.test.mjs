@@ -1233,11 +1233,11 @@ test('21. turn identity parity', async () => {
 test('bridge startTurn calls askCredentialGate and chatTurnIdentity', () => {
   const src = readServerSource();
   const start = src.indexOf('startTurn: async ({ threadId, text, actor, onUserRow, inbound = null })');
-  const end = src.indexOf('applyCard: (a) => invokeAskCard(a)', start);
+  const end = src.indexOf('applyCard: (a) => ctx.invokeAskCard(a)', start);
   assert.ok(start > 0 && end > start, 'chat bridge startTurn block not found');
   const block = src.slice(start, end);
-  assert.match(block, /await askCredentialGate\(chatActorReq\(actor\), mv\.model\)/);
-  assert.match(block, /\.\.\.chatTurnIdentity\(fresh, actor\)/);
+  assert.match(block, /await ctx\.askCredentialGate\(ctx\.chatActorReq\(actor\), mv\.model\)/);
+  assert.match(block, /\.\.\.ctx\.chatTurnIdentity\(fresh, actor\)/);
   assert.doesNotMatch(block, /askViewer\(|askSignedIn\(/);
 });
 

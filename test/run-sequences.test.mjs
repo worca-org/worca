@@ -527,6 +527,8 @@ test('prepare with plansFirst: one member on the planning workflow, titled Plan:
   const r = await prepareRunSequence(pfInput({ shared: { tags: ['kind:x'], mock: true, overlay: { nodes: { n_task: { model: 'x' } } } } }),
     fakeDeps({ checkShared, leavesPlans: async (tpl) => tpl === DEFAULT }));
   assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(seen[0].workflows, [{ id: 'wf_default', overlay: false }, { id: 'wf_build', overlay: true }],
+    'each workflow once, and the step picks go with the build workflow only');
   const p = r.prepared;
   assert.equal(p.members.length, 1);
   const [m] = p.members;

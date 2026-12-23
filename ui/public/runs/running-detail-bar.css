@@ -47,7 +47,7 @@
 .run-prog-mark[data-state="done"]{color:var(--ink-2);}
 .run-prog-mark[data-state="current"]{color:var(--ink);font-weight:600;}
 .run-prog-mark[data-state="skipped"]{opacity:.5;}
-.run-prog-detail{display:none;position:absolute;z-index:20;bottom:calc(100% + 6px);left:0;min-width:240px;padding:10px 12px;
+.run-prog-detail{display:none;position:absolute;z-index:var(--z-float);bottom:calc(100% + 6px);left:0;min-width:240px;padding:10px 12px;
   border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--panel);color:var(--ink-2);font-size:12px;}
 .run-prog:hover > .run-prog-detail,.run-prog:focus-within > .run-prog-detail{display:block;}
 .run-prog:focus-visible .run-prog-track{box-shadow:0 0 0 2px var(--blue-line);}

@@ -2,7 +2,7 @@
    Words use --ink / --ink-2; tone colour is for the icon, the invalid border and the
    done button only. Every status text here is ≥ 4.5:1 in both themes. */
 .toasts{position:fixed;right:20px;bottom:calc(var(--ask-dock-clearance) + env(safe-area-inset-bottom,0px));display:grid;gap:10px;
-  width:min(380px,calc(100vw - 32px));z-index:71;pointer-events:none;
+  width:min(380px,calc(100vw - 32px));z-index:calc(var(--z-tip) + 1);pointer-events:none;
   /* --toast-lift: set by feedback.mjs while the stack would cover a primary action row. */
   transform:translateY(calc(-1 * var(--toast-lift, 0px)));transition:transform .16s ease-out;}
 .toasts:empty{display:none;}

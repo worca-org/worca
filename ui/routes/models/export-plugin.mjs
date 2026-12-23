@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { badRequest } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // Export selected global models as a plugin scaffold (design §9.5). Body:
 // { name, description?, version?, dest, models: [{ id, env: {KEY: mode} }] }

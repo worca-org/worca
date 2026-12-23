@@ -11,7 +11,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { worcaHome } from '../projects.mjs';
-import { createDetachedWorktree, removeWorktree, worktreePathForBranch, listLocalBranches, worktreeAdd } from '../worktree.mjs';
+import { forgetDeletedCheckouts } from '../checkout.mjs';
+import { createDetachedWorktree, removeWorktree, listLocalBranches, worktreeAdd } from '../worktree.mjs';
+import { forgetGoneWorktrees, worktreePathForBranch } from '../worktree-registry.mjs';
 import { isSafeBranchName } from '../git-sync.mjs';
 import { branchWorktreeRoot } from './paths.mjs';
 import * as store from './store.mjs';
@@ -46,7 +48,6 @@ const detachedWarning = (branch, holder) => `Branch "${branch}" is checked out $
  * because it sanitizes the name first (lower-case, dots to `-`), which misses `Feature/ABC-1.2`.
  */
 async function attachWorktree(projectDir, dir, branch) {
-  await run('git', ['-C', projectDir, 'worktree', 'prune']).catch(() => {});
   const r = await worktreeAdd(projectDir, dir, branch);
   if (!r.ok) throw Object.assign(new Error(r.stderr.trim() || `git worktree add failed (exit ${r.code})`), { stderr: r.stderr });
 }
@@ -69,6 +70,9 @@ export async function openBranchWorktree({ projectKey, projectDir, branch, by = 
   const baseDir = join(branchWorktreeRoot(worcaHome()), projectKey);
   await mkdir(baseDir, { recursive: true });
   const dir = join(await realpath(baseDir), branchCheckoutName(branch));   // macOS: /var → /private/var, as git reports it
+  // One of these folders deleted by hand, or a run's checkout: git still counts it, and the branch would open detached.
+  await forgetGoneWorktrees(projectDir, { dir });
+  await forgetDeletedCheckouts({ projectDir, branch });
   const holder = await worktreePathForBranch(projectDir, branch);
   const detached = !!holder;
   try {

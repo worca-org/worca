@@ -2,7 +2,7 @@
 // cancel) PAUSES it, the way the first Ctrl+C does, instead of killing it with no resume point. The CLI
 // waits for the pause to land, exits 143, ignores a second SIGTERM, and still exits when the pause wedges.
 //
-// These spawn the real CLI: the handler lives in worca-cc.mjs's attachAndDrive, which runs main() on
+// These spawn the real CLI: the handler lives in shared.mjs's attachAndDrive, which runs main() on
 // import. The run is held mid-step by a stub `claude` that sleeps on the Clarify node, so the signal
 // always lands while an agent child is in flight.
 import { test, after } from 'node:test';

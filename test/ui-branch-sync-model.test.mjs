@@ -5,11 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ago, syncPillModel, chipState, worstChip, sourceRefNote,
+  ago, syncPillModel, worstChip, sourceRefNote,
   fetchFailureCopy, ffRefusalCopy, syncStageLabel, syncStageTitle, cssEscape,
   fetchedAgo, syncPrefsModel, syncPrefsPatch,
   runOutcomeModel, listRowModel, projectBarModel, wsRollupModel, NO_COMMITS_HINT,
 } from '../ui/public/branch-sync.mjs';
+import { chipState } from '../src/shared/branch-chip.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { backdropClick } from './helpers/popups.mjs';
 
@@ -115,7 +116,7 @@ test('syncPillModel: the four required colours, hidden without a remote, diverge
   assert.equal(syncPillModel(block({ state: 'behind', behind: 5, shallow: true })).label, 'at least 5 behind');
 });
 
-// One table shared in spirit with §3.4's server chipState test: the two copies must agree.
+// The word the server counts a workspace's worst member by (project-sync.mjs) and the page paints.
 const CHIP_TABLE = [
   [block(), 'ok'],
   [block({ state: 'behind', behind: 1 }), 'behind'],

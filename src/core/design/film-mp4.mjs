@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { findFfmpeg, toolHints } from '../../../assets/promo-kit/tools/find-tools.mjs';
 import { exportStem } from '../../shared/design-names.mjs';
 import { MUSIC_FADE_IN, MUSIC_FADE_OUT } from '../../shared/sound-services.mjs';
-import { openArtifactUnder } from '../artifacts.mjs';
+import { openArtifactUnder } from '../runs/artifact-index.mjs';
 import { abortError } from '../async-util.mjs';
 import { signalTree } from '../engines/spawn.mjs';
 import { scrubbedEnv } from '../plugin-shim.mjs';

@@ -6,10 +6,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
@@ -32,7 +30,7 @@ before(async () => {
   delete process.env.WORCA_BROKER_URL;
   closeDbForTests();
   mod = await import('../ui/server.mjs');
-  wake = await import('../ui/routes/chat/run-events.mjs');
+  wake = { ...mod.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
   settings = await import('../src/core/settings.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -330,10 +328,26 @@ test('a chat on an engine the broker cannot serve: no turn, the notice Chat coul
   } finally { delete process.env.WORCA_BROKER_URL; }
 });
 
-test('the starter checks the person\'s own credential on a shared deployment (source pin: equivalent in mock mode)', () => {
-  const src = readFileSync(fileURLToPath(new URL('../ui/routes/chat/run-events.mjs', import.meta.url)), 'utf8');
-  assert.match(src, /askSharedOwner\(thread\) \? await askCredentialGate\(chatActorReq\(thread\.createdBy\), model\) : null/);
-  assert.match(src, /askChatEngineGate\(threadId, thread\)/);
+test('the starter checks the person\'s own credential on a shared deployment', async () => {
+  const { createRunEvents } = await import('../ui/server/run-events.mjs');
+  const asked = [], said = [], started = [];
+  let shared = true;
+  const events = createRunEvents({
+    askDeferred: new Map(), askInFlight: () => false, liveRunEntry: () => null,
+    askChatEngineGate: () => null, askEventPick: async () => ({ model: 'claude-sonnet-5-5', effort: '' }),
+    askSharedOwner: () => shared, chatActorReq: (name) => ({ actor: name }),
+    askCredentialGate: async (req, model) => { asked.push([req, model]); return { error: 'You have not added your key yet.' }; },
+    postAskSystemNotice: (id, text) => { said.push(text); }, startAskTurn: async (o) => { started.push(o.threadId); return { ok: true, assistantMessageId: null, job: null }; },
+  });
+  const done = (thread, pid) => events.startRunEventTurn(thread.id, { kind: 'ended', pipelineId: pid, runId: pid, title: 'T', status: 'done', by: null }, { origin: 'card' });
+  const ana = createThread({ createdBy: 'ana' });
+  assert.deepEqual(await done(ana, 'cc000001'), { skipped: true });
+  assert.deepEqual(asked, [[{ actor: 'ana' }, 'claude-sonnet-5-5']], "the chat owner's credential, for the model the turn would use");
+  assert.deepEqual(said, ['Chat could not reply to an event: You have not added your key yet.']);
+  assert.deepEqual(started, []);
+  shared = false;
+  assert.equal((await done(createThread({}), 'cc000002')).ok, true);
+  assert.equal(asked.length, 1, 'one person\'s own install asks for no credential');
 });
 
 test('a reply with text sends one ask-message with unread true; a reply with no text sends none', async () => {

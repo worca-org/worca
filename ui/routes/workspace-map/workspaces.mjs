@@ -5,20 +5,19 @@ import { listModels, modelHasBaseUrlRouting, readProjectActions } from '../../..
 import { resetWorkspaceGuideIfNoWorkspaces } from '../../../src/core/onboarding.mjs';
 import { WORKSPACE_RESYNTH_WORKFLOW_ID } from '../../../src/core/graph/builtin-workflows.mjs';
 import { cancelForTarget } from '../../../src/core/scheduler.mjs';
-import { assertWorkspaceScanInput } from '../../../src/core/settings.mjs';
+import { assertWorkspaceScanInput, workspaceScanModels } from '../../../src/core/settings.mjs';
 import { createWorkspaceWithHomes, scanSignInMessage, pickEngine } from '../../../src/core/workspace-scan-run.mjs';
 import { scanEngineFor } from '../../../src/core/workspace-scan-engine.mjs';
+import { primaryMemberOf } from '../../../src/core/workspace-map/start.mjs';
 import { resolveRunEngine } from '../../../src/core/settings-cascade.mjs';
-import { workspaceScanModels } from '../../../src/core/settings.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { RESCAN_CHOICES, WORKSPACE_KEY_RE, addWorkspaceManualEdge, addWorkspaceMembers, checkNewWorkspace, deleteWorkspace, listWorkspaces, memoGitProbe, readWorkspace, readWorkspaceMap, readWorkspaceStacks, recordScanConsent, regenerateWorkspaceDescription, removeWorkspaceManualEdge, removeWorkspaceMember, scanMemberProblems, setWorkspaceEdgeState, setWorkspaceScanPick, updateWorkspace, updateWorkspaceStacks, workspaceMembers } from '../../../src/core/workspaces.mjs';
 import { effectiveEdges } from '../../../src/shared/workspace-map/overrides.mjs';
 import { workspacePrView } from '../../../src/core/pr-auto.mjs';
 import { writeWorkspaceSettings } from '../../../src/core/workspace-settings.mjs';
-import { afterMembersChanged, agentMayBeCaller, badRequest, emitChanged, liveAutoRescan, ownsWorkspaceTarget, primaryMemberOf, prunedNote, refuseAgentCaller, refuseSignedOutClaude, removeRecommendation, resolveProjectDir, runs, scanModelsFor, scanRequest, workspaceMembersBusy } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { sendError, sendMapped } from '../http.mjs';
-export function register(app) {
+import { badRequest, optBool, sendError, sendMapped } from '../http.mjs';
+export function register(app, ctx) {
 
 // A workspace id/key is "wks-<nameSlug>-<sha1[:8]>". WORKSPACE_KEY_RE is imported
 // from src/core/workspaces.mjs (one source of truth) and validated against any
@@ -58,7 +57,7 @@ app.get('/api/workspaces/:id/actions', async (req, res) => {
 });
 
 app.put('/api/workspaces/:id/actions', async (req, res) => {
-  if (agentMayBeCaller(req)) return refuseAgentCaller(res);
+  if (ctx.agentMayBeCaller(req)) return ctx.refuseAgentCaller(res);
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   const members = await workspaceMembers(req.params.id);
   if (!members) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
@@ -79,12 +78,12 @@ app.get('/api/workspaces/:id/settings', async (req, res) => {
 });
 
 app.patch('/api/workspaces/:id/settings', async (req, res) => {
-  if (agentMayBeCaller(req)) return refuseAgentCaller(res);
+  if (ctx.agentMayBeCaller(req)) return ctx.refuseAgentCaller(res);
   const id = req.params.id;
   try {
     if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
     writeWorkspaceSettings(id, req.body);
-    emitChanged('workspaces-changed', 'settings');
+    ctx.emitChanged('workspaces-changed', 'settings');
     res.json(await workspacePrView(id));
   } catch (err) {
     sendMapped(res, err, err?.status || 500, err?.status === 404 ? { code: 'NOT_FOUND' } : {});
@@ -92,7 +91,7 @@ app.patch('/api/workspaces/:id/settings', async (req, res) => {
 });
 
 function liveRescanOf(id) {
-  const r = liveAutoRescan(id);
+  const r = ctx.liveAutoRescan(id);
   if (!r) return null;
   const out = { runId: r.id, pipelineId: r.pipelineId || null, paused: String(r.status).toLowerCase() === 'paused' };
   // A resumed run's harness reads 'wf_default' (the orchestrator constructor's default) until _resume() restores
@@ -119,7 +118,7 @@ app.post('/api/workspaces', async (req, res) => {
   // createWorkspace re-normalizes + de-dupes by canonical root, but a fast <2
   // reject here matches the spec's defense-in-depth (§2.3).
   const projectPaths = Array.isArray(body.projectPaths)
-    ? body.projectPaths.map((p) => resolveProjectDir(p)).filter(Boolean)
+    ? body.projectPaths.map((p) => ctx.resolveProjectDir(p)).filter(Boolean)
     : [];
   if (projectPaths.length < 2) return badRequest(res, 'a workspace needs at least 2 member projects');
   try {
@@ -127,7 +126,7 @@ app.post('/api/workspaces', async (req, res) => {
       name: body.name, projectPaths, description: body.description,
       metricsProject: body.metricsProject, policyProject: body.policyProject,
     });
-    emitChanged('workspaces-changed', 'created');
+    ctx.emitChanged('workspaces-changed', 'created');
     res.status(201).json({ workspace, metricsHomeAuto });
   } catch (err) {
     return workspaceFail(res, err);
@@ -163,9 +162,9 @@ app.patch('/api/workspaces/:id', async (req, res) => {
     const workspace = await updateWorkspace(id, patch);
     // A description edit may flip the origin to 'edited' (Regenerate appears); a rename re-renders a
     // generated description (its title line). Either way open Map tabs and editors re-read it.
-    if ('description' in patch || 'name' in patch) emitChanged('workspaces-changed', 'map');
-    if ('metricsProject' in patch) emitChanged('workspaces-changed', 'metrics-home');
-    if ('policyProject' in patch) { emitChanged('workspaces-changed', 'policy-home'); emitChanged('team-policy-changed', 'policy-home'); }
+    if ('description' in patch || 'name' in patch) ctx.emitChanged('workspaces-changed', 'map');
+    if ('metricsProject' in patch) ctx.emitChanged('workspaces-changed', 'metrics-home');
+    if ('policyProject' in patch) { ctx.emitChanged('workspaces-changed', 'policy-home'); ctx.emitChanged('team-policy-changed', 'policy-home'); }
     res.json({ workspace });
   } catch (err) {
     return sendMapped(res, err, workspaceErrorStatus(err && err.code));
@@ -182,7 +181,7 @@ app.get('/api/workspaces/:id/members/remove-impact', async (req, res) => {
   const projectPath = typeof req.query.path === 'string' ? req.query.path : '';
   if (!projectPath) return badRequest(res, 'give path (the member project to remove)');
   try {
-    res.json({ recommendation: removeRecommendation(id, projectPath) });
+    res.json({ recommendation: ctx.removeRecommendation(id, projectPath) });
   } catch (err) {
     return workspaceFail(res, err);
   }
@@ -206,28 +205,28 @@ app.post('/api/workspaces/:id/members', async (req, res) => {
   const asked = body.rescan === undefined || body.rescan === null ? null : body.rescan;
   if (asked !== null && !RESCAN_CHOICES.includes(asked)) return badRequest(res, `rescan must be one of ${RESCAN_CHOICES.join(', ')}`);
   if (adding && asked !== null && asked !== 'full') return badRequest(res, 'adding members always starts a full re-scan');
-  if (workspaceMembersBusy(id)) return res.status(409).json({ error: 'cannot change the members of a workspace while a run or scan owns it' });
+  if (ctx.workspaceMembersBusy(id)) return res.status(409).json({ error: 'cannot change the members of a workspace while a run or scan owns it' });
   try {
     const before = await readWorkspace(id);
     if (!before) return res.status(404).json({ error: 'workspace not found' });
     const git = memoGitProbe();   // one set of git probes for the recommendation and the removal
-    const recommendation = removing ? removeRecommendation(id, body.remove, git) : null;
+    const recommendation = removing ? ctx.removeRecommendation(id, body.remove, git) : null;
     const mode = adding ? 'full' : (asked ?? recommendation.level);
     if (mode === 'partial' && !recommendation.partialAvailable) {
       return badRequest(res, `a partial re-scan is not available: ${recommendation.reason} Choose none or full.`);
     }
     const workspace = adding
-      ? await addWorkspaceMembers(id, body.add.map((p) => resolveProjectDir(p)).filter(Boolean))
+      ? await addWorkspaceMembers(id, body.add.map((p) => ctx.resolveProjectDir(p)).filter(Boolean))
       : await removeWorkspaceMember(id, body.remove, { git });
-    let rescan = await afterMembersChanged(workspace, workspace.projectPaths.filter((p) => !before.projectPaths.includes(p)), { rescan: mode });
-    const short = rescan.mode === 'none' ? prunedNote(recommendation) : null;
+    let rescan = await ctx.afterMembersChanged(workspace, workspace.projectPaths.filter((p) => !before.projectPaths.includes(p)), { rescan: mode });
+    const short = rescan.mode === 'none' ? ctx.prunedNote(recommendation) : null;
     if (short) rescan = { ...rescan, note: short };
     const clearedHomes = [
       ...(before.metricsProject && !workspace.metricsProject ? ['metrics'] : []),
       ...(before.policyProject && !workspace.policyProject ? ['policy'] : []),
     ];
-    emitChanged('workspaces-changed', 'members');
-    if (clearedHomes.includes('policy')) emitChanged('team-policy-changed', 'policy-home');
+    ctx.emitChanged('workspaces-changed', 'members');
+    if (clearedHomes.includes('policy')) ctx.emitChanged('team-policy-changed', 'policy-home');
     res.json({ workspace, clearedHomes, rescan, ...(recommendation ? { recommendation } : {}) });
   } catch (err) {
     return workspaceFail(res, err);
@@ -240,17 +239,17 @@ app.delete('/api/workspaces/:id', async (req, res) => {
   // 409 while a live workspace run exists — a paused Workspace scan included: it would re-create
   // the workspace when resumed (ownsWorkspaceTarget). The module-level deleteWorkspace has no runs
   // map, so this guard lives here (§2.3).
-  const live = [...runs.values()].some((r) => r.workspaceId === id && ownsWorkspaceTarget(r));
+  const live = [...ctx.runs.values()].some((r) => r.workspaceId === id && ctx.scanStarter.ownsWorkspaceTarget(r));
   if (live) return res.status(409).json({ error: 'cannot delete a workspace with a live run' });
   try {
     const report = await deleteWorkspace(id);
-    try { if (cancelForTarget({ workspaceId: id })) emitChanged('schedules-changed', 'target-removed'); }
+    try { if (cancelForTarget({ workspaceId: id })) ctx.emitChanged('schedules-changed', 'target-removed'); }
     catch (err) { console.error(`[worca-ui] schedule cleanup failed: ${err && err.message ? err.message : err}`); }
     // FEAT-7: the last workspace gone → the next Create workspace shows the walkthrough again.
     // Best effort: the workspace IS deleted, so a settings write failure never fails the DELETE.
-    try { if (await resetWorkspaceGuideIfNoWorkspaces()) emitChanged('onboarding-changed'); }
+    try { if (await resetWorkspaceGuideIfNoWorkspaces()) ctx.emitChanged('onboarding-changed'); }
     catch (err) { console.error(`[worca-ui] workspace walkthrough reset failed: ${err && err.message ? err.message : err}`); }
-    emitChanged('workspaces-changed', 'deleted');
+    ctx.emitChanged('workspaces-changed', 'deleted');
     res.json({ ok: true, warnings: (report && report.warnings) || [] });
   } catch (err) {
     return sendMapped(res, err, workspaceErrorStatus(err && err.code));
@@ -286,7 +285,7 @@ app.put('/api/workspaces/:id/map/edges/:edgeId', async (req, res) => {
   if (!Object.prototype.hasOwnProperty.call(body, 'state')) return badRequest(res, 'state must be "confirmed", "rejected" or null');
   try {
     const out = await setWorkspaceEdgeState(id, req.params.edgeId, body.state);
-    emitChanged('workspaces-changed', 'map');
+    ctx.emitChanged('workspaces-changed', 'map');
     res.json({ edge: out.edge, overrides: out.overrides, rerendered: out.rerendered, workspace: out.workspace });
   } catch (err) {
     return workspaceFail(res, err);
@@ -301,7 +300,7 @@ app.post('/api/workspaces/:id/map/edges', async (req, res) => {
     const out = await addWorkspaceManualEdge(id, {
       from: body.from, to: body.to, kind: body.kind, display: body.display, detail: body.detail,
     });
-    if (out.created) emitChanged('workspaces-changed', 'map');
+    if (out.created) ctx.emitChanged('workspaces-changed', 'map');
     res.status(out.created ? 201 : 200)
       .json({ edge: out.edge, overrides: out.overrides, rerendered: out.rerendered, workspace: out.workspace });
   } catch (err) {
@@ -314,7 +313,7 @@ app.delete('/api/workspaces/:id/map/edges/:edgeId', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
   try {
     const out = await removeWorkspaceManualEdge(id, req.params.edgeId);
-    emitChanged('workspaces-changed', 'map');
+    ctx.emitChanged('workspaces-changed', 'map');
     res.json({ ok: true, overrides: out.overrides, rerendered: out.rerendered, workspace: out.workspace });
   } catch (err) {
     return workspaceFail(res, err);
@@ -326,7 +325,7 @@ app.post('/api/workspaces/:id/map/render', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
   try {
     const workspace = await regenerateWorkspaceDescription(id);
-    emitChanged('workspaces-changed', 'map');
+    ctx.emitChanged('workspaces-changed', 'map');
     res.json({ workspace });
   } catch (err) {
     return workspaceFail(res, err);
@@ -344,13 +343,14 @@ async function refuseSignedOutScan(res, models) {
   if (models && models.refusal) { res.status(409).json({ code: models.refusal.code, error: models.refusal.message, role: models.refusal.role }); return true; }
   // A null scan model ("Let Claude Code decide" as the role) names no model to sign in for.
   if (models && ((models.scanModel === null && !models.needsModel) || modelHasBaseUrlRouting(models.scanModel))) return false;
-  return refuseSignedOutClaude(res, scanSignInMessage(models));
+  return ctx.refuseSignedOutClaude(res, scanSignInMessage(models));
 }
 
 /** The engine ONE scan request runs on and whether it consents to run without the guardrails (D2, D8): `{engine,
  *  consent, body}` — `body` carries the consent into an explicit pick so a done scan stores it — or `{error}` (400). */
 function scanEngineOf(body, workspace = null) {
-  if (body.allowUnguardedEngine !== undefined && typeof body.allowUnguardedEngine !== 'boolean') return { error: 'allowUnguardedEngine must be a boolean' };
+  const wrong = optBool(body, 'allowUnguardedEngine');
+  if (wrong) return { error: wrong };
   const picked = scanEngineFor(body, { workspace, settingsPick: workspaceScanModels(), runEngineDefault: () => resolveRunEngine({ workspace: true }).engine });
   if (picked.error) return { error: picked.error };
   const consent = body.allowUnguardedEngine === true && picked.engine !== 'claude';
@@ -365,7 +365,7 @@ const needsModelText = (engine) => `No scan model is set for ${engineLabel(engin
 app.post('/api/workspaces/scan', async (req, res) => {
   const body = req.body || {};
   const projectPaths = Array.isArray(body.projectPaths)
-    ? body.projectPaths.map((p) => resolveProjectDir(p)).filter(Boolean)
+    ? body.projectPaths.map((p) => ctx.resolveProjectDir(p)).filter(Boolean)
     : [];
   if (projectPaths.length < 2) return badRequest(res, 'a workspace scan needs at least 2 member projects');
   let target;
@@ -380,12 +380,14 @@ app.post('/api/workspaces/scan', async (req, res) => {
   const via = scanEngineOf(body);
   if (via.error) return badRequest(res, via.error);
   let models;
-  try { models = await scanModelsFor(via.body, target.projectPaths, null, via.engine); }
+  try { models = await ctx.scanStarter.scanModelsFor(via.body, target.projectPaths, null, via.engine); }
   catch (err) { return badRequest(res, errText(err)); }
   models = withConsent(models, via.consent);
   if (models && models.needsModel) return res.status(428).json({ code: 'SCAN_MODEL_REQUIRED', engine: via.engine, error: needsModelText(via.engine) });
   if (via.engine === 'claude' && await refuseSignedOutScan(res, models)) return;
-  return scanRequest(req, res, { ...target, rescan: false, models, engine: via.engine, allowUnguardedEngine: via.consent });
+  const out = await ctx.scanStarter.start({ ...target, rescan: false, models, engine: via.engine, allowUnguardedEngine: via.consent },
+    { mock: body.mock === true, starter: req });
+  return res.status(out.status).json(out.body);
 });
 
 // POST /api/workspaces/:id/scan (re-scan): the description is replaced when the run ends done.
@@ -407,7 +409,7 @@ app.post('/api/workspaces/:id/scan', async (req, res) => {
   if (via.error) return badRequest(res, via.error);
   const { engine } = via;
   let models;
-  try { models = await scanModelsFor(via.body, ws.projectPaths, ws, engine); }
+  try { models = await ctx.scanStarter.scanModelsFor(via.body, ws.projectPaths, ws, engine); }
   catch (err) { return badRequest(res, errText(err)); }
   models = withConsent(models, via.consent);
   if (engine === 'claude' && await refuseSignedOutScan(res, models)) return;
@@ -427,24 +429,17 @@ app.post('/api/workspaces/:id/scan', async (req, res) => {
     }
   };
   if (req.body && req.body.autoRescan === true) {
-    // The prompted add/remove flow: start it like startAutoRescan would (same stub-res capture,
-    // same autoRescan tag) so a next member change supersedes this run exactly like a
-    // server-started auto-rescan.
-    let out = { status: 200, body: null };
-    const stub = {
-      statusCode: 200, headersSent: false,
-      status(c) { this.statusCode = c; return this; },
-      json(p) { out = { status: this.statusCode, body: p }; this.headersSent = true; return this; },
-    };
-    await scanRequest(req, stub, scanOpts);
+    // The prompted add/remove flow: tag the run as startAutoRescan would, so a next member change
+    // supersedes it exactly like a server-started auto-rescan.
+    const out = await ctx.scanStarter.start(scanOpts, { mock: req.body.mock === true, starter: req });
     const runId = out.body && out.body.runId;
-    const entry = runId ? runs.get(runId) : null;
+    const entry = runId ? ctx.runs.get(runId) : null;
     if (entry) { entry.autoRescan = true; await keepConsent(); }
     return res.status(out.status).json(out.body || {});
   }
-  const answered = await scanRequest(req, res, scanOpts);
-  if (res.statusCode === 200) await keepConsent();
-  return answered;
+  const out = await ctx.scanStarter.start(scanOpts, { mock: req.body?.mock === true, starter: req });
+  res.status(out.status).json(out.body);
+  if (out.status === 200) await keepConsent();
 });
 
 // PUT /api/workspaces/:id/scan-models — the workspace's OWN scan-model pick (the page's "Scan
@@ -465,7 +460,7 @@ app.put('/api/workspaces/:id/scan-models', async (req, res) => {
     try { pick = assertWorkspaceScanInput(raw, await listModels(primaryMemberOf(ws.projectPaths))); }
     catch (err) { return badRequest(res, errText(err)); }
     const workspace = await setWorkspaceScanPick(id, pick);
-    emitChanged('workspaces-changed', 'scan-models');
+    ctx.emitChanged('workspaces-changed', 'scan-models');
     res.json({ workspace });
   } catch (err) {
     if (!res.headersSent) return sendMapped(res, err, workspaceErrorStatus(err && err.code));

@@ -13,7 +13,6 @@
 // barriers make every multi-input step wait for all of its inputs on its first run, which is also
 // what makes the gates hold: nothing past the setup form starts until it is answered.
 import { deepFreeze } from './builtin-workflows.mjs';
-import { presentationGraphFingerprint } from './presentation-workflow.mjs';
 
 export const PROMO_VIDEO_WORKFLOW_ID = 'wf_promo_video';
 
@@ -83,9 +82,6 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
     { id: 'w31', from: { node: 'n_render', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
-
-/** Same structural fingerprint as the Presentation seed: sorted node ids + sorted wire ids. */
-export const promoVideoGraphFingerprint = presentationGraphFingerprint;
 
 /** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the
  *  first shape is the constant above. When the shape changes, append the OUTGOING fingerprint here

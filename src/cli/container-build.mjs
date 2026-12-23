@@ -12,11 +12,10 @@ import process from 'node:process';
 import { worcaHome, listProjects } from '../core/projects.mjs';
 import { readProjectExecEnv } from '../core/config.mjs';
 import { detectRuntime, dotenvValue, isLoopbackProxy, composeValue } from './container.mjs';
-import { hardenedProjectName, selectBox } from './container-hardened.mjs';
+import { hardenedProjectName, selectBox, terminalAsk } from './container-hardened.mjs';
 import { keyOf } from './exec-env.mjs';
 import { normalizeEnvSpec } from '../core/exec-env/env-spec.mjs';
 import { PROJECT_KEY_RE } from '../core/store.mjs';
-import { terminalAsk } from './container-hardened.mjs';
 import {
   BUILD_DIR, PROBE_SCRIPT, boxBaseImage, boxImageState, boxImageTag, checkBoxProbe, parseBoxProbe, parseLabels,
   readBoxImageRecord, renderBoxDockerfile, unionSpecs, writeBoxImageRecord, writeEnvValue, currentSpecHash,

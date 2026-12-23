@@ -1,7 +1,7 @@
 // ui/public/engine-setup.mjs — the setup dialog of a chat engine (Connect <engine>, #engine-setup-modal in
 // runs/welcome.html): how to install it, where worca looks for it, how to sign it in, its docs, and what Check again
-// found. One dialog for every engine, filled from src/shared/engine-setup.mjs; app.js opens it (openEngineSetup) and
-// asks the server. Claude's status is the Getting started step's (GET /api/onboarding), painted in app.js; every
+// found. One dialog for every engine, filled from src/shared/engine-setup.mjs; getting-started/guides.mjs opens it (openEngineSetup) and
+// asks the server. Claude's status is the Getting started step's (GET /api/onboarding), painted there; every
 // other engine's is GET /api/engines/<engine>/setup, which setupStatusLine words.
 import { engineSetup, engineSetupDocs } from '../../src/shared/engine-setup.mjs';
 import { pickerEngineLabel } from './ask-engine.mjs';

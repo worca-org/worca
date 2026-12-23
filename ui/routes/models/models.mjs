@@ -12,9 +12,9 @@ import { addGlobalModel, hideBuiltinModels, listGlobalModels, maskStoredSecret, 
 import { VAULT_MESSAGES, isVaultRef } from '../../../src/core/secrets/refs.mjs';
 import { settingsSecretField, settingsVaultState } from '../../../src/core/secrets/settings-resolver.mjs';
 import { isMaskedEcho } from '../../../src/shared/is.mjs';
-import { badRequest, emitChanged, modelTestsInFlight, resolveProjectDir } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // Global model catalog (configurable-models-design.md §4.10). Project-less by
@@ -143,7 +143,7 @@ app.get('/api/models', (req, res) => {
     hideBuiltinModels: hideBuiltinModels(),   // the Models-view checkbox (#422)
     // Each harness's hide switch, effective (CAT-8): ?projectDir= adds that project's team default for
     // Claude Code; without it, the user's choice only (as project-less pickers).
-    hiddenBuiltins: builtinsHidden({ projectDir: resolveProjectDir(req.query.projectDir) }),
+    hiddenBuiltins: builtinsHidden({ projectDir: ctx.resolveProjectDir(req.query.projectDir) }),
     // Team policy catalog entries (team-policy design §8): read-only, env masked like a global's.
     policy: policyCatalogModels().map((m) => withTestable(maskedGlobalModel(m, readiness))),
     providers: UPSTREAM_PROVIDERS,
@@ -178,7 +178,7 @@ const providerError = (res, err) => {
 app.patch('/api/providers/speech', async (req, res) => {
   try {
     await patchSpeech(req.body || {});
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json(await providersState());
   } catch (err) {
     return providerError(res, err);
@@ -189,7 +189,7 @@ app.patch('/api/providers/speech', async (req, res) => {
 app.patch('/api/providers/openrouter', async (req, res) => {
   try {
     await patchOpenRouter(req.body || {});
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json(await providersState());
   } catch (err) {
     return providerError(res, err);
@@ -199,7 +199,7 @@ app.patch('/api/providers/openrouter', async (req, res) => {
 app.patch('/api/providers/:name', async (req, res) => {
   try {
     await patchProvider(req.params.name, req.body || {});
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json(await providersState());
   } catch (err) {
     return providerError(res, err);
@@ -219,7 +219,7 @@ app.post('/api/providers/copilot/login', async (req, res) => {
 app.post('/api/providers/copilot/login/:deviceCode', async (req, res) => {
   try {
     const r = await pollCopilotLogin(String(req.params.deviceCode));
-    if (r.ok) emitChanged('settings-changed');
+    if (r.ok) ctx.emitChanged('settings-changed');
     res.json(r);
   } catch (err) {
     return providerError(res, err);
@@ -229,7 +229,7 @@ app.post('/api/providers/copilot/login/:deviceCode', async (req, res) => {
 app.post('/api/providers/copilot/logout', async (req, res) => {
   try {
     await copilotLogout({ agreedSignOut: req.body?.agreedSignOut });
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json(await providersState());
   } catch (err) {
     return providerError(res, err);
@@ -262,7 +262,7 @@ app.post('/api/providers/openai/import-models', async (req, res) => {
   const b = req.body || {};
   try {
     const result = await importEndpointModels(b.ids, { baseUrl: typeof b.baseUrl === 'string' ? b.baseUrl : '', apiKey: typeof b.apiKey === 'string' ? b.apiKey : '' });
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json({ ...result, models: maskedGlobalModels() });
   } catch (err) {
     return providerError(res, err);
@@ -294,7 +294,7 @@ app.post('/api/providers/opencode/import-models', async (req, res) => {
   const b = req.body || {};
   try {
     const result = await importOpencodeModels(b.ids);
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json({ ...result, models: maskedGlobalModels() });
   } catch (err) {
     return providerError(res, err);
@@ -314,7 +314,7 @@ app.post('/api/providers/gemini/import-models', async (req, res) => {
   const b = req.body || {};
   try {
     const result = await importGeminiModels(b.ids);
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json({ ...result, models: maskedGlobalModels() });
   } catch (err) {
     return providerError(res, err);
@@ -327,7 +327,7 @@ app.post('/api/providers/gemini/import-models', async (req, res) => {
 // with them, so there is no capture conflict.
 app.post('/api/models/promote', async (req, res) => {
   const b = req.body || {};
-  const projectDir = resolveProjectDir(b.projectDir);
+  const projectDir = ctx.resolveProjectDir(b.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   try {
     const config = await promoteCustomModel(projectDir, b.id);
@@ -410,7 +410,7 @@ app.delete('/api/models/:id', async (req, res) => {
     const clearedJobs = cleared + (result.clearedMemoryDefrag ? 1 : 0);
     // A cleared pick is a settings change: open tabs repaint their pickers and Settings › Memory (as
     // the Ask remove_model path's settings-changed does).
-    if (clearedJobs > 0) emitChanged('settings-changed');
+    if (clearedJobs > 0) ctx.emitChanged('settings-changed');
     res.json({ ...result, clearedJobs, ...(warning ? { warning } : {}), models: maskedGlobalModels() });
   } catch (err) {
     // removeGlobalModelAndRefs throws on an unknown id before anything is cleared -> client error. A disk error while
@@ -435,12 +435,12 @@ app.post('/api/models/:id/test', async (req, res) => {
       return badRequest(res, `secret ${unset.join(', ')} is not set. Configure it in the plugin's settings`);
     }
   }
-  if (modelTestsInFlight.has(lc)) return badRequest(res, 'test already running for this model');
-  modelTestsInFlight.add(lc);
+  if (ctx.modelTestsInFlight.has(lc)) return badRequest(res, 'test already running for this model');
+  ctx.modelTestsInFlight.add(lc);
   try {
     res.json(await testModel(id));
   } finally {
-    modelTestsInFlight.delete(lc);
+    ctx.modelTestsInFlight.delete(lc);
   }
 });
 }

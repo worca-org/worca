@@ -14,6 +14,8 @@ import {
   effectiveSyncSettings, projectSyncBlock, chipState, worstChipState,
   startProjectSyncBackground, projectSyncEvents, noteProjectActive, QUIET_AFTER_MS, _testing,
 } from '../src/core/project-sync.mjs';
+import { checkoutRun } from '../src/core/checkout.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after, 'worca-cc-project-sync-');
@@ -110,6 +112,18 @@ test('projectSyncBlock: behind â†’ state behind with incoming commits; mode ff â
   assert.equal(f.ff.ok, true);
   assert.equal(f.state, 'up-to-date');
   assert.equal(f.behind, 0);
+});
+
+test('projectSyncBlock mode ff moves a run\'s branch whose checkout was deleted by hand', async () => {
+  const { a, b } = await world();
+  g(a, 'push', '-q', 'origin', 'dev:feat');
+  g(b, 'fetch', '-q'); g(b, 'switch', '-q', 'feat'); await writeFile(join(b, 'late.txt'), 'late\n'); g(b, 'add', '-A'); g(b, 'commit', '-qm', 'late'); g(b, 'push', '-q', 'origin', 'feat');
+  g(a, 'branch', 'feat', 'dev');
+  const { id } = await seedPipeline(a, { status: 'done', branch: { source: 'dev', feature: 'feat', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  const { members: [m] } = await checkoutRun({ id });
+  await rm(m.worktreeDir, { recursive: true, force: true });
+  const f = await projectSyncBlock({ dir: a, base: 'feat', mode: 'ff', maxAgeMs: 0 });
+  assert.deepEqual([f.ff.ok, f.state, g(a, 'rev-parse', 'feat')], [true, 'up-to-date', g(b, 'rev-parse', 'HEAD')], JSON.stringify(f.ff));
 });
 
 test('chipState / worstChipState: all six words; local is never "up to date"; remote-only has no chip', () => {

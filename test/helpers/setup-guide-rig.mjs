@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { openSetupAssistant } from '../../ui/public/setup-assistant/guide.mjs';
 
-export const UNREACHABLE = 'Worca could not be reached. Check that it is still running.';
+export const UNREACHABLE = 'Worca could not be reached. Check that it is still running, then check what was changed before you try again.';
 
 // ── fixtures ──
 export const SETTINGS = { uiLevel: 'simple', pipelineCostLimitUsd: 5, totalCostLimitUsd: null, costLimitResetPeriod: 'monthly',
@@ -107,7 +107,7 @@ export async function open({ entry = 'first', step = 'welcome', settings = SETTI
       const n = $(sel); assert.ok(n, `no ${sel}`);
       n.checked = !n.checked; n.dispatchEvent(new window.Event('change', { bubbles: true })); await settle();
     },
-    /** The handle's goTo (app.js's second openSetup), not a click in the guide. */
+    /** The handle's goTo (getting-started/guides.mjs's second openSetup), not a click in the guide. */
     async goTo(id) { handle.goTo(id); await settle(); },
     settle,
     applies: () => log.filter((r) => r.url === '/api/setup/apply' && r.method === 'POST'),

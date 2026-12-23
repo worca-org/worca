@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, sy
 import { join } from 'node:path';
 import { stageDesignKit } from '../src/core/design/kit.mjs';
 import { pinsBlock } from '../src/core/design/prompts.mjs';
-import { pinsPromptLines } from '../src/core/ask/design-payload.mjs';
+import { pinsPromptLines } from '../src/core/design/chat/design-payload.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = new URL('../', import.meta.url);

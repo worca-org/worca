@@ -6,7 +6,7 @@
 // live runs, the History rows, the schedule tickets and the groups into the plain items below; every DOM builder
 // takes a `doc`, so jsdom tests drive this module without app.js.
 //
-// Item shapes (the adapters live in app.js: runsLiveItem / runsHistItem / runsSchedItem / runsGroupItem). Every item
+// Item shapes (the adapters live in runs/run-items.mjs: runsLiveItem / runsHistItem / runsSchedItem / runsGroupItem). Every item
 // carries `run` (the raw state run-model.mjs reads) and `memo` (runProgress's monotonic memo, owned by app.js per run):
 //   live:  { runId, pipelineId, title, status, ask: {kind, step}|null, pauseReason, unread, step, failedStep,
 //            startedAt, groupKey, groupName, by, pr, checks, files, tags, cost, run, memo }
@@ -144,7 +144,7 @@ function doneWord({ pr = null, checks = null, files = null, changes = null } = {
   return doneHeadline({ pr, checks, files, changes });
 }
 
-/** A live run's row: { icon, word, detail }. Branch order mirrors app.js statusPill:
+/** A live run's row: { icon, word, detail }. Branch order mirrors runs/step-model.mjs statusPill:
  *  parked-ness outranks a question, a question outranks the raw terminal status. */
 export function liveRowState(it) {
   const s = String((it && it.status) || '').toLowerCase();
@@ -185,7 +185,7 @@ export function schedRowState(t) {
 }
 
 /** A workspace run's member PRs (#784): a run's `memberPrs`, else a History row's members[].pr (the history-pr
- *  batch fills them through app.js applyWsMemberPrs). Objects only; [] for any other run. */
+ *  batch fills them through history/history-cache.mjs applyWsMemberPrs). Objects only; [] for any other run. */
 export function memberPrsOf(x) {
   if (x && Array.isArray(x.memberPrs)) return x.memberPrs;
   const ms = x && Array.isArray(x.members) ? x.members : [];
@@ -405,7 +405,7 @@ const ringed = (row, run) => {
   return { ...row, ring: runRing(row.model, run), stepAt: STEP_STATES.has(row.model.state) ? stepAt(row.model, run) : null, ...(reviewStop ? { reviewStop } : {}) };
 };
 
-/** One run as a row with its model, as buildRunsModel builds it: a live item (app.js runsLiveItem) wins over its History
+/** One run as a row with its model, as buildRunsModel builds it: a live item (runs/run-items.mjs runsLiveItem) wins over its History
  *  item (runsHistItem). The Chats column draws the runs a chat started with it, so they wear the Runs list's rings. */
 export function runItemRow({ live = null, hist = null } = {}, now = Date.now()) {
   const of = (row, run, memo) => ringed({ ...row, model: runModel(run, { memo, now }) }, run);
@@ -594,7 +594,7 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
   const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}),
     ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}) }));
-  // `source` (a stack's start branch, set by app.js runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
+  // `source` (a stack's start branch, set by runs/run-items.mjs runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
   const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || g.opens || null, memo: g.memo || null, grow: g.grow || null,
     source: g.source || null }, { now });
   return { model, runs };
@@ -1156,7 +1156,7 @@ export const RUNS_LOADING = 'Loading runs…';
 export const RUNS_OFFLINE = "The runs show here once Worca's server is reachable again.";
 
 /** Repaint every ring IN PLACE from `model` (rows and their members): the list rebuilds a row only when its signature
- *  changes (app.js runsRowSig), and the fill is not in it, so a rebuild would never carry it; in place, the arc glides. */
+ *  changes (runs/runs-page.mjs runsRowSig), and the fill is not in it, so a rebuild would never carry it; in place, the arc glides. */
 export function paintRings(host, model) {
   const byKey = new Map();
   const add = (r) => { byKey.set(r.key, r); for (const m of r.members || []) add(m); };

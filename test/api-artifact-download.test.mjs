@@ -1,5 +1,5 @@
 // test/api-artifact-download.test.mjs
-// The artifact-raw routes' DOWNLOAD form (`?download=1`; run, history and workspace twins): always an attachment
+// The artifact-raw route's DOWNLOAD form (`?download=1`; project and workspace runs): always an attachment
 // under a Windows-safe name (an ASCII `filename` plus the exact UTF-8 `filename*`), any extension, no 25 MB preview
 // ceiling, streamed. The preview form keeps its 415/413. Media is served inline for the viewer's players and HTTP
 // Range answers 206 (seeking). Plus the pure filename helpers.
@@ -187,6 +187,20 @@ test('a Range the file cannot satisfy is a 416 with send\'s Content-Range, never
   assert.equal(past.headers['content-range'], `bytes */${MP3.length}`);
 });
 
+test('several ranges get the whole file; a HEAD and an empty file send no body; a refused range names no file', async () => {
+  const several = await hit(raw('media/narration.mp3'), { headers: { Range: 'bytes=0-1,5-9' } });
+  assert.equal(several.status, 200);
+  assert.equal(several.headers['content-range'], undefined);
+  assert.ok(several.body.equals(MP3), 'the whole file, never the first range');
+  const head = await hit(raw('media/narration.mp3'), { method: 'HEAD', headers: { Range: 'bytes=0-3' } });
+  assert.deepEqual([head.status, head.headers['content-range'], head.headers['content-length'], head.body.length], [206, `bytes 0-3/${MP3.length}`, '4', 0]);
+  const empty = await hit(raw('media/empty.mp3'));
+  assert.deepEqual([empty.status, empty.headers['content-length'], empty.headers['content-type'], empty.body.length], [200, '0', 'audio/mpeg', 0]);
+  const past = await hit(raw('media/narration.mp3', '?download=1'), { headers: { Range: 'bytes=999-' } });
+  assert.equal(past.status, 416);
+  for (const name of ['content-disposition', 'content-type', 'cache-control', 'x-content-type-options']) assert.equal(past.headers[name], undefined, name);
+});
+
 test('audio and video stream inline at ANY size, with Range; every other kind keeps the 25 MB preview ceiling', async () => {
   const head = await hit(raw('media/long.mp4'), { method: 'HEAD' });      // HEAD: no 26 MB body in the test
   assert.equal(head.status, 200, 'a video past 25 MB is not refused');
@@ -210,21 +224,14 @@ test('audio and video stream inline at ANY size, with Range; every other kind ke
   assert.match(dl.headers['content-disposition'], /^attachment; /);
 });
 
-test('the history and workspace twins take ?download=1 too', async () => {
-  const hist = await hit(`/api/history/${key}/${id}/artifact-raw/report.md?download=1`);
-  assert.equal(hist.status, 200);
-  assert.match(hist.headers['content-disposition'], /^attachment; filename="report\.md"/);
-  const ws = await hit(`/api/workspaces/${WS_KEY}/runs/${wsId}/artifact-raw/result.md?download=1`);
-  assert.equal(ws.status, 200);
-  assert.match(ws.headers['content-disposition'], /^attachment; filename="result\.md"/);
-  assert.equal(ws.text, '# ws\n');
-});
-
-test('the history and workspace twins keep ?download=0 a preview too', async () => {
-  const hist = await hit(`/api/history/${key}/${id}/artifact-raw/report.md?download=0`);
-  assert.equal(hist.headers['content-disposition'], 'inline; filename="report.md"');
-  const ws = await hit(`/api/workspaces/${WS_KEY}/runs/${wsId}/artifact-raw/result.md?download=0`);
-  assert.equal(ws.headers['content-disposition'], 'inline; filename="result.md"');
+test('a saved workspace run downloads with ?download=1, previews with ?download=0, and 404s what it did not index', async () => {
+  const at = (rest) => hit(`/api/runs/${wsId}/artifact-raw/${rest}`);
+  const file = await at('result.md?download=1');
+  assert.equal(file.status, 200);
+  assert.match(file.headers['content-disposition'], /^attachment; filename="result\.md"/);
+  assert.equal(file.text, '# ws\n');
+  assert.equal((await at('result.md?download=0')).headers['content-disposition'], 'inline; filename="result.md"');
+  for (const rest of ['not/indexed.md?download=1', '..%2Foutside.md?download=1']) assert.equal((await at(rest)).status, 404, rest);
 });
 
 test('DEL is a control character too', () => {

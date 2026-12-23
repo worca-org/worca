@@ -41,6 +41,7 @@ import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { createPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { readRunPrAuto } from '../src/core/pr-auto.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
+import { agentWorktree } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -574,6 +575,22 @@ function plantAfterAssembly(orch, build) {
   });
   return () => planted;
 }
+
+test('detached: the worktrees an agent made in its checkout and beside it go with the run root', async () => {
+  const repo = await freshRepo();
+  await withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    let made;
+    orch._teardownRunRoot = async () => {
+      const { worktreeDir } = orch.getState().branch;
+      made = [agentWorktree(repo, join(worktreeDir, '.claude', 'worktrees', 'task'), 'agent-task'), agentWorktree(repo, join(orch.runRoot, '.scratch', 'copy'), 'agent-copy')];
+      return teardown();
+    };
+    assert.equal((await orch.run()).status, 'done');
+    for (const wt of made) wt.assertForgotten(wt.dir);
+  });
+});
 
 test('detached: per-member order — mounts/fence never reach the commit and are gone before removeWorktree', async () => {
   const repo = await freshRepo();
@@ -1405,7 +1422,22 @@ test('a run that changed nothing on a reused branch keeps it', async () => {
     assert.ok(branchList(repo).includes('worca/existing'), 'a branch this run did not create is never dropped');
     assert.equal(st.branch.branchKept, true);
     assert.equal(st.branch.branchDeleted, undefined);
+    assert.equal(savedBranch(st.id).tipSha, undefined, 'the run did not leave the branch there: it found it so');
   });
+});
+
+test('a run whose agent made the commit itself: the record says where the run leaves its branch, in both layouts', async () => {
+  await checkRows(['detached', 'legacy'].map((mode) => ({ name: mode, run: async () => {
+    const repo = await freshRepo();
+    await withMode(mode, async () => {
+      let tip = null;
+      const producer = async (ctx) => { git(ctx.projectDir, 'commit', '-q', '--allow-empty', '-m', 'by the agent'); tip = git(ctx.projectDir, 'rev-parse', 'HEAD'); return runAgentExecution(ctx); };
+      const orch = await planOnly(repo, { runners: { producer } });
+      assert.equal((await orch.run()).status, 'done');
+      const br = savedBranch(orch.getState().id);
+      assert.deepEqual([br.tipSha, git(repo, 'rev-parse', br.feature), br.commit], [tip, tip, undefined]);
+    });
+  } })));
 });
 
 test('a stopped run that changed nothing drops its branch', async () => {

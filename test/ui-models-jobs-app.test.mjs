@@ -478,10 +478,11 @@ test('12: bare stub bodies paint; a failed read draws nothing and throws nothing
   assert.equal(doc.querySelector('#jobs-root .mdl-jobs-reason').textContent, '', 'no engines array: no readiness claimed');
   const nullBody = await boot({ settings: null });
   assert.equal(nullBody.doc.querySelectorAll('#jobs-roles .mdl-tile').length, 3, 'a body that is no object reads as no settings');
-  const failed = await boot({ arms: [['GET', '/api/settings', { status: 500, body: { error: 'disk full' } }]] });
+  // The page keeps an earlier row's load, and a harness list redraws it by design: these two bring no list.
+  const failed = await boot({ engines: {}, arms: [['GET', '/api/settings', { status: 500, body: { error: 'disk full' } }]] });
   assert.equal(failed.doc.getElementById('jobs-root').childElementCount, 0, 'a failed settings read draws nothing');
   assert.match(failed.doc.getElementById('models-jobs-msg').textContent, /Could not load settings: disk full/);
-  const noConfig = await boot({ arms: [['GET', '/api/config', { status: 500, body: { error: 'boom' } }]] });
+  const noConfig = await boot({ engines: {}, arms: [['GET', '/api/config', { status: 500, body: { error: 'boom' } }]] });
   assert.equal(noConfig.doc.getElementById('jobs-root').childElementCount, 0, 'a failed config read draws nothing');
 });
 
@@ -755,7 +756,7 @@ test('22: a refusal with no JSON object in its body says its HTTP status, and fr
   assert.equal(bar(doc).querySelector('.mdl-save').disabled, true, 'drawn while the POST is out: busy');
   release();
   await settle();
-  assert.equal(doc.getElementById('models-jobs-msg').textContent, 'HTTP 400');
+  assert.equal(doc.getElementById('models-jobs-msg').textContent, 'The server answered 400.');
   assert.equal(bar(doc).querySelector('.note').textContent, '1 unsaved change');
   const save = bar(doc).querySelector('.mdl-save');
   assert.deepEqual([save.disabled, save.getAttribute('aria-busy'), save.textContent], [false, null, 'Save']);

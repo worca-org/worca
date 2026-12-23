@@ -3,7 +3,7 @@
 // and the facts of the run a chat follows. Nothing here knows a feature; the Shaper's half stays in
 // src/core/shape/changes.mjs and calls these. Pure over injected deps where it starts runs (startRun(body, extra),
 // nextRound, inherit), so the rules are tested without Express.
-import { readStoreMeta, projectDirOfRow } from './artifacts.mjs';
+import { readStoreMeta, projectDirOfRow } from './runs/run-rows.mjs';
 import { roundsOf, roundOrigin } from './run-rounds.mjs';
 import { runLanding, changesCardVerb } from '../shared/run-landing.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
@@ -46,7 +46,7 @@ export function runChangesCard({ text, run }) {
   const tags = run.tags || [];
   const labels = run.labels || [];
   // The set of the run it changes, never the install default. A run with none stored sends none; the start then
-  // guards a card start against a Permissive default (ui/server.mjs).
+  // guards a card start against a Permissive default (ui/server/run-start.mjs).
   const guardrailsId = run.guardrailsId || null;
   const withTags = (b) => ({ ...b, ...(guardrailsId ? { guardrailsId } : {}), ...(tags.length ? { tags } : {}), ...(labels.length ? { labels } : {}) });
   const body = landing.kind === 'round'

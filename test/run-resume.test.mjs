@@ -21,11 +21,8 @@ function wsSaved(id, wsKey, dirs) {
     workspace_meta: JSON.stringify({ workspaceId: wsKey, workspaceName: 'Pair', workspaceDescription: 'two parts', projects }) } };
 }
 
-test('the server serves the same three names, so its routes and the CLI share one rule', async () => {
+test('the server resumes by the same rule as the CLI', async () => {
   const server = await import('../ui/server.mjs');
-  assert.equal(server.ResumeError, ResumeError);
-  assert.equal(server.projectDirForKey, projectDirForKey);
-  assert.equal(server.resumeTargetDirs, resumeTargetDirs);
   assert.equal(server._testing.resumeTargetDirs, resumeTargetDirs);
 });
 

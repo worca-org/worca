@@ -175,7 +175,7 @@ test('a page that just loaded: an old address is replaced, a link finds its row 
     } },
     { name: 'a network failure on the page\'s read says so on the Providers tab too', run: async () => {
       const { doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': () => { throw new Error('offline'); } } });
-      assert.equal(doc.getElementById('providers-msg').textContent, 'offline');
+      assert.equal(doc.getElementById('providers-msg').textContent, "Worca's server could not be reached. Try again once the connection is back.");
       assert.equal(doc.querySelector('#providers-list .mv-providers'), null);
     } },
     { name: 'a failed GET /api/models still draws the Providers card; the Catalogue says why', run: async () => {

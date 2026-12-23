@@ -3,7 +3,7 @@
 // from scheduler.mjs runChains. Synchronous; tx() from db.mjs (never nested).
 import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
-import { getTicket, runningSinceOf } from './scheduler.mjs';
+import { runningSinceOf } from './scheduler.mjs';
 import { sequenceGroupFacts, sequenceOfPipeline } from './run-sequences.mjs';
 import { spendOfPipelines } from './stats.mjs';
 import { keptForPr } from './run-sequence-pr.mjs';
@@ -14,7 +14,7 @@ export class RunGroupError extends Error {
 }
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const qs = (list) => list.map(() => '?').join(', ');
-// D3: the stored CI verdict (pr_verdict, written by artifacts.mjs persistPrState) rides on the member's PR, as
+// D3: the stored CI verdict (pr_verdict, written by runs/run-record.mjs persistPrState) rides on the member's PR, as
 // readPrState spreads it, so a member whose History row has no PR yet still says "Checks failing". No Watch PR read:
 // this route stays one DB pass.
 const prOf = (r) => {

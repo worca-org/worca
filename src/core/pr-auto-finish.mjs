@@ -9,7 +9,8 @@
 
 import { PR_OPEN_LABELS, PR_SEQUENCE_WAITING, prExemptText } from '../shared/pr-auto.mjs';
 import { readRunPrAuto, setRunPrOutcome, logToRun } from './pr-auto.mjs';
-import { readPrState, readMemberPrStates, readPipelineStateById } from './artifacts.mjs';
+import { readPrState, readMemberPrStates } from './runs/run-record.mjs';
+import { readPipelineStateById } from './runs/run-lookup.mjs';
 import { branchExists, commitsAhead } from './git-info.mjs';
 import { addNotification } from './notifications.mjs';
 import { withBillTo, normalizeBillTo } from './billing.mjs';

@@ -6,7 +6,7 @@
 // graph — Save and Decline start the workflow-card event turn — or opens it on the canvas as a NEW unsaved workflow.
 import { cardKit, draftCardView, buildCardView, okChip } from './workflows/card-views.mjs';
 import { renderAutoProposal } from './auto-proposal.mjs';
-import { bareReason } from './action-errors.mjs';
+import { bareReason, failedTitle } from './action-errors.mjs';
 
 export const ASK_COMPOSER_CARD_TYPES = Object.freeze(['agent-draft', 'script-draft', 'workflow-build']);
 /** How old the library snapshot may get while a proposed draft card is on screen (a wizard save happens elsewhere). */
@@ -56,7 +56,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
     try { return { ok: true, body: await postCard(b, body) }; }
     catch (e) { return { ok: false, status: (e && e.status) || 0, error: (e && e.message) || 'failed', body: (e && e.body) || null }; }
   };
-  const notSaved = (r) => (r?.status === 0 ? 'It may not have been saved' : 'Not saved');   // no answer: nobody knows
+
   const draftBlocks = () => blocks().filter((x) => x && x.kind === 'card' && isDraftCard(x.card));
   const findDraft = (key) => { let found = null; for (const x of draftBlocks()) if (x.card.draft.key === key) found = x; return found; };
   // D12 on the cards' own buttons: the newest card of a key decides. An older proposed card is replaced; and the library
@@ -85,7 +85,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
     if (superseded(b)) return fail(b, `Not saved: a newer draft of "${c.draft.key}" replaced this one.`);
     const r = heldFor(b) ? { ok: true, key: c.draft.key }
       : kind === 'agent' ? await act('saveAgentDraft', c.draft) : await act('saveScriptDraft', c.draft);
-    if (!r || !r.ok) return fail(b, `${notSaved(r)}: ${(r && r.error) || 'failed'}`);
+    if (!r || !r.ok) return fail(b, `${failedTitle(r?.status)}: ${(r && r.error) || 'failed'}`);
     (kind === 'agent' ? lib.agents : lib.scripts).add(r.key);
     savedFrom.set(c.draft.key, b.id);
     recordFailed.delete(b.id);
@@ -96,7 +96,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
     if (!f.ok && f.status !== 409) {
       flipped.delete(b.id);                 // not recorded: shown unsaved (its Save records it), the sweep retries at the TTL
       recordFailed.set(b.id, now());
-      return fail(b, `Saved, but the card was not updated: ${bareReason(f.error)}`);
+      return fail(b, `Saved, but the card ${failedTitle(f.status, 'was not', 'may not have been')} updated: ${bareReason(f.error)}`);
     }
     return { ok: true, key: r.key };
   }
@@ -132,7 +132,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
       fail(b, 'Not saved. Check the commands this workflow runs (listed above), then save again to confirm them.');
       return;
     }
-    if (!f.ok) { fail(b, `${notSaved(f)}: ${f.error}`); return; }
+    if (!f.ok) { fail(b, `${failedTitle(f.status)}: ${f.error}`); return; }
     const turn = f.body && f.body.turn;
     if (turn && turn.error) fail(b, `Saved. Chat could not reply: ${turn.error}`);
   }
@@ -145,7 +145,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
   }
   async function decline(b) {
     const f = await flip(b, { state: 'declined' });
-    if (!f.ok) fail(b, `Not declined: ${f.error}`);
+    if (!f.ok) fail(b, `${failedTitle(f.status, 'Not declined', 'It may not have been declined')}: ${f.error}`);
   }
 
   /** The footer text a graph card shows for `key` (the composer's description): the newest live draft of it in this
@@ -233,7 +233,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
   }
 
   return {
-    /** A built card for ask-panel's buildCard: {el, handle?, dispose?} (handle.parts.graph + relayout for relayoutCards). */
+    /** A built card for chat/transcript.mjs buildCard: {el, handle?, dispose?} (handle.parts.graph + relayout for relayoutCards). */
     render(b) {
       const built = b.card && b.card.type === 'workflow-build' ? renderBuild(b) : { el: renderDraft(b), handle: null };
       const err = h('p', 'wfc-err');

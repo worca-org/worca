@@ -131,7 +131,7 @@ function walk(dir, out = []) {
 /** Block comments (newlines kept, so hit line numbers are real), then whole-line and trailing `// ` comments. */
 const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''))
   .split('\n').map((l) => (/^\s*\/\//.test(l) ? '' : l.replace(/\s\/\/\s.*$/, ''))).join('\n');
-const FILES = [...walk(join(ROOT, 'ui/public')), join(ROOT, 'test/fixtures/theme-kitchen-sink.html')];
+const FILES = [...walk(join(ROOT, 'ui/public')), ...walk(join(ROOT, 'src/shared')), join(ROOT, 'test/fixtures/theme-kitchen-sink.html')];
 const rel = (f) => relative(ROOT, f).split(sep).join('/');
 function scan(re, files = FILES) {
   const hits = [];
@@ -189,7 +189,8 @@ const GLYPH_ONLY = new RegExp(`(['"\`>])\\s*(?:[${GLYPHS}]|${GLYPH_ESC})\\s*(['"
 const CSS_GLYPH = new RegExp(`[${GLYPHS}↻❚]|\\\\0{0,2}(?:2304|2303|22ef|25be|25b4|25b8|25b7|25b2|25bc|2713|2715|2717|29c9|21bb|275a)(?![0-9a-f])|\\\\0{0,4}d7(?![0-9a-f])`, 'i');
 
 test('no text character used as an icon: a string or element text that is only a glyph (spec §1.3)', () => {
-  assert.deepEqual(scan(GLYPH_ONLY), []);
+  // The mark between an agent and its helper in a log line's source is text the server wrote: it is read, never drawn.
+  assert.deepEqual(scan(GLYPH_ONLY).filter((hit) => !hit.includes('const HELPER_MARK =')), []);
   const bad = ALL.flatMap((r) => decls(r.body, 'content').filter(([, v]) => CSS_GLYPH.test(v)).map(([, v]) => where(r, v)));
   assert.deepEqual(bad, []);
 });
@@ -1018,8 +1019,13 @@ test('charts: the guide sets their heights and text steps; off-scale SVG text si
 const STATE_CODES = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPEN', 'MERGED', 'CLOSED', 'UNKNOWN', 'UNAVAILABLE', 'FAILED', 'DRAFT',
   'BUTTON', 'SELECT', 'SPAN', 'MERGEABLE', 'CONFLICTING', 'PENDING', 'NONE', 'STALE'];
 const KICKER = new RegExp(`(['"\`])(?!(?:${STATE_CODES.join('|')})\\1)[A-Z][A-Z0-9 ·&/-]{2,}[A-Z0-9]\\1`);
-const KICKER_FILES = ['ui/public/app.js', 'ui/public/team-metrics-view.mjs'].map((f) => join(ROOT, f));
-test('no typed uppercase kicker in app.js or team-metrics-view.mjs (F-8, spec §1.3)', () => {
+const KICKER_DIRS = ['getting-started', 'history', 'models', 'new-run', 'projects', 'run-page', 'run-presets', 'runs', 'settings', 'shell',
+  'team-metrics', 'team-policy', 'workflows', 'workspace-map'];
+// brand-marks.mjs is left out: a brand writes its own name in capitals.
+const KICKER_FILES = ['app.js', 'page-util.mjs', 'router.mjs', 'team-metrics-view.mjs', 'diff-pane.mjs', 'detail-shell.mjs',
+  ...KICKER_DIRS.flatMap((d) => readdirSync(join(ROOT, 'ui/public', d)).filter((f) => f.endsWith('.mjs') && f !== 'brand-marks.mjs').map((f) => `${d}/${f}`))]
+  .map((f) => join(ROOT, 'ui/public', f));
+test('no typed uppercase kicker in app.js, its feature modules or team-metrics-view.mjs (F-8, spec §1.3)', () => {
   assert.equal(KICKER.test("l.textContent = 'FILES CHANGED';"), true);
   assert.equal(KICKER.test("method: 'GET'"), false);
   // Raw lines, not code(): app.js holds a string with `/*` that code() reads as a block comment, hiding ~1300 lines.

@@ -5,28 +5,28 @@
    raises an ancestor that owns a stacking context the target cannot escape.
    `pointer` (a target inside an open dialog) drops the scrim and rides above the
    modal layer instead. */
-.guide-scrim{position:fixed;inset:0;z-index:44;background:var(--scrim);}
+.guide-scrim{position:fixed;inset:0;z-index:calc(var(--z-nav) + 4);background:var(--scrim);}
 /* !important: a control may carry its own id-level position/z-index (#prompt has z-index:1) that
    would otherwise beat this transient class and leave the ringed control UNDER the scrim.
    The position is forced only on a STATIC control (guide-spot adds -static after reading
    the computed style): an absolutely positioned target — the Composer's floating rail —
    must keep its own position or it drops out of place. */
-.guide-target{z-index:45 !important;}
+.guide-target{z-index:calc(var(--z-nav) + 5) !important;}
 .guide-target-static{position:relative !important;}
-.guide-lift{z-index:45 !important;}
+.guide-lift{z-index:calc(var(--z-nav) + 5) !important;}
 .guide-lift-static{position:relative;}
 /* A lifted select wrapper keeps its chevron ON TOP of the elevated select (the
    pseudo-element would otherwise paint under the child's z-index). */
-.select-wrap.guide-lift::after{z-index:46;}
+.select-wrap.guide-lift::after{z-index:calc(var(--z-nav) + 6);}
 /* The ring never fades — it is the answer to "which control?". The pulse is a
    halo radiating OUT of it, so the mark stays solid and the motion draws the eye. */
-.guide-ring{position:fixed;z-index:46;pointer-events:none;border:2.5px solid var(--blue);border-radius:var(--r-sm);
+.guide-ring{position:fixed;z-index:calc(var(--z-nav) + 6);pointer-events:none;border:2.5px solid var(--blue);border-radius:var(--r-sm);
   animation:guide-pulse 1.8s ease-out infinite;}
 @keyframes guide-pulse{
   0%{box-shadow:0 0 0 0 var(--blue-ring);}
   100%{box-shadow:0 0 0 14px var(--blue-clear);}
 }
-.guide-balloon{position:fixed;z-index:47;display:flex;flex-direction:column;align-items:flex-start;gap:6px;
+.guide-balloon{position:fixed;z-index:calc(var(--z-nav) + 7);display:flex;flex-direction:column;align-items:flex-start;gap:6px;
   max-width:300px;padding:11px 14px 10px;background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r-card);
   box-shadow:var(--shadow-pop);color:var(--ink);font-size:13px;line-height:1.45;}
 .guide-balloon::before{content:'';position:absolute;top:-6px;left:calc(var(--arrow-x,20px) - 5px);width:10px;height:10px;
@@ -53,8 +53,8 @@
   35%{transform:translateY(-6px);}
   70%{transform:translateY(2px);}
 }
-.guide-layer.pointer .guide-ring{z-index:72;}
-.guide-layer.pointer .guide-balloon{z-index:73;}
+.guide-layer.pointer .guide-ring{z-index:calc(var(--z-tip) + 2);}
+.guide-layer.pointer .guide-balloon{z-index:calc(var(--z-tip) + 3);}
 
 
 

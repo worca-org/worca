@@ -29,7 +29,7 @@ before(async () => {
   delete process.env.WORCA_BROKER_URL;
   closeDbForTests();
   mod = await import('../ui/server.mjs');
-  wake = await import('../ui/routes/chat/run-events.mjs');
+  wake = { ...mod.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
   seqs = await import('../src/core/run-sequences.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

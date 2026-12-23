@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
+import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { pressEscape } from './helpers/popups.mjs';
@@ -18,7 +18,8 @@ const TERM_BLOCK = /\.term-pane\{\s*--term-bg:[^}]*\}/;
 test('opening the pane moves the toasts left of it, and the page content with them', () => {
   assert.ok(css.includes('body.term-open .app{margin-right:var(--term-w,460px);}'));
   assert.ok(css.includes('body.term-open .toasts{right:calc(var(--term-w,460px) + 20px);}'));
-  assert.match(css, /\.term-pane\{position:fixed;top:0;right:0;bottom:0;width:var\(--term-w,460px\);z-index:39;/);
+  const pane = css.match(/\.term-pane\{position:fixed;top:0;right:0;bottom:0;width:var\(--term-w,460px\);z-index:([^;]+);/);
+  assert.equal(zIndexOf(pane?.[1]), 39);
 });
 
 test('the icon strip lives in the run bars; the project title row keeps its terminal opener', () => {

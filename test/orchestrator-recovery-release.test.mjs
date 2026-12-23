@@ -39,7 +39,7 @@ const prevEnv = {};
 before(async () => {
   // This test needs BOTH slices of the phase in flight at once; at
   // WORCA_MAX_PARALLEL=1 the second never launches and the run dies on the 60 s
-  // tripwire. Pin the scheduler's default (scheduler.mjs#defaultMaxParallel).
+  // tripwire. Pin the scheduler's default (graph/dataflow.mjs#defaultMaxParallel).
   prevEnv.WORCA_MAX_PARALLEL = process.env.WORCA_MAX_PARALLEL;
   process.env.WORCA_MAX_PARALLEL = '4';
   sandboxHome = tmpDir('worca-recrel-home-');

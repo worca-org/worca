@@ -11,7 +11,7 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { repoSnapshot } from './helpers/repo-snapshot.mjs';
 import { runSettled } from './helpers/run-settled.mjs';
 
-// worcaHome() is <WORCA_HOME>/.worca-cc (src/core/projects.mjs worcaHome), not WORCA_HOME itself.
+// worcaHome() is <WORCA_HOME>/.worca-cc (src/core/home.mjs worcaHome), not WORCA_HOME itself.
 const home = join(useTempHome(after, 'worca-cc-wftkey-'), '.worca-cc');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const cleanup = [];

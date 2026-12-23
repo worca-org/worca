@@ -19,7 +19,7 @@ import { execEnvSetting, execEnvLimit, runRootMode } from '../settings.mjs';
 import { readRemoteAccessConfig, isRemoteMode } from '../remote-access.mjs';
 import { brokerEnabled } from '../broker-client.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
-import { execEnvOfRow } from '../artifacts.mjs';
+import { execEnvOfRow } from '../runs/run-state.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { validateEnvSpecChange, validateEnvBuild, validateSandboxConfig } from './env-proposal.mjs';
 import { securityToolFamily } from './security-tools.mjs';

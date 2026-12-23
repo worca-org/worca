@@ -4,7 +4,7 @@
 // and the browser render.
 import { buildGraphManifest } from '../../shared/graph/manifest.mjs';
 import { cleanText } from '../../shared/graph/assemble.mjs';
-import { slugify } from '../artifacts.mjs';
+import { slugify } from '../../shared/slug.mjs';
 import { GRAPH_DEFAULT_WORKFLOW, AUTO_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, workspaceVariants } from '../workflows.mjs';
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);

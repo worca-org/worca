@@ -34,7 +34,10 @@ import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { NO_ANSWER_MS, SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
 import { blockedGitFile } from './git-pointer.mjs';
 import { teamOverHttps, teamRepoState } from './git-free/team-repo.mjs';
-import { slugify, retainedWorkFor, checkoutRecordsFor, folderApplyRetainFor } from './artifacts.mjs';
+import { slugify } from '../shared/slug.mjs';
+import { retainedWorkFor, checkoutRecordsFor, folderApplyRetainFor } from './runs/run-state.mjs';
+import { runDirForRow } from './runs/run-rows.mjs';
+import { keepSavedPatches } from './checkout.mjs';
 import { getDb, prepare, tx } from './db.mjs';
 import { pruneWorkspaceGraph } from './workspace-map/graph.mjs';
 import { WORKSPACE_MAX_PROJECTS, scanDescriptionBudget } from '../shared/workspace-size.mjs';
@@ -342,7 +345,7 @@ function memberPaths(id) {
 /**
  * The roots hash of the member set a workspace spans NOW, or null when no such workspace. Its id
  * keeps the hash of the set it was created over (D1), so after a member change the two differ.
- * Synchronous: the scan launch guard (ui/server.mjs liveOverSet) runs without an await.
+ * Synchronous: the scan launch guard (liveOverSet of workspace-map/start.mjs) runs without an await.
  * @param {string} id
  * @returns {string|null}
  */
@@ -1371,22 +1374,16 @@ export async function deleteWorkspace(id) {
   ).all(id);
   for (const memberRow of memberRows) {
     if (retainedWorkFor(memberRow)) {
-      throw err(
-        `workspace has retained uncommitted work (pipeline ${memberRow.id}); recover or discard it first; ` +
-        'and copy any retained-work*.patch out of the workspace store before deleting, deletion removes it',
-        'RETAINED_WORKTREE',
-      );
+      throw err(`workspace has retained uncommitted work (pipeline ${memberRow.id}); recover or discard it first`, 'RETAINED_WORKTREE');
     }
     if (checkoutRecordsFor(memberRow)) {
-      throw err(
-        `workspace has a checked-out run (pipeline ${memberRow.id}); discard its checkout first`,
-        'RETAINED_WORKTREE',
-      );
+      throw err(`workspace has a checked-out run (pipeline ${memberRow.id}); discard its checkout first`, 'RETAINED_WORKTREE');
     }
-    // P5: a pending Folder member keeps its changes and copy until Apply or Discard; deleting the store strands the copy
+    // P5: a Folder member keeps its changes and copy until Apply or Discard; deleting the store strands the copy. Archive is
+    // the way out for changes that were never listed: those can be neither applied nor discarded.
     if (folderApplyRetainFor(memberRow)) {
       throw err(
-        `workspace has a run whose Folder changes are not applied yet (pipeline ${memberRow.id}); apply or discard them first`,
+        `workspace has a run whose Folder changes are not applied yet (pipeline ${memberRow.id}); apply or discard them, or archive that run, first`,
         'RETAINED_WORKTREE',
       );
     }
@@ -1394,6 +1391,8 @@ export async function deleteWorkspace(id) {
 
   const warnings = [];
   try {
+    // A patch of work that was discarded can be all that is left of it.
+    for (const r of memberRows) { const at = await keepSavedPatches(r, await runDirForRow(r)); if (at) warnings.push(`the saved patches of run ${r.id} are kept in ${at}`); }
     await rm(workspaceStorePath(id), { recursive: true, force: true });
   } catch (e) {
     warnings.push(`store cleanup failed: ${e && e.message ? e.message : 'error'}`);

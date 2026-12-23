@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { agentTypePillHtml } from '../ui/public/run-page/agent-groups.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -254,15 +255,13 @@ test('subGroupStatus: anyStop -> stop, else anyRun -> run, else done', async () 
 
 // ── from the former ui-subagent-type-pill suite: the per-sub-agent type pill (raw
 // subagent_type), escaped and present only when set.
-test('agentTypePillHtml: raw value, escaped, empty string when absent', async () => {
-  const { window } = await boot();
-  const { agentTypePillHtml } = window.__np;
+test('agentTypePillHtml: raw value, escaped, empty string when absent', () => {
   assert.equal(agentTypePillHtml('worca-cc-planner'), '<span class="agent-type-pill">worca-cc-planner</span>');
   assert.equal(agentTypePillHtml(''), '');
   assert.equal(agentTypePillHtml(null), '');
   assert.equal(agentTypePillHtml(undefined), '');
   // The "escaped" half of the name: the value is interpolated into innerHTML by
-  // rdAgentsBody and buildHdAgents, so markup must come back inert.
+  // the Agents tab, so markup must come back inert.
   assert.equal(agentTypePillHtml('<img src=x onerror=alert(1)>'),
     '<span class="agent-type-pill">&lt;img src=x onerror=alert(1)&gt;</span>');
   assert.equal(agentTypePillHtml('a"b'), '<span class="agent-type-pill">a&quot;b</span>');

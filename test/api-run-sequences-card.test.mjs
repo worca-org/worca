@@ -19,7 +19,7 @@ import { sequenceInputFromCard } from '../src/core/run-sequence-card.mjs';
 useTempHome(after); // outer isolation: the runs finish ASYNC in-process
 useSandboxHome(after); // settings.json resolves under HOME, never the developer's
 
-let homeDir, prevHome, srv, base, wsBase, mod, runs, getDb, store, seq, routes, scheduler, writeProjectSettings, gate;
+let homeDir, prevHome, srv, base, wsBase, mod, runs, getDb, store, seq, sequences, scheduler, writeProjectSettings, gate;
 let dir, gitKey, branch;
 const PICKED = 'feature/picked'; // a second branch, so a pick differs from the checked-out fallback
 const JSONH = { 'Content-Type': 'application/json' };
@@ -53,7 +53,7 @@ before(async () => {
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
   seq = await import('../src/core/run-sequences.mjs');
-  routes = await import('../ui/routes/runs/run-sequences.mjs');
+  sequences = mod.runSequences;
   scheduler = await import('../src/core/scheduler.mjs');
   gate = await import('../src/core/chat-source-branch-gate.mjs');
   ({ writeProjectSettings } = await import('../src/core/settings-cascade.mjs'));
@@ -576,7 +576,7 @@ test('a member that fails does not turn the sequence card failed', async () => {
   const link = sequenceCard({ sourceBranch: branch }, { state: 'started' });
   const { s, entry, done } = coreSequence(link.askThreadId, link.askCardId);
   try {
-    routes.sequenceRunKnown(entry, 'fa11ed01');
+    sequences.sequenceRunKnown(entry, 'fa11ed01');
     const runLink = store.getRunLink(link.askThreadId, entry.id);
     assert.equal(runLink.origin, 'sequence');
     assert.equal(runLink.cardId, null);
@@ -597,7 +597,7 @@ test("the link is best-effort (Δ4): a deleted chat and a run already linked nev
   const a = coreSequence(gone.askThreadId);
   try {
     assert.ok(store.deleteThread(gone.askThreadId));
-    assert.doesNotThrow(() => routes.sequenceRunKnown(a.entry, 'de1e7ed1'));
+    assert.doesNotThrow(() => sequences.sequenceRunKnown(a.entry, 'de1e7ed1'));
     assert.equal(memberRows(a.s.id)[0].pipeline_id, 'de1e7ed1');
     assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM ask_run_links WHERE run_id = ?').get(a.entry.id).n, 0);
     assert.equal(mod.askFollowers.get(gone.askThreadId), undefined, 'no follower for a deleted chat');
@@ -608,7 +608,7 @@ test("the link is best-effort (Δ4): a deleted chat and a run already linked nev
   const b = coreSequence(kept.askThreadId);
   try {
     store.linkRun(kept.askThreadId, { runId: b.entry.id, cardId: null, pipelineId: null, status: 'running', origin: 'track' });
-    assert.doesNotThrow(() => routes.sequenceRunKnown(b.entry, 'a1a1a1a1'));
+    assert.doesNotThrow(() => sequences.sequenceRunKnown(b.entry, 'a1a1a1a1'));
     assert.equal(memberRows(b.s.id)[0].pipeline_id, 'a1a1a1a1');
     assert.equal(store.listRunLinks(kept.askThreadId).length, 1);
     const followers = [...(mod.askFollowers.get(kept.askThreadId) || [])].filter((f) => f.runId === b.entry.id && !f.detached);

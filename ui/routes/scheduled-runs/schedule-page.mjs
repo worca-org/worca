@@ -5,8 +5,7 @@ import { actorOf, resolveIdentity } from '../../../src/core/identity.mjs';
 import { cancelWaitingMembers, startChainAnyway } from '../../../src/core/schedule-chains.mjs';
 import { listScheduleStarts } from '../../../src/core/schedule-history.mjs';
 import { parseScheduledFor } from '../../../src/shared/schedule/recurrence.mjs';
-import { badRequest, emitChanged, liveProbe, releaseAskCard, scheduleVerb } from '../../server.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
 /** An ISO instant with an offset or Z, as ms; null when absent; undefined when bad (a repeated key is bad too). */
 function instantParam(v) {
@@ -36,7 +35,7 @@ function chainIdOf(body, fields = ['chainId']) {
 }
 
 /** Run one bulk action on a chain: 400 for a bad body, 409 while another runs on it; `act` answers { status, body }. */
-async function chainAction(req, res, action, act, fields) {
+async function chainAction(ctx, req, res, action, act, fields) {
   const v = chainIdOf(req.body, fields);
   if (v.error) return badRequest(res, v.error);
   if (chainsBusy.has(v.chainId)) return res.status(409).json({ error: CHAIN_BUSY });
@@ -44,8 +43,8 @@ async function chainAction(req, res, action, act, fields) {
   try {
     const r = await act(v.chainId, v);
     if (r.status === 200) {
-      emitChanged('schedules-changed', action);
-      emitChanged('notifications-changed');
+      ctx.emitChanged('schedules-changed', action);
+      ctx.emitChanged('notifications-changed');
     }
     res.status(r.status).json(r.body);
   } catch (err) {
@@ -53,7 +52,7 @@ async function chainAction(req, res, action, act, fields) {
   } finally { chainsBusy.delete(v.chainId); }
 }
 
-export function register(app) {
+export function register(app, ctx) {
 
 // GET /api/schedules/history?limit=&offset=&from=&to= -> { starts } — past starts, newest first, with their outcome
 // (Done, the calendar's month). limit: a whole number from 1 (above 500 reads 500); offset: how many of the newest to
@@ -80,19 +79,19 @@ app.get('/api/schedules/history', (req, res) => {
 // POST /api/schedules/chains/cancel-waiting { chainId, expect? } -> { canceled } — a plain chain's "Cancel the N that
 // wait". `expect` is the N the confirm named: 409 and nothing canceled when another count waits now. A Chat card that
 // scheduled a canceled ticket goes back to `proposed`, as the single DELETE does.
-app.post('/api/schedules/chains/cancel-waiting', (req, res) => chainAction(req, res, 'cancel-waiting', async (chainId, { expect }) => {
-  const r = await chainVerbs.cancelWaitingMembers(chainId, { by: actorOf(req), isLive: liveProbe, expect });
+app.post('/api/schedules/chains/cancel-waiting', (req, res) => chainAction(ctx, req, res, 'cancel-waiting', async (chainId, { expect }) => {
+  const r = await chainVerbs.cancelWaitingMembers(chainId, { by: actorOf(req), isLive: ctx.liveProbe, expect });
   if (r.error) return { status: r.status, body: { error: r.error } };
-  for (const t of r.tickets || []) releaseAskCard(t);
+  for (const t of r.tickets || []) ctx.releaseAskCard(t);
   return { status: 200, body: { canceled: r.canceled } };
 }, ['chainId', 'expect']));
 
 // POST /api/schedules/chains/start-anyway { chainId } -> what POST /api/schedules/:id/run-now answers for run N, the
 // stopped chain's first missed member; once it started, the missed members after it wait for it again.
-app.post('/api/schedules/chains/start-anyway', (req, res) => chainAction(req, res, 'start-anyway', (chainId) => {
+app.post('/api/schedules/chains/start-anyway', (req, res) => chainAction(ctx, req, res, 'start-anyway', (chainId) => {
   const by = actorOf(req);
   const bySource = resolveIdentity(req).source;
-  return chainVerbs.startChainAnyway(chainId, { by, bySource, isLive: liveProbe, runNow: (id) => scheduleVerb('run-now', id, {}, { by, bySource }) });
+  return chainVerbs.startChainAnyway(chainId, { by, bySource, isLive: ctx.liveProbe, runNow: (id) => ctx.scheduleVerb('run-now', id, {}, { by, bySource }) });
 }));
 
 }

@@ -24,7 +24,7 @@
 .gv-import-script-h{font-size:12px;font-weight:700;margin:10px 0 4px;}
 .gv-import-script-v{margin:0;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--field);color:var(--ink);font-size:12px;white-space:pre-wrap;word-break:break-all;max-height:180px;overflow:auto;}
 
-/* Who raised an issue: the tag in an issue's head (app.js issueList). */
+/* Who raised an issue: the tag in an issue's head (history/detail-head.mjs issueList). */
 .issue-origin{font-size:var(--fs-caption);padding:1px 6px;border-radius:var(--r-xs);font-weight:700;}
 .origin-agent{background:var(--blue-bg);color:var(--blue-ink);}
 .origin-review{background:var(--field);color:var(--chip-ink);}

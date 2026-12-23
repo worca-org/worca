@@ -124,7 +124,7 @@ test('#555: a failed Team policy Install and a failed Check now are error toasts
       const installs = [];
       const { doc, go, settle } = await boot({
         fetchHandler: (u, opts) => {
-          if (u === '/api/marketplaces' && !opts.method) return json({ marketplaces: [MKT] });
+          if (u === '/api/marketplaces' && (opts.method || 'GET') === 'GET') return json({ marketplaces: [MKT] });
           if (u === '/api/plugins/install' && opts.method === 'POST') { installs.push(JSON.parse(opts.body)); return installStatus === 200 ? json({ ok: true }) : json({ error: 'clone failed' }, installStatus); }
           return null;
         },
@@ -343,7 +343,7 @@ test('Configure…: an installed plugin opens its settings pane with the policy\
         configGets.push(u);
         return json({ sources: [{ id: 'jira', schema: [{ key: 'baseUrl', label: 'Base URL' }, { key: 'projectKey', label: 'Project' }, { key: 'token', label: 'Token', secret: true }], values: { projectKey: 'OLD' } }], channels: [] });
       }
-      if (u.includes('/api/plugins') && !opts.method) return json({ plugins: [{ name: 'acme-jira', version: '1.3.0', enabled: true }], marketplaces: [] });
+      if (u.includes('/api/plugins') && (opts.method || 'GET') === 'GET') return json({ plugins: [{ name: 'acme-jira', version: '1.3.0', enabled: true }], marketplaces: [] });
       return null;
     },
   });

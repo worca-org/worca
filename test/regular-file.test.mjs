@@ -103,7 +103,7 @@ test('no plain synchronous read of an MCP config or a .git file is left', async 
   for (const e of readdirSync(root, { recursive: true })) {
     if (!String(e).endsWith('.mjs')) continue;
     readFileSync(join(root, String(e)), 'utf8').split('\n').forEach((line, i) => {
-      if (/readFile(?:Sync)?\((?:rc\.|this\.)?mcpConfigPath|readFile(?:Sync)?\((?:dotGit|join\([^)]*'\.git'\)|join\([^)]*'commondir'\)|cd),?/.test(line)) plain.push(`${e}:${i + 1}`);
+      if (/readFile(?:Sync)?\((?:[A-Za-z_$]+\.)?mcpConfigPath|readFile(?:Sync)?\((?:dotGit|join\([^)]*'\.git'\)|join\([^)]*'commondir'\)|cd),?/.test(line)) plain.push(`${e}:${i + 1}`);
     });
   }
   assert.deepEqual(plain, []);

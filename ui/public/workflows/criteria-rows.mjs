@@ -5,7 +5,7 @@
 import { el, btn } from './test-ui.mjs';
 import { notify } from '../feedback.mjs';
 import { icon } from '../icons.mjs';
-import { splitPatchSections } from '../diff-view.mjs';
+import { splitPatchSections } from '../../../src/shared/diff-view.mjs';
 import { trustLine } from '../../../src/shared/workflow-tests/criteria-text.mjs';
 import { inSentence } from '../../../src/shared/workflow-tests/project-text.mjs';
 import { proofFound } from '../../../src/shared/workflow-tests/exact-checks.mjs';

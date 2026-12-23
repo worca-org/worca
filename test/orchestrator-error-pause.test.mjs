@@ -4,11 +4,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { projectKey } from '../src/core/store.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -72,6 +74,77 @@ test('setup throw BEFORE the worktree exists (run root) -> paused with no checko
   assert.ok(!seen.some((cwd) => cwd === dir), 'the user\'s live checkout was never an agent cwd');
   const done = readPipelineForResume(orch1.state.id);
   assert.equal(done.row.status, 'done');
+});
+
+test('a run paused before its set-up resumes with what it was told at its start: the source, the branch, the round, each project of a workspace', async () => {
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  /** A project with a branch dev2 that is one commit ahead. */
+  const repo = () => {
+    const dir = gitDir();
+    git(dir, 'switch', '-q', '-c', 'dev2'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'on dev2'); git(dir, 'switch', '-q', '-');
+    return { dir, dev2: git(dir, 'rev-parse', 'dev2') };
+  };
+  /** Pause the run in the queue, let the set-up of `failed` resumes fail (`tried`: once the branch it tries is on record), and
+   *  return the branch records of the one that worked. */
+  const resumed = async (opts, { failed = 0, at = '_tryGitEnv', tried = false } = {}) => {
+    const first = createOrchestrator({ prompt: 'write the docs', auto: true, claude: { mock: true }, runners: runners(), ...opts });
+    first._takeRunSlot = async () => { first.pause(); first._checkPause(); };
+    assert.equal((await first.run()).status, 'paused');
+    const { branch: told, workspace, ...rest } = opts;   // a resume names neither the branch nor a member's own pair
+    for (let left = failed; ; left -= 1) {
+      const saved = readPipelineForResume(first.state.id);
+      const orch = createOrchestrator({ ...rest, ...(workspace ? { workspace: { ...workspace, projects: workspace.projects.map(({ branch, ...p }) => p) } } : {}),
+        auto: true, claude: { mock: true }, runners: runners(), resume: saved });
+      const real = orch[at];
+      if (left > 0) orch[at] = (...a) => { if (tried && !Object.keys(orch.state.branches || {}).length) return real.apply(orch, a); throw new Error('no space left on the disk'); };
+      let seen = null;
+      orch.on('state', (s) => { if (!seen && Object.values(s.branches || {}).some((b) => b.worktreeDir)) seen = structuredClone(s.branches); });
+      const r = await orch.resume();
+      assert.equal(r.status, left > 0 ? 'paused' : 'done', JSON.stringify(r));
+      if (left <= 0) return { records: seen, branch: JSON.parse(readPipelineForResume(first.state.id).row.branch) };
+    }
+  };
+  const roundOf = { pipelineId: 'aaaa0001', round: 2, request: 'Fix the checks', by: 'watch', kinds: ['checks'] };
+  const project = async (branch, opts) => { const { dir, dev2 } = repo(); if (branch.roundOf) git(dir, 'branch', branch.feature, 'dev2'); const { records, branch: saved } = await resumed({ projectDir: dir, branch }, opts); return { dir, dev2, br: records[projectKey(dir)], saved }; };
+  await checkRows([
+    { name: 'a source and a branch', run: async () => {
+      const { br, dev2 } = await project({ source: 'dev2', feature: 'feat/told' });
+      assert.deepEqual([br.source, br.feature, br.startHead], ['dev2', 'feat/told', dev2]);
+    } },
+    { name: 'a source, a branch, and a set-up that failed on the first resume', run: async () => {
+      const { br, dev2 } = await project({ source: 'dev2', feature: 'feat/told' }, { failed: 1 });
+      assert.deepEqual([br.source, br.feature, br.startHead], ['dev2', 'feat/told', dev2]);
+    } },
+    { name: 'on its source branch', run: async () => {
+      const { br, saved } = await project({ source: 'dev2', sameAsSource: true });
+      assert.deepEqual([br.source, br.sameAsSource, br.feature === 'dev2', !!saved.mergeBack], ['dev2', true, false, true]);
+    } },
+    ...[[0], [1], [1, '_syncMemberBase'], [1, '_tryGitEnv', true]].map(([failed, at, tried]) => ({ name: `a fix round, ${failed} set-ups failed ${at || ''}${tried ? ', the checkout itself' : ''}`, run: async () => {
+      const { br, saved } = await project({ source: 'dev2', feature: 'feat/pr', roundOf, resolves: { runId: 'aaaa0001', member: null } }, { failed, at, tried });
+      assert.deepEqual([br.feature, br.reusedExisting, br.roundOf, br.resolves], ['feat/pr', true, roundOf, { runId: 'aaaa0001', member: null }]);
+      assert.deepEqual([saved.roundOf, saved.start], [roundOf, undefined]);
+    } })),
+    { name: 'a workspace: one project has its own pair', run: async () => {
+      const own = repo(); const other = repo();
+      git(own.dir, 'branch', 'dev3', 'dev2');
+      const branch = { source: 'dev2', feature: 'feat/ws' };
+      const projects = [own, other].map(({ dir }) => ({ projectDir: dir, projectKey: projectKey(dir), projectName: dir === own.dir ? 'own' : 'other', branch: dir === own.dir ? { source: 'dev3', feature: 'feat/mine' } : branch }))
+        .sort((a, b) => (a.projectKey < b.projectKey ? -1 : 1));
+      const { records } = await resumed({ projectDir: projects[0].projectDir, workspace: { id: 'wks-told-0000aaaa', key: 'wks-told-0000aaaa', name: 'Told', description: '', projects }, branch });
+      const of = (r) => { const b = records[projectKey(r.dir)]; return [b.source, b.feature]; };
+      assert.deepEqual([of(own), of(other)], [['dev3', 'feat/mine-own'], ['dev2', 'feat/ws-other']]);
+    } },
+    { name: 'nothing: it gets a branch of its own, not one that has the name already', run: async () => {
+      const { dir } = repo();
+      const flags = process.env.WORCA_FLAGS;
+      process.env.WORCA_FLAGS = 'smartRunNaming';
+      try {
+        git(dir, 'branch', 'feat/rate-limiter-api', 'dev2');
+        const { records } = await resumed({ projectDir: dir, prompt: 'Rate limiter for the api' });
+        assert.match(records[projectKey(dir)].feature, /^feat\/rate-limiter-api-[0-9a-f]{8}$/);
+      } finally { if (flags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = flags; }
+    } },
+  ]);
 });
 
 test('a throw inside _engineRun before the scheduler (extras) -> paused; resume completes', async () => {

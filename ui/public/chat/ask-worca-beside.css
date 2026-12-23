@@ -38,7 +38,7 @@ body.term-open .topnav-ask{min-width:32px;padding:0 8px;justify-content:center;}
 body.term-open .topnav-ask-label{display:none;}
 body.term-open .topnav-ask-dot{top:4px;right:4px;}
 @media (max-width:1080px){
-  .ask-side{position:absolute;inset:0 0 0 auto;z-index:38;width:100%;border-left:0;}
+  .ask-side{position:absolute;inset:0 0 0 auto;z-index:calc(var(--z-panel) + 8);width:100%;border-left:0;}
   .ask-side-grip{display:none;}
   body.ask-side-open .toasts{bottom:calc(var(--ask-side-dock-h,240px) + 12px + env(safe-area-inset-bottom,0px));}
 }
@@ -62,17 +62,17 @@ body.term-open .topnav-ask-dot{top:4px;right:4px;}
 .ask-transcript{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
   padding:18px 20px 8px;overflow-anchor:auto;}
 /* .ask-transcript is only the scrollport; every message lands in this column
-   (ask-panel.mjs renderTranscript), which carries the stack + gap and the cap. */
+   (transcript.mjs renderTranscript), which carries the stack + gap and the cap. */
 .ask-transcript-col{width:100%;max-width:var(--ask-col-max);margin-inline:auto;display:flex;flex-direction:column;gap:16px;}
 .ask-msg{display:flex;flex-direction:column;gap:6px;}
 /* The entry rise is OPT-IN, per message. A live row is patched in place, but a
    structural flush (ask-start, ask-done, a new message) still rebuilds the whole
    column — so an `animation` on the bare `.ask-msg` replayed the 10px rise and
-   the fade on every message already on screen. ask-panel.mjs stamps the
+   the fade on every message already on screen. transcript.mjs stamps the
    attribute from its ledger of rows the transcript has shown before, and on
    nothing else. */
 .ask-msg[data-ask-enter]{animation:wr-rise .2s cubic-bezier(.2,.7,.3,1) both;}
-/* #959: in the conversation the ROW rises (data-ask-enter, ask-panel.mjs's ledger), never the card in it: a card's
+/* #959: in the conversation the ROW rises (data-ask-enter, transcript.mjs's ledger), never the card in it: a card's
    own rise replayed on every rebuild, a switch back included. */
 .chat-convo .ask-msg .ask-card{animation:none;}
 .ask-user-bubble{align-self:flex-end;max-width:78%;padding:10px 14px;border-radius:var(--r-card) var(--r-card) var(--r-sm) var(--r-card);

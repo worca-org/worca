@@ -3,10 +3,10 @@
 import { parseIdList } from '../../../src/core/chat/allowlist.mjs';
 import { renderTest } from '../../../src/core/chat/renderers.mjs';
 import { readPluginConfig } from '../../../src/core/plugin-config.mjs';
-import { badRequest, channelHost, chatNotifier, chatRefusals } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // /api/chat* -> channel worker status + test delivery (design §4.8). Prefs ride
@@ -15,13 +15,13 @@ export function register(app) {
 /** Channel status rows + each channel's command reach: how many chats may send
  *  commands, and the last command refused (hidden once its chat is allowed). */
 function chatStatusRows() {
-  const entries = channelHost.list();
-  return channelHost.status().map((row) => {
+  const entries = ctx.channelHost.list();
+  return ctx.channelHost.status().map((row) => {
     const entry = entries.find((e) => e.plugin === row.plugin && e.channelId === row.channelId);
     let ids = [];
     try { ids = parseIdList(readPluginConfig(row.plugin, entry?.configSchema || []).allowedChatIds); }
     catch { /* unreadable config: nobody is allowed */ }
-    const refused = chatRefusals.get(`${row.plugin}/${row.channelId}`) || null;
+    const refused = ctx.chatRefusals.get(`${row.plugin}/${row.channelId}`) || null;
     return {
       ...row,
       commands: { allowed: ids.length, lastRefused: refused && !ids.includes(refused.chatId) ? refused : null },
@@ -37,7 +37,7 @@ app.post('/api/chat/test', async (req, res) => {
   const { plugin, channelId } = req.body || {};
   if (!plugin || !channelId) return badRequest(res, 'plugin and channelId are required');
   try {
-    res.json(await chatNotifier.sendTest(plugin, channelId, renderTest()));
+    res.json(await ctx.chatNotifier.sendTest(plugin, channelId, renderTest()));
   } catch (err) {
     // Connector-outcome convention: caller correctness -> HTTP status; delivery
     // outcomes ride a 200 envelope elsewhere, but a missing channel/config is

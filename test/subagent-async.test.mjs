@@ -132,7 +132,7 @@ test('task_notification: usage fills durationMs/tokens when sent; a usage-less o
       const r = orch.state.subAgents[0];
       assert.equal(r.status, 'finished');
       assert.equal(r.durationMs ?? null, null, 'no fabricated figure');
-      assert.ok(r.finishedAt, 'hdSubDuration falls back to finishedAt − startedAt (real wall time here)');
+      assert.ok(r.finishedAt, 'subDuration (agent-groups.mjs) falls back to finishedAt − startedAt (real wall time here)');
     } },
   ]);
 });

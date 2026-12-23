@@ -7,6 +7,7 @@
 // group page's head does: Cancel the rest, Plan again, and Build anyway for open plans; a stop of its planning run
 // (`planning`) offers no Skip. Neither says how many runs wait: none does yet. A card told while the build workflow could
 // not take the plans (`noRetry`) offers only Cancel the rest: a new planning run would stop the same way.
+import { failureText } from '../action-errors.mjs';
 import { isGrowStop, sequenceStopAlso, sequenceStopHead, sequenceStopLine, sequenceVerbWord, SEQUENCE_VERB_DONE } from '../../../src/shared/run-sequence-words.mjs';
 import { reviewReasonText } from '../../../src/shared/reviewer-stop-words.mjs';
 import { stateMark } from '../../../src/shared/chat-widgets/view.mjs';
@@ -97,7 +98,7 @@ export function buildSequenceStopCard(block, ctx) {
       });
       if (!res || !res.ok) refusal = res ? await refusalOf(res) : 'The request failed.';
     } catch (e) {
-      refusal = String((e && e.message) || e || 'The request failed.');
+      refusal = failureText(e);
     }
     // A success needs no repaint: the route flips the card and its ask-message frame redraws it.
     if (refusal) { err.textContent = refusal; lock(false); }

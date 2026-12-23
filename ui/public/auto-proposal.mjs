@@ -193,7 +193,7 @@ export function renderAutoProposal(proposal, {
       bands = proposalBands(p, state.nodes, { pick });
       if (graph) graph.setBands(bands);
     },
-    // A canvas well's description footers: ask-panel relayoutCards hands it the library's text once it loads.
+    // A canvas well's description footers: chat/transcript.mjs relayoutCards hands it the library's text once it loads.
     ...(well ? { setDescriptions: (of) => (well ? well.setDescriptions(of) : false) } : {}),
     /** Re-measure after the host attached `el` (a detached host has clientWidth 0 ⇒ the 702 default was used).
      *  A host built with an explicit `width` keeps it as the last fallback, so a bare

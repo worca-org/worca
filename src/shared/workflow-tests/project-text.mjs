@@ -345,3 +345,11 @@ export const MOST_FILES_HINT = 'Added, changed and removed files all count.';
 export const PLUGINS_OFF_PERSONAL = 'Your personal Claude Code plugins, skills and hooks are switched off.';
 export const PLUGINS_OFF_PROJECT = "The project's own instructions stay on. Its hooks and plugins are switched off.";
 export const pluginsEngineNoteLine = (label) => `Steps on ${label} still use ${label}'s own plugins and settings. Pretend switches off only Claude Code's.`;
+
+// What Pretend cannot stand in for.
+export const FILE_SERVER_WHY = "Worca can't pretend for servers from a project file.";
+/** The line for a server from a project file (`.mcp.json` / worca's root config): Connectors cannot Test it. */
+export const fileServerOffLine = (name) => `${name} is switched off: ${FILE_SERVER_WHY}`;
+/** The line for steps on another engine (user decision 2026-10-27: pretend stays allowed, the dialog warns):
+ *  `--strict-mcp-config` and the claude.ai belt are Claude Code's, so that engine's own MCP settings still load. */
+export const engineNoteLine = (label) => `Steps on ${label} can still use connectors from ${label}'s own settings. Pretend can't stop those.`;

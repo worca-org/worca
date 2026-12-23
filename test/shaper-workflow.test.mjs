@@ -9,9 +9,9 @@ import { realPortsFn } from './helpers/graph-ports.mjs';
 import {
   GRAPH_SHAPER_WORKFLOW as G,
   SHAPER_WORKFLOW_ID,
-  shaperGraphFingerprint,
   SHAPER_SHIPPED_FINGERPRINTS,
 } from '../src/core/graph/shaper-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 const node = (id) => G.nodes.find((n) => n.id === id);
 const into = (nodeId, port) => G.wires.filter((w) => w.to.node === nodeId && w.to.port === port);
@@ -95,11 +95,11 @@ test('n_split and n_sweep ask questions; no node pins a model, effort or engine'
 });
 
 test('wf_plans fingerprint: stable, and the current shape is not listed as a prior one', () => {
-  assert.equal(shaperGraphFingerprint(G), 'n_end,n_plan,n_split,n_sweep,n_task|w1,w2,w3,w4,w5,w6,w7');
+  assert.equal(presentationGraphFingerprint(G), 'n_end,n_plan,n_split,n_sweep,n_task|w1,w2,w3,w4,w5,w6,w7');
   // Geometry and config are not part of the shape.
   const moved = { nodes: G.nodes.map((n) => ({ ...n, x: n.x + 7, config: {} })), wires: G.wires };
-  assert.equal(shaperGraphFingerprint(moved), shaperGraphFingerprint(G));
+  assert.equal(presentationGraphFingerprint(moved), presentationGraphFingerprint(G));
   assert.deepEqual([...SHAPER_SHIPPED_FINGERPRINTS], [], 'first ship: no prior shapes');
   assert.ok(Object.isFrozen(SHAPER_SHIPPED_FINGERPRINTS));
-  assert.ok(!SHAPER_SHIPPED_FINGERPRINTS.includes(shaperGraphFingerprint(G)));
+  assert.ok(!SHAPER_SHIPPED_FINGERPRINTS.includes(presentationGraphFingerprint(G)));
 });

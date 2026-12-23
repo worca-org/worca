@@ -13,6 +13,7 @@ import { dropItem, fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } fro
 import { readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
 import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT } from '../src/cli/secrets.mjs';
+import { CLI_PRIME_COMMANDS } from '../src/cli/commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 const PTY = { skip: !ptyAvailable() };
 // A terminal run's one stream, in run()'s shape, for the checks that read stdout and stderr.
@@ -226,8 +227,7 @@ test('a command outside CLI_PRIME_COMMANDS under a never-answering store exits b
   assert.equal(r.code, 0, r.stderr);
   assert.ok(r.ms < 8000, `took ${r.ms} ms`);
   assert.equal(readFakeCalls(sb.state).length - before, 0, 'no store call');
-  // The CLI module runs main() on import, so its prime list is read from the source.
-  assert.match(readFileSync(CLI, 'utf8'), /export const CLI_PRIME_COMMANDS = Object\.freeze\(\['', 'resume', 'models', 'proxy', 'container'\]\);/);
+  assert.deepEqual(CLI_PRIME_COMMANDS, ['', 'resume', 'models', 'proxy', 'container']);
 });
 
 test('worca resume with the fake store resolves a vaulted bridged key in-process', async () => {

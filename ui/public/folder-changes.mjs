@@ -3,9 +3,9 @@
 // Discard. DOM over an injected `doc`, network over an injected `fetch`; no work at import. Paths shown here are
 // the server's (`/`-separated in changes.json and apply-plan on every OS); every path goes in through textContent.
 
-import { kindChip } from './run-kind.mjs';
+import { folderMembersOf, isFolderRun, kindChip } from './run-kind.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
-import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { ENDED_SET, TERMINAL_SET } from '../../src/shared/run-status.mjs';
 import { button, h as el } from './dom.mjs';
 import { strokeSvg } from './icons.mjs';
 import { jsonResult, refusalText } from './http.mjs';
@@ -31,6 +31,22 @@ export function folderDoneWords(state, total) {
   const sub = total == null ? '' : total === 0 ? 'No files changed' : `${filesWord(total)} changed`;
   return { lead, sub };
 }
+
+/** Whether Archive and Delete of a run take the only copy of its work: Folder changes nobody applied, or the files of a run
+ *  without a project that are still in the run's own folder.
+ *  Its History row says so (the server looked for the copy). Until a row that knows how the run ended has loaded, the run's own
+ *  records do. */
+export function hasUnappliedCopy(row, run = null) {
+  if (!run || (row && (row.unappliedCopy === true || TERMINAL_SET.has(row.status)))) return !!row && row.unappliedCopy === true;
+  const st = (run._rdData && run._rdData.data && run._rdData.data.state) || run;
+  const left = (br) => !!(br && br.copyDir) && !['applied', 'discarded'].includes(br.changes && br.changes.state);
+  const members = folderMembersOf(st);
+  return members.length ? members.some((m) => left(st.branches && st.branches[m.memberKey])) : isFolderRun(run) && left(st.branch);
+}
+
+/** What the confirm of such a run says, and of a run without a project whose files could not be moved to where they are kept. */
+export const UNAPPLIED_COPY_LOST = 'Changes that were not applied to your folder are deleted for good.';
+export const ONLY_COPY_LOST = 'The files this run made are only in its own folder. They are deleted for good.';
 
 export function applyBarModel({ status, changes } = {}) {
   if (!ENDED_SET.has(status)) return null;

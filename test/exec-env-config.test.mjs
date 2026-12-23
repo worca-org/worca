@@ -361,7 +361,7 @@ test('preflight checks the credential the relay signs the run engine`s calls wit
 });
 
 test('propose_run\'s execEnv and the chat rules name the engines a sandbox runs from the catalog (REMOTE_ENGINES), never a copied list', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const { ASK_SYSTEM_RULES } = await import('../src/core/ask/prompt.mjs');
   const { REMOTE_ENGINES: remote } = await import('../src/shared/exec-env.mjs');

@@ -1,5 +1,5 @@
 // ui/public/about-links.mjs
-// The About card's outbound links. Split out of app.js's paintAbout so a test can
+// The About card's outbound links. Split out of settings/settings-page.mjs's paintAbout so a test can
 // drive it against the real #about-card markup without booting the whole app —
 // app.js has no exports at all. Pure DOM in, pure DOM out; no fetch, no listeners.
 

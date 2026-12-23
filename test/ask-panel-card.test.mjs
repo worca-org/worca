@@ -1149,7 +1149,7 @@ test('Ask draft card: a Save whose record got no answer says that the server cou
   clickText(ctx.doc.querySelector('.ask-ccard [aria-label="New agent"]'), 'Save agent');
   await ticks(ctx);
   assert.equal(ctx.doc.querySelector('.ask-ccard[data-card-id="card_0000c043"] p.wfc-err[role="status"]').textContent,
-    "Saved, but the card was not updated: Worca's server could not be reached");
+    "Saved, but the card may not have been updated: Worca's server could not be reached");
 });
 
 test('Ask draft card: a Save whose record failed shows the card unsaved (Save records it again) and the sweep retries it at the TTL', async () => {

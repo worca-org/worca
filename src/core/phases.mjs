@@ -1,23 +1,19 @@
 // src/core/phases.mjs
 //
-// Per-phase agent runners. Each runner:
-//   - loads the matching agents/*.md body (passed in via ctx.agentPrompts) and uses it
-//     as the *appended* system prompt, *prepended* with the preflight toolInstruction,
-//   - builds a per-role task prompt that ALSO carries the MOCK markers the offline mock
-//     runner parses (MOCK_ROLE / MOCK_OUT / MOCK_JSON / MOCK_CYCLE / MOCK_IN / MOCK_BASE),
-//     so a full pipeline can run with WORCA_MOCK=1 without spawning claude,
-//   - sets allowedTools appropriate for the role,
-//   - calls runClaude, then reads the produced artifact back through protocol and returns
-//     the contracted shape.
+// What every agent of a run is spawned with, as text and options: the system prompt (the tool
+// instruction, the agent's own body, the run's memory), the blocks a task prompt is put together
+// from (directions, fan-out and sub-agent rules, workspace context, questions and forms, siblings,
+// diff instructions, a node's ports) and runOpts, which turns a run's settings into spawn options.
+// Nothing here starts an agent: graph/executor.mjs builds the prompt from these and spawns it.
 //
-// If an agent .md body is missing/empty, each runner falls back to a sensible inline role
-// prompt so the system prompt is never empty. Interface is locked by docs/ARCHITECTURE.md §3.5.
+// A prompt also carries the markers the offline mock runner parses (MOCK_ROLE / MOCK_OUT /
+// MOCK_JSON / MOCK_CYCLE / MOCK_IN / MOCK_BASE), so a full pipeline can run with WORCA_MOCK=1.
 
 import { runClaude } from './claude-runner.mjs';
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
 import { readClarify, readReview } from './protocol.mjs';
-import { writeClarify, readClarifyRow } from './artifacts.mjs';
+import { writeClarify, readClarifyRow } from './runs/run-record.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';

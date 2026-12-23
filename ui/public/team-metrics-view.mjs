@@ -1,7 +1,7 @@
 // ui/public/team-metrics-view.mjs
 // Team metrics page renderers (team-metrics-design.md §4.10; mockup boards 1–3). Pure DOM:
 // every function takes an aggregate() result (src/shared/team-metrics/aggregate.mjs) and
-// returns detached elements. app.js owns fetch, mounting and delegated events.
+// returns detached elements. team-metrics/metrics-page.mjs owns fetch, mounting and delegated events.
 import { niceScale, roundedTopBar, savedMultChip } from './stats-view.mjs';
 import { safeHttpUrl, recordTags } from '../../src/shared/team-metrics/aggregate.mjs';
 import { dimensionLabel } from '../../src/shared/tag-dimensions.mjs';

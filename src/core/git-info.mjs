@@ -1,7 +1,6 @@
 // src/core/git-info.mjs
 // Read-only git facts + gh (GitHub CLI) actions that the History UI needs.
-// Imports neither worktree.mjs nor artifacts.mjs, so artifacts.mjs and the UI
-// server can both import it without the worktree.mjs <-> artifacts.mjs cycle.
+// Imports neither worktree.mjs nor the run store (src/core/runs/): both import it.
 // Read-only host calls pass the shared limit window (ghRead); Worca's own PR writes drop the shared PR-status answers.
 // Every command goes through an injectable runner (_testing.setRunner) so tests
 // never shell out to real git/gh/GitHub. Nothing here ever throws.
@@ -276,7 +275,7 @@ export async function diffNumstat(projectDir, base, head, pathspecs = [], { env 
  * from the user's own ~/.gitconfig and apply to every worktree — and
  * `diff.external`/`GIT_EXTERNAL_DIFF` replaces the patch wholesale, emitting no
  * `diff --git` line at all. Pin all four so the header shape those parsers
- * (ask/tools.mjs, ui/public/diff-view.mjs) rely on is ours, not the user's.
+ * (ask/tools.mjs, src/shared/diff-view.mjs) rely on is ours, not the user's.
  * `color.diff`/`color.ui = always` is the same class of setting — it wraps every
  * header in SGR escapes, which no parser here strips — so `--no-color` is pinned too.
  * `diff.submodule = diff` is the same class one level down: git spawns an INNER

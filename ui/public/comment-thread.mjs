@@ -1,5 +1,5 @@
 // comment-thread.mjs — pure helpers for the Diff tab's comment layer. DOM-free on
-// purpose (pattern: diff-view.mjs / log-line.mjs) so node:test covers them without
+// purpose (pattern: src/shared/diff-view.mjs and log-line.mjs) so node:test covers them without
 // jsdom. app.js imports both.
 
 /**

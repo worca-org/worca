@@ -2,10 +2,8 @@
 // `_tileGeom`) as pure numbers. While a round builds, every slide or scene is a 1920×1080 tile on one board; once the
 // frame holds the run doc, a deck is one fitted slide beside its rail and a video one fitted frame above its timeline.
 // No DOM, no timers: stage-model.mjs reads the layout and the marks from here, kind-chrome.mjs the board message.
-//
-// A browser module cannot reach src/core, so the kind predicates repeat src/core/design/kinds.mjs over the shared list.
 
-import { DECK_KINDS } from '../../../src/shared/design-names.mjs';
+import { isBoardKind } from '../../../src/shared/design-names.mjs';
 
 /** Every board kind's canvas (P1's `validatePlan`: exactly 1920×1080). */
 export const BOARD_CANVAS = Object.freeze({ w: 1920, h: 1080 });
@@ -39,16 +37,6 @@ const TILE_R = 8;
 const BOARD_BG = '#101217';
 
 const NOUNS = Object.freeze({ web: 'section', presentation: 'slide', pitch: 'slide', video: 'scene', document: 'section' });
-
-/** Whether `kind` is a slide deck (`presentation` or `pitch`). */
-export function isDeckKind(kind) {
-  return DECK_KINDS.includes(kind);
-}
-
-/** Whether `kind` builds as a board of 1920×1080 tiles: a deck or a video. */
-export function isBoardKind(kind) {
-  return isDeckKind(kind) || kind === 'video';
-}
 
 /** `n` of a kind's units: `12 slides`' noun, singular only at 1. */
 export function unitNoun(kind, n) {

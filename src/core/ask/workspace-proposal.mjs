@@ -177,7 +177,7 @@ export function createWorkspaceChangeValidator(r) {
 }
 
 /** The chat's workspace as the one a change is about when it names none; a create names its own members.
- *  The tool (tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
+ *  The tool (project-tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
 export function pin(input, pinnedScope) {
   const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   return pinnedScope?.workspaceId && str(inp.kind) !== 'create' && !str(inp.workspaceId) ? { ...inp, workspaceId: pinnedScope.workspaceId } : inp;

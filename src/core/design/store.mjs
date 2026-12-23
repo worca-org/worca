@@ -11,17 +11,17 @@ import {
   DesignError, DESIGN_KINDS, DESIGN_ID_RE, BUILD_ID_RE, newDesignId, newBuildId, newAgentId, sectionIdProblem,
 } from './ids.mjs';
 import { designDir, ensureDesignFolders } from './paths.mjs';
-import { DESIGN_FAST_DEFAULT, DESIGN_PICTURES_DEFAULT, DESIGN_PICTURE_NAME_RE } from '../../shared/design-names.mjs';
+import {
+  CONTINUABLE_BUILD_STATUSES, DESIGN_FAST_DEFAULT, DESIGN_PICTURES_DEFAULT, DESIGN_PICTURE_NAME_RE, OPEN_BUILD_STATUSES,
+} from '../../shared/design-names.mjs';
 import { IMAGE_SHAPES, IMAGES_MAX_PROMPT } from '../../shared/image-services.mjs';
 import { MUSIC_KINDS, SOUND_LIMITS } from '../../shared/sound-services.mjs';
 import { isObj } from '../../shared/is.mjs';
 
+export { CONTINUABLE_BUILD_STATUSES, OPEN_BUILD_STATUSES };
+
 /** C-5 `design-build.status`. */
 export const BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating', 'paused', 'done', 'stopped', 'error', 'interrupted']);
-/** A build in one of these is still running or can resume: `paused` is open, `interrupted` is not (L1.18). */
-export const OPEN_BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating', 'paused']);
-/** Build statuses a Continue (the Resume button) picks up; `done` too, but only with reason `partial`. */
-export const CONTINUABLE_BUILD_STATUSES = Object.freeze(['paused', 'interrupted', 'stopped', 'error']);
 /** C-5 `design-agent.status`. */
 export const AGENT_STATUSES = Object.freeze(['starting', 'thinking', 'writing', 'reading', 'waiting', 'retrying', 'done', 'stopped', 'error', 'interrupted']);
 /** `designs.status` is `empty` until a first build, then mirrors its current build (L1.20). */

@@ -86,7 +86,7 @@
    172px wide, its rows .menu-item 1px apart. It lives inside <nav> for keyboard
    order, so the rail's rules use `.nav > button` and never reach these rows. z 43: over
    the phone drawer (42) it opens from, under a running tour's scrim (44+). */
-.nav-fly{position:fixed;z-index:43;display:flex;flex-direction:column;gap:1px;width:172px;}
+.nav-fly{position:fixed;z-index:calc(var(--z-nav) + 3);display:flex;flex-direction:column;gap:1px;width:172px;}
 .nav-fly[hidden]{display:none;}
 .nav-fly-k{padding:6px 9px 5px;font-size:var(--fs-caption);font-weight:500;line-height:1.2;color:var(--ink-3);}
 

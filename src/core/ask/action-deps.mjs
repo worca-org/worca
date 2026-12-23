@@ -1,6 +1,6 @@
 // src/core/ask/action-deps.mjs
 // worca Chat P2 (U1, R6–R10): the PARENT's half of the chat's act-then-undo tools. The MCP child validated what the
-// model asked for (tools.mjs); this applies it with the same in-process functions the HTTP routes call — never a
+// model asked for (chat-action-tools.mjs); this applies it with the same in-process functions the HTTP routes call — never a
 // loopback request — and hands back the card the turn adds to the reply: a revertible receipt, a run-stop warning or
 // a pull-request offer. revert() and stop() are the cards route's half. Every effect comes in through deps
 // (ui/server.mjs wires the real ones), so this module does no I/O of its own.
@@ -31,7 +31,7 @@ const featureOf = (row) => (row && row.target === 'workspace'
 export function createChatActionHost({
   settings, liveRun, findRow, pauseRun, resumeRun, stopRun, stopPausedPipeline, postDirection,
   scheduleVerb, getSchedule, awaySwitchFor, awayStatusFor, prState, prCardFacts,
-  serial = (fn) => fn(),          // the settings write queue (ui/server.mjs): set_away_now writes settings.json too
+  serial = (fn) => fn(),          // the settings write queue (ui/server/ask-tools.mjs): set_away_now writes settings.json too
 }) {
   /** A run by the child's id (a live UUID or an 8-hex pipeline id): its live entry, its row and what to call it. */
   function runOf(id) {

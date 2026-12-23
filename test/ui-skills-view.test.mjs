@@ -6,8 +6,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { parseMcpParam, mcpRoute, MCP_SKILLS_ROUTE, createMcpView, skillCountsText, SKILL_HOOKS_TEXT } from '../ui/public/mcp-view.mjs';
-import * as texts from '../src/core/skills-registry/texts.mjs';
+import { parseMcpParam, mcpRoute, MCP_SKILLS_ROUTE, createMcpView, skillCountsText } from '../ui/public/mcp-view.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
@@ -224,10 +223,6 @@ test('View SKILL.md opens a read-only sheet (fetched once per entry); a failed r
   click(rowOf(offline.host, id).querySelector('[data-skill-md]'));
   await settle();
   assert.match(offline.sheet.opened.body.querySelector('.empty-line.is-err').textContent, /SKILL\.mdWorca's server could not be reached\. Nothing changed\./);
-});
-
-test('the hooks words are the library\'s (P1 SKILL_HOOKS_TEXT): one wording on every surface', () => {
-  assert.equal(SKILL_HOOKS_TEXT, texts.SKILL_HOOKS_TEXT);
 });
 
 test('the counts line: files only when known, singular and plural', () => {

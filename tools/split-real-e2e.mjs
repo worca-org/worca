@@ -19,7 +19,7 @@ export const VIEWPORTS = [{ id: 'desktop', width: 1280, height: 800 }, { id: 'm3
 const ANSWER = '.ask-msg-assistant';   // ask-panel.mjs `ask-msg ask-msg-${row.role}`: answer text may differ (request)
 const TITLE = '.rd-page-title, .hd-title';   // the run's title is written by the model (title job): kept as a heading, its text left out
 const NODES = ['n_clarify', 'n_plan', 'n_refine', 'n_impl', 'n_review'];   // wf_default (src/core/graph/builtin-workflows.mjs)
-export const SETTLED = ['done', 'stopped', 'error', 'paused', 'interrupted'];   // ui/server.mjs SETTLED_RUN
+export const SETTLED = ['done', 'stopped', 'error', 'paused', 'interrupted'];   // ui/server/live-runs.mjs SETTLED_RUN
 
 export function realEnv(base, { home, port, stubLog }) {
   if (port === HOST_APP_PORT) throw new Error(`refusing port ${HOST_APP_PORT}: it belongs to the host worca app`);

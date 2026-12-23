@@ -1,7 +1,7 @@
 /* ── Terminal pane (GitHub issue 573): the right side of every page. Opening it shifts the page and the toasts
    left of it; --term-w is set by the pane's resize handle (default 460px). It sits beside the page, never over it:
    one hairline on its left, as the chats list has on its right, and no shadow. ── */
-.term-pane{position:fixed;top:0;right:0;bottom:0;width:var(--term-w,460px);z-index:39;display:flex;flex-direction:column;
+.term-pane{position:fixed;top:0;right:0;bottom:0;width:var(--term-w,460px);z-index:calc(var(--z-panel) + 9);display:flex;flex-direction:column;
   background:var(--panel);border-left:1px solid var(--line);}
 .term-pane[hidden]{display:none;}
 /* The terminal's own colours (terminal-pane.mjs themeNow reads each through a probe). Every one is a light-dark() pair, like
@@ -206,12 +206,9 @@ code .ask-file-link{font-family:inherit;}
 .tov-box{display:flex;flex-direction:column;}
 .tov-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;}
 .tov-item{display:flex;align-items:center;gap:2px;min-width:0;}
-.tov-row{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:30px;padding:0 6px;border:0;border-radius:var(--r-ctrl);
-  background:none;color:var(--ink);font:inherit;font-size:var(--fs-body);text-align:left;text-decoration:none;cursor:pointer;}
-.tov-row:hover{background:var(--hover);}
-.tov-row:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
+/* A row that opens something is a .row-btn too; one that only tells is a plain span (.is-static). */
+.tov-row{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:30px;padding:0 6px;color:var(--ink);font-size:var(--fs-body);text-decoration:none;}
 .tov-row.is-static{cursor:default;}
-.tov-row.is-static:hover{background:none;}
 .tov-ic{flex:none;color:var(--ink-2);}
 .tov-dot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px;}
 .tov-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

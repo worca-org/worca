@@ -372,7 +372,7 @@ test('column: hide, Undo, and gone', async () => {
   answers.push(() => { throw new TypeError('Failed to fetch'); });
   undo.run();
   await settle();
-  assert.deepEqual([r.toasts.at(-1).title, r.toasts.at(-1).detail], ['Could not show the widget again.', UNREACHABLE_DETAIL]);
+  assert.deepEqual([r.toasts.at(-1).title, r.toasts.at(-1).detail], ['The widget may still be hidden.', UNREACHABLE_DETAIL]);
   answers.push(() => json(409, { error: 'gone' }));
   undo.run();
   await settle();

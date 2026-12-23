@@ -12,7 +12,10 @@
 import { basename } from 'node:path';
 
 import { getDb } from '../core/db.mjs';
-import { listAllPipelines, readPipelineByKey, readStoreMeta, rowElapsedMs } from '../core/artifacts.mjs';
+import { listAllPipelines } from '../core/runs/run-history.mjs';
+import { readPipelineByKey } from '../core/runs/run-lookup.mjs';
+import { readStoreMeta } from '../core/runs/run-rows.mjs';
+import { rowElapsedMs } from '../core/runs/run-state.mjs';
 import { readRunTags } from '../core/run-tags-store.mjs';
 import { readUiInstance } from '../core/ui-instance.mjs';
 import { fmtDur, pauseReasonWords, executionCount, loopDeliveries, formatResumeHints } from './render.mjs';
@@ -282,7 +285,7 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
     ? formatInstant(Date.parse(row.updated_at), tz)
     : null;
   if (row.updated_at) out(`  updated  ${ago(row.updated_at)}${updatedClock ? ` (${updatedClock})` : ''}`);
-  // The DURATION sub-line's counts, the web UI's wording (app.js histCountsLine):
+  // The DURATION sub-line's counts, the web UI's wording (ui/public/runs/step-model.mjs histCountsLine):
   // `9 executions · 2 loop deliveries`.
   const counts = [];
   if (executions != null) counts.push(`${executions} execution${executions === 1 ? '' : 's'}`);

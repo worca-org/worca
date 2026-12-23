@@ -7,6 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +20,7 @@ import { getDb } from '../src/core/db.mjs';
 import { getTicket, listSchedules, listTickets, scheduleStageDir } from '../src/core/scheduler.mjs';
 import { planAtStart } from '../src/core/run-plan-start.mjs';
 import { PLAN_FLAGS_BOTH, planFromFlags } from '../src/cli/run-plan-flags.mjs';
+import { attachAndDrive } from '../src/cli/shared.mjs';
 import { RUN_PLAN_ERRORS as E, planCopyName } from '../src/shared/plan-input.mjs';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
@@ -165,16 +167,28 @@ test('--plan with --every is refused; with --at it stages the plan with planForT
   assert.deepEqual(fired.plan.extras, [request.internal.planPath]);
 });
 
-// Moved from test/cli-shape-plan.test.mjs (plan 08, 08-5, G5): a CLI run cannot answer a `plan` ask, so it pauses (C9).
-test('the CLI question handler pauses on a `plan` ask, ahead of the auto/no-readline early return', () => {
-  const src = readFileSync(CLI, 'utf8');
-  const start = src.indexOf("orch.on('question'");
-  assert.ok(start > 0, 'question handler found');
-  const handler = src.slice(start, src.indexOf('answering = true;', start));
-  const arm = handler.indexOf("kind === 'plan'");
-  const early = handler.indexOf('if (flags.auto || !rl) return;');
-  assert.ok(arm > 0 && early > 0 && arm < early, 'plan arm precedes the early return');
-  const armBody = handler.slice(arm, early);
-  assert.match(armBody, /orch\.pause\(\)/);
-  assert.doesNotMatch(armBody, /orch\.stop\(\)|orch\.answer\(/);
+// Nobody can answer a `plan` question in a terminal: it waits in the worca app, so the run pauses and stays resumable.
+test('the CLI pauses a run on a `plan` question, under --yes too, and leaves the other questions to auto mode', async () => {
+  const asked = async (question) => {
+    const calls = [];
+    const orch = Object.assign(new EventEmitter(), { state: { id: 'p1', status: 'running' }, pauseRequested: false });
+    let settle;
+    const ended = new Promise((res) => { settle = res; });
+    orch.pause = () => { calls.push('pause'); orch.pauseRequested = true; settle({ status: 'paused', reason: 'manual' }); return true; };
+    orch.stop = () => { calls.push('stop'); settle({ status: 'stopped' }); };
+    orch.answer = () => { calls.push('answer'); settle({ status: 'done' }); };
+    const lines = [];
+    const code = await attachAndDrive(orch, { auto: true }, async () => {
+      orch.emit('question', question);
+      calls.push('asked');   // the orchestrator parks the question only after this event: a pause before it would lose it
+      setImmediate(() => settle({ status: 'stopped' }));
+      return ended;
+    }, { out: (s) => lines.push(s), c: (_k, s) => s, fail: (m) => { throw new Error(m); } });
+    return { calls, code, line: lines[0] };
+  };
+  const plan = await asked({ id: 'q1', kind: 'plan', plan: { file: 'plan-v2.md' } });
+  assert.deepEqual(plan.calls, ['asked', 'pause']);
+  assert.equal(plan.line, 'The plan plan-v2.md is waiting for approval in the worca app; pausing the run.');
+  assert.equal(plan.code, 3, 'a pause under --yes is no success');
+  assert.deepEqual((await asked({ id: 'q2', kind: 'clarify', questions: [] })).calls, ['asked']);
 });

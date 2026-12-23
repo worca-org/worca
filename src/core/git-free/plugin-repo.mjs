@@ -14,9 +14,8 @@ import { buildInstallInventory } from '../plugin-store.mjs';
 import { findEscapingSymlinks } from '../plugin-manifest.mjs';
 import { readPluginsLock, pluginVersionDir } from '../plugins-lock.mjs';
 import { mcpUpdatePreview } from '../mcp/plugin-lifecycle.mjs';
-import { extractTarGz, ARCHIVE_LIMITS } from './archive.mjs';
+import { extractTarGz, ARCHIVE_LIMITS, isSafeRelPath } from './archive.mjs';
 import { createGithubClient, resolveCommit, resolveBranch, githubRepoOf, GithubError } from './github.mjs';
-import { isSafeRelPath } from './archive.mjs';
 
 const KEEP_SNAPSHOTS = 3;
 // plugin-repo.mjs tipSha's branch rule, verbatim (a ref outside it is "not found" there too).

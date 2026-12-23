@@ -4,10 +4,9 @@ import { providersState } from '../../../src/core/bridge/provider-ops.mjs';
 import { speechAssetStore } from '../../../src/core/speech-assets.mjs';
 import { speechState, synthesize, transcribe } from '../../../src/core/speech.mjs';
 import express from 'express';
-import { badRequest } from '../../server.mjs';
-import { sendMapped } from '../http.mjs';
+import { badRequest, sendMapped } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ── Ask Worca voice mode (docs/speech.md) ──
 // Behind the same global loopback / identity-proxy guards as every /api/ask

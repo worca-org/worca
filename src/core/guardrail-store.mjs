@@ -10,7 +10,7 @@
 // the set (guardrails are selected PER RUN — resume_point.guardrailsId is the only
 // reference kind; the historical pipelines.guardrails_id column never blocks).
 import { getDb, prepare, tx, GUARDRAILS_DEFAULT_META_KEY } from './db.mjs';
-import { slugify } from './artifacts.mjs';
+import { slugify } from '../shared/slug.mjs';
 import { GUARDRAIL_PRESETS, GUARDRAIL_LEVELS, sanitizeGuardrails } from './guardrails.mjs';
 // Shared delete-guard error class (uninstall/delete blocked by live references).
 // Reusing it is safe: plugin-workflows imports only db/artifacts/agent-registry/

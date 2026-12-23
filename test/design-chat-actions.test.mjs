@@ -14,7 +14,7 @@ import { createSoundCards, cardStart } from '../src/core/design/sound-cards.mjs'
 import { attachDesignToThread } from '../src/core/design/chat-thread.mjs';
 import { createThread, appendMessage, addAttachment, updateThread, attachmentPath, setActiveDesign } from '../src/core/ask/store.mjs';
 import { createDesign, getDesign, updateDesign, createBuild, deleteDesign, BRIEF_MAX } from '../src/core/design/store.mjs';
-import { DESIGN_LIMITS, ATTACH_NOTE_MAX } from '../src/core/ask/design-payload.mjs';
+import { DESIGN_LIMITS, ATTACH_NOTE_MAX } from '../src/core/design/chat/design-payload.mjs';
 import { designWorkDir, distDir, versionDir } from '../src/core/design/paths.mjs';
 import { snapshotVersion } from '../src/core/design/versions.mjs';
 import { assembleDesign } from '../src/core/design/assemble.mjs';

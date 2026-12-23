@@ -1,12 +1,13 @@
 // ui/public/chat/run-question-card.mjs — a run's question as its own card in the chat that started the run (plan 06,
 // C8; README S21). While open, the card holds the run page's own renderer for that question (controls.paintQuestion,
 // read from the live run in this tab) and answers through the chat's own delegate (controls.answer, POST /api/answer; it resolves to true, the server's reason
-// as a string, or false).
+// as a string, { lost } when no reply came, or false).
 // Nothing in the panel is restyled or reworded (O14). Answered by you, the card draws nothing (the line "You answered"
 // is the one line); answered elsewhere or closed, it is one receipt line.
 import { registerChatCard } from './extensions.mjs';
 import { buildChatReceipt } from './question.mjs';
 import { delegateQuestion } from '../question-delegate.mjs';
+import { notSentText } from '../ask/card-chrome.mjs';
 import { ANSWERED_ELSEWHERE, CLOSED_WORDS, RUN_QUESTION_TYPE } from '../../../src/shared/run-question.mjs';
 
 export { RUN_QUESTION_TYPE };
@@ -92,7 +93,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
         .then(() => call(controls.answer, ref, qid, payload))
         .then((ok) => {
           if (dead || ok === true) return;
-          err.textContent = typeof ok === 'string' && ok ? `Not sent: ${ok}` : NOT_SENT;
+          err.textContent = notSentText(ok) || NOT_SENT;
           err.hidden = false;
         })
         .catch(() => { if (!dead) { err.textContent = NOT_SENT; err.hidden = false; } });

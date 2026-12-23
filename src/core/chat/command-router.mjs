@@ -85,8 +85,8 @@ const REFUSAL_HINT_EVERY_MS = 10 * 60 * 1000;
 //
 // `interrupted` belongs here for the same reason `paused` does, and leaving it out
 // was the drift this comment claimed to prevent. reconcileStaleRunning stamps
-// every dead-owner run `interrupted` on server restart (artifacts.mjs), resumeRun
-// explicitly accepts it (ui/server.mjs: `!== 'paused' && !== 'interrupted'`), and
+// every dead-owner run `interrupted` on server restart (runs/run-ownership.mjs), resumeRun
+// explicitly accepts it (ui/server/resume.mjs: `!== 'paused' && !== 'interrupted'`), and
 // postDirection gates on the DENYLIST DIRECTIONS_CLOSED = {done,error,stopped} —
 // so after any restart the UI filed a direction (201, replayed on resume) while
 // /direct answered "No running or paused runs." for the very same row.

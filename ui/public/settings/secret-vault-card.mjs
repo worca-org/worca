@@ -13,7 +13,7 @@ import { keyName, noticeLines } from '../../../src/shared/secrets-notice.mjs';
 import { forgetVaultNoteStatus } from './secret-vault-note.mjs';
 import { button, h as el } from '../dom.mjs';
 import { jsonFetch } from '../http.mjs';
-import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../action-errors.mjs';
+import { failedTitle, lostAnswer, UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../action-errors.mjs';
 
 const TONE_BADGE = Object.freeze({ ok: 'green', neutral: 'grey', attention: 'amber' });
 export const EXPORT_COMMAND = 'worca secrets export';
@@ -126,8 +126,9 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
   // The alert is state: a repaint rebuilds the body and puts it back above the action row.
   const paint = () => { const m = paintSecretVault(card, status, { notice, act, now: now(), busy }); cardAlert(card, alert); return m; };
   // A MOVE_… refusal comes after the vault was turned on, so its own text stands alone.
-  const fail = (title, err, lost = UNREACHABLE_DETAIL) => {
-    if (!err?.status) { alert = { tone: 'err', title, detail: lost }; return; }
+  // Without an answer nobody knows: `lost` is the title then.
+  const fail = (title, err, { lost = title, detail = UNREACHABLE_DETAIL } = {}) => {
+    if (!err?.status) { alert = { tone: 'err', title: lost, detail }; return; }
     const kept = String(err.data?.code || '').startsWith('MOVE_') ? '' : ' Nothing changed.';
     alert = { tone: 'err', title, detail: `${err.data?.error || err.message}${kept}` };
   };
@@ -138,7 +139,10 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
   async function act(name, arg) {
     if (name === 'ack') {
       try { await json('/api/secrets/notice/ack', { id: arg }); notice = null; paint(); }
-      catch { notify({ tone: 'warn', title: 'Not saved', detail: 'The message stays until Got it is saved. Try again, or run worca secrets ack.' }, { doc }); }
+      catch (err) {
+        notify({ tone: 'warn', title: failedTitle(err), detail: `The message stays until Got it is saved. ${lostAnswer(err)
+          ? 'Once the connection is back, open Settings again to see if it is gone.' : 'Try again, or run worca secrets ack.'}` }, { doc });
+      }
       return;
     }
     if (name === 'check') {
@@ -148,7 +152,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           status = r.status || status;
           if (!r.ok) alert = ({ tone: 'warn', title: 'The check did not pass', detail: `${r.label}: ${r.message}. Nothing changed.` });
           else notify({ tone: 'ok', title: 'Key store checked', detail: `${r.label} wrote and read a test item.` }, { doc });
-        } catch (err) { fail('Could not check the key store', err, UNREACHABLE_READ); }
+        } catch (err) { fail('Could not check the key store', err, { detail: UNREACHABLE_READ }); }
       });
       return;
     }
@@ -163,7 +167,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           const title = !r.moved && name === 'turn-on' ? 'Secret vault on' : 'Keys moved into the vault';
           notify({ tone: 'ok', title, detail: r.note || (r.moved ? `${r.moved} saved ${r.moved === 1 ? 'secret' : 'secrets'} moved.` : 'Nothing was left to move.') }, { doc });
           try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch { /* keep */ }
-        } catch (err) { if (err?.data?.status) status = err.data.status; fail('Keys not moved', err); }
+        } catch (err) { if (err?.data?.status) status = err.data.status; fail('Keys not moved', err, { lost: 'The keys may not have been moved' }); }
       });
       return;
     }
@@ -173,7 +177,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
       if (!ok) return;
       await run(name, async () => {
         try { const r = await json('/api/secrets/reset', { confirm: true }); status = r.status || status; notify({ tone: 'ok', title: 'Vault reset', detail: 'Enter the keys it held again.' }, { doc }); }
-        catch (err) { if (err?.data?.status) status = err.data.status; fail('Vault not reset', err); }
+        catch (err) { if (err?.data?.status) status = err.data.status; fail('Vault not reset', err, { lost: 'The vault may not have been reset' }); }
       });
       return;
     }

@@ -8,6 +8,7 @@
 
 import { KIND_ICONS, kindWord, tileMeta } from './library.mjs';
 import { h } from '../dom.mjs';
+import { END_BUILD_STATUSES, OPEN_BUILD_STATUSES } from '../../../src/shared/design-names.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 
 /** The designs shown at first, and how many more each More designs adds: two rows of five. */
@@ -18,10 +19,6 @@ const NO_DESIGNS = 'No designs yet. Pick a format above to start one.';
 const LOADING_DELAY_MS = 300;
 const REFETCH_MS = 200;
 const LIST_URL = '/api/design';
-/** The store's OPEN_BUILD_STATUSES (store.mjs): its frame moves the tile in place. */
-const OPEN_BUILD = Object.freeze(['planning', 'building', 'integrating', 'paused']);
-/** A design-build frame that ends a round: the list comes again (cost, time, picture). */
-const ROUND_ENDS = Object.freeze(['done', 'stopped', 'error', 'interrupted']);
 
 /** A tile's title: the design's own, else `Untitled design`. */
 const titleOf = (row) => (isObj(row) && typeof row.title === 'string' && row.title ? row.title : 'Untitled design');
@@ -286,8 +283,9 @@ export function createDesignsGrid({ doc, win, fetch: fetchFn, navigate, now = ()
     pushFrame(f) {
       if (destroyed || !isObj(f)) return;
       if (f.type === 'design-build') {
-        if (OPEN_BUILD.includes(f.status)) patchRow(f.designId, { status: f.status });
-        else if (ROUND_ENDS.includes(f.status)) refetchSoon();
+        // An open build moves its tile in place; the end of a round fetches the list again (cost, time, picture).
+        if (OPEN_BUILD_STATUSES.includes(f.status)) patchRow(f.designId, { status: f.status });
+        else if (END_BUILD_STATUSES.includes(f.status)) refetchSoon();
       } else if (f.type === 'design-thumb') {
         if (typeof f.thumb === 'string' || f.thumb === null) patchRow(f.designId, { thumb: f.thumb });
       } else if (f.type === 'design-restored') {

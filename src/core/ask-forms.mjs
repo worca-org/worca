@@ -6,7 +6,8 @@
 //     AND "the auto answer for THIS data must pass gate 3"), snapshot every file
 //     it references, resolve enumFrom/defaultFrom into a CLOSED answer schema, and
 //     hand back the ask the host gates on. A refusal carries the EXACT error list
-//     the agent is resumed with — never a throw.
+//     the agent is resumed with — never a throw. prepareFormWithRepair is this gate
+//     with that one resume, the same for a run's step and for a clarifier.
 //
 //   GATE 3 (answer time, formAnswerValidator): the human sent {values}. Drop the
 //     fields `when` hides, strip unknown keys, validate against the RESOLVED
@@ -16,6 +17,7 @@
 // Gate 3 runs off the PERSISTED ask alone (layout + answerSchema): by the time a
 // server restart re-runs it, the agent's sidecar may have changed or its plugin
 // been removed (§9). Nothing here reads the registry.
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ASK_LIMITS } from '../shared/forms/catalog.mjs';
@@ -25,6 +27,7 @@ import { FORM_SURFACES, MAX_JSON_DEPTH, nestsDeeperThan } from '../shared/forms/
 import { walkLayout } from '../shared/forms/layout.mjs';
 import { isObj } from '../shared/is.mjs';
 import { snapshotAskFiles } from './ask-files.mjs';
+import { readAskFile } from './protocol.mjs';
 
 /** The snapshot root inside a pipeline dir: <pipelineDir>/ask-files/<askId>/. */
 export const ASK_FILES_DIR = 'ask-files';
@@ -233,4 +236,38 @@ export function formAnswerValidator(ask) {
 export function downgradeQuestion({ form, title }) {
   const text = typeof title === 'string' && title.trim() ? title.trim() : String(form || 'form');
   return { id: `form-${askIdToken(form)}`, question: text, options: [], allowFreeText: true };
+}
+
+/**
+ * Gate 2 with its one repair round (§5). A refused form goes back to its agent ONCE, with the exact
+ * error list and the data schema, and whatever it wrote then is read again: a form passes the gate
+ * once more, plain questions are asked as they are, and a repair that left no readable file means
+ * "no question". `file` is removed before the agent runs again, or a repair that writes nothing would
+ * be read as the refused form. A second refusal becomes one free-text question with the form's title.
+ *
+ * The caller runs the agent and words the record: `respawn({form, errors, schema, file})` does the
+ * repair (what it throws is the caller's own Stop or crash and passes through), `report({kind, form,
+ * why})` is told of each `refused` form and of one `downgraded` to a question, in that order.
+ * @param {{meta: object|null, payload: {form: string, data: object}, cwd: string, pipelineDir: string, askId: string,
+ *   file: string, respawn: Function, report: Function}} args
+ * @returns {Promise<{ask: object|null, autoValues: object|null, secrets: object, questions: Array}>}
+ */
+export async function prepareFormWithRepair({ meta, payload, cwd, pipelineDir, askId, file, respawn, report }) {
+  let current = payload;
+  for (let attempt = 1; ; attempt++) {
+    const { form, data } = current;
+    const prepared = await prepareFormAsk({ agentMeta: meta, payload: { form, data }, cwd, pipelineDir, askId });
+    if (prepared.ok) return { ask: prepared.ask, autoValues: prepared.autoValues, secrets: prepared.secrets || {}, questions: [] };
+    await report({ kind: 'refused', form, why: prepared.errors.map((e) => `${e.path ? `${e.path}: ` : ''}${e.message}`).join('; ') });
+    const declared = meta?.ask?.forms?.[form];
+    if (attempt === 2) {
+      await report({ kind: 'downgraded', form });
+      return { ask: null, autoValues: null, secrets: {}, questions: [downgradeQuestion({ form, title: declared?.title || '' })] };
+    }
+    await rm(file, { force: true }).catch(() => {});
+    await respawn({ form, errors: prepared.errors, schema: declared?.data || null, file });
+    const retry = await readAskFile(file);
+    if (retry.kind !== 'form') return { ask: null, autoValues: null, secrets: {}, questions: retry.kind === 'questions' ? retry.questions : [] };
+    current = retry;
+  }
 }

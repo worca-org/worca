@@ -14,16 +14,19 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
-import { existsSync, realpathSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { createWorktree, listLocalBranches } from '../src/core/worktree.mjs';
 import { writeRunManifest } from '../src/core/run-manifest.mjs';
+import { withRunLock } from '../src/core/checkout.mjs';
+import { archivePipeline, purgePipeline } from '../src/core/pipeline-delete.mjs';
+import { claimForArchive } from '../src/core/runs/run-ownership.mjs';
 import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 
@@ -111,6 +114,77 @@ test('boot (detached): sweeps run roots FIRST, then legacy worktrees over every 
   assert.deepEqual(again.legacy.removed, []);
   assert.deepEqual(again.legacy.keep, [kept.worktreeDir]);
   assert.ok(existsSync(kept.worktreeDir));
+});
+
+test('boot: the run-root sweep waits for a run somebody works on: an Archive or a Check out that was asked first', async () => {
+  const [free, held] = [await seedRunRoot('rrlock01'), await seedRunRoot('rrlock02')];
+  for (const id of ['rrlock01', 'rrlock02']) seedPipelineRow({ id, status: 'done' });
+  let release; const working = withRunLock('rrlock02', () => new Promise((r) => { release = r; }));
+  const boot = withMode('detached', () => bootMaintenance({ log: () => {} }));
+  let done;
+  try {
+    for (const end = Date.now() + 20_000; existsSync(free) && Date.now() < end;) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(!existsSync(free), 'the run nobody works on goes');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(existsSync(held), 'nothing goes while the run is in use');
+  } finally { release(); await working; done = await boot; }
+  assert.deepEqual(done.runRoots.removed, [free, held]);
+});
+
+test('boot: an archive that a stop of the server cut short is finished, so a later Delete leaves nothing', async () => {
+  const repo = await freshRepo();
+  const events = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY rowid').all(id).map((e) => e.text);
+  const artifacts = (id) => getDb().prepare('SELECT COUNT(*) AS n FROM artifacts WHERE pipeline_id = ?').get(id).n;
+  const below = (id) => readdirSync(join(worcaHome(), 'runs')).filter((name) => name.startsWith(id));
+  /** A finished run with its run folder, its checkout and its branch; `tip`: the archive had noted where the branch was. */
+  const run = async (name, tip) => {
+    const p = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: `worca-cc/${name}`, runRootMode: 'detached' } });
+    const wt = await createWorktree({
+      projectDir: repo, pipelineId: p.id, sourceBranch: 'main', featureBranch: `worca-cc/${name}`,
+      baseDir: join(await seedRunRoot(p.id), 'repos'), checkoutName: 'm',
+    });
+    const more = { worktreeDir: wt.worktreeDir, ...(tip ? { archiveBranch: { tip: spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout.trim() } } : {}) };
+    getDb().prepare('UPDATE pipelines SET branch = json_patch(branch, ?) WHERE id = ?').run(JSON.stringify(more), p.id);
+    return p;
+  };
+  const [cut, whole, listed, broken, asked] = [await run('cut', true), await run('whole'), await run('listed'), await run('broken', true), await run('asked', true)];
+  await archivePipeline({ key: whole.key, id: whole.id });
+  for (const { id } of [broken, cut, asked]) {
+    assert.ok(claimForArchive(id));
+    await rm(join(worcaHome(), 'runs', id, 'run.json'));   // it went among the first files
+  }
+  // The first in the list cannot be finished.
+  getDb().prepare("UPDATE pipelines SET project_key = '', archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(broken.id);
+  let release; const working = withRunLock(asked.id, async () => { await new Promise((r) => { release = r; }); await archivePipeline({ key: asked.key, id: asked.id }); });
+  const boot = withMode('detached', () => bootMaintenance({ log: () => {} }));
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(artifacts(asked.id) > 0, 'an Archive that was asked first has the run to itself');
+  } finally { release(); await working; await boot; }
+
+  assert.deepEqual([below(cut.id), existsSync(cut.dir), artifacts(cut.id)], [[], false, 0]);
+  assert.ok(!(await listLocalBranches(repo)).includes('worca-cc/cut'), 'its branch goes too');
+  assert.deepEqual(events(cut.id).filter((t) => /rchived/.test(t)), ['Run archived: the server had stopped in the middle of it.']);
+  assert.deepEqual(below(broken.id), [], 'and one that cannot be finished loses its run folder to the sweep');
+  assert.deepEqual([whole, listed, asked].flatMap((r) => events(r.id)).filter((t) => /rchived/.test(t)), [], 'an archive that is done, meanwhile or before, and a run in the list are left alone');
+  assert.ok(existsSync(listed.dir));
+  assert.equal((await purgePipeline({ key: cut.key, id: cut.id })).ok, true);
+  assert.deepEqual(below(cut.id), []);
+});
+
+test('boot: a cut-short archive is not finished while a checkout that came back since may hold work that is nowhere else', async () => {
+  const repo = await freshRepo();
+  const p = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: 'worca-cc/came-back', runRootMode: 'detached' } });
+  const wt = await createWorktree({ projectDir: repo, pipelineId: p.id, sourceBranch: 'main', featureBranch: 'worca-cc/came-back', baseDir: join(await seedRunRoot(p.id), 'repos'), checkoutName: 'm' });
+  getDb().prepare('UPDATE pipelines SET branch = json_patch(branch, ?) WHERE id = ?').run(JSON.stringify({ worktreeDir: wt.worktreeDir, checkout: { at: '2026-12-22T00:00:00.000Z', by: 'ada' } }), p.id);
+  writeFileSync(join(wt.worktreeDir, 'draft.txt'), 'not committed\n');
+  assert.ok(claimForArchive(p.id));   // the server stopped here; the checkout was out of sight then
+  const said = [];
+  await withMode('detached', () => bootMaintenance({ log: (...a) => said.push(a.join(' ')) }));
+  assert.ok(existsSync(join(wt.worktreeDir, 'draft.txt')));
+  assert.ok(existsSync(p.dir), 'nor does the rest of the run go');
+  assert.ok((await listLocalBranches(repo)).includes('worca-cc/came-back'));
+  assert.ok(said.some((l) => l.includes(`did not finish the archive of run ${p.id}`) && l.includes(wt.worktreeDir)), said.join('\n'));
 });
 
 test('boot (legacy): the legacy sweep removes NOTHING — the §10 rollback stays non-destructive', async () => {
@@ -308,4 +382,33 @@ test('boot wiring: the boot runs bootMaintenance, then the auto-resume, and its 
   assert.match(boot, /^bootMaintenance\(\)\.then\(\(summary\) => \{[\s\S]*?autoResumeOnBoot\(\{ interruptedIds: summary\?\.reconciledIds/);
   const rejected = boot.slice(boot.lastIndexOf('}, (err) => {'));
   assert.ok(rejected.includes('bootMaintenanceFailed = true'), 'the rejection handler of the boot call');
+});
+
+test('boot: the cut-short archive of a workspace run is finished in the workspace\'s store, with each member\'s branch', async () => {
+  const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
+  const { projectKey } = await import('../src/core/store.mjs');
+  const repos = [await freshRepo(), await freshRepo()];
+  const tip = (repo) => spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+  const projects = repos.map((r, i) => ({ projectKey: projectKey(r), projectDir: r, projectName: `m${i}` }));
+  for (const repo of repos) spawnSync('git', ['branch', 'worca-cc/cut-ws'], { cwd: repo });
+  const branches = Object.fromEntries(repos.map((r) => [projectKey(r), { source: 'main', feature: 'worca-cc/cut-ws', archiveBranch: { tip: tip(r) } }]));
+  const { id, dir } = await seedWorkspacePipeline(repos[0], 'wks-cut-0000aaaa', { status: 'done', projects, branches }, projects);
+  assert.ok(existsSync(dir) && claimForArchive(id));
+  await withMode('detached', () => bootMaintenance({ log: () => {} }));
+  assert.equal(existsSync(dir), false, 'its folder in the store');
+  assert.deepEqual((await Promise.all(repos.map((r) => listLocalBranches(r)))).map((l) => l.includes('worca-cc/cut-ws')), [false, false]);
+});
+
+test('boot: a cut-short archive is not finished while a Folder copy that was out of sight then came back: it holds the only version of the changes', async () => {
+  const p = await seedPipeline(await freshRepo(), { status: 'done' });
+  const copyDir = join(await seedRunRoot(p.id), 'repos', 'm');
+  await mkdir(copyDir, { recursive: true });
+  writeFileSync(join(copyDir, 'x.txt'), 'x\n');
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ workMode: 'folder', copyDir, changes: { state: 'pending' }, unseenAtArchive: true }), p.id);
+  assert.ok(claimForArchive(p.id));   // the server stopped here, while the disk of the runs was away
+  const said = [];
+  await withMode('detached', () => bootMaintenance({ log: (...a) => said.push(a.join(' ')) }));
+  assert.ok(existsSync(join(copyDir, 'x.txt')), 'the copy is kept');
+  assert.ok(existsSync(p.dir), 'nor does the rest of the run go');
+  assert.ok(said.some((l) => l.includes(`did not finish the archive of run ${p.id}`) && l.includes(copyDir)), said.join('\n'));
 });

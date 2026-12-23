@@ -299,7 +299,7 @@ function buildProjectDefs(ids, userDefs, roles) {
 }
 
 /** One settings.json writer at a time: every setter reads the file, then awaits its write, so two writes in flight
- *  at once each write back the file without the other's key. ui/server.mjs shares ONE queue between the registry
+ *  at once each write back the file without the other's key. ui/server/ask-tools.mjs shares ONE queue between the registry
  *  and the Away switch (a turn's parallel set_away_now + change_setting). */
 export function createWriteQueue() {
   let chain = Promise.resolve();

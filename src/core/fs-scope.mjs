@@ -53,6 +53,10 @@ export function pathInside(root, p, { strict = false, fold = false } = {}) {
   return path === base ? !strict : isWithin(path, base);
 }
 
+/** `p` as git writes it down, for a compare with a path that git gave. On macOS an accent has two spellings that open the same
+ *  file: git keeps the composed one, while a folder made in Finder has the other, and `realpath` answers what is on the disk. */
+export const asGitWrites = (p) => (process.platform === 'darwin' ? p.normalize('NFC') : p);
+
 /** The path's segments, a Windows drive (C:) or UNC host/share not counted. */
 function segments(p) {
   const parts = String(p).replace(/^\\\\[^\\/]+[\\/][^\\/]+/, '').split(/[\\/]+/).filter(Boolean);

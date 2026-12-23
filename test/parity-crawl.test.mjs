@@ -2,11 +2,13 @@
 // coverage and the route catalogue. No browser, no server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { enumerateIn, serializeDom, actionsFor, CRAWL_TEXT } from '../tools/parity/crawl-page.mjs';
 import { normalizeLine, deriveMasks, compareCrawls, coverage, mutated, loadCalls, crawlSummary, renderCrawlReport, UNEXPLAINED } from '../tools/parity/crawl-compare.mjs';
-import { tabListsOf, catalogue, TAB_ROUTES } from '../tools/parity/crawl-routes.mjs';
+import { tabListsOf, catalogue, TAB_ROUTES, TAB_SOURCES } from '../tools/parity/crawl-routes.mjs';
 import { VARIANTS, FLAG_PASSES, crawlSides } from '../tools/parity/crawl.mjs';
 import { FLAGS } from '../src/shared/flags/registry.mjs';
 
@@ -116,21 +118,32 @@ test('mutated: a non-GET /api call dirties the state; GETs and static files do n
   assert.equal(mutated(['POST /api/history/pr 200 {} {}'], load), false);
   assert.equal(mutated(['POST /api/history/pr 200 {} {}', 'POST /api/projects 200 {} {}'], load), true);
 });
-test('tab lists are read by name from app.js; object lists by key: only (never labels, levels or flag names)', () => {
+test('tab lists are read by name; object lists by key: only (never labels, levels or flag names)', () => {
   const src = "const SETTINGS_TABS = ['general', 'tags'];\n"
     + "const HD_TABS = [\n  { key: 'overview', label: 'Overview', level: 'simple' },\n  // a comment: 'nope'\n"
     + "  { key: 'diff', label: 'Diff', show: () => flagOn('design') },\n];\n";
   assert.deepEqual(tabListsOf(src), { SETTINGS_TABS: ['general', 'tags'], HD_TABS: ['overview', 'diff'] });
 });
-// Reads app.js on purpose: the crawler finds the tab lists in that text itself, so its parser has to work on the real file.
-test('an unmapped *_TABS list throws instead of being skipped; every list in the real app.js is mapped', () => {
-  assert.throws(() => catalogue({ appJs: 'const NEW_TABS = [\'a\'];', views: [], cards: [], ids: {} }), /unmapped tab list NEW_TABS/);
-  const appJs = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  for (const name of Object.keys(tabListsOf(appJs))) assert.equal(typeof TAB_ROUTES[name], 'function', `${name} has no route mapping`);
-  assert.ok(tabListsOf(appJs).SETTINGS_TABS.includes('guardrails'));
+// Walks ui/public: the crawler reads the lists out of the served text, so its parser and its list of files have to fit the real
+// modules. A list outside TAB_SOURCES would leave its pages uncrawled without a word.
+test('an unmapped *_TABS list throws instead of being skipped; every tab list of the page is mapped and in a file the crawler reads', () => {
+  assert.throws(() => catalogue({ source: 'const NEW_TABS = [\'a\'];', views: [], cards: [], ids: {} }), /unmapped tab list NEW_TABS/);
+  const root = fileURLToPath(new URL('../ui/public/', import.meta.url));
+  const files = readdirSync(root, { recursive: true }).map((f) => f.replaceAll('\\', '/')).filter((f) => /\.m?js$/.test(f) && !f.startsWith('vendor/'));
+  const found = new Map(); const lists = {};
+  for (const f of files) for (const [name, tabs] of Object.entries(tabListsOf(readFileSync(join(root, f), 'utf8')))) { assert.ok(!(name in lists), `${name} sits in two files`); found.set(name, f); lists[name] = tabs; }
+  found.delete('CX_TABS');   // the Connectors tabs: their addresses are in STATIC_ROUTES
+  assert.deepEqual([...found.keys()].sort(), ['HD_TABS', 'PD_TABS', 'PROJ_TABS', 'RD_TABS', 'SETTINGS_FORM_TABS', 'SETTINGS_TABS', 'TP_TABS', 'WD_TABS', 'WS_TABS']);
+  for (const [name, f] of found) {
+    assert.equal(typeof TAB_ROUTES[name], 'function', `${name} has no route mapping`);
+    assert.ok(lists[name].length > 2, `${name} is read as a list`);
+    assert.ok(TAB_SOURCES.includes(f), `${name} sits in ${f}, which the crawler does not read`);
+  }
+  assert.deepEqual(TAB_SOURCES.filter((f) => ![...found.values()].includes(f)), [], 'a file without a list');
+  assert.ok(lists.SETTINGS_TABS.includes('guardrails'));
 });
 test('GROUP_TABS pairs give their ids, never their labels', () => {
-  const c = catalogue({ appJs: '', views: [], cards: [], groupTabs: [['runs', 'Runs'], ['logs', 'Logs']], ids: { groupId: 'g1' } });
+  const c = catalogue({ source: '', views: [], cards: [], groupTabs: [['runs', 'Runs'], ['logs', 'Logs']], ids: { groupId: 'g1' } });
   assert.ok(c.registered.includes('#group/g1/logs') && c.registered.includes('#group/g1/runs'));
   assert.ok(!c.registered.some((r) => r.startsWith('#feature')), 'the old feature page has no tab routes');
   assert.ok(!c.registered.some((r) => r.includes('Runs')));
@@ -205,7 +218,7 @@ test('ownerOf: a discovered route has exactly one owner worker, the same on ever
 test('no view is only a detail page any more: the old #feature page is gone, a view is catalogued bare', async () => {
   const { VIEW_ROUTES } = await import('../tools/parity/crawl-routes.mjs');
   assert.deepEqual(VIEW_ROUTES, {});
-  const c = catalogue({ appJs: '', views: ['chat'], cards: [], ids: {} });
+  const c = catalogue({ source: '', views: ['chat'], cards: [], ids: {} });
   assert.ok(c.registered.includes('#chat'));
   assert.ok(!c.registered.some((r) => r.startsWith('#feature')));
 });

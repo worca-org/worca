@@ -329,7 +329,8 @@ async function settle(fn) {
     const v = await fn();
     return v === undefined ? { ok: true } : v;
   } catch (e) {
-    return { ok: false, error: (e && e.message) || String(e) };
+    // The status (0: no answer came) goes with the words, for the title over them.
+    return { ok: false, error: (e && e.message) || String(e), ...(Number.isInteger(e?.status) ? { status: e.status } : {}) };
   }
 }
 

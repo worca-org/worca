@@ -724,6 +724,8 @@ export const branchCheckouts = (dir, branch) => checkoutsOf(dir, branch);
 const RUN_IDENTITY = Object.freeze({ GIT_AUTHOR_NAME: 'orchestrator', GIT_AUTHOR_EMAIL: 'orchestrator@local',
   GIT_COMMITTER_NAME: 'orchestrator', GIT_COMMITTER_EMAIL: 'orchestrator@local' });
 const NO_IDENTITY_RE = /Author identity unknown|Committer identity unknown|tell me who you are|unable to auto-detect email|auto-detection is disabled/i;
+/** Takes back the merge of `sha` that failed at `wt`, and no other: an agent can put a checkout there with a person's own merge. */
+const abortMerge = async (wt, sha) => { if (await shaOf(wt, 'MERGE_HEAD') === sha) await _run(['merge', '--abort'], { cwd: wt }); };
 
 /**
  * Update branch (#620): a merge commit of `baseSha` into `feature`. Not checked out anywhere: commit-tree on the
@@ -747,16 +749,14 @@ export async function mergeBaseInto(dir, { feature, baseSha, headSha, baseRef, t
     const st = await _run(['status', '--porcelain', '--untracked-files=no'], { cwd: wt });
     if (!st.ok || st.stdout.trim()) return { ok: false, kind: 'dirty', path: wt, error: `${wt} has uncommitted changes` };
     const env = remote ? await readEnvFor(wt, remote) : null;
-    const merge = (e) => _run(['merge', '--no-ff', '--no-edit', '-q', '-m', message, baseSha], { cwd: wt, timeoutMs: FF_TIMEOUT_MS, env: e });
+    const merge = async (e) => {
+      const m = await _run(['merge', '--no-ff', '--no-edit', '-q', '-m', message, baseSha], { cwd: wt, timeoutMs: FF_TIMEOUT_MS, env: e });
+      if (!m.ok) await abortMerge(wt, baseSha);
+      return m;
+    };
     let r = await merge(env);
-    if (!r.ok && runIdentity && NO_IDENTITY_RE.test(r.stderr)) {
-      await _run(['merge', '--abort'], { cwd: wt });
-      r = await merge({ ...(env || stripHostCredentials(process.env)), ...RUN_IDENTITY });
-    }
-    if (!r.ok) {
-      await _run(['merge', '--abort'], { cwd: wt });
-      return { ok: false, kind: 'failed', path: wt, error: scrubGitText(r.stderr) || `git merge exited ${r.code}` };
-    }
+    if (!r.ok && runIdentity && NO_IDENTITY_RE.test(r.stderr)) r = await merge({ ...(env || stripHostCredentials(process.env)), ...RUN_IDENTITY });
+    if (!r.ok) return { ok: false, kind: 'failed', path: wt, error: scrubGitText(r.stderr) || `git merge exited ${r.code}` };
     return { ok: true, from: headSha, to: await shaOf(wt, 'HEAD'), via: 'merge', path: wt };
   }
   let t = tree;
@@ -807,7 +807,7 @@ export async function startConflictMerge(wt, { feature, baseSha, baseRef, remote
     { cwd: wt, timeoutMs: FF_TIMEOUT_MS, env });
   const files = await unmergedFiles(wt);
   if (!r.ok && !files.length) {
-    await _run(['merge', '--abort'], { cwd: wt });
+    await abortMerge(wt, baseSha);
     return { ok: false, kind: 'failed', error: scrubGitText(r.stderr) || `git merge exited ${r.code}` };
   }
   return { ok: true, started: true, files };

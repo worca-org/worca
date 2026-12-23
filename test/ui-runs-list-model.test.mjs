@@ -330,7 +330,7 @@ test('a chain member that needs you raises its group row into Needs you (needs b
 });
 
 test('a sequence group row folds its runs and its waiting tickets, and a waiting member\'s href is #group/seq_…', () => {
-  // Plan 04 C10: app.js runsGroupItem sends a waiting member's href as the sequence's own page and marks its ticket.
+  // Plan 04 C10: runs/run-items.mjs runsGroupItem sends a waiting member's href as the sequence's own page and marks its ticket.
   const wait = (n) => ({ position: n, title: `Run ${n}`, pipelineId: null, ticketId: `t${n}`, kind: 'sched', href: '#group/seq_1',
     run: { ticket: { status: 'scheduled', runAt: null, after: { index: n - 1 }, held: false, sequence: true } } });
   const groups = [{ id: 'seq_1', groupKind: 'sequence', title: 'Invites', members: [
@@ -359,7 +359,7 @@ test('a sequence group row folds its runs and its waiting tickets, and a waiting
 });
 
 test('a growing sequence\'s row reads Planning while its planning run works, then counts its build runs (chat flow C15)', () => {
-  // app.js runsGroupItem passes the server group's `grow` and its planning member's `plans: true` on.
+  // runs/run-items.mjs runsGroupItem passes the server group's `grow` and its planning member's `plans: true` on.
   const planner = (status) => ({ position: 1, title: 'Plan accounts', pipelineId: 'p1', kind: 'hist', plans: true, run: { status } });
   const wait = (n) => ({ position: n, title: `Build ${n}`, pipelineId: null, ticketId: `t${n}`, kind: 'sched', href: '#group/seq_g',
     run: { ticket: { status: 'scheduled', runAt: null, after: n > 2 ? { index: n - 2 } : null, held: false, sequence: true } } });
@@ -897,7 +897,7 @@ test('#955 a chat inside a one-project topic group does not repeat the project; 
 });
 
 test('#1067 a row\'s ring moves in place: the state replay after a first paint from hello alone reaches the ring', () => {
-  // The Runs list rebuilds a row only when its signature (app.js runsRowSig: the ring's form, not its fill) changes, so a
+  // The Runs list rebuilds a row only when its signature (runs/runs-page.mjs runsRowSig: the ring's form, not its fill) changes, so a
   // row first painted from hello (stepper, no steps: not begun) must be repainted in place once the replayed state began.
   const graph = { nodes: [{ id: 'n_clarify', kind: 'agent', progressStage: 'plan' }, { id: 'n_impl', kind: 'agent', progressStage: 'build' }] };
   const stepper = { version: 2, graph };

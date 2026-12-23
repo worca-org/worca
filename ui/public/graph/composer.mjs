@@ -10,25 +10,24 @@
 //  · pointercancel / lostpointercapture / window blur / Escape all cancel, and
 //    finish() releases capture
 // Depth 3 ⇒ the shared core is three `..` up.
+import { failedTitle } from '../action-errors.mjs';
 import { createGraphView } from './view.mjs';
 import { renderNodeInspector, renderWireInspector, renderEmptyInspector, renderSessionInspector, stripLevels } from './inspector.mjs';
 import { paramEditorHook } from '../script-forms.mjs';
 import { renderSaveDialog, openDialog, closeDialog } from './save-dialog.mjs';
 import { withButton, fieldError, clearFieldErrors, cardAlert } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
-import { PORT_HIT_R, SNAP, ZOOM_MIN, ZOOM_MAX, ZOOM_K, NODE_W, snap }
+import { PORT_HIT_R, SNAP, ZOOM_MIN, ZOOM_MAX, ZOOM_K, NODE_W, snap, LABEL_H }
   from '../../../src/shared/graph/geometry.mjs';
 import { hitRoute } from '../../../src/shared/graph/route.mjs';
 import { PARAMS_PORT, SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
-import { canWire, newNode, newWire, normalizeTemplate, serializeTemplate }
+import { canWire, newNode, newWire, normalizeTemplate, serializeTemplate, mintId, normalizeSessions }
   from '../../../src/shared/graph/template.mjs';
 import { validateGraph, shellWarningIssue, CANVAS_WARNING_CODES } from '../../../src/shared/graph/validate.mjs';
 import { autoLayout } from '../../../src/shared/graph/layout.mjs';
 import { applyCanvasOps, newRealErrors } from '../../../src/shared/graph/canvas-ops.mjs';
-import { mintId, normalizeSessions } from '../../../src/shared/graph/template.mjs';
 import { sessionsOf, sessionCandidates, sessionLegal, sessionIdOf, pruneSessions, SESSION_DEFAULT_LABEL }
   from '../../../src/shared/graph/sessions.mjs';
-import { LABEL_H } from '../../../src/shared/graph/geometry.mjs';
 import { flagOn } from '../flags.mjs';
 import { SESSION_SUBAGENTS_VERIFIED } from '../../../src/shared/engine-switch.mjs';
 import { pickEffortsOn } from '../../../src/shared/connections.mjs';
@@ -1158,8 +1157,8 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     const name = nameInput.value.trim();
     msg.className = 'sd-msg';
     if (notify) { clearFieldErrors(panel); cardAlert(panel, null); }
-    const refuse = (text) => {
-      if (notify) cardAlert(panel, { title: 'Not saved', detail: text });
+    const refuse = (text, status) => {
+      if (notify) cardAlert(panel, { title: failedTitle(status), detail: text });
       else { msg.textContent = text; msg.className = 'sd-msg err'; }
     };
     if (!name) {
@@ -1186,7 +1185,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
         const issues = Array.isArray(res.issues) ? res.issues : [];
         refuse(issues.length
           ? issues.map((i) => (i.code ? `${i.code}: ${i.message}` : i.message)).join('\n')
-          : (res.error || `save failed (${res.status || 'error'})`));
+          : (res.error || `save failed (${res.status || 'error'})`), res.status);
         return { ok: false };
       }
       composer.markSaved(res && res.workflow && res.workflow.id, name, domain, sent);

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createWebValidator, webEventPrompt, webNoticeText, chatWebHosts } from '../src/core/ask/web-proposal.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultWebDeps } from '../src/core/ask/web-deps.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';

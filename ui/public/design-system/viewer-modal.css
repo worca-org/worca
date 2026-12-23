@@ -1,19 +1,19 @@
 /* ---------- viewer modal ---------- */
 /* Structural styles for markup added in the shell rewrite that are not part
    of the (locked) Refined stylesheet: the viewer modal. */
-.viewer-modal{position:fixed;inset:0;z-index:50;display:grid;place-items:center;
+.viewer-modal{position:fixed;inset:0;z-index:var(--z-modal);display:grid;place-items:center;
   padding:24px;background:var(--scrim);}
 /* Confirm dialog must stack ABOVE the plugin/wizard modal (equal .viewer-modal z-index,
    but #confirm-modal precedes #plugin-modal in the DOM). */
-#confirm-modal.viewer-modal{z-index:60;}
+#confirm-modal.viewer-modal{z-index:var(--z-popup);}
 /* The choose-a-scan-model window has the same constraint: a member change opens it over
    the Add/Remove projects plugin modal, and #scan-model-modal precedes #plugin-modal. */
-#scan-model-modal.viewer-modal{z-index:60;}
+#scan-model-modal.viewer-modal{z-index:var(--z-popup);}
 /* The folder browser is a leaf picker opened FROM other modals (add-project,
    export). It precedes #export-modal in the DOM, so at equal .viewer-modal
    z-index the export modal would paint over it, hiding the Browse… picker.
    Elevate it above every other modal so it is always usable when open. */
-#folder-browser.viewer-modal{z-index:70;}
+#folder-browser.viewer-modal{z-index:var(--z-tip);}
 /* "Discard changes?" (modal-guard.mjs askDiscard): a native <dialog> opened with showModal(), so it
    paints in the top layer above every .viewer-modal, the folder browser and the composer's own
    <dialog>. These rules undo the UA dialog box so the .viewer-modal scrim and centred .card apply. */

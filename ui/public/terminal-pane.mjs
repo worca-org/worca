@@ -5,6 +5,7 @@
 // Chat's agent-mode terminals (#574) are tabs of the chat that started them (tool-tabs.mjs sessionScope). A command the
 // chat starts never opens or switches the panel; a click on the command card's folder shows its tab (panel showSession).
 // The server records each command for the audit log; the tool does not list them.
+import { lostAnswer } from './action-errors.mjs';
 import { createLineEditor } from './terminal-line.mjs';
 import { runQuery } from './tool-tabs.mjs';
 import { h } from './dom.mjs';
@@ -81,6 +82,8 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
     return Object.keys(out).length ? out : null;
   }
   const showError = (e) => { st.note = e?.message || String(e); render(); return null; };
+  /** Why a tab has no shell after a start that failed: with no answer, one may be running in it. */
+  const startWhy = () => (lostAnswer(st.note) ? 'a shell may have started' : undefined);
   // app.js's sendWs returns false while /ws is down (reconnecting): the pane says so instead of
   // pretending the keys went through. onHello clears it.
   function send(obj) {
@@ -184,7 +187,7 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
     }
     emitSessions();                                      // held while this start was in flight
     if (st.tabId !== tab.id) { render(); return; }
-    if (!r) { promptRestart(tab.id); render(); return; }
+    if (!r) { promptRestart(tab.id, startWhy()); render(); return; }
     st.note = '';
     await attach(r.session.id);
   }

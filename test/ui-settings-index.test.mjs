@@ -11,7 +11,7 @@ import { searchRows } from '../ui/public/global-search.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const doc = new JSDOM(readIndexHtml()).window.document;
-const FORM_TABS = ['general', 'tags', 'runs', 'ask'];   // app.js SETTINGS_FORM_TABS: only these scroll to a card
+const FORM_TABS = ['general', 'tags', 'runs', 'ask'];   // router.mjs SETTINGS_FORM_TABS: only these scroll to a card
 
 test('every catalogued tab exists with the same mode, flag and name as its button; no tab is missing', () => {
   for (const t of TABS) {

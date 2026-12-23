@@ -16,7 +16,6 @@ import { checkRows } from './helpers/rows.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
 
-const read = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8');
 const noComments = (s) => s.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => l.replace(/\s\/\/.*$/, '')).join('\n');
 
 test('CREATE_PR_LABEL and doneStatusWord', () => {
@@ -64,7 +63,7 @@ test('PR wording guard: it catches the old words (mutation check)', () => {
 });
 
 test('PR wording: no string literal uses "open" as a PR verb or says "Create pull request"', () => {
-  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared'), 'ui/server.mjs'];
+  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared'), ...walkFrom('ui/server'), 'ui/server.mjs', 'src/core/workspace-map/start.mjs'];
   assert.ok(files.includes('ui/public/app.js') && files.includes('ui/public/run-head.mjs'), 'precondition: the walk reaches app.js');
   const hits = files.flatMap((f) => banHits(readRepo(f)).map((h) => `${f}: ${h}`));
   const html = readIndexHtml().replace(/<!--[\s\S]*?-->/g, '');
@@ -86,22 +85,20 @@ test('PR wording: buttons and dialog titles in index.html say "PR"; the Create P
   assert.equal(m.querySelector('.shipit-ok').textContent.trim(), CREATE_PR_LABEL);
 });
 
-test('PR words: no JS module under ui/public repeats the Create PR / View PR(s) literal; ship-words.mjs owns them', () => {
+test('PR words: no JS module under ui/public or src/shared repeats the Create PR / View PR(s) literal; ship-words.mjs owns them', () => {
   // index.html keeps 'Create PR' as the static fallback that setShipItLabel overwrites on every open.
-  const files = walkFrom('ui/public');
+  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared')].filter((f) => f !== 'src/shared/ship-words.mjs');
   const hits = files.filter((f) => /['"`](?:Create PR|View PRs?)['"`]/.test(noComments(readRepo(f))));
   assert.deepEqual(hits, [], 'read the label from src/shared/ship-words.mjs');
 });
 
-test('no "Ship it" or "View pull request" label is left in ui/public (comments aside)', () => {
+test('no "Ship it" or "View pull request" label is left in ui/public or src/shared (comments aside)', () => {
   const html = readIndexHtml().replace(/<!--[\s\S]*?-->/g, '');
   assert.equal(html.includes('Ship it'), false, 'the shell markup');
-  const walk = (dir) => readdirSync(new URL(`../ui/public/${dir}`, import.meta.url), { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? walk(`${dir}${e.name}/`) : /\.(mjs|js)$/.test(e.name) ? [`${dir}${e.name}`] : []);
-  const files = walk('');
-  assert.ok(files.includes('app.js') && files.includes('chat/run-line-row.mjs'), 'precondition: the walk reaches app.js and chat/');
+  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared')];
+  assert.ok(files.includes('ui/public/app.js') && files.includes('ui/public/chat/run-line-row.mjs'), 'precondition: the walk reaches app.js and chat/');
   for (const f of files) {
-    const src = noComments(read(f)).replace(/\/\*[\s\S]*?\*\//g, '');
+    const src = noComments(readRepo(f)).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.equal(/['"`][^'"`\n]*\bShip it\b/.test(src), false, `${f}: a "Ship it" string literal`);
     assert.equal(/['"`][^'"`\n]*View pull request/.test(src), false, `${f}: say "View PR"`);
   }

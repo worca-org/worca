@@ -5,7 +5,7 @@ import { applyActionsChange } from '../../../src/core/ask/actions-deps.mjs';
 import { appliedOrDeclined, applyProposedCard } from '../../../src/core/ask/apply-card.mjs';
 import { applyAwayChange } from '../../../src/core/ask/away-deps.mjs';
 import { composerCardPatch, isComposerCard } from '../../../src/core/ask/composer-payload.mjs';
-import { clean as cleanDesignText, decideDesignTask, designAnswersEventPrompt, givenId, validateDesignAnswers, validateDesignDecision, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
+import { clean as cleanDesignText, decideDesignTask, designAnswersEventPrompt, givenId, validateDesignAnswers, validateDesignDecision, validateDesignRequest } from '../../../src/core/design/chat/design-payload.mjs';
 import { applyMcpChange } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
 import { deepStrings } from '../../../src/core/ask/mask-guard.mjs';
@@ -53,24 +53,15 @@ import { readWorkflow, writeGraphWorkflow } from '../../../src/core/workflows.mj
 import { RESCAN_CHOICES, memoGitProbe, readWorkspace, removeWorkspaceMember } from '../../../src/core/workspaces.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { applyRunChanges, changesCardVerb } from '../../../src/core/run-changes.mjs';
-import { ACTIONS_AGENT_REFUSAL, AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, SETTLED_RUN, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, appendDesignCardRow, askChatActions, askDeferredReplies, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, attachAskFollower, badRequest, broadcast, broadcastDesignAttached, cardEventTexts, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, liveRunEntry, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, removeRecommendation, runs, scheduleVerb, soundCards, startCardEventTurn, startCloneJob, startEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs';
-import { errorResponse, sendError } from '../http.mjs';
+import { badRequest, errorResponse, sendError } from '../http.mjs';
 import { scrubGitText } from '../../../src/core/git-sync.mjs';
 
 /** The cards route's handler, set by register(): the chat bridge applies a chat channel's card actions through it
  *  in-process (ui/server.mjs invokeAskCard, with req._chatOrigin set). */
 let cardRoute = null;
 export const askCardRoute = (req, res) => cardRoute(req, res);
-
-/** start_design rides the tab bridge of a plain chat with the design flag on, a chat with designs too (it holds several,
- *  and a new one becomes its active design); never a Workflows chat's. The prompt (askSystemPromptFor) and the bridge
- *  (askTabBridge) both ask this. */
-export function askDesignHandoff(threadId) {
-  if (!flagEnabled('design')) return false;
-  try { const t = askGetThread(threadId); return !!t && !t.mode; } catch { return false; }
-}
 
 /** A Changes card that lands in an old Shaper feature (a featureId, or a next-plan / extra-run landing), as the chat's
  *  closed line reads it (ui/public/chat/action-cards.mjs featureChanges): it can only be dismissed (plan 08, D14). */
@@ -79,9 +70,9 @@ const oldFeatureChanges = (card) => card.featureId != null || !card.landing || (
 /** Link a run a Changes card just started to the thread and post its `progress` run line below the card (the feature-run
  *  route's pattern; the card's own `applied` wording stays).
  *  The run's one link (#1949) names the run line, not the Changes card. Never throws: the run has started, so a failure is logged. */
-function trackCardRun(threadId, runId, text, changes) {
+function trackCardRun(ctx, threadId, runId, text, changes) {
   try {
-    const entry = liveRunEntry(runId);
+    const entry = ctx.liveRunEntry(runId);
     const cardId = newAskId('card');
     askLinkRun(threadId, { runId, cardId, pipelineId: (entry && entry.pipelineId) || null, status: (entry && entry.status) || null, origin: 'card' });
     const dir = entry && entry.projectDir ? String(entry.projectDir) : '';
@@ -94,8 +85,8 @@ function trackCardRun(threadId, runId, text, changes) {
       changes,   // the Changes card that started it: the line reads Started run, as a fix's or a feature's
     };
     const message = askAppendMessage(threadId, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'tracked', card }] });
-    broadcast({ type: 'ask-message', threadId, message });
-    if (entry && entry.orch && !SETTLED_RUN.has(String(entry.status || ''))) attachAskFollower(entry.orch, { threadId, runId, cardId });
+    ctx.broadcast({ type: 'ask-message', threadId, message });
+    if (entry && entry.orch && !ctx.SETTLED_RUN.has(String(entry.status || ''))) ctx.attachAskFollower(entry.orch, { threadId, runId, cardId });
     return { cardId };
   } catch (err) {
     console.error(`[worca-ui] changes card run link failed: ${err && err.message ? err.message : err}`);
@@ -103,14 +94,17 @@ function trackCardRun(threadId, runId, text, changes) {
   }
 }
 
-export function register(app) {
+/** Kept follow-up answers at most (askDeferredReplies): a browser answer is never taken. */
+const ASK_DEFERRED_REPLIES_MAX = 200;
+
+export function register(app, ctx) {
 
 /** Apply a CONFIRMED Ask Worca schedule card (schedule-spec.mjs shape) through scheduleVerb. */
 async function applyScheduleCard(card, { by = null, bySource = null } = {}) {
   const map = { run_now: ['run-now', {}], move: ['patch', card.patch || {}], edit: ['patch', card.patch || {}], cancel: ['delete', {}], delete: ['delete', {}] };
   const m = map[card.action];
   if (!m) return { ok: false, error: `unknown schedule action "${card.action}"` };
-  const r = await scheduleVerb(m[0], card.id, m[1], { by, bySource });
+  const r = await ctx.scheduleVerb(m[0], card.id, m[1], { by, bySource });
   if (r.status !== 200) return { ok: false, error: (r.body && r.body.error) || `failed (${r.status})` };
   const b = r.body || {};
   let detail = '';
@@ -173,13 +167,13 @@ async function startDesignInChat(threadId, input, { consent = null, decided = fa
   const projectKey = typeof input.projectKey === 'string' && input.projectKey.trim() ? input.projectKey.trim() : null;
   const title = titleFromBrief(brief.value.brief) || 'Untitled design';
   let r;
-  try { r = await designApi.create({ kind, title, ...(projectKey ? { projectKey } : {}), ...(consent || {}) }, thread.createdBy ?? null, { threadId }); }
+  try { r = await ctx.designApi.create({ kind, title, ...(projectKey ? { projectKey } : {}), ...(consent || {}) }, thread.createdBy ?? null, { threadId }); }
   catch (e) { throw no(String(e?.message || e)); }
   if (!r.ok) return { ok: false, gate: r.gate, input: { kind, title, brief: brief.value.brief, projectKey, ...(from ? { fromDesignId: from } : {}) } };
   // create() made it this chat's active design: its frame opens it in the Design tab (the panel follows `design-attached`).
-  broadcastDesignAttached(threadId);
+  ctx.broadcastDesignAttached(threadId);
   // The receipt (or a video's sound card) is a row of its own: this reply is still streaming, the tool call inside it.
-  const a = await designChatActions.apply({ kind: 'design-start', brief: brief.value.brief, designId: r.design.id, ...(from ? { fromDesignId: from } : {}) },
+  const a = await ctx.designChatActions.apply({ kind: 'design-start', brief: brief.value.brief, designId: r.design.id, ...(from ? { fromDesignId: from } : {}) },
     { threadId, by: thread.createdBy || 'local' });
   if (a.ok) a.posted(false);
   return { ok: true, designId: r.design.id, title: r.design.title, kind, started: a.ok, ...(a.ok ? {} : { notice: a.notice }) };
@@ -189,11 +183,11 @@ async function startDesignInChat(threadId, input, { consent = null, decided = fa
 function postDesignGateCard(threadId, { input, gate }) {
   for (const m of askListMessages(threadId)) {
     for (const b of Array.isArray(m.blocks) ? m.blocks : []) {
-      if (b && b.kind === 'card' && b.card?.type === 'design-gate' && b.state === 'gated') flipCard(threadId, b.id, { state: 'replaced' });
+      if (b && b.kind === 'card' && b.card?.type === 'design-gate' && b.state === 'gated') ctx.flipCard(threadId, b.id, { state: 'replaced' });
     }
   }
   const { error: _error, code: _code, ...shown } = gate;
-  appendDesignCardRow(threadId, { id: newAskId('card'), state: 'gated',
+  ctx.appendDesignCardRow(threadId, { id: newAskId('card'), state: 'gated',
     card: { type: 'design-gate', kind: input.kind, title: input.title, brief: input.brief, projectKey: input.projectKey, ...(input.fromDesignId ? { fromDesignId: input.fromDesignId } : {}),
       engine: shown.engine, label: shown.label, overridable: shown.overridable === true, reasons: shown.reasons || [], notes: shown.notes || [] } });
 }
@@ -203,35 +197,35 @@ async function askStartDesign(threadId, input) {
   postDesignGateCard(threadId, r);
   throw new TabToolError(`start_design: ${r.gate.error} The user can allow it on the card worca put in this chat; say so in one short sentence and end your turn.`, 'GATE');
 }
-const TAB_OPS = Object.freeze({ open: (id, i, turn) => tabTools.open(id, i, { turn }), screenshot: (id, i) => tabTools.screenshot(id, i), read: (id, i) => tabTools.read(id, i),
+const TAB_OPS = Object.freeze({ open: (id, i, turn) => ctx.tabTools.open(id, i, { turn }), screenshot: (id, i) => ctx.tabTools.screenshot(id, i), read: (id, i) => ctx.tabTools.read(id, i),
   startDesign: (id, i) => askStartDesign(id, i) });   // a plain chat's hand-off to a design in the same chat (askStartDesign above)
 app.post('/api/ask/tabs', async (req, res) => {
   if (!isInContainer(req)) return res.status(403).json({ error: 'tabs: loopback callers only' });   // the /api/ask/relay gate
   const token = String(req.headers['x-worca-ask-tabs'] || '');
-  const threadId = askTabBridges.get(token);
+  const threadId = ctx.askTabBridges.get(token);
   if (!threadId) return res.status(403).json({ error: 'tabs: unknown or finished turn' });
-  if (!askTabsEnabled()) return res.status(403).json({ error: 'tabs: not available while agent isolation is on' });
+  if (!ctx.askTabsEnabled()) return res.status(403).json({ error: 'tabs: not available while agent isolation is on' });
   const op = req.body && req.body.op;
   const input = req.body && req.body.input && typeof req.body.input === 'object' && !Array.isArray(req.body.input) ? req.body.input : {};
   if (typeof op !== 'string' || !Object.hasOwn(TAB_OPS, op)) return badRequest(res, 'tabs: unknown op');
-  if (op !== 'startDesign' && !toolPanelOn()) return res.status(403).json({ error: `tabs: ${op} needs the Tool panel feature (Settings › Labs)` });
-  try { res.json({ result: await TAB_OPS[op](threadId, input, token) }); } catch (e) { tabFailure(res, e); }
+  if (op !== 'startDesign' && !ctx.toolPanelOn()) return res.status(403).json({ error: `tabs: ${op} needs the Tool panel feature (Settings › Labs)` });
+  try { res.json({ result: await TAB_OPS[op](threadId, input, token) }); } catch (e) { ctx.tabFailure(res, e); }
 });
 // Chat file links (issue 1064 §2): which candidate paths of an answer exist in the chat's root. Same guard as the Files
 // tab (terminalCallerOk: exact origin, never a possible agent). Refused paths answer {ok:false} like missing ones.
 app.post('/api/ask/files/resolve', async (req, res) => {
-  if (!terminalCallerOk(req, res)) return;
+  if (!ctx.terminalCallerOk(req, res)) return;
   const b = req.body && typeof req.body === 'object' ? req.body : {};
-  const id = askIdParam(res, b.threadId, 'thread'); if (!id) return;
+  const id = ctx.askIdParam(res, b.threadId, 'thread'); if (!id) return;
   const paths = Array.isArray(b.paths) ? b.paths : null;
   if (!paths || !paths.length || paths.length > FILE_REFS_MAX || paths.some((p) => typeof p !== 'string' || !p || p.length > FILE_PATH_MAX)) {
     return res.status(400).json({ error: `paths: 1 to ${FILE_REFS_MAX} strings of at most ${FILE_PATH_MAX} characters`, code: 'BAD_INPUT' });
   }
   try {
-    const r = await chatLinkRoots(id, req);
+    const r = await ctx.chatLinkRoots(id, req);
     if (r.gone) return res.status(404).json({ error: 'This chat is gone or archived.', code: 'SCOPE_GONE' });
     if (r.error) return res.json({ root: null, paths: Object.fromEntries(paths.map((p) => [p, { ok: false }])) });
-    res.json({ root: r.root, paths: await chatLinks.resolve(r.roots, [...new Set(paths)]) });
+    res.json({ root: r.root, paths: await ctx.chatLinks.resolve(r.roots, [...new Set(paths)]) });
   } catch (e) {
     console.error(`[worca-ui] files resolve: ${e?.message || e}`);
     res.status(500).json({ error: 'resolve failed' });
@@ -245,7 +239,7 @@ const askCardBusy = new Set();
 /** Save a PROPOSED workflow card: adopt the twin (nothing written) or write a new origin:'auto' row (spec §8.4, PD9). */
 async function saveWorkflowCard(threadId, block, body = {}) {
   const card = block.card || {};
-  const registry = loadAgentRegistry(AGENTS_DIR);
+  const registry = loadAgentRegistry(ctx.AGENTS_DIR);
   // Only the chat's engine's models: a node pick of another engine's model would be dropped at run start.
   const models = modelsOfEngine(await listModels(''), askChatEngineOf(askGetThread(threadId)) || 'claude');
   // A non-string `name` would be stringified by cleanText ("[object Object]" as the
@@ -275,7 +269,7 @@ async function saveWorkflowCard(threadId, block, body = {}) {
   }
   // `adopted` tells the saved card whether to add "Uses a workflow you already had" (a new workflow has no line:
   // its chip says Saved, its tag Auto) — card.match is set on BOTH paths.
-  const flipped = flipCard(threadId, block.id, {
+  const flipped = ctx.flipCard(threadId, block.id, {
     state: 'saved', workflowId, card: { name, nodes, match: { id: workflowId, name }, adopted: matched },
   });
   return { block: flipped, workflowId, name, matched };
@@ -296,7 +290,7 @@ async function saveBuildCard(threadId, block, { acceptScripts = null } = {}) {
     workflowId = await mintAutoWorkflowId(name, async (wid) => !!(await readWorkflow(wid, { includeArchived: true })));
     await saveGraphWorkflow({ version: 2, id: workflowId, name, domain: typeof card.domain === 'string' && card.domain ? card.domain : 'general',
       nodes: Array.isArray(wf.nodes) ? wf.nodes : [], wires: Array.isArray(wf.wires) ? wf.wires : [] },
-    { agentsDir: AGENTS_DIR, origin: 'auto', confirmScripts: true, acceptScripts: Array.isArray(acceptScripts) ? acceptScripts : null });
+    { agentsDir: ctx.AGENTS_DIR, origin: 'auto', confirmScripts: true, acceptScripts: Array.isArray(acceptScripts) ? acceptScripts : null });
   } catch (err) {
     const code = err && err.code;
     const message = err && err.message ? err.message : String(err);
@@ -310,7 +304,7 @@ async function saveBuildCard(threadId, block, { acceptScripts = null } = {}) {
     if (code === 'ID_TAKEN') return { ok: false, status: 409, error: message };
     throw err;
   }
-  return { ok: true, block: flipCard(threadId, block.id, { state: 'saved', workflowId }), workflowId };
+  return { ok: true, block: ctx.flipCard(threadId, block.id, { state: 'saved', workflowId }), workflowId };
 }
 
 /** The chat hears of a workflow card that was saved or declined (spec §8.4, PD5/PD6/PD26): the flip stands and the reply
@@ -318,7 +312,7 @@ async function saveBuildCard(threadId, block, { acceptScripts = null } = {}) {
 async function startWorkflowEventTurn(threadId, block, { declined = false, thenRun = false } = {}) {
   const card = block.card || {};
   const state = declined ? 'declined' : 'saved';
-  return startEventTurn(threadId, {
+  return ctx.startEventTurn(threadId, {
     text: workflowEventPrompt({
       cardId: block.id, state, workflowId: block.workflowId, name: redactAskText(card.name), thenRun, projectKey: card.projectKey || '', workspaceId: card.workspaceId || '',
     }),
@@ -344,7 +338,7 @@ function askScopeCardUserText(threadId, cardMessage) {
  *  behind the same live-run guard; a new or changed member set is then discovered and re-scanned. */
 async function applyWorkspaceCard(card, body) {
   const wid = card.change && card.change.workspaceId;
-  if (card.kind !== 'create' && card.kind !== 'rename' && wid && workspaceMembersBusy(wid)) {
+  if (card.kind !== 'create' && card.kind !== 'rename' && wid && ctx.workspaceMembersBusy(wid)) {
     throw new Error('cannot change the members of a workspace while a run or scan owns it');
   }
   const before = wid ? await readWorkspace(wid) : null;
@@ -358,7 +352,7 @@ async function applyWorkspaceCard(card, body) {
   let rec = null;
   const git = memoGitProbe();
   if (card.kind === 'remove_member') {
-    rec = removeRecommendation(wid, card.change && card.change.projectPath, git);
+    rec = ctx.removeRecommendation(wid, card.change && card.change.projectPath, git);
     const pick = RESCAN_CHOICES.includes(body.rescan) ? body.rescan
       : card.rescanAsked && RESCAN_CHOICES.includes(card.rescan) ? card.rescan : rec.level;
     rescanMode = pick === 'partial' && !rec.partialAvailable ? rec.level : pick;
@@ -369,8 +363,8 @@ async function applyWorkspaceCard(card, body) {
     const ws = await readWorkspace(result.workspaceId);
     if (ws) {
       // A created workspace has no scan pick yet: its first scan takes Settings/defaults and keeps it (#1129).
-      let rescan = await afterMembersChanged(ws, ws.projectPaths.filter((p) => !(before?.projectPaths || []).includes(p)), { rescan: rescanMode, seedPick: card.kind === 'create' });
-      const short = rescan.mode === 'none' ? prunedNote(rec) : null;
+      let rescan = await ctx.afterMembersChanged(ws, ws.projectPaths.filter((p) => !(before?.projectPaths || []).includes(p)), { rescan: rescanMode, seedPick: card.kind === 'create' });
+      const short = rescan.mode === 'none' ? ctx.prunedNote(rec) : null;
       if (short) rescan = { ...rescan, note: short };
       const what = rescan.mode === 'none' ? 'map pruned, not re-scanned'
         : rescan.runId ? (rescan.mode === 'partial' ? 'partial re-scan (the overview and notes are rewritten)' : 're-scanning the workspace')
@@ -381,14 +375,14 @@ async function applyWorkspaceCard(card, body) {
         detail: `${result.detail} · ${what}${rescan.note ? `, ${rescan.note}` : ''}` };
     }
   }
-  emitChanged('workspaces-changed', card.kind === 'create' ? 'created' : card.kind === 'rename' ? 'renamed' : 'members');
-  if (result.clearedHomes.includes('policy')) emitChanged('team-policy-changed', 'policy-home');
+  ctx.emitChanged('workspaces-changed', card.kind === 'create' ? 'created' : card.kind === 'rename' ? 'renamed' : 'members');
+  if (result.clearedHomes.includes('policy')) ctx.emitChanged('team-policy-changed', 'policy-home');
   return result;
 }
 
 /** An Apply a possible agent asks for is refused with `answer`: it must not plant, as the person, what their later click
  *  would run. */
-const notFromAgent = (req, answer) => (agentMayBeCaller(req) ? answer : null);
+const notFromAgent = (req, answer) => (ctx.agentMayBeCaller(req) ? answer : null);
 const withCode = (err) => ({ ok: false, error: errText(err), code: (err && err.code) || 'ERROR' });
 /** A git push that was refused: its hint, and what git said. */
 const withGitWords = (err) => ({ ...withCode(err), ...(err && err.hint ? { hint: err.hint } : {}), ...(err && err.stderr ? { stderr: redactHead(err.stderr, 2000) } : {}) });
@@ -399,13 +393,13 @@ const EXEC_ENV_ORIGIN_REFUSAL = { status: 403, body: { error: 'Sandbox environme
  * What sets each card apart on its way through applyProposedCard (src/core/ask/apply-card.mjs), by type: proposed →
  * applied | failed | declined. The change happens HERE, behind the click, never in the model's tool, and through the core
  * functions the pages' own routes call, each of which checks it again. A card with steps here, and a chat event for its
- * type (ui/server.mjs cardEventTexts), is complete; the clone and project cards below answer in their own way.
+ * type (ui/server/ask-events.mjs cardEventTexts), is complete; the clone and project cards below answer in their own way.
  */
 const CARD_STEPS = {
   // docs/scheduled-runs.md "Chat": start now, move, edit, cancel or delete, through the Schedules page's scheduleVerb.
   schedule: ({ req }) => ({ apply: (card) => applyScheduleCard(card, { by: actorOf(req), bySource: resolveIdentity(req).source }) }),
   // docs/models.md "Chat"
-  model: () => ({ apply: async (card) => { const result = await applyModelChange(card); emitChanged('settings-changed'); return result; } }),
+  model: () => ({ apply: async (card) => { const result = await applyModelChange(card); ctx.emitChanged('settings-changed'); return result; } }),
   // docs/guardrails.md "Web access": "For this chat" is recorded on the card itself (chatWebHosts reads it back each turn);
   // "always" adds the exact host to settings. Checked again against the chat's web access now: off, or outside the team
   // cap, fails.
@@ -413,20 +407,20 @@ const CARD_STEPS = {
     checkBody: (body) => (body.state === 'applied' && body.scope !== 'chat' && body.scope !== 'always' ? 'scope must be "chat" or "always"' : null),
     apply: async (card, { scope }) => {
       const host = card.change?.host;
-      const now = askWebAccessFor(threadId, askGetThread(threadId)?.context || {});
+      const now = ctx.askWebAccessFor(threadId, askGetThread(threadId)?.context || {});
       if (!now.enabled) throw new Error('web access is off for this chat. Switch it on in Settings → Chat → Web access');
       if (Array.isArray(now.teamCap) && !askHostAllowed(host, now.teamCap)) throw new Error(`${host} is outside the team policy's web allowlist`);
-      if (scope === 'always') { await addAskWebHost(host); emitChanged('settings-changed'); }
+      if (scope === 'always') { await addAskWebHost(host); ctx.emitChanged('settings-changed'); }
       return { ok: true, scope };
     },
   }),
   // docs/guardrails.md "Scripts the chat can write and run": the draft runs, or the saved script is replaced, through
   // the chat's own script bundle (stamped ask:<threadId>): the switch, and the pin for a project run, are read now.
   'script-approval': ({ req, threadId }) => ({
-    gate: () => notFromAgent(req, ACTIONS_AGENT_REFUSAL),
+    gate: () => notFromAgent(req, ctx.ACTIONS_AGENT_REFUSAL),
     apply: async (card) => {
       const result = await applyScriptCard(card, { scripts: askScriptDeps({ threadId }).scripts, pin: chatScopeOf(askGetThread(threadId)?.context) });
-      if (result.ok && card.kind === 'save') emitChanged('scripts-changed', 'updated');
+      if (result.ok && card.kind === 'save') ctx.emitChanged('scripts-changed', 'updated');
       return result;
     },
   }),
@@ -434,7 +428,7 @@ const CARD_STEPS = {
   // docs/actions.md "Chat": the setters of PUT /api/projects/:key/actions and /api/workspaces/:id/actions, behind their
   // agent guard. Applying stores config; it starts nothing.
   actions: ({ req }) => ({
-    gate: () => notFromAgent(req, ACTIONS_AGENT_REFUSAL),
+    gate: () => notFromAgent(req, ctx.ACTIONS_AGENT_REFUSAL),
     apply: (card) => applyActionsChange(card),
     failure: (err) => { const r = withCode(err); return err && err.field ? { ...r, error: `${r.error} (${err.field})` } : r; },
   }),
@@ -442,8 +436,8 @@ const CARD_STEPS = {
   // a definition only; it adds the server to no set. No registry write while the chat replies: the panel shows "Chat is
   // still replying. Try again once the answer lands." and the card stays proposed.
   mcp: ({ req, threadId }) => ({
-    gate: () => notFromAgent(req, ACTIONS_AGENT_REFUSAL),
-    beforeApply: () => (askInFlight(threadId) ? { status: 409, body: { error: 'turn in flight' } } : null),
+    gate: () => notFromAgent(req, ctx.ACTIONS_AGENT_REFUSAL),
+    beforeApply: () => (ctx.askInFlight(threadId) ? { status: 409, body: { error: 'turn in flight' } } : null),
     apply: (card) => applyMcpChange(card),
     failure: (err) => { const r = withCode(err); return { ...r, error: scrub(r.error) }; },
   }),
@@ -451,17 +445,17 @@ const CARD_STEPS = {
   // /api/proxy/settings path, with its UNTESTED gate): an untested upstream is tested first, a person's Apply records the pass.
   proxy: ({ req }) => ({
     gate: () => notFromAgent(req, { status: 403, body: { error: PROXY_AGENT_TEXT, code: 'PROXY_AGENT_BLOCKED' } }),
-    apply: (card) => applyProxyChange(card, { saveSettings: (p) => proxyHost.saveSettings(p), test: (p) => proxyHost.test(p, { record: true }) }),
+    apply: (card) => applyProxyChange(card, { saveSettings: (p) => ctx.proxyHost.saveSettings(p), test: (p) => ctx.proxyHost.test(p, { record: true }) }),
     failure: withCode,
-    after: () => emitChanged('settings-changed'),   // an open Settings › Runs tab repaints
+    after: () => ctx.emitChanged('settings-changed'),   // an open Settings › Runs tab repaints
   }),
   // docs/environment-spec.md "From Chat": the code the project page's routes call (put / delete …/exec-env/spec, PATCH
   // …/exec-env/config, POST …/exec-env/build), behind their guards: the spec decides what every later sandbox holds, a
   // build spends the server's backend credit.
   environment: ({ req }) => ({
-    gate: () => notFromAgent(req, EXEC_ENV_AGENT_REFUSAL) || (terminalSameOrigin(req) ? null : EXEC_ENV_ORIGIN_REFUSAL),
+    gate: () => notFromAgent(req, EXEC_ENV_AGENT_REFUSAL) || (ctx.terminalSameOrigin(req) ? null : EXEC_ENV_ORIGIN_REFUSAL),
     apply: (card) => applyEnvironmentChange(card, { startBuild: ({ projectKey, backend }) => startEnvironmentBuild({ projectKey, backend, mock: mockEnabled(),
-      onState: (j) => broadcast({ type: 'exec-env-build-changed', job: publicBuildJob(j) }) }) }),
+      onState: (j) => ctx.broadcast({ type: 'exec-env-build-changed', job: publicBuildJob(j) }) }) }),
     failure: withCode,
   }),
   // docs/team-metrics.md, docs/team-policy.md "Chat": the change is the outward-facing part — a branch on origin, a commit
@@ -474,8 +468,8 @@ const CARD_STEPS = {
     apply: (card) => applyAwayChange(card),
     failure: withGitWords,
     after: () => {
-      emitChanged('settings-changed');
-      for (const e of runs.values()) { try { e.orch?.nightConfigChanged?.(); } catch { /* keep going */ } }
+      ctx.emitChanged('settings-changed');
+      for (const e of ctx.runs.values()) { try { e.orch?.nightConfigChanged?.(); } catch { /* keep going */ } }
     },
   }),
   // The card IS the stop warning. "Stop run" stops in-process (askChatActions.stop makes POST
@@ -483,7 +477,7 @@ const CARD_STEPS = {
   // say what happened.
   'run-stop': ({ req }) => ({
     startTurn: null,
-    apply: async (card) => { const r = await askChatActions.stop(card, { actor: actorOf(req) }); return r.ok ? { ok: true } : { ok: false, code: r.code, error: r.error }; },
+    apply: async (card) => { const r = await ctx.askChatActions.stop(card, { actor: actorOf(req) }); return r.ok ? { ok: true } : { ok: false, code: r.code, error: r.error }; },
     failure: (err) => ({ ok: false, code: 'ERROR', error: errText(err) }),
   }),
 };
@@ -492,9 +486,9 @@ const CARD_STEPS = {
 // the workflow-card state machine (spec §8.4) for a workflow one. The card is looked up BEFORE
 // the body is validated because the legal verb set depends on the card's type.
 async function askCardHandler(req, res) {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
-  const cardId = askIdParam(res, req.params.cardId, 'card');
+  const cardId = ctx.askIdParam(res, req.params.cardId, 'card');
   if (!cardId) return;
   try {
     const thread = askGetThread(id);
@@ -519,7 +513,7 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       askCardBusy.add(cardId);
       try {
-        const block = flipCard(id, cardId, { state: 'answered', card: { answers: v.value } });
+        const block = ctx.flipCard(id, cardId, { state: 'answered', card: { answers: v.value } });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         // The card names the design it asked about: answered after a switch, the answer's turn acts on that design. The
         // switch is made as that turn really starts (queued behind a running reply: at the drain), never under a reply.
@@ -527,9 +521,9 @@ async function askCardHandler(req, res) {
         const toCardDesign = () => {
           if (typeof about !== 'string' || about === designIdForThread(id) || !designIdsForThread(id).includes(about)) return;
           askSetActiveDesign(id, about);
-          broadcastDesignAttached(id);
+          ctx.broadcastDesignAttached(id);
         };
-        const turn = await startScopeEventTurn(id, { text: designAnswersEventPrompt({ cardId, card: found.block.card, answers: v.value }), notice: 'Answered', beforeStart: toCardDesign });
+        const turn = await ctx.startScopeEventTurn(id, { text: designAnswersEventPrompt({ cardId, card: found.block.card, answers: v.value }), notice: 'Answered', beforeStart: toCardDesign });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
     }
@@ -539,7 +533,7 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       askCardBusy.add(cardId);
       try {
-        const r = await soundCards.answer({ threadId: id, block: found.block, body, by: askViewer(req) || thread.createdBy || 'local' });
+        const r = await ctx.soundCards.answer({ threadId: id, block: found.block, body, by: ctx.askViewer(req) || thread.createdBy || 'local' });
         if (r.status === 200) return res.json({ block: r.block });
         return res.status(r.status).json({ error: r.error, ...(r.path ? { errors: [{ path: r.path, message: r.error }] } : {}) });
       } finally { askCardBusy.delete(cardId); }
@@ -554,7 +548,7 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       const card = found.block.card;
       if (decision === 'cancel') {
-        const block = flipCard(id, cardId, { state: 'canceled' });
+        const block = ctx.flipCard(id, cardId, { state: 'canceled' });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         return res.json({ block });
       }
@@ -578,15 +572,15 @@ async function askCardHandler(req, res) {
         }
         if (!r.ok) {
           const { engine, label, overridable, reasons, notes } = r.gate;
-          flipCard(id, cardId, { card: { engine, label, overridable: overridable === true, reasons: reasons || [], notes: notes || [] } });
+          ctx.flipCard(id, cardId, { card: { engine, label, overridable: overridable === true, reasons: reasons || [], notes: notes || [] } });
           return res.status(409).json(r.gate);
         }
         // The design exists, but the build may not have begun (a refused apply): say why, the receipt would not.
-        if (r.started === false && r.notice) postAskSystemNotice(id, r.notice);
+        if (r.started === false && r.notice) ctx.postAskSystemNotice(id, r.notice);
         // A newer gate may have replaced this card while the start was awaited: it stays replaced.
         const now = askFindCard(id, cardId);
         if (!now || now.block.state !== 'gated') return res.status(409).json({ error: 'card is no longer waiting', designId: r.designId });
-        const block = flipCard(id, cardId, { state: 'started', card: { designId: r.designId } });
+        const block = ctx.flipCard(id, cardId, { state: 'started', card: { designId: r.designId } });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         return res.json({ block, designId: r.designId, started: r.started !== false, ...(r.started === false && r.notice ? { notice: r.notice } : {}) });
       } finally { askCardBusy.delete(cardId); }
@@ -599,7 +593,7 @@ async function askCardHandler(req, res) {
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being saved' });
       if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
+        const block = ctx.flipCard(id, cardId, { state: 'declined' });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         const turn = await startWorkflowEventTurn(id, block, { declined: true });
         return res.json({ block, turn });
@@ -612,7 +606,7 @@ async function askCardHandler(req, res) {
         return res.status(saved.status).json({ error: saved.error, ...(saved.code ? { code: saved.code } : {}),
           ...(saved.errors ? { errors: saved.errors } : {}), ...(saved.scriptNodes ? { scriptNodes: saved.scriptNodes } : {}) });
       }
-      emitChanged('workflows-changed', 'saved');          // a new origin:'auto' row: an open Library re-reads (#1126)
+      ctx.emitChanged('workflows-changed', 'saved');          // a new origin:'auto' row: an open Library re-reads (#1126)
       if (!saved.block) return res.status(409).json({ error: 'card vanished' });
       const turn = await startWorkflowEventTurn(id, saved.block, { thenRun: found.block.card.thenRun === true });
       return res.json({ block: saved.block, turn });
@@ -624,7 +618,7 @@ async function askCardHandler(req, res) {
       if (thread.mode !== 'composer' && body.state !== 'saved' && body.state !== 'declined') return badRequest(res, 'state must be "saved" or "declined"');
       const next = composerCardPatch(found.block.card, found.block.state, body);
       if (!next.ok) return res.status(next.status).json({ error: next.error });
-      const block = flipCard(id, cardId, next.patch);
+      const block = ctx.flipCard(id, cardId, next.patch);
       if (!block) return res.status(409).json({ error: 'card vanished' });
       return res.json({ block });
     }
@@ -641,13 +635,13 @@ async function askCardHandler(req, res) {
       try {
         const pick = choice === 'none' ? null : (await listProjects()).find((p) => p.key === choice) || null;
         if (choice !== 'none' && !pick) return res.status(409).json({ error: 'that project is no longer registered', code: 'PROJECT_GONE' });
-        const block = flipCard(id, cardId, { state: 'answered', card: { choice } });
+        const block = ctx.flipCard(id, cardId, { state: 'answered', card: { choice } });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         const state = pick ? 'switched' : 'declined';
         const text = scopeEventPrompt({ cardId, state, projectKey: pick?.key ?? null, name: redactAskText(pick?.name), keys, userText: askScopeCardUserText(id, found.message) });
         // The pick continues the message that led to the card, so its turn counts as started by whoever started that
         // one: the person's own message keeps their turn (a run it proposes starts by itself), a woken turn's card does not.
-        const turn = await startScopeEventTurn(id, { scope: pick ? { pinned: true, projectKey: pick.key } : null, text, notice: scopeNoticeText({ state, name: pick?.name ?? '' }),
+        const turn = await ctx.startScopeEventTurn(id, { scope: pick ? { pinned: true, projectKey: pick.key } : null, text, notice: scopeNoticeText({ state, name: pick?.name ?? '' }),
           turnOrigin: scopeCardTurnOrigin(askListMessages(id), found.message) });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
@@ -661,13 +655,13 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       askCardBusy.add(cardId);
       try {
-        const block = flipCard(id, cardId, { state: 'answered', card: ans.patch });
+        const block = ctx.flipCard(id, cardId, { state: 'answered', card: ans.patch });
         if (!block) return res.status(409).json({ error: 'card vanished' });
         const text = questionEventPrompt({ cardId, card: found.block.card, answerText: ans.answerText, choice: ans.patch.choice ?? null });
-        const turn = await startScopeEventTurn(id, { scope: null, text, notice: questionNoticeText({ card: found.block.card, answerText: ans.answerText }),
+        const turn = await ctx.startScopeEventTurn(id, { scope: null, text, notice: questionNoticeText({ card: found.block.card, answerText: ans.answerText }),
           onDeferredStart: (r) => {
-            if (askDeferredReplies.size >= ASK_DEFERRED_REPLIES_MAX) askDeferredReplies.delete(askDeferredReplies.keys().next().value);
-            askDeferredReplies.set(cardId, r && r.ok ? { assistantMessageId: r.assistantMessageId } : { error: (r && r.error) || 'unknown error' });
+            if (ctx.askDeferredReplies.size >= ASK_DEFERRED_REPLIES_MAX) ctx.askDeferredReplies.delete(ctx.askDeferredReplies.keys().next().value);
+            ctx.askDeferredReplies.set(cardId, r && r.ok ? { assistantMessageId: r.assistantMessageId } : { error: (r && r.error) || 'unknown error' });
           } });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
@@ -682,24 +676,24 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       askCardBusy.add(cardId);
       let r;
-      try { r = await askChatActions.revert(found.block.card, { actor: actorOf(req), viewer: askViewer(req) }); }
+      try { r = await ctx.askChatActions.revert(found.block.card, { actor: actorOf(req), viewer: ctx.askViewer(req) }); }
       catch (err) { r = { ok: false, code: 'REVERT_FAILED', error: err && err.message ? err.message : String(err) }; }
       finally { askCardBusy.delete(cardId); }
       if (!r || !r.ok) {
         const code = (r && r.code) || 'REVERT_FAILED';
         // Changed since: the card keeps Revert disabled with that note, across reloads too.
-        if (code === 'CHANGED_SINCE') flipCard(id, cardId, { card: { result: { code, error: r.error } } });
+        if (code === 'CHANGED_SINCE') ctx.flipCard(id, cardId, { card: { result: { code, error: r.error } } });
         return res.status(409).json({ error: (r && r.error) || 'not reverted', code });
       }
-      const block = flipCard(id, cardId, { state: 'reverted', card: { result: { revertedAt: new Date().toISOString() } } });
+      const block = ctx.flipCard(id, cardId, { state: 'reverted', card: { result: { revertedAt: new Date().toISOString() } } });
       if (!block) return res.status(409).json({ error: 'card vanished' });
-      postAskSystemNotice(id, r.notice);
+      ctx.postAskSystemNotice(id, r.notice);
       return res.json({ block });
     }
     if (Object.hasOwn(CARD_STEPS, found.block.card?.type || '')) {
-      const steps = { startTurn: startCardEventTurn, ...CARD_STEPS[found.block.card.type]({ req, threadId: id }) };
-      if (steps.startTurn) cardEventTexts(found.block.card.type);   // a type with no words is refused before its card flips
-      const answer = await applyProposedCard({ threadId: id, block: found.block, body }, { busy: askCardBusy, flip: flipCard, ...steps });
+      const steps = { startTurn: ctx.startCardEventTurn, ...CARD_STEPS[found.block.card.type]({ req, threadId: id }) };
+      if (steps.startTurn) ctx.cardEventTexts(found.block.card.type);   // a type with no words is refused before its card flips
+      const answer = await applyProposedCard({ threadId: id, block: found.block, body }, { busy: askCardBusy, flip: ctx.flipCard, ...steps });
       return res.status(answer.status).json(answer.body);
     }
     // Plan 08 (08-8a): a plain run's Changes card starts a round or a follow-up (src/core/run-changes.mjs). A feature's
@@ -712,20 +706,20 @@ async function askCardHandler(req, res) {
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (v.verb === 'not-now') {
-        const block = flipCard(id, cardId, { state: 'declined' });
+        const block = ctx.flipCard(id, cardId, { state: 'declined' });
         return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
       }
       askCardBusy.add(cardId);
       let r;
       try {
         // D19: every card start is tag-exempt; the round number is read at Start (nextRound, src/core/run-rounds.mjs).
-        r = await applyRunChanges(c, { startRun: (b, extra) => startRunAs(req, b, { ...extra, _cardStart: true }), nextRound, inherit: inheritFromRun });
+        r = await applyRunChanges(c, { startRun: (b, extra) => ctx.startRunAs(req, b, { ...extra, _cardStart: true }), nextRound, inherit: inheritFromRun });
       } catch (err) { r = { ok: false, status: 500, error: errorResponse(err).body.error }; }
       finally { askCardBusy.delete(cardId); }
       if (!r.ok) return res.status(r.status || 500).json({ error: scrubGitText(r.error), ...(r.code ? { code: r.code } : {}) });
-      if (c.landing.kind === 'round') broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
-      const block = flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: null } } });
-      if (block && typeof r.result.runId === 'string') trackCardRun(id, r.result.runId, c.text, { cardId, kind: c.landing.kind });
+      if (c.landing.kind === 'round') ctx.broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
+      const block = ctx.flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: null } } });
+      if (block && typeof r.result.runId === 'string') trackCardRun(ctx, id, r.result.runId, c.text, { cardId, kind: c.landing.kind });
       return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
     }
     if (found.block.card && found.block.card.type === 'pull-request') {
@@ -733,7 +727,7 @@ async function askCardHandler(req, res) {
       // the card to applied through its ask link.
       if (body.state !== 'declined') return badRequest(res, 'state must be "declined". A PR is created from the Create PR dialog');
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      const block = flipCard(id, cardId, { state: 'declined' });
+      const block = ctx.flipCard(id, cardId, { state: 'declined' });
       if (!block) return res.status(409).json({ error: 'card vanished' });
       return res.json({ block });
     }
@@ -746,9 +740,9 @@ async function askCardHandler(req, res) {
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
+        const block = ctx.flipCard(id, cardId, { state: 'declined' });
         if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startCardEventTurn(id, block);
+        const turn = await ctx.startCardEventTurn(id, block);
         return res.json({ block, turn });
       }
       askCardBusy.add(cardId);
@@ -757,16 +751,16 @@ async function askCardHandler(req, res) {
       try {
         const ch = found.block.card.change || {};
         try {
-          job = await startCloneJob({ url: ch.url, branch: ch.branch ?? null, name: ch.name ?? null });
-          block = flipCard(id, cardId, { state: 'cloning', card: { result: { ok: null, jobId: job.id } } });
+          job = await ctx.startCloneJob({ url: ch.url, branch: ch.branch ?? null, name: ch.name ?? null });
+          block = ctx.flipCard(id, cardId, { state: 'cloning', card: { result: { ok: null, jobId: job.id } } });
         } catch (err) {
           const result = { ok: false, code: (err && err.code) || 'failed', error: err && err.message ? err.message : String(err) };
-          block = flipCard(id, cardId, { state: 'failed', error: result.error, card: { result } });
+          block = ctx.flipCard(id, cardId, { state: 'failed', error: result.error, card: { result } });
         }
       } finally { askCardBusy.delete(cardId); }
       if (!block) return res.status(409).json({ error: 'card vanished' });
-      if (block.state === 'failed') return res.json({ block, turn: await startCardEventTurn(id, block) });
-      followCloneCard(id, cardId, job);
+      if (block.state === 'failed') return res.json({ block, turn: await ctx.startCardEventTurn(id, block) });
+      ctx.followCloneCard(id, cardId, job);
       return res.json({ block });
     }
     if (found.block.card && found.block.card.type === 'project') {
@@ -777,9 +771,9 @@ async function askCardHandler(req, res) {
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (body.state === 'declined') {
-        const block = flipCard(id, cardId, { state: 'declined' });
+        const block = ctx.flipCard(id, cardId, { state: 'declined' });
         if (!block) return res.status(409).json({ error: 'card vanished' });
-        return res.json({ block, turn: await startCardEventTurn(id, block) });
+        return res.json({ block, turn: await ctx.startCardEventTurn(id, block) });
       }
       askCardBusy.add(cardId);
       let block; let result;
@@ -787,23 +781,23 @@ async function askCardHandler(req, res) {
         try {
           const card = found.block.card; const ch = card.change || {};
           if (ch.kind === 'add' && isHardenedBox()) throw Object.assign(new Error(HARDENED_CLONE_ONLY_TEXT), { code: 'HARDENED_CLONE_ONLY' });
-          if (ch.kind === 'add' && fsLimitedHere(req)) {
+          if (ch.kind === 'add' && ctx.fsLimitedHere(req)) {
             const p = normalizeProjectPath(ch.path);
-            if (!p || !(await checkInside(p, await fsAllowedRoots())).inside) {
+            if (!p || !(await checkInside(p, await ctx.fsAllowedRoots())).inside) {
               throw Object.assign(new Error(outsideAllowedMessage(p || String(ch.path))), { code: FS_OUTSIDE_ALLOWED });
             }
           }
-          await pinUiLevel();
+          await ctx.pinUiLevel();
           const { project } = await applyProjectChange(card);
           result = { ok: true, project: { key: project.key, name: project.name, path: project.path, displayPath: displayPath(project.path), vcs: project.vcs },
             scope: { pinned: true, projectKey: project.key } };
-          try { afterProjectRegistered(project); } catch { /* a broadcast never fails the card */ }
+          try { ctx.afterProjectRegistered(project); } catch { /* a broadcast never fails the card */ }
         } catch (err) { result = { ok: false, code: (err && err.code) || 'FAILED', error: err && err.message ? err.message : String(err) }; }
-        block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
+        block = ctx.flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
       } finally { askCardBusy.delete(cardId); }
       if (!block) return res.status(409).json({ error: 'card vanished' });
-      if (block.state !== 'applied') return res.json({ block, turn: await startCardEventTurn(id, block) });
-      const turn = await startScopeEventTurn(id, { scope: result.scope,
+      if (block.state !== 'applied') return res.json({ block, turn: await ctx.startCardEventTurn(id, block) });
+      const turn = await ctx.startScopeEventTurn(id, { scope: result.scope,
         text: projectEventPrompt(deepStrings({ cardId, state: 'applied', card: block.card, result }, redactAskText)),
         notice: projectNoticeText({ state: 'applied', card: block.card, result }) });
       return res.json({ block, turn });
@@ -817,7 +811,7 @@ async function askCardHandler(req, res) {
       if (undo && from === 'dismissed' && found.block.supersededBy) return res.status(409).json({ error: 'a newer proposal replaced this card' });
       if (from !== (undo ? 'dismissed' : 'proposed')) return res.status(409).json({ error: `card is ${from}` });
       // Decline keeps the card's parked comment ids, so Undo gives the card back whole (D9); a superseded card drops them.
-      const block = flipCard(id, cardId, { state: body.state });
+      const block = ctx.flipCard(id, cardId, { state: body.state });
       return res.json({ block });
     }
     // A stopped run sequence's one message (plan 04 C8) is answered through its sequence's verbs, never dismissed:
@@ -830,7 +824,7 @@ async function askCardHandler(req, res) {
       if (found.block.state !== 'proposed') {
         return res.status(409).json({ error: `card is ${found.block.state}` });
       }
-      const block = flipCard(id, cardId, { state: 'dismissed' });
+      const block = ctx.flipCard(id, cardId, { state: 'dismissed' });
       // A typed card's dismiss is terminal: its parked comment ids (if any) can never reach a run,
       // so drop them here exactly as the launch path does at its own success point.
       // Own try/catch — comment bookkeeping must never fail the dismiss.
@@ -846,7 +840,7 @@ async function askCardHandler(req, res) {
     if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
     if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being saved' });
     if (body.state === 'declined') {
-      const block = flipCard(id, cardId, { state: 'declined' });
+      const block = ctx.flipCard(id, cardId, { state: 'declined' });
       if (!block) return res.status(409).json({ error: 'card vanished' });   // the thread was deleted between the lookup and the flip
       const turn = await startWorkflowEventTurn(id, block, { declined: true });
       return res.json({ block, turn });
@@ -855,7 +849,7 @@ async function askCardHandler(req, res) {
     let saved;
     try { saved = await saveWorkflowCard(id, found.block, body); }
     finally { askCardBusy.delete(cardId); }
-    if (!saved.matched) emitChanged('workflows-changed', 'saved');   // adopting a twin writes no row (#1126)
+    if (!saved.matched) ctx.emitChanged('workflows-changed', 'saved');   // adopting a twin writes no row (#1126)
     // flipCard() null — the row (if written) stays, the card is gone with its thread.
     if (!saved.block) return res.status(409).json({ error: 'card vanished' });
     const turn = await startWorkflowEventTurn(id, saved.block, { thenRun: !!found.block.card.thenRun });

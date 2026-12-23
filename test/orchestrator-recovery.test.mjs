@@ -18,7 +18,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 process.env.WORCA_RECOVERY_BACKOFF_MS = '0'; // no real waiting in tests
 // The D17 straggler test needs BOTH branches of its graph in flight at once:
-// defaultMaxParallel() reads WORCA_MAX_PARALLEL FIRST (scheduler.mjs:45-48), and at
+// defaultMaxParallel() reads WORCA_MAX_PARALLEL FIRST (graph/dataflow.mjs), and at
 // an ambient 1 n_side may take the only slot, End never fires and the run hangs.
 // Same pin as test/orchestrator-recovery-release.test.mjs:34-38.
 process.env.WORCA_MAX_PARALLEL = '4';
@@ -299,7 +299,7 @@ test('an error-pause that lands AFTER the End card fired still PAUSES the run (D
   const dir = gitDir();
   // Two branches off the Task card: n_review (a verifier) reaches End at once;
   // n_side (a producer, NOT wired to End) is still running when End fires and then
-  // fails. The scheduler prefers `ended` over `pauseRequested` (scheduler.mjs:1033-1034),
+  // fails. The scheduler prefers `ended` over `pauseRequested` (graph/dataflow.mjs),
   // so without _engineRun's D17 guard this run would end 'done' with the error swallowed.
   // Needs BOTH branches in flight at once — the module-scope WORCA_MAX_PARALLEL pin
   // (see the top of this file) guarantees the second slot; at 1 this would deadlock.

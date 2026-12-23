@@ -2,7 +2,6 @@
 // {name} placeholders, one Bearer tick, per set / secret rows, Name read-only in Edit, live checks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
 import {
@@ -55,6 +54,8 @@ test('http: one Bearer tick = a secret OAuth token behind Authorization: Bearer;
     { key: 'token', label: 'Bearer token', secret: true, oauth: true, required: true },
   ]);
   assert.equal(placeholderStartsSecret('https://x/{team}', 'team'), false);
+  assert.equal(placeholderStartsSecret('https://x/?team={team}', 'team'), false);
+  assert.equal(placeholderStartsSecret('https://x/?sig={team}', 'team'), true);
   const token = (over) => compileDefinition(form({ name: 'x', type: 'http', url: 'https://x/mcp', bearer: true, ...over })).errors;
   assert.deepEqual(token({ rows: [{ key: 'token', value: '', perSet: true, secret: true }] }),
     ['Bearer token: its field "token" is already declared. Rename the row or the placeholder'], 'the Bearer field never shares');
@@ -126,12 +127,6 @@ test('Edit round trip: a form-made definition and any server-accepted stored def
         'https://x.example.com/{team}/mcp');
     } },
   ]);
-});
-
-test('the client copy of QUERY_SECRET_RE matches src/core/mcp-secrets.mjs', () => {
-  const core = readFileSync(new URL('../src/core/mcp-secrets.mjs', import.meta.url), 'utf8').match(/const QUERY_SECRET_RE = (\/.*\/i);/)[1];
-  const ui = readFileSync(new URL('../ui/public/mcp-definition-form.mjs', import.meta.url), 'utf8').match(/const QUERY_SECRET_RE = (\/.*\/i);/)[1];
-  assert.equal(ui, core);
 });
 
 function mount(f, { edit = false, errors = [] } = {}) {

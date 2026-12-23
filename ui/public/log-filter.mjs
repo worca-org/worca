@@ -2,7 +2,7 @@
 
 // Pure, DOM-free log-filtering rules shared by the run-card live log and the
 // History "Live logs" panel. Extracted so the narrowing semantics are
-// unit-testable without booting app.js (mirrors log-line.mjs).
+// unit-testable without booting app.js (mirrors src/shared/log-line.mjs).
 //
 // A filter is { source, level, step, node, execution, cycle, session, search } where
 // '' / undefined means "all". Every axis composes with AND.

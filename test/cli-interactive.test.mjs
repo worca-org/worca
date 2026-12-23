@@ -4,7 +4,7 @@
 // Every other test/cli-*.test.mjs spawns the CLI with --yes/--non-interactive, so
 // `orch.on('question')` returns at `if (flags.auto || !rl) return;` and askClarify /
 // askGate / askRecovery / makeRl never execute — the gap that let a live
-// ReferenceError ship through P6 (worca-cc.mjs's own comment records it) and that
+// ReferenceError ship through P6 (shared.mjs's own comment records it) and that
 // the only existing pins (source-text regexes in cli-exec-render.test.mjs and
 // cli-resume.test.mjs) cannot close.
 //
@@ -207,7 +207,7 @@ test('clarify arm: the numbered options render and both answers reach clarify.js
   assert.equal(r.sent, 2, `only ${r.sent} prompt(s) rendered:\n${r.stdout}`);
   assert.equal(r.code, 0, r.stderr);
 
-  // Rendered by askClarify (worca-cc.mjs) — the question, its options, and the
+  // Rendered by askClarify (shared.mjs) — the question, its options, and the
   // synthesized "type your own" choice numbered after the real options.
   assert.match(r.stdout, /Q: How should the feature handle invalid input/);
   assert.match(r.stdout, /^ {2}1\) Fail fast with a clear error$/m);

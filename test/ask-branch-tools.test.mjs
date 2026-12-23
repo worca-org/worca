@@ -8,7 +8,7 @@ import { rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { checkRows } from './helpers/rows.mjs';

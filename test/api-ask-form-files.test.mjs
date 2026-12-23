@@ -181,7 +181,7 @@ test('a link or a pipe an agent plants among the answer files is a 404, never an
     await rename(at, `${at}.kept`);
     try {
       await plant(at);
-      for (const url of [`/api/runs/${id}/ask-files/ask1/2`, `/api/history/${key}/${id}/ask-files/ask1/2`]) assert.deepEqual(await get(url), [404, false], `${name}: ${url}`);
+      assert.deepEqual(await get(`/api/runs/${id}/ask-files/ask1/2`), [404, false], name);
     } finally { await rm(at, { force: true }); await rename(`${at}.kept`, at); }
   }
   assert.equal((await fetch(`${base}/api/runs/${id}/ask-files/ask1/2`)).status, 200, 'the real file is served again');
@@ -200,6 +200,24 @@ test('an answer file keeps its validators and its ranges', async () => {
   assert.deepEqual(await status({ Range: 'bytes=0-3' }), [206, `bytes 0-3/${PNG.length}`, 4]);
   assert.deepEqual(await status({ Range: 'bytes=999-' }), [416, `bytes */${PNG.length}`, 0]);
   assert.deepEqual(await status({}, 'HEAD'), [200, null, 0]);
+  assert.deepEqual(await status({ Range: 'bytes=0-1,5-6' }), [200, null, PNG.length], 'several ranges get the whole file');
+  const past = await fetch(url, { headers: { Range: 'bytes=999-' } });
+  assert.equal(past.status, 416);
+  assert.equal(past.headers.get('cache-control'), whole.headers.get('cache-control'), 'the cache headers are set before the range is read');
+  assert.deepEqual(['content-type', 'content-disposition'].map((n) => past.headers.get(n)), [null, null], 'and nothing that names the file');
+});
+
+test('an answer file emptied on disk is an empty answer, and any range of it is refused', async () => {
+  const at = join(dir, 'ask-files', 'ask1', '2.txt');
+  const url = `${base}/api/runs/${id}/ask-files/ask1/2`;
+  await rename(at, `${at}.kept`);
+  try {
+    await writeFile(at, '');
+    const empty = await fetch(url);
+    assert.deepEqual([empty.status, empty.headers.get('content-length'), await empty.text()], [200, '0', '']);
+    const ranged = await fetch(url, { headers: { Range: 'bytes=0-' } });
+    assert.deepEqual([ranged.status, ranged.headers.get('content-range')], [416, 'bytes */0']);
+  } finally { await rm(at, { force: true }); await rename(`${at}.kept`, at); }
 });
 
 test('the file route takes NO path input: bad ids, traversal shapes and unknown asks', async () => {
@@ -218,29 +236,30 @@ test('the file route takes NO path input: bad ids, traversal shapes and unknown 
   }
 });
 
-test('the HISTORY twin serves the same bytes and refuses a malformed store key', async () => {
-  const ok = await fetch(`${base}/api/history/${key}/${id}/ask-files/ask1/0`);
-  assert.equal(ok.status, 200);
-  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), PNG);
-  assert.equal((await fetch(`${base}/api/history/NOT_A_KEY/${id}/ask-files/ask1/0`)).status, 404);
-  assert.equal((await fetch(`${base}/api/history/${key}/nosuch/ask-files/ask1/0`)).status, 404);
-});
-
-test('the WORKSPACE twin (ruling X12): same bytes, WORKSPACE_KEY_RE guard, composed store key', async () => {
-  const ok = await fetch(`${base}/api/workspaces/${WS_KEY}/runs/${wsId}/ask-files/ask9/0`);
+test('a saved workspace run serves its answer files by its id alone, and takes no path input either', async () => {
+  const ok = await fetch(`${base}/api/runs/${wsId}/ask-files/ask9/0`);
   assert.equal(ok.status, 200);
   assert.equal(ok.headers.get('content-type'), 'image/png');
   assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual(Buffer.from(await ok.arrayBuffer()), PNG);
-  for (const [url, status] of [
-    [`/api/workspaces/NOT-A-WORKSPACE-KEY/runs/${wsId}/ask-files/ask9/0`, 404],
-    [`/api/workspaces/${WS_KEY}/runs/nosuch/ask-files/ask9/0`, 404],
-    [`/api/workspaces/${WS_KEY}/runs/${wsId}/ask-files/ask9/99`, 404],
-    [`/api/workspaces/${WS_KEY}/runs/${wsId}/ask-files/${encodeURIComponent('../x')}/0`, 400],
-    [`/api/workspaces/${WS_KEY}/runs/${wsId}/ask-files/ask9/manifest.json`, 400],
-    [`/api/history/workspaces/${WS_KEY}/${wsId}/ask-files/ask9/0`, 404],
+  for (const [url, status, error] of [
+    [`/api/runs/${wsId}/ask-files/ask9/99`, 404, 'ask file not found'],
+    [`/api/runs/${wsId}/ask-files/ask1/0`, 404, 'ask file not found'],
+    [`/api/runs/${wsId}/ask-files/${encodeURIComponent('../x')}/0`, 400, 'invalid ask id'],
+    [`/api/runs/${wsId}/ask-files/ask9/manifest.json`, 400, 'invalid file index'],
+    [`/api/runs/${encodeURIComponent(`workspaces/${WS_KEY}`)}/ask-files/ask9/0`, 404, 'pipeline not found'],
   ]) {
-    assert.equal((await fetch(base + url)).status, status, url);
+    const r = await fetch(base + url);
+    assert.equal(r.status, status, url);
+    assert.deepEqual(await r.json(), { error }, url);
+  }
+});
+
+test('the id route is the only one: under a store key there are no answer files', async () => {
+  for (const url of [`/api/history/${key}/${id}/ask-files/ask1/0`, `/api/workspaces/${WS_KEY}/runs/${wsId}/ask-files/ask9/0`]) {
+    const r = await fetch(base + url);
+    await r.arrayBuffer();
+    assert.equal(r.status, 404, url);
   }
 });
 

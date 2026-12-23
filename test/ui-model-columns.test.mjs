@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { openModelColumns } from '../ui/public/models/model-columns.mjs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { cssRules, zIndexOf } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 const sign = (engine) => ({ kind: 'signin', engine });
 const prov = (provider, api, codex = false) => ({ kind: 'provider', provider, api, codex, prefer: 'claude' });
@@ -170,7 +170,8 @@ test('placed below its trigger; the columns take the room there is, up to 420px'
 test('the skin: fixed, as wide as there is room up to 672px and scrolling sideways below it; three columns; tokens only', () => {
   const rules = cssRules(readStyleCss()).filter((x) => !x.media);
   const body = (sel) => rules.filter((x) => x.sel === sel).map((x) => x.body).join(';');
-  assert.match(body('.mdl-cols-pop'), /position:fixed;z-index:58;width:min\(672px,calc\(100vw - 16px\)\);overflow-x:auto/);
+  assert.match(body('.mdl-cols-pop'), /position:fixed;z-index:[^;]+;width:min\(672px,calc\(100vw - 16px\)\);overflow-x:auto/);
+  assert.equal(zIndexOf(body('.mdl-cols-pop')), 58);
   assert.match(body('.mdl-cols-pop .mdl-cols'), /grid-template-columns:204px 214px minmax\(238px,1fr\)/);
   assert.match(body('.mdl-cols-pop .mdl-cols'), /align-items:stretch/);
   assert.match(body('.mdl-cols-pop .mdl-cols'), /column-gap:0/);

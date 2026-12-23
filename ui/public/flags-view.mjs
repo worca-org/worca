@@ -3,7 +3,7 @@
 // switch on top that turns every unlocked flag on or off; Reset all.
 // Split out of app.js so a test can drive it against the real pane without booting the app.
 // The host owns the endpoints: `api(method, body)` answers { ok, status, data } and never rejects
-// (app.js#mcpApi bound to /api/flags); `confirm(opts)` resolves a boolean (app.js#confirmModal).
+// (page-util.mjs#mcpApi bound to /api/flags); `confirm(opts)` resolves a boolean (shell/modals.mjs#confirmModal).
 import { STAGE_LABEL, applyFlags, currentFlags, onFlagChange } from './flags.mjs';
 import { flagByKey } from '../../src/shared/flags/registry.mjs';
 import { escapeHtml as esc } from '../../src/shared/html.mjs';

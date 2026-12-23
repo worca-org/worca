@@ -1,7 +1,8 @@
 // test/ui-runs-selection.test.mjs — Runs list selection (runs redesign §3.2, §5a.4): keys, the selection set, the bar, the bulk body
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunsSelection, runsKeyAction, barModel, bulkBody, rangeKeys, rowTarget, labelTargets } from '../ui/public/runs-selection.mjs';
+import { createRunsSelection, runsKeyAction, barModel, bulkBody, planBody, rangeKeys, rowTarget, labelTargets } from '../ui/public/runs-selection.mjs';
+import { planBulk } from '../src/shared/run-bulk.mjs';
 import { buildRunsModel } from '../ui/public/runs-list.mjs';
 
 const ev = (key, o = {}) => ({ key, metaKey: false, ctrlKey: false, targetIsRow: true, inField: false, ...o });
@@ -40,6 +41,20 @@ test('the bar: "2 selected", per-action counts, a group stop counts its waiting 
   assert.equal(bar.archive.title, 'Skipped 1 still running: S1. Skipped 1 not started yet: S2.');
   assert.deepEqual(bulkBody('stop', targets), { action: 'stop', targets: [{ pipelineId: 'h', runId: null, ticketId: null }],
     groups: [{ id: 'g_1', kind: 'user', title: 'Group' }] });
+});
+
+test('Archive and Delete send just the runs the person was asked about, and which of them lose Folder changes', () => {
+  const targets = [
+    { id: 'g', title: 'Group', state: 'ready', groupId: 'g_1', groupKind: 'user', members: [
+      { id: 'p1', title: 'Going', state: 'working', status: 'running', pipelineId: 'p1', runId: 'r1', unapplied: true },
+      { id: 'p2', title: 'Kept', state: 'ready', status: 'done', pipelineId: 'p2', unapplied: true },
+      { id: 't3', title: 'Waits', state: 'waiting', ticketId: 't3' }] },
+    { id: 'p4', title: 'Plain', state: 'merged', pipelineId: 'p4' },
+  ];
+  const of = (pipelineId, ticketId = null) => ({ pipelineId, runId: null, ticketId });
+  assert.deepEqual(planBody(planBulk('archive', targets)), { action: 'archive', targets: [of('p2'), of('p4')], groups: [], unapplied: ['p2'] },
+    'the group is not sent: the server would find the run in it that has ended since');
+  assert.deepEqual(planBody(planBulk('delete', targets)), { action: 'delete', targets: [of('p2'), of('p4'), of(null, 't3')], groups: [], unapplied: ['p2'] });
 });
 
 test('a plain Run-after chain is sent as a group with its member refs, so the server cancels its waiting members', () => {

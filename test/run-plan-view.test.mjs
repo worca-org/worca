@@ -75,7 +75,7 @@ test('a run source without its title reads its id; no plan or a bad ref is no se
   assert.equal(sec.querySelector('a').textContent, '<img src=x onerror=alert(1)>');
 });
 
-// ---- the Task tab's two feeders (app.js): the saved row (buildHdTask) and the live run (buildRdTask) -------------
+// ---- the Task tab's two feeders: the saved row (run-page/task-tab.mjs buildHdTask) and the live run (live-tabs.mjs buildRdTask) -------------
 
 const PLAN_REF = { ...REF, from: 'run', run: '3f9a1c2e', path: 'p1t1-plan.md',
   source: { id: '3f9a1c2e', key: 'shop-1234abcd', title: 'Plan the billing page', exists: true } };

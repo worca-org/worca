@@ -7,7 +7,7 @@
 // branch and the worktree is removed. Interrupted runs are refused on purpose: they stay
 // resumable (a crash is something you fix and resume, not something you discard).
 
-import { readPipelineForResume } from './artifacts.mjs';
+import { readPipelineForResume } from './runs/run-ownership.mjs';
 import { createOrchestratorFor } from './engine-select.mjs';
 import { runProjectDir } from './store.mjs';
 

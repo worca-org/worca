@@ -21,6 +21,7 @@
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { createAskTools } from './tools.mjs';
+import { allToolFamilies } from './tool-families.mjs';
 import { createRpcServer } from './rpc-server.mjs';
 import { defaultToolDeps } from './tool-deps.mjs';
 import { defaultWorktreeDeps } from './worktree-deps.mjs';
@@ -48,8 +49,7 @@ import { defaultWebDeps } from './web-deps.mjs';
 import { defaultFileDeps } from './file-deps.mjs';
 import { defaultCommandDeps } from './command-deps.mjs';
 import { defaultBranchDeps } from './branch-deps.mjs';
-import { defaultComposerDeps } from './composer-deps.mjs';
-import { defaultDesignDeps } from './design-deps.mjs';
+import { SURFACES } from './surfaces.mjs';
 import { defaultChatActionDeps } from './chat-action-deps.mjs';
 import { gitAvailable, gitState } from '../git-available.mjs';
 import { defaultRunChangesDeps } from './run-changes-deps.mjs';
@@ -81,8 +81,8 @@ export function turnOriginOf(v) {
  * server (ui/server.mjs /api/ask/relay), when the chat's claude runs as an agent user that
  * cannot read that database (agent-pool.mjs, credential broker).
  *
- * The bundles merge in order. Then `toolFamilies` is every bundle's families joined in bundle order (security's
- * first, `extraDeps` last), each family once, and `turnOrigin` is the turn's origin: the parameter (the relay), else
+ * The bundles merge in order. Then `toolFamilies` is the chat's own list (tool-families.mjs) and after it every bundle's
+ * families in bundle order (security's first, `extraDeps` last), each family once, and `turnOrigin` is the turn's origin: the parameter (the relay), else
  * WORCA_ASK_TURN (the tool child). `extraDeps` sets neither.
  */
 export function createAskToolServer({ threadId, reader = null, signal, write, log, env = process.env, extraDeps = {}, turnOrigin = null }) {
@@ -135,11 +135,10 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     defaultCommandDeps({ env }),
     // The tool panel's tab tools (issue 1064 slice 3): present only when this turn's env names the tab bridge.
     defaultTabDeps({ env }),
-    // The composer family (composer-deps.mjs): all of it on a composer thread (Workflows view, D10); an Ask thread gets
-    // the drafts and build_workflow without the canvas.
-    defaultComposerDeps({ threadId }),
-    // The Design chat (P5): its four tools on a design thread only (design-deps.mjs); composer-deps sets its askMode.
-    defaultDesignDeps({ threadId }),
+    // What each kind of chat adds (surfaces.mjs), every row asked on every chat: an Ask thread gets the composer's drafts
+    // and build_workflow without the canvas, a thread with a design its four tools, and a thread that cannot be read is
+    // kept to the Workflows chat's tools.
+    ...SURFACES.map((surface) => surface.tools({ threadId })),
     // worca Chat P2: settings and run controls — validate here, applied by the parent (chat-action-deps.mjs).
     defaultChatActionDeps(),
     // propose_changes on a plain run — only with a thread that follows one (run-changes-deps.mjs); relay overrides it.
@@ -149,7 +148,7 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     extraDeps,
   ];
   const deps = Object.assign({}, ...bundles);
-  deps.toolFamilies = [...new Set(bundles.flatMap((b) => (b && Array.isArray(b.toolFamilies) ? b.toolFamilies : [])))];
+  deps.toolFamilies = allToolFamilies(bundles.flatMap((b) => (b && Array.isArray(b.toolFamilies) ? b.toolFamilies : [])));
   deps.turnOrigin = turnOriginOf(turnOrigin ?? env.WORCA_ASK_TURN);
   // Plan 06 C11: what a woken turn may call, merged after the bundles so that extraDeps cannot replace the check.
   Object.assign(deps, runEventToolDeps());

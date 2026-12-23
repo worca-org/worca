@@ -5,22 +5,64 @@ import { readUpdateRecord, startCommand, writeUpdateRecord } from '../../../src/
 import { agentIdentity } from '../../../src/core/agent-user.mjs';
 import { writeFileAtomic } from '../../../src/core/fs-atomic.mjs';
 import { inRealFolder } from '../../../src/core/real-folder.mjs';
-import { AUTO_RESTART_MIN, annotateVersions, canAutoRestart, canonicalVersion, compareVersions, parseVersion } from '../../../src/core/update-check.mjs';
+import {
+  AUTO_RESTART_MIN, annotateVersions, canAutoRestart, canonicalVersion, compareVersions, parseVersion, releaseLinks, findListedVersion,
+} from '../../../src/core/update-check.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { AGENTS_DIR, PKG_VERSION, PROJECT_ROOT, RUNNING_VERSION, SKILLS_DIR, agentMayBeCaller, badRequest, currentUpdateEligibility, lastUpdateResult, requireFsAllowed, resolveProjectDir, terminalSameOrigin, updateChecker, updatePort, updatePreview, versionLister, versionPayload } from '../../server.mjs';
+import { UPDATE_MESSAGES, isSharedInstall } from '../../../src/core/update-eligibility.mjs';
+import { listTickets } from '../../../src/core/scheduler.mjs';
+import { autoResumeMode } from '../../../src/core/drain.mjs';
+import { scrubGitText } from '../../../src/core/git-sync.mjs';
+import { badRequest } from '../http.mjs';
 
-export function register(app) {
+const UPDATE_SCHEDULE_WINDOW_MS = 30 * 60_000;
+const UPDATE_RESULT_TTL_MS = { failed: 24 * 3600_000, installed: 30 * 60_000 };
+
+export function register(app, ctx) {
+const versionPayload = (s) => ({ ...s, links: releaseLinks(s, ctx.APP_INFO.repoUrl) });
+
+function lastUpdateResult() {
+  let rec; try { rec = readUpdateRecord(); } catch { return null; }
+  if (!rec || !(rec.state in UPDATE_RESULT_TTL_MS)) return null;
+  const at = Date.parse(rec.finishedAt || '');
+  if (!Number.isFinite(at) || Date.now() - at > UPDATE_RESULT_TTL_MS[rec.state]) return null;
+  if (rec.state === 'installed' && rec.to !== ctx.RUNNING_VERSION) return null;
+  // "Still on <from>" is only true while <from> runs: a failure followed by a by-hand update is stale.
+  if (rec.state === 'failed' && rec.from && rec.from !== ctx.RUNNING_VERSION) return null;
+  return { state: rec.state, from: rec.from || null, to: rec.to || null, reason: rec.reason || '', output: rec.output || '',
+    finishedAt: rec.finishedAt, resumed: Number.isInteger(rec.resumed) ? rec.resumed : null };
+}
+
+function updateCallerOk(req, res) {
+  if (!ctx.terminalSameOrigin(req)) { res.status(403).json({ error: 'Updates only answer pages served by this Worca.', code: 'UPDATE_CROSS_ORIGIN' }); return false; }
+  if (ctx.agentMayBeCaller(req)) { res.status(403).json({ error: UPDATE_MESSAGES.agent, code: 'UPDATE_AGENT_BLOCKED' }); return false; }
+  if (isSharedInstall({ deployment: ctx.updateDeployment(), env: process.env })) { res.status(403).json({ error: UPDATE_MESSAGES.shared, code: 'UPDATE_DISABLED' }); return false; }
+  return true;
+}
+
+function updatePreview() {
+  // drainActiveEntries() returns the raw `runs` Map entries (id = runId, pipelineId, title, status, …).
+  const runsNow = ctx.drainActiveEntries().map((e) => ({ id: e.pipelineId || e.id, title: e.title || e.pipelineId || e.id }));
+  const soon = Date.now() + UPDATE_SCHEDULE_WINDOW_MS;
+  let scheduled = [];
+  try {
+    scheduled = listTickets().filter((t) => t.status === 'scheduled' && !t.after && Date.parse(t.runAt) <= soon)
+      .map((t) => ({ id: t.id, title: t.title || '', runAt: t.runAt }));
+  } catch { /* the note is optional */ }
+  // Paused runs continue on the next boot only when auto-resume is on (autoResumeOnBoot, drain.mjs).
+  return { runs: runsNow, scheduled, autoResume: autoResumeMode(process.env) !== 'off' };
+}
 
 // ---------------------------------------------------------------------------
 // POST /api/install  -> copy agents + skill into <projectDir>/.claude
 // body: { projectDir }
 // ---------------------------------------------------------------------------
 app.post('/api/install', async (req, res) => {
-  const projectDir = resolveProjectDir((req.body || {}).projectDir);
+  const projectDir = ctx.resolveProjectDir((req.body || {}).projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
-  if (!(await requireFsAllowed(req, res, [projectDir]))) return;
+  if (!(await ctx.requireFsAllowed(req, res, [projectDir]))) return;
   try { res.json(await installAgents(projectDir)); }
   catch (err) {
     if (err?.code !== 'ENOTDIR') throw err;
@@ -33,38 +75,62 @@ app.post('/api/install', async (req, res) => {
 // POST /api/app/version/check → the same, re-checking npm unless the last try is under a minute old.
 // Read-only: nothing here installs or restarts anything. Failures read as status 'unknown'.
 app.get('/api/app/version', async (req, res) => {
-  res.set('Cache-Control', 'no-store').json(versionPayload(await updateChecker.status()));
+  res.set('Cache-Control', 'no-store').json(versionPayload(await ctx.updateChecker.status()));
 });
 app.post('/api/app/version/check', async (req, res) => {
-  res.set('Cache-Control', 'no-store').json(versionPayload(await updateChecker.status({ force: true })));
+  res.set('Cache-Control', 'no-store').json(versionPayload(await ctx.updateChecker.status({ force: true })));
 });
 
 // Manual update (issue #841). GET reads only; POST asks the `worca ui` supervisor to install: it
 // writes <worcaHome>/update.json, drains like a stop, and exits UPDATE_EXIT_CODE. Nothing installs here.
 app.get('/api/app/update', async (req, res) => {
-  const elig = await currentUpdateEligibility(req);
-  const list = updateCheckEnabled() ? await versionLister.get() : versionLister.peek();
+  const elig = await ctx.currentUpdateEligibility(req);
+  const list = updateCheckEnabled() ? await ctx.versionLister.get() : ctx.versionLister.peek();
   const rc = list?.distTags?.rc || null;
   res.set('Cache-Control', 'no-store').json({
-    ...elig, current: RUNNING_VERSION, distTags: list?.distTags || null,
-    rcNewer: !!(rc && parseVersion(PKG_VERSION) && compareVersions(parseVersion(rc), parseVersion(PKG_VERSION)) > 0),
-    autoRestartMin: AUTO_RESTART_MIN, startCommand: startCommand(updatePort()), lastResult: lastUpdateResult(),
+    ...elig, current: ctx.RUNNING_VERSION, distTags: list?.distTags || null,
+    rcNewer: !!(rc && parseVersion(ctx.PKG_VERSION) && compareVersions(parseVersion(rc), parseVersion(ctx.PKG_VERSION)) > 0),
+    autoRestartMin: AUTO_RESTART_MIN, startCommand: startCommand(ctx.updatePort()), lastResult: lastUpdateResult(),
   });
 });
 app.get('/api/app/update/versions', async (req, res) => {
-  const list = await versionLister.get({ force: req.query.refresh === '1' });
+  const list = await ctx.versionLister.get({ force: req.query.refresh === '1' });
   if (!list) return res.status(502).json({ error: 'Could not load the version list from npm. Try again in a moment.', code: 'VERSIONS_UNAVAILABLE' });
-  res.set('Cache-Control', 'no-store').json({ current: RUNNING_VERSION, distTags: list.distTags, versions: annotateVersions(list, PKG_VERSION) });
+  res.set('Cache-Control', 'no-store').json({ current: ctx.RUNNING_VERSION, distTags: list.distTags, versions: annotateVersions(list, ctx.PKG_VERSION) });
 });
 app.get('/api/app/update/preview', async (req, res) => {
   // Lists run titles: answer only this Worca's own pages, never an agent.
-  if (!terminalSameOrigin(req) || agentMayBeCaller(req)) return res.status(403).json({ error: 'Updates only answer pages served by this Worca.', code: 'UPDATE_CROSS_ORIGIN' });
+  if (!ctx.terminalSameOrigin(req) || ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'Updates only answer pages served by this Worca.', code: 'UPDATE_CROSS_ORIGIN' });
   const target = canonicalVersion(req.query.version);
   if (!target) return res.status(400).json({ error: 'Pick a version from the list.', code: 'UPDATE_BAD_VERSION' });
-  res.set('Cache-Control', 'no-store').json({ target, autoRestart: canAutoRestart(target), startCommand: startCommand(updatePort()), ...updatePreview() });
+  res.set('Cache-Control', 'no-store').json({ target, autoRestart: canAutoRestart(target), startCommand: startCommand(ctx.updatePort()), ...updatePreview() });
+});
+app.post('/api/app/update', async (req, res) => {
+  if (!updateCallerOk(req, res)) return;
+  if (ctx.updateRequested || ctx.DRAIN.on) return res.status(503).json({ error: 'Worca is already stopping.', code: 'UPDATE_IN_PROGRESS' });
+  const target = canonicalVersion(req.body?.version);
+  if (!target) return res.status(400).json({ error: 'Pick a version from the list.', code: 'UPDATE_BAD_VERSION' });
+  if (target === ctx.RUNNING_VERSION) return res.status(400).json({ error: `Worca ${target} is already running.`, code: 'UPDATE_SAME_VERSION' });
+  const elig = await ctx.currentUpdateEligibility(req);
+  if (!elig.canUpdate) return res.status(409).json({ error: elig.message, code: 'UPDATE_UNAVAILABLE', reason: elig.reason });
+  const list = await ctx.versionLister.get();
+  if (!list) return res.status(502).json({ error: 'Could not reach the npm registry. Try again in a moment.', code: 'VERSIONS_UNAVAILABLE' });
+  if (!findListedVersion(list, target)) return res.status(400).json({ error: `@worca/app@${target} is not on npm.`, code: 'UPDATE_BAD_VERSION' });
+  if (ctx.updateRequested || ctx.DRAIN.on) return res.status(503).json({ error: 'Worca is already stopping.', code: 'UPDATE_IN_PROGRESS' });
+  const autoRestart = canAutoRestart(target); const port = ctx.updatePort();
+  ctx.updateRequested = true;
+  try {
+    writeUpdateRecord({ state: 'requested', from: ctx.RUNNING_VERSION, to: target, autoRestart, port, requestedAt: new Date().toISOString(), pid: process.pid });
+  } catch (err) {
+    ctx.updateRequested = false;
+    return res.status(500).json({ error: `Could not record the update request: ${scrubGitText(err.message)}`, code: 'UPDATE_RECORD_FAILED' });
+  }
+  console.log(`[worca] update to ${target} requested; draining and handing over to worca ui`);
+  res.status(202).json({ ok: true, target, autoRestart, startCommand: startCommand(port) });
+  setImmediate(() => ctx.uiControl.onShutdown('update'));
 });
 app.post('/api/app/update/dismiss', (req, res) => {
-  if (!terminalSameOrigin(req) || agentMayBeCaller(req)) return res.status(403).json({ error: 'Not from here.', code: 'UPDATE_CROSS_ORIGIN' });
+  if (!ctx.terminalSameOrigin(req) || ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'Not from here.', code: 'UPDATE_CROSS_ORIGIN' });
   const rec = readUpdateRecord();
   if (rec && (rec.state === 'failed' || rec.state === 'installed')) writeUpdateRecord({ ...rec, state: 'dismissed' });
   res.json({ ok: true });
@@ -82,16 +148,16 @@ async function installAgents(projectDir) {
 
   // Copy agents/*.md
   await inInstallFolder(projectDir, agentsTarget, async (folder) => {
-    if (!fs.existsSync(AGENTS_DIR)) return;
-    for (const name of await fsp.readdir(AGENTS_DIR)) {
+    if (!fs.existsSync(ctx.AGENTS_DIR)) return;
+    for (const name of await fsp.readdir(ctx.AGENTS_DIR)) {
       if (!name.endsWith('.md')) continue;
-      await writeFileAtomic(folder.at(name), await fsp.readFile(path.join(AGENTS_DIR, name)));
+      await writeFileAtomic(folder.at(name), await fsp.readFile(path.join(ctx.AGENTS_DIR, name)));
       copied.push(path.relative(projectDir, path.join(agentsTarget, name)));
     }
   });
 
   // Copy skills/worca/** recursively
-  const skillSrc = path.join(SKILLS_DIR, 'worca');
+  const skillSrc = path.join(ctx.SKILLS_DIR, 'worca');
   await inInstallFolder(projectDir, skillTarget, async () => {});
   if (fs.existsSync(skillSrc)) await copyDir(skillSrc, skillTarget, projectDir, copied);
 
@@ -124,7 +190,7 @@ async function copyDir(srcDir, destDir, projectDir, copiedOut, top = true) {
     for (const ent of entries) {
       if (!ent.isFile()) continue;
       const bytes = await fsp.readFile(path.join(srcDir, ent.name));
-      const text = top && ent.name === 'SKILL.md' ? bytes.toString('utf8').split('<WORCA_REPO>').join(PROJECT_ROOT) : bytes;
+      const text = top && ent.name === 'SKILL.md' ? bytes.toString('utf8').split('<WORCA_REPO>').join(ctx.PROJECT_ROOT) : bytes;
       await writeFileAtomic(folder.at(ent.name), text);
       copiedOut.push(path.relative(projectDir, path.join(destDir, ent.name)));
     }

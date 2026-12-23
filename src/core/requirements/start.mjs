@@ -216,7 +216,7 @@ export async function startView(start, runSummary = () => null) {
 }
 
 /**
- * The run-event hook `wireRun` in ui/server.mjs calls for every event of every run (D9). Only `state`,
+ * The run-event hook `wireRun` in ui/server/live-runs.mjs calls for every event of every run (D9). Only `state`,
  * `done`, `error` and `question` do work, and only for runs a start made (one indexed lookup): the first
  * `state` with a pipeline id fills `pipeline_id`, and the feature is notified when the run's status changed
  * since its last event or the pipeline id was just linked, when the run asks the person something, and at

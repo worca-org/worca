@@ -5,8 +5,8 @@
 // continue and restore what a build holds. Preview-token (P3) and export (P6) register their own routes.
 
 import { join } from 'node:path';
-import { openArtifactUnder } from '../artifacts.mjs';
-import { streamHandle } from '../stream-handle.mjs';
+import { openArtifactUnder } from '../runs/artifact-index.mjs';
+import { sendRange } from '../stream-handle.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
 import { assertSlotModels as realAssertSlotModels, listModels as realListModels } from '../config.mjs';
 import { effortsForEngine } from '../model-env.mjs';
@@ -185,34 +185,18 @@ function listedSoundFile(tracks, name) {
   return files.find((f) => f === name) ?? null;
 }
 
-/** Streams the open sound file `fh` as `type` and closes it: the whole file, one `Range` (206) or an unsatisfiable
- *  one (416), as `sendPreviewFile` (preview-gate.mjs) does. No ETag or Last-Modified: a remade `music.wav` keeps its
- *  name, so a validator would hand back old bytes or splice a resumed range; never stored for the same reason. */
+/** Streams the open sound file `fh` as `type` and closes it, whole or by one byte range (sendRange). No ETag or
+ *  Last-Modified: a remade `music.wav` keeps its name, so a validator would hand back old bytes or splice a resumed
+ *  range; never stored for the same reason. */
 async function sendSoundFile(req, res, fh, type) {
-  let streaming = false;
+  let handed = false;
   try {
     const { size } = await fh.stat();
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' });
-    const ranges = req.headers.range ? req.range(size, { combine: true }) : null;
-    if (ranges === -1 || (ranges && size === 0)) {
-      res.set('Content-Range', `bytes */${size}`);
-      return res.status(416).end();
-    }
-    let start = 0, end = size - 1, status = 200;
-    if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
-      ({ start, end } = ranges[0]);
-      status = 206;
-      res.set('Content-Range', `bytes ${start}-${end}/${size}`);
-    }
-    res.status(status);
-    res.set('Content-Length', String(size ? end - start + 1 : 0));
-    res.set('Content-Type', type);
-    // A zero-byte file never streams: createReadStream({start: 0, end: -1}) throws ERR_OUT_OF_RANGE.
-    if (req.method === 'HEAD' || size === 0) return res.end();
-    streaming = true;
-    streamHandle(fh, res, { start, end });
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });   // on a 416 too
+    handed = true;
+    return sendRange(req, res, fh, { size, headers: { 'Content-Type': type } });
   } finally {
-    if (!streaming) await fh.close().catch(() => {});
+    if (!handed) await fh.close().catch(() => {});
   }
 }
 

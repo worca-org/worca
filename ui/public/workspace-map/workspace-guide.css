@@ -6,7 +6,7 @@
   .ws-top-actions{flex-wrap:wrap;max-width:100%;}
 }
 /* Above the spotlight tour (.guide-layer 72–73): Create workspace can be pressed from the tour. */
-#workspace-guide-modal.viewer-modal{z-index:75;}
+#workspace-guide-modal.viewer-modal{z-index:calc(var(--z-tip) + 5);}
 #workspace-guide-modal .wg-card{width:min(640px,100%);}
 .wg-head{display:flex;align-items:center;gap:10px;}
 .wg-dots{display:inline-flex;gap:6px;}

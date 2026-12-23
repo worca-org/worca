@@ -9,36 +9,35 @@ import { getDb } from '../../../src/core/db.mjs';
 import { listNotifications, markAllRead, markRead, resolveNotificationById, resolveNotificationsByIds, unreadCount } from '../../../src/core/notifications.mjs';
 import { onboardingStatus } from '../../../src/core/onboarding.mjs';
 import { assertOnboardingPrefsInput, isSeenOnlyPatch, nightModeHereSince, nightModeHereSinceFor, nightModeSettings, nightModeToggle, nightModeToggleFor, onboardingPrefs, setOnboardingPrefs } from '../../../src/core/settings.mjs';
-import { awayPersonOf, badRequest, emitChanged, isFreshInstall, isTruthy, notifReader, pinUiLevel, resolveProjectDir, serverMockMode } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { errorResponse } from '../http.mjs';
+import { badRequest, errorResponse } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // GET /api/notifications?scope=schedule[&unread=1][&problems=1] -> { notifications, unread }
 app.get('/api/notifications', (req, res) => {
   const scope = typeof req.query.scope === 'string' && req.query.scope ? req.query.scope : 'schedule';
   const flag = (v) => v === '1' || v === 'true';
   res.json({
-    notifications: listNotifications({ scope, unread: flag(req.query.unread), problems: flag(req.query.problems), reader: notifReader(req) }),
-    unread: unreadCount(scope, { reader: notifReader(req) }),
+    notifications: listNotifications({ scope, unread: flag(req.query.unread), problems: flag(req.query.problems), reader: ctx.notifReader(req) }),
+    unread: unreadCount(scope, { reader: ctx.notifReader(req) }),
   });
 });
 
 app.post('/api/notifications/read-all', (req, res) => {
   const scope = req.body && typeof req.body.scope === 'string' && req.body.scope ? req.body.scope : 'schedule';
-  markAllRead(scope, { reader: notifReader(req) });
-  emitChanged('notifications-changed');
-  res.json({ unread: unreadCount(scope, { reader: notifReader(req) }) });
+  markAllRead(scope, { reader: ctx.notifReader(req) });
+  ctx.emitChanged('notifications-changed');
+  res.json({ unread: unreadCount(scope, { reader: ctx.notifReader(req) }) });
 });
 
 app.post('/api/notifications/:id/read', (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id)) return badRequest(res, 'invalid notification id');
   const read = !(req.body && req.body.read === false);
-  if (!markRead(id, { read, reader: notifReader(req) })) return res.status(404).json({ error: 'notification not found' });
-  emitChanged('notifications-changed');
-  res.json({ unread: unreadCount('schedule', { reader: notifReader(req) }) });
+  if (!markRead(id, { read, reader: ctx.notifReader(req) })) return res.status(404).json({ error: 'notification not found' });
+  ctx.emitChanged('notifications-changed');
+  res.json({ unread: unreadCount('schedule', { reader: ctx.notifReader(req) }) });
 });
 
 // POST /api/notifications/resolve { ids } -> { ok, resolved } — the Schedules page's Dismiss all. `ids`: 1 to 500 safe
@@ -51,9 +50,9 @@ app.post('/api/notifications/resolve', (req, res) => {
   if (!body || Object.keys(body).some((k) => k !== 'ids') || !Array.isArray(ids) || !ids.length || ids.length > RESOLVE_IDS_MAX
     || !ids.every((id) => Number.isSafeInteger(id))) return badRequest(res, 'invalid ids');
   const resolved = resolveNotificationsByIds(ids);
-  const reader = notifReader(req);
+  const reader = ctx.notifReader(req);
   if (reader) for (const id of new Set(ids)) markRead(id, { reader });
-  emitChanged('notifications-changed');
+  ctx.emitChanged('notifications-changed');
   res.json({ ok: true, resolved });
 });
 
@@ -64,9 +63,9 @@ app.post('/api/notifications/:id/resolve', (req, res) => {
   if (!Number.isSafeInteger(id)) return badRequest(res, 'invalid notification id');
   if (!getDb().prepare('SELECT 1 FROM notifications WHERE id = ?').get(id)) return res.status(404).json({ error: 'No such notice.' });
   const resolved = resolveNotificationById(id);
-  const reader = notifReader(req);
+  const reader = ctx.notifReader(req);
   if (reader) markRead(id, { reader });
-  emitChanged('notifications-changed');
+  ctx.emitChanged('notifications-changed');
   res.json({ ok: true, resolved });
 });
 
@@ -82,14 +81,14 @@ app.get('/api/engines/:name/setup', async (req, res) => {
 });
 // Their live status (exec-env/status.mjs): reachable, key, sandboxes running of the cap, runs queued for a slot; one
 // `servers` entry per backend today. Cached a few seconds, so the chips' polling from many pages stays cheap.
-app.get('/api/exec-envs/status', async (_req, res) => { res.json({ execEnvs: await execEnvStatuses({ mock: serverMockMode() }) }); });
+app.get('/api/exec-envs/status', async (_req, res) => { res.json({ execEnvs: await execEnvStatuses({ mock: ctx.serverMockMode() }) }); });
 
 app.get('/api/away-mode', (req, res) => {
   const raw = typeof req.query.projectDir === 'string' && req.query.projectDir ? req.query.projectDir : null;
-  const projectDir = raw ? resolveProjectDir(raw) : null;          // same key as PATCH /api/config (~ expanded)
+  const projectDir = raw ? ctx.resolveProjectDir(raw) : null;          // same key as PATCH /api/config (~ expanded)
   const user = nightModeSettings() || {};
   // B4: with per-person Away mode, the signed-in person's own switch (perPerson names whose).
-  const person = awayPersonOf(req);
+  const person = ctx.awayPersonOf(req);
   const live = {
     toggle: nightModeToggleFor(person), hereSince: nightModeHereSinceFor(person),
     // What a run whose owner never set their own switch follows (the run page's read-only line).
@@ -119,7 +118,7 @@ app.get('/api/away-mode', (req, res) => {
 // ---------------------------------------------------------------------------
 // ?recheck=1 skips the remembered Claude sign-in answer (the dialog's Check again).
 app.get('/api/onboarding', async (req, res) => {
-  res.json({ ...(await onboardingStatus({ recheck: isTruthy(req.query.recheck) })), fresh: isFreshInstall() });
+  res.json({ ...(await onboardingStatus({ recheck: ctx.isTruthy(req.query.recheck) })), fresh: ctx.isFreshInstall() });
 });
 const SETUP_FLAG_ERROR = { error: 'setupFinished can only be set to true', code: 'ONBOARDING_BAD_FLAG' };
 app.post('/api/onboarding', async (req, res) => {
@@ -128,12 +127,12 @@ app.post('/api/onboarding', async (req, res) => {
   if ('setupChecked' in body || ('setupFinished' in body && body.setupFinished !== true)) return res.status(400).json(SETUP_FLAG_ERROR);
   try {
     assertOnboardingPrefsInput(body);          // a refused body writes nothing, not even the pin
-    if (!isSeenOnlyPatch(body)) await pinUiLevel();   // before welcomeSeen flips and ends "fresh install"
+    if (!isSeenOnlyPatch(body)) await ctx.pinUiLevel();   // before welcomeSeen flips and ends "fresh install"
     await setOnboardingPrefs(body);
   }
   catch (err) { return badRequest(res, errText(err)); }
-  emitChanged('onboarding-changed');
-  try { res.json({ ...(await onboardingStatus()), fresh: isFreshInstall() }); }
+  ctx.emitChanged('onboarding-changed');
+  try { res.json({ ...(await onboardingStatus()), fresh: ctx.isFreshInstall() }); }
   catch (err) { res.status(500).json({ ...errorResponse(err).body, ...onboardingPrefs() }); }
 });
 app.get('/api/exec-env/builds/:id', (req, res) => {

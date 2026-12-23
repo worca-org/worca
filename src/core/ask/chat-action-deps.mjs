@@ -7,7 +7,7 @@ import { readSettings } from '../settings.mjs';
 import { resolveSetting, assertProjectSettingsPatch, settingIds, settingEntry } from '../settings-cascade.mjs';
 import { agentSteps, listModels, assertSlotModels } from '../config.mjs';
 import { listProjects } from '../projects.mjs';
-import { readPrState } from '../artifacts.mjs';
+import { readPrState } from '../runs/run-record.mjs';
 import { budgetStatus, readCostCapOverride } from '../cost-budget.mjs';
 import { DIRECTION_MAX_CHARS } from '../directions.mjs';
 import { WORKSPACE_SCAN_DEFAULT_MODELS } from '../graph/builtin-workflows.mjs';

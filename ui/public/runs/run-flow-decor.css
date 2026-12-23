@@ -23,10 +23,10 @@
 @keyframes nodeGlowAmber{0%,100%{box-shadow:0 0 0 1.5px var(--amber-ring);}50%{box-shadow:0 0 0 1.5px var(--amber-ring),0 0 0 5px color-mix(in srgb, var(--amber) 16%, transparent),0 8px 26px color-mix(in srgb, var(--amber) 26%, transparent);}}
 
 /* Sub-agent square strip on a run-graph node. The node wraps so the strip
-   drops to its own full-width row under the meta/cost block. PULSE LIVES HERE
-   AND NOWHERE ELSE: sqPulse attaches only to .run-flow .node .fan .sq.on, so
-   the tree/legend squares (.led/.sq) never animate and history (terminal
-   statuses -> no .on) never pulses. */
+   drops to its own full-width row under the meta/cost block. A square pulses
+   only while its sub-agent runs (.on), so a finished run's never do. sqPulse is
+   also the pulse of a running footer led (runs/run-graph.css); the tree and
+   legend squares (.led/.sq) stay still. */
 .run-flow .node .fan{flex:0 0 100%;display:flex;align-items:center;flex-wrap:wrap;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid var(--line);}
 .run-flow .node .fan .sq{width:7px;height:7px;border-radius:var(--r-xs);background:var(--ink-3);opacity:.5;}
 .run-flow .node .fan .sq.on{background:var(--blue);opacity:1;animation:sqPulse 1.5s ease-in-out infinite;}

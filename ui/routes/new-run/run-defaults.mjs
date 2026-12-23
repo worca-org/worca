@@ -8,7 +8,7 @@ import { scopePrSetting } from '../../../src/core/pr-auto.mjs';
 import { WORKSPACE_KEY_RE, readWorkspace, primeGitRepoFacts } from '../../../src/core/workspaces.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { cardBranchGate, targetsForBody } from '../../../src/core/chat-source-branch-gate.mjs';
-import { badRequest, resolveProjectDir } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
 /** #1450: what each role runs per engine for runs on `projectDir` (the person's roles with the project's team roles):
  *  { <engine>: { deep|everyday|quick: { model?, source: 'role'|'worca-default'|'cli-decides'|'tool-decides' } } }. */
@@ -26,11 +26,11 @@ async function effectiveRoles(projectDir) {
   return out;
 }
 
-export function register(app) {
+export function register(app, ctx) {
 
 app.get('/api/run-defaults', async (req, res) => {
   const raw = typeof req.query.projectDir === 'string' && req.query.projectDir ? req.query.projectDir : null;
-  const projectDir = raw ? resolveProjectDir(raw) : null;
+  const projectDir = raw ? ctx.resolveProjectDir(raw) : null;
   if (raw && !projectDir) return badRequest(res, 'invalid projectDir');
   const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId ? req.query.workspaceId : null;
   if (workspaceId && !(WORKSPACE_KEY_RE.test(workspaceId) && await readWorkspace(workspaceId))) return badRequest(res, 'invalid workspaceId');

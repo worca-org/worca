@@ -11,12 +11,11 @@ import { SKILL_ID_RE } from '../../../src/core/skills-registry/ids.mjs';
 import { PROJECT_KEY_RE } from '../../../src/core/store.mjs';
 import { discoverForSettings, importMcpServers, previewMcpImport } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
-import { agentMayBeCaller, badRequest } from '../../server.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { sendError, sendMapped } from '../http.mjs';
+import { badRequest, sendError, sendMapped } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 function sendMcpError(res, err) {
   if (err instanceof McpStoreError) return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
@@ -135,17 +134,17 @@ app.put('/api/mcp/sets/:id/members/:serverId', async (req, res) => {
   const patch = req.body;   // P1 putMember checks enabled, values and secrets
   if (!isObj(patch)) return badRequest(res, 'body must be an object');
   try {
-    const ctx = await viewContext();
-    const entry = ctx.catalog.find((e) => e.id === serverId);
+    const viewCtx = await viewContext();
+    const entry = viewCtx.catalog.find((e) => e.id === serverId);
     if (!entry) return res.status(404).json({ error: 'server not found' });
     const opts = { def: entry.def };
     if (id.startsWith('team-')) {
-      const t = teamMemberRefusal(ctx, id, serverId, patch);
+      const t = teamMemberRefusal(viewCtx, id, serverId, patch);
       if (t.status) return res.status(t.status).json({ error: t.error });
       opts.team = { home: t.home };
     }
     await putMember(id, serverId, patch, opts);
-    retestAfterSave(ctx, id, serverId, patch);   // refused quietly while a required field is unfilled; off starts nothing
+    retestAfterSave(viewCtx, id, serverId, patch);   // refused quietly while a required field is unfilled; off starts nothing
     res.json({ ok: true });
   } catch (err) { sendMcpError(res, err); }
 });
@@ -186,12 +185,12 @@ app.put(SET_SKILL_PATHS, async (req, res) => {
   const extra = Object.keys(patch).find((k) => k !== 'enabled');
   if (extra !== undefined) return badRequest(res, `"${extra}" cannot be set on a skill`);
   try {
-    const ctx = await viewContext();
-    const entry = ctx.skillCatalog.find((e) => e.id === skillId);
+    const viewCtx = await viewContext();
+    const entry = viewCtx.skillCatalog.find((e) => e.id === skillId);
     if (!entry) return res.status(404).json({ error: 'skill not found' });
     const opts = { entry };
     if (id.startsWith('team-')) {
-      const t = teamSkillMemberRefusal(ctx, id, skillId, patch);
+      const t = teamSkillMemberRefusal(viewCtx, id, skillId, patch);
       if (t.status) return res.status(t.status).json({ error: t.error });
       opts.team = { home: t.home };
     }
@@ -349,7 +348,7 @@ app.post('/api/mcp/import', async (req, res) => {
       return res.json({ ok: true, digest: r.digest, review: r.review });
     }
     // D6: the second agent-caller layer behind G1 (as the cards route has): a person confirms an import.
-    if (agentMayBeCaller(req)) {
+    if (ctx.agentMayBeCaller(req)) {
       return res.status(403).json({ error: 'Agents cannot import MCP servers; a person confirms it on Connectors › MCP servers', code: 'MCP_IMPORT_AGENT_BLOCKED' });
     }
     const r = await importMcpServers({ projects, servers, digest: b.digest });

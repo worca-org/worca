@@ -2,17 +2,17 @@
 // Night mode settings: defaults, one validator shared by the user settings, the project
 // prefs and the team policy reader, and the per-field precedence project > user > team.
 //
-// ZERO-IMPORT LEAF: settings.mjs, config.mjs and policy/registry.mjs import this module,
-// and settings.mjs must import nothing from the core graph. All I/O lives in effective.mjs.
+// A LEAF: settings.mjs, config.mjs and policy/registry.mjs import this module, and settings.mjs must import nothing
+// from the core graph. So it takes from src/shared only. All I/O lives in effective.mjs.
+import { HARNESS_EFFORTS } from '../../shared/connections.mjs';
 
 export const NIGHT_KINDS = Object.freeze(['clarify', 'questions', 'form', 'gate', 'workflow', 'recovery']);
 export const NIGHT_STRATEGIES = Object.freeze(['weights', 'analysis', 'mixed']);
 export const NIGHT_CRITERIA = Object.freeze(['matchesMemory', 'reversible', 'smallestScope', 'codebaseConventions', 'cost']);
 export const NIGHT_TOGGLES = Object.freeze(['auto', 'on', 'off']);
 export const NIGHT_ACTOR = 'night-mode';
-/** The decider's effort levels: a copy of model-env.mjs EFFORTS (this leaf imports nothing;
- *  test/night-decider-model.test.mjs pins the two equal). */
-export const NIGHT_EFFORTS = Object.freeze(['medium', 'high', 'xhigh', 'max']);
+/** The decider's effort levels: Claude Code's. */
+export const NIGHT_EFFORTS = HARNESS_EFFORTS.claude;
 /** The effort the decider runs at when none is set (what it always ran at before). */
 export const NIGHT_DEFAULT_EFFORT = 'medium';
 const MODEL_ID_MAX_LEN = 200;   // settings.mjs TITLE_MODEL_MAX_LEN

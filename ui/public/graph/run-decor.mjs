@@ -9,12 +9,13 @@
 // colours read the manifest node. History renders with the registry absent.
 import { levelAtLeast } from '../ui-level.mjs';
 import { manifestPortsFn, manifestTemplate } from '../../../src/shared/graph/manifest.mjs';
-import { BOOKEND_EXECUTION_IDS, DEFAULT_MAX_CYCLES, KEYED_KINDS } from '../../../src/shared/graph/constants.mjs';
+import { DEFAULT_MAX_CYCLES, KEYED_KINDS } from '../../../src/shared/graph/constants.mjs';
 import { fanLines } from '../../../src/shared/graph/geometry.mjs';
 import { stepAux, fmtAuxCalls, floorText } from '../../../src/shared/cost/breakdown.mjs';
 import { engineReportsCost, engineLabel, sessionSupport, SESSION_SUBAGENTS_VERIFIED } from '../../../src/shared/engine-switch.mjs';
 import { sessionsOf, isMemberDispatch, SESSION_DEFAULT_LABEL } from '../../../src/shared/graph/sessions.mjs';
 import { loopSpans } from '../../../src/shared/graph/steps.mjs';
+import { ledgerRows, statusOf, TERMINAL_RUN, TERMINAL_ROW } from '../../../src/shared/run-steps.mjs';
 import { fmtUsd as usdText, fmtDuration } from '../../../src/shared/format.mjs';
 import { plural } from '../../../src/shared/text.mjs';
 
@@ -30,12 +31,6 @@ const SUB_SQUARE_CAP = 24;
 /** Leds on the collapsed strip before the `N runs · $…` text alone carries the
  *  tail — 6 squares + the summary + the chevron is what the 220px card fits. */
 const STRIP_LED_CAP = 6;
-/** Run statuses that mean "nothing is running any more". */
-const TERMINAL_RUN = new Set(['done', 'stopped', 'error', 'paused']);
-/** Row statuses that mean "this execution is over". */
-const TERMINAL_ROW = new Set(['done', 'error', 'stopped', 'paused']);
-/** P8's bookend EXECUTIONS (`x:preflight:1` / `x:done:1`); never executions, never progress. */
-const BOOKEND_EXECS = new Set(BOOKEND_EXECUTION_IDS);
 
 // Re-exported so run-hosts has ONE import for the manifest readers.
 export { manifestPortsFn, manifestTemplate };
@@ -74,22 +69,6 @@ const nodeById = (stepper, id) => manifestNodes(stepper).find((n) => n.id === id
 
 // ── the execution ledger (state.steps[]) ────────────────────────────────────
 
-/** Ledger rows in arrival order, bookends dropped. An EXECUTION row ALWAYS
- *  carries `executionId` (=== key; graph/orchestrator `_execStep`). Today's
- *  framework bookends are run-harness `_recordStep('preflight'|'done', 0, …)`
- *  rows — `{ key:'preflight'|'done', phase, cycle:0 }`, NO nodeId, NO
- *  executionId — so the executionId guard drops them; P8's bookend EXECUTIONS
- *  (`x:preflight:1` / `x:done:1`) are dropped by the shared id set. */
-export function ledgerRows(st) {
-  const out = [];
-  for (const s of Array.isArray(st && st.steps) ? st.steps : []) {
-    if (!s || !s.executionId) continue;
-    if (BOOKEND_EXECS.has(s.executionId)) continue;
-    out.push(s);
-  }
-  return out;
-}
-
 /** nodeId -> rows, in arrival order. */
 function rowsByNode(rows) {
   const map = new Map();
@@ -107,38 +86,6 @@ export function rowMs(row, now, live) {
   const base = Number(row.activeMs) || 0;
   if (!live || !row.runningSince) return base;
   return base + Math.max(0, (now || Date.now()) - new Date(row.runningSince).getTime());
-}
-
-/**
- * The status precedence. NOTE the deliberate deviation from spec §8, which
- * checks `active` AFTER the error rule: here membership in `state.active`
- * wins FIRST, so a node whose OLDER execution errored and whose newer one
- * is in flight reads `active` (the error stays visible in that node's
- * footer rows). `rows` are THIS node's ledger
- * rows in arrival order; `ctx.active` is the Set of node ids in state.active
- * (already filtered: an entry whose own row is terminal is dropped by the
- * reducer); `ctx.stepByExec` maps executionId -> row; `ctx.resolved` means
- * nothing runs any more.
- */
-export function statusOf(node, rows, ctx) {
-  const list = Array.isArray(rows) ? rows : [];
-  // 1. in flight. `state.active` is the scheduler's own word and can precede the
-  //    node's first row (the parent exec `start` lands before `_execStep`).
-  if (ctx.active.has(node.id)) return 'active';
-  // 2. never fired. A DONE run means the scheduler drained without ever reaching
-  //    this node — including End when endReached === false (quiescence). A
-  //    stopped/error run stopped early, so its unreached nodes stay `pending`.
-  if (!list.length) return ctx.runStatus === 'done' ? 'skipped' : 'pending';
-  const last = list[list.length - 1];
-  // 3. only the ledger knows a pause/stop: a paused execution completes as `done`
-  //    on the wire, so the exec status alone would read it as finished.
-  if (last.status === 'paused' || last.status === 'stopped') return last.status;
-  // 4. any error in the node's history sticks.
-  if (list.some((r) => r.status === 'error')) return 'error';
-  // 5. finished cleanly.
-  if (last.status === 'done') return 'done';
-  // 6. started, not in flight, no terminal transition.
-  return ctx.resolved ? 'stopped' : 'active';
 }
 
 // ── E9 scope notices ────────────────────────────────────────────────────────
@@ -229,7 +176,7 @@ export function decorFromState(st, { live = true, now = Date.now(), subsOf = nul
     return !own || !TERMINAL_ROW.has(own.status);
   });
   const activeSet = new Set(activeList.map((a) => a.nodeId));
-  const ctx = { active: activeSet, stepByExec, resolved, runStatus };
+  const ctx = { active: activeSet, resolved, runStatus };
 
   const status = {};
   const colors = {};

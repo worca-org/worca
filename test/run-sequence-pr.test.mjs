@@ -12,7 +12,7 @@ import { sequencePrBody, sequencePrHead, keptForPr, lastReviewSummary, runSummar
 useTempHome(after, 'worca-run-sequence-pr-');
 useSandboxHome(after);
 
-let getDb, seqs, scheduler, prAuto, finish, routes, seqPr, mod, srv, base;
+let getDb, seqs, scheduler, prAuto, finish, seqPr, mod, srv, base;
 before(async () => {
   process.env.WORCA_MOCK = '1';
   ({ getDb } = await import('../src/core/db.mjs'));
@@ -20,9 +20,8 @@ before(async () => {
   scheduler = await import('../src/core/scheduler.mjs');
   prAuto = await import('../src/core/pr-auto.mjs');
   finish = await import('../src/core/pr-auto-finish.mjs');
-  // The route module first: the server reads its hooks while this module may still be loading (F5).
-  seqPr = await import('../ui/routes/runs/sequence-pr.mjs');
-  routes = await import('../ui/routes/runs/run-sequences.mjs');
+  // Its own copy, on an empty context: every path of the server it uses is replaced in these tests.
+  seqPr = (await import('../ui/server/sequence-pr.mjs')).createSequencePr({});
   mod = await import('../ui/server.mjs');   // imported => no port bind, no scheduler timer
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -233,7 +232,7 @@ test('the route module: the ended event and Cancel the rest reach the PR finishe
     assert.equal(r.status, 200);
     assert.deepEqual(calls, ['seq_0123456789ab', id]);
   } finally { finish.setPrAutoFinisher(was); }
-  assert.equal(typeof routes.noteSequenceStatesNow, 'function');
+  assert.equal(typeof mod.runSequences.noteSequenceStatesNow, 'function');
 });
 
 test('lastReviewSummary: the highest impl cycle with a summary; plan reviews and empty summaries are skipped', () => {

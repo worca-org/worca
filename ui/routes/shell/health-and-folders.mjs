@@ -7,20 +7,19 @@ import { isSharedIdentity, resolveIdentity } from '../../../src/core/identity.mj
 import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { UI_HEALTH_NAME } from '../../../src/core/ui-instance.mjs';
 import process from 'node:process';
-import { HOST, PKG_VERSION, PORT, REMOTE_MODE, badRequest, bearerMatches, fsAllowedRoots, fsLimitedHere, uiControl } from '../../server.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 // GET answers whether "Choose folder…" can open a native dialog for the viewer, without opening
 // one (the Add project dialog no longer asks: it opens on New either way, P2). Never on a hosted worca (the dialog
 // would open on the server, not on the viewer's screen).
 app.get('/api/fs/pick-folder', (req, res) => {
-  res.json({ available: !REMOTE_MODE && nativeDialogAvailable() });
+  res.json({ available: !ctx.REMOTE_MODE && nativeDialogAvailable() });
 });
 app.post('/api/fs/pick-folder', async (req, res) => {
   // Limited: a native dialog would open on the server with the whole disk in it; the UI
   // falls back to the in-app browser, which stays inside the allowed folders.
-  if (fsLimitedHere(req)) return res.json({ status: 'unsupported' });
+  if (ctx.fsLimitedHere(req)) return res.json({ status: 'unsupported' });
   // `purpose` only picks the dialog title from a closed set (folder-dialog.mjs);
   // `multiple` (strictly true) asks for a multi-select dialog where the OS has one.
   const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose : undefined;
@@ -30,7 +29,7 @@ app.post('/api/fs/pick-folder', async (req, res) => {
 
 app.get('/api/fs/dirs', async (req, res) => {
   try {
-    const roots = fsLimitedHere(req) ? await fsAllowedRoots() : null;
+    const roots = ctx.fsLimitedHere(req) ? await ctx.fsAllowedRoots() : null;
     res.json(await listFolders(typeof req.query.path === 'string' ? req.query.path : '', { roots }));
   } catch (err) {
     if (err && err.code === 'BAD_REQUEST') return badRequest(res, err.message);
@@ -38,19 +37,19 @@ app.get('/api/fs/dirs', async (req, res) => {
     sendError(res, err);
   }
 });
-const startedAtIso = () => uiControl.startedAt || null;
+const startedAtIso = () => ctx.uiControl.startedAt || null;
 
 app.get('/api/health', (req, res) => {
   // Remote mode: it is the one unauthenticated route, so a caller from outside
   // the box learns only what it is, not the pid/bind/port/boot time.
-  if (REMOTE_MODE && !isInContainer(req)) return res.json({ name: UI_HEALTH_NAME, version: PKG_VERSION });
+  if (ctx.REMOTE_MODE && !isInContainer(req)) return res.json({ name: UI_HEALTH_NAME, version: ctx.PKG_VERSION });
   const addr = req.socket && req.socket.localPort;
   res.json({
     name: UI_HEALTH_NAME,
-    version: PKG_VERSION,
+    version: ctx.PKG_VERSION,
     pid: process.pid,
-    host: HOST,
-    port: addr || PORT,
+    host: ctx.HOST,
+    port: addr || ctx.PORT,
     startedAt: startedAtIso(),
   });
 });
@@ -64,14 +63,14 @@ app.get('/api/whoami', (req, res) => {
 });
 
 app.post('/api/shutdown', (req, res) => {
-  if (!uiControl.token || typeof uiControl.onShutdown !== 'function') {
+  if (!ctx.uiControl.token || typeof ctx.uiControl.onShutdown !== 'function') {
     return res.status(503).json({ error: 'shutdown is only available on a server started with `worca ui`' });
   }
-  if (!bearerMatches(req.headers.authorization, uiControl.token)) {
+  if (!ctx.bearerMatches(req.headers.authorization, ctx.uiControl.token)) {
     return res.status(401).json({ error: 'shutdown requires the bearer token from the instance file' });
   }
   res.status(202).json({ ok: true, pid: process.pid });
   // Answer first, exit on the next tick so the 202 actually leaves the socket.
-  setImmediate(() => uiControl.onShutdown('request'));
+  setImmediate(() => ctx.uiControl.onShutdown('request'));
 });
 }

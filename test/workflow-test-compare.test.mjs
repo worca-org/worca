@@ -4,10 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   useLabel, testTitle, latestTitle, countsText, agoText, compareModel, estimateOf, fmtDuration, pctDelta, durationDelta,
-  countDelta, fmtTimes, fmtUsdRange, aboutUsd, TRIES_AT_ONCE, differs,
+  countDelta, fmtTimes, fmtUsdRange, aboutUsd, differs,
 } from '../src/shared/workflow-tests/compare.mjs';
 import { fmtUsdFine, fmtUsd } from '../src/shared/workflow-tests/checks.mjs';
-import { MAX_PARALLEL } from '../src/core/workflow-tests/runner.mjs';
 
 const ctx = { liveVersionNo: 4, latestVersionNo: 4 };
 const SECTIONS = 'Has the sections Problem, Users, Success metric and Risks';
@@ -105,7 +104,6 @@ test('formats of the tiles and the estimate', () => {
   assert.deepEqual([e.toRun, e.total, Math.round(e.usd * 100) / 100, fmtUsdRange(e.low, e.high), e.minutes, e.capUsd], [{ a: 0, b: 18 }, 18, 9.36, '$9 to $11', 28, 15], '18 tries, 3 at a time, 4 min 40 s each');
   const unknown = estimateOf({ a: { want: 3, reusable: 0, perTryUsd: null }, b: { want: 3, reusable: 0, perTryUsd: 0.5 }, perTryMs: null }, { reuseA: false });
   assert.deepEqual([unknown.total, unknown.usd, unknown.minutes, unknown.capUsd], [6, null, null, 10]);
-  assert.equal(TRIES_AT_ONCE, MAX_PARALLEL, 'the estimate uses the runner\'s parallelism');
   const noPrice = estimateOf({ a: { want: 1, reusable: 0, perTryUsd: 0.5 }, b: null, perTryMs: null, criteria: { pairsUsd: 0 } }, { reuseA: false });
   assert.equal(noPrice.criteriaUsd, null, 'criteria in the plan but a side without its checking price: not known, never $0');
 });

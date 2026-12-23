@@ -16,7 +16,6 @@ import { chatReadOutside } from '../../../src/core/ask/outside-runs.mjs';
 import { conversationForThread } from '../../../src/core/chat/conversations.mjs';
 import { chatPrefs } from '../../../src/core/settings.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
-import { askIdParam, askInFlight, askViewer, autoStarter, broadcast, flipCard } from '../../server.mjs';
 
 const BAD_BODY = 'send { folded: true or false } or { hidden: true or false }';
 const BAD_GROUP_BODY = 'send { folded: true or false }';
@@ -33,8 +32,8 @@ function chatBound(threadId) {
 }
 
 /** The thread of the request, or null once a 400 or 404 is answered. */
-function threadOf(req, res) {
-  const threadId = askIdParam(res, req.params.id, 'thread');
+function threadOf(ctx, req, res) {
+  const threadId = ctx.askIdParam(res, req.params.id, 'thread');
   if (!threadId) return null;
   if (!askGetThread(threadId)) { res.status(404).json({ error: 'thread not found' }); return null; }
   return threadId;
@@ -48,9 +47,9 @@ function changeOf(body) {
   return { key: keys[0], value: body[keys[0]] };
 }
 
-export function register(app) {
+export function register(app, ctx) {
 app.get('/api/ask/threads/:id/widgets', (req, res) => {
-  const threadId = threadOf(req, res);
+  const threadId = threadOf(ctx, req, res);
   if (!threadId) return;
   const doc = readWidgetDoc(threadId);
   res.json({
@@ -60,7 +59,7 @@ app.get('/api/ask/threads/:id/widgets', (req, res) => {
 });
 
 app.post('/api/ask/threads/:id/widgets/groups/:key', (req, res) => {
-  const threadId = threadOf(req, res);
+  const threadId = threadOf(ctx, req, res);
   if (!threadId) return;
   const key = req.params.key;
   if (typeof key !== 'string' || !GROUP_KEY_RE.test(key)) return res.status(400).json({ error: 'invalid group key' });
@@ -74,12 +73,12 @@ app.post('/api/ask/threads/:id/widgets/groups/:key', (req, res) => {
     if (e instanceof ChatWidgetsError && e.code === 'NO_THREAD') return res.status(404).json({ error: 'thread not found' });
     throw e;
   }
-  if (out.changed) broadcast({ type: 'ask-widgets', threadId, rev: out.doc.rev });
+  if (out.changed) ctx.broadcast({ type: 'ask-widgets', threadId, rev: out.doc.rev });
   res.json({ rev: out.doc.rev });
 });
 
 app.post('/api/ask/threads/:id/widgets/:widgetId', (req, res) => {
-  const threadId = threadOf(req, res);
+  const threadId = threadOf(ctx, req, res);
   if (!threadId) return;
   const widgetId = req.params.widgetId;
   if (typeof widgetId !== 'string' || !WIDGET_ID_RE.test(widgetId)) return res.status(400).json({ error: 'invalid widget id' });
@@ -93,12 +92,12 @@ app.post('/api/ask/threads/:id/widgets/:widgetId', (req, res) => {
     throw e;
   }
   if (out.error === 'gone') return res.status(409).json({ error: 'gone' });
-  if (out.changed) broadcast({ type: 'ask-widgets', threadId, rev: out.doc.rev });
+  if (out.changed) ctx.broadcast({ type: 'ask-widgets', threadId, rev: out.doc.rev });
   res.json({ rev: out.doc.rev });
 });
 
 app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async (req, res) => {
-  const threadId = askIdParam(res, req.params.id, 'thread');
+  const threadId = ctx.askIdParam(res, req.params.id, 'thread');
   if (!threadId) return;
   const { widgetId, buttonId } = req.params;
   if (typeof widgetId !== 'string' || !WIDGET_ID_RE.test(widgetId)) return res.status(400).json({ error: 'invalid widget id' });
@@ -109,7 +108,7 @@ app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async
   PRESSING.add(key);
   let starts = null;
   try {
-    if (askInFlight(threadId)) return res.status(409).json({ error: 'busy' });
+    if (ctx.askInFlight(threadId)) return res.status(409).json({ error: 'busy' });
     const shown = (doc) => {
       const w = doc.widgets.find((x) => x.id === widgetId);
       return (w && Array.isArray(w.buttons) && w.buttons.find((b) => b && b.id === buttonId)) || null;
@@ -131,10 +130,10 @@ app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async
     const spent = spentCardOfButton(threadId, widgetId, buttonId, button.propose);
     if (spent) return res.json({ cardId: spent, open: true });
     const { tool, input } = button.propose;
-    const r = await checkThreadProposal({ threadId, tool, input, cardId: newAskId('card'), viewer: askViewer(req), turn: null });
+    const r = await checkThreadProposal({ threadId, tool, input, cardId: newAskId('card'), viewer: ctx.askViewer(req), turn: null });
     if (!r.ok) return res.status(409).json({ error: 'refused', reason: r.errors.join('; ') });
     // From here no await: no turn and no other press can slip in before the hold (D9).
-    if (askInFlight(threadId)) return res.status(409).json({ error: 'busy' });
+    if (ctx.askInFlight(threadId)) return res.status(409).json({ error: 'busy' });
     const nowDoc = readWidgetDoc(threadId);
     const now = shown(nowDoc);
     if (!now) return res.status(404).json({ error: 'no such button' });
@@ -144,7 +143,7 @@ app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async
     if (spentNow) return res.json({ cardId: spentNow, open: true });
     const { cardId } = r;
     // C5 (C11): a button the person's own turn wrote is the person's Start; a button a woken turn wrote posts its card.
-    const v = autoStarter.verdict({ threadId, card: r.card, input, mode: chatPrefs().runStart, channel: chatBound(threadId), tries: 0,
+    const v = ctx.autoStarter.verdict({ threadId, card: r.card, input, mode: chatPrefs().runStart, channel: chatBound(threadId), tries: 0,
       origin: nowDoc.writers && nowDoc.writers[widgetId] === 'person' ? 'press' : 'event',
       readOutside: chatReadOutside(askGetThread(threadId), askListMessages(threadId)) });
     const startNow = v.start === 'now';
@@ -155,17 +154,17 @@ app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async
     }
     const held = holdButton(threadId, widgetId, buttonId, cardId, startNow ? 'starting' : 'waiting');   // C4: no "Waiting for your answer" on a start
     for (const old of openCardsOfButton(threadId, widgetId, buttonId)) {
-      if (old.id !== cardId && SUPERSEDABLE.has(old.state) && !old.starting) flipCard(threadId, old.id, { state: 'superseded', supersededBy: cardId });
+      if (old.id !== cardId && SUPERSEDABLE.has(old.state) && !old.starting) ctx.flipCard(threadId, old.id, { state: 'superseded', supersededBy: cardId });
     }
-    broadcast({ type: 'ask-message', threadId, message: rows.user });
-    broadcast({ type: 'ask-message', threadId, message: rows.assistant });
-    if (held) broadcast({ type: 'ask-widgets', threadId, rev: readWidgetDoc(threadId).rev });
+    ctx.broadcast({ type: 'ask-message', threadId, message: rows.user });
+    ctx.broadcast({ type: 'ask-message', threadId, message: rows.assistant });
+    if (held) ctx.broadcast({ type: 'ask-widgets', threadId, rev: readWidgetDoc(threadId).rev });
     res.json({ cardId });
     // After the answer and outside the PRESSING lock: the card's own state guards a second start.
-    if (startNow) starts = { threadId, cardId, card: r.card, viewer: askViewer(req), actor: actorOf(req) };
+    if (startNow) starts = { threadId, cardId, card: r.card, viewer: ctx.askViewer(req), actor: actorOf(req) };
   } finally {
     PRESSING.delete(key);
   }
-  if (starts) void autoStarter.start(starts);
+  if (starts) void ctx.autoStarter.start(starts);
 });
 }

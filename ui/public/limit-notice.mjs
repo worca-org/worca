@@ -1,9 +1,7 @@
 // ui/public/limit-notice.mjs
 // The usage-limit pause notice's model (states A–D). Pure: app.js paints it.
-// The browser cannot load src/core, so the margin mirrors recoverable-error.mjs (a test pins them equal).
-import { untilText } from './openrouter-free-view.mjs';
+import { LIMIT_RESUME_MARGIN_MS, untilText } from '../../src/shared/limit-text.mjs';
 
-export const LIMIT_RESUME_MARGIN_MS = 5 * 60_000;
 const OPENROUTER_RE = /^OpenRouter's free-model requests/;
 
 /** The limit's noun, from the pause detail. */

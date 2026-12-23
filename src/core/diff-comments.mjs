@@ -240,7 +240,7 @@ export function stampSentRunId(commentIds, pipelineId) {
   const { n, storeKey: sk, targets } = tx(() => {
     const run = getDb().prepare('SELECT project_key, workspace_key, target FROM pipelines WHERE id = ?').get(pid);
     if (!run) return { n: 0, storeKey: null, targets: [] };
-    // SAME formula as artifacts.mjs (`target === 'workspace' && workspace_key`): with
+    // SAME formula as runs/run-history.mjs (`target === 'workspace' && workspace_key`): with
     // `||` a project row that merely carries a workspace_key was stamped against a
     // store it does not live in and the comment was never marked (review of PR #376).
     const storeKey = (run.target === 'workspace' && run.workspace_key) ? `workspaces/${run.workspace_key}` : run.project_key;

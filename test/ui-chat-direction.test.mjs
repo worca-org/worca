@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { createDirectionAddon, registerDirectionAddon, followedRun, linksOf, DIRECTION_PLACEHOLDER, DIRECTION_MAX_CHARS, DIRECTION_ADDON_ID } from '../ui/public/chat/direction.mjs';
+import { createDirectionAddon, registerDirectionAddon, followedRun, linksOf, DIRECTION_PLACEHOLDER, DIRECTION_ADDON_ID } from '../ui/public/chat/direction.mjs';
 import { composerAddons, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
-import { DIRECTION_MAX_CHARS as SERVER_MAX } from '../src/core/directions.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
+import { DIRECTION_MAX_CHARS } from '../src/shared/run-limits.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -146,8 +147,7 @@ test('linksOf / followedRun: P1\'s run-link array; the newest live run wins; fin
       assert.equal(followedRun(thread, store).title, 'Old');
       assert.equal(followedRun(thread, null), null);
     } },
-    { name: 'the browser limit is the server limit; registration adds one `direction` add-on', run: async () => {
-      assert.equal(DIRECTION_MAX_CHARS, SERVER_MAX);
+    { name: 'registration adds one `direction` add-on', run: async () => {
       _resetChatExtensions();
       registerDirectionAddon();
       assert.deepEqual(composerAddons().map((a) => a.id), [DIRECTION_ADDON_ID]);
@@ -233,12 +233,12 @@ test('direction mode on a run whose pipeline id is not known yet: armed by its l
   assert.equal(m.chip().getAttribute('aria-pressed'), 'true', 'the same run, resumed');
 });
 
-test('a send the network drops says "Not sent — network error", never the browser\'s TypeError text', async () => {
+test('a send the network drops says it may not have been sent and what to do, never the browser\'s TypeError text', async () => {
   const m = mount({ fetchHandler: () => Promise.reject(new TypeError('Failed to fetch')) });
   m.chip().click();
   assert.equal(await m.handle.beforeSend('x'), 'keep');
-  assert.equal(m.err().textContent, 'Not sent: network error');
-  assert.deepEqual(m.said, ['Not sent: network error']);
+  assert.equal(m.err().textContent, `It may not have been sent: ${UNREACHABLE_DETAIL}`);
+  assert.deepEqual(m.said, [`It may not have been sent: ${UNREACHABLE_DETAIL}`]);
   assert.equal(m.chip().getAttribute('aria-pressed'), 'true', 'still on: resend once the connection is back');
 });
 

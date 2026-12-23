@@ -14,7 +14,7 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipeline } from '../src/core/artifacts.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { readPolicyState } from '../src/core/policy/state.mjs';
-import * as policyEffective from '../src/core/policy/effective.mjs';
+import { skillDeviations } from '../src/core/policy/effective.mjs';
 import { skillSkipMessage, skillSkipReasonText, skillLayerText } from '../src/core/skills-registry/texts.mjs';
 import { WORKSPACE_SCAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 import { _runOptsForTests as runOpts } from '../src/core/phases.mjs';
@@ -274,13 +274,14 @@ test('_resolveSkills: required Team skills that do not reach the run are off-pol
   assert.deepEqual(readPolicyState(orch.state.id).deviations, ['guardrails-minimum', ...expected.map((d) => d.code)]);
 });
 
-test('_skillDeviations: P5\'s skillDeviations when it is present, none without it', () => {
+test('_skillDeviations: the policy\'s findings for the required Team skills, none without a requirement', () => {
   const orch = createOrchestrator({ projectDir: gitDir('skills-dev'), claude: { mock: true } });
   const fields = { 'skills.required': { kind: 'soft', value: [{ plugin: 'acme', skill: 'deploy-checklist' }] } };
   const result = crafted('/nowhere/alpha');
   const describe = (s) => skillSkipReasonText(s);
-  const rule = policyEffective.skillDeviations;
-  assert.deepEqual(orch._skillDeviations(fields, result, describe), typeof rule === 'function' ? rule(fields, result, describe) : []);
+  const found = orch._skillDeviations(fields, result, describe);
+  assert.ok(found.length, 'the fixture has one');
+  assert.deepEqual(found, skillDeviations(fields, result, describe));
   assert.deepEqual(orch._skillDeviations({}, result, describe), [], 'no skills.required: nothing');
 });
 

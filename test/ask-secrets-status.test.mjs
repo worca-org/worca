@@ -24,7 +24,7 @@ async function withEnv(vars, fn) {
   }
 }
 const family = (sec) => securityToolFamily({ deps: { security: sec }, SCHEMA: { obj: (p) => ({ type: 'object', properties: p }), s: (d) => ({ type: 'string', description: d }), b: (d) => ({ type: 'boolean', description: d }) },
-  str: (v) => (typeof v === 'string' ? v : ''), AskToolError: Error, scopeError: async () => null, pinnedScope: () => null });
+  str: (v) => (typeof v === 'string' ? v : ''), AskToolError: Error, wrapErr: (tool, fn) => fn(), scopeError: async () => null, pinnedScope: () => null });
 const baseSec = { posture: async () => ({}), execEnvs: async () => ({}), projectEnv: async () => ({}) };
 
 test('get_secrets_status: listed whenever the vault deps are there, and it answers what the server says', async () => {

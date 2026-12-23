@@ -9,7 +9,8 @@ import { prepare } from '../db.mjs';
 import { isSharedIdentity } from '../identity.mjs';
 import { isGateName, isSignInAddress } from './shared-actors.mjs';
 import { proseHead, redactAskText } from '../ask/redact.mjs';
-import { readPrState, isTestPipeline } from '../artifacts.mjs';
+import { readPrState } from '../runs/run-record.mjs';
+import { isTestPipeline } from '../runs/run-rows.mjs';
 import { RESULTS_FILE } from '../results.mjs';
 import { UI_PHASE } from '../../shared/graph/manifest.mjs';
 import {
@@ -45,7 +46,7 @@ const RESULT_OF = Object.freeze({ done: 'done', error: 'failed', stopped: 'stopp
 const BUDGET_RE = /budget|cost cap|cost limit/i;
 // Absolute POSIX/Windows/home paths, but never URLs (the lookbehind skips "https://host/…").
 // §4.12 promises a record carries no local paths, and harness error texts routinely do:
-// run-harness.mjs:~1333 `worktree missing: ${wt} — cannot resume`, git stderr, ENOENT texts
+// run-harness.mjs `worktree missing: ${wt} — cannot resume`, git stderr, ENOENT texts
 // (verified in a real resume-error run). cleanText alone only strips control characters.
 const ABS_PATH_RE = /(?<![\w:/\\.~-])(?:[A-Za-z]:[\\/]|~?[\\/])[^\s'"`<>|\\/]+(?:[\\/][^\s'"`<>|]*)?/g;
 /** Replace absolute paths with `<path>` (decision 34). Applied to failure.message. */
@@ -200,7 +201,7 @@ export function buildRunRecord(snap, { attribution = 'git-user', now = new Date(
   const iv = snap.interventions || {};
   const keys = unique(snap.agentKeys?.length ? [...snap.agentKeys] : agentSteps.map((s) => s.agentKey));
   // Full model ids from result frames only. subAgents[].runModel holds aliases ('haiku',
-  // run-harness.mjs:~3397) and resume() does not restore state.subAgents, so mixing it in would
+  // run-harness.mjs) and resume() does not restore state.subAgents, so mixing it in would
   // give an inconsistent, resume-dependent model mix.
   const models = unique(agentSteps.map((s) => s.modelUsed)).sort();
   const g = snap.git || {};
@@ -377,10 +378,10 @@ export async function snapshotFromHarness(harness, { status, error = null } = {}
     subAgents: st.subAgents || [],
     workflow: {
       // `||`, NOT `??`: buildGraphManifest stores `template: { id: tpl?.id ?? '', name: tpl?.name ?? '' }`
-      // (shared/graph/manifest.mjs:~195) and manifestTemplate repeats the `?? ''`. An EMPTY STRING is
+      // (shared/graph/manifest.mjs) and manifestTemplate repeats the `?? ''`. An EMPTY STRING is
       // not nullish, so with `??` a run that died while the stepper still held the Auto bootstrap
       // manifest recorded `{id:'', name:''}` and never fell through to harness.workflowId. The
-      // orchestrator guards the same value the same way (orchestrator.mjs:~418, `… .name || name`).
+      // orchestrator guards the same value the same way (orchestrator.mjs, `… .name || name`).
       id: tpl?.id || stepperTpl?.id || harness.workflowId || null,
       name: tpl?.name || stepperTpl?.name || null,
       version: tpl?.version ?? null,

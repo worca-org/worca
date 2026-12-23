@@ -1,5 +1,8 @@
 // src/core/recoverable-error.mjs
 import { isValidTimeZone, zonedParts, zonedToUtc } from '../shared/schedule/recurrence.mjs';
+import { LIMIT_RESUME_MARGIN_MS, untilText } from '../shared/limit-text.mjs';
+
+export { LIMIT_RESUME_MARGIN_MS, untilText };
 
 // Single source of truth for "is this pipeline error recoverable, and which class".
 // Recoverable errors are user/transient-fixable (re-auth, wait, top up, retry),
@@ -140,8 +143,6 @@ export function freeDailyResetAt(err, now = Date.now()) {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
 }
 
-/** D4: the resume runs this long after the limit resets (clocks differ; limits reset on the minute). */
-export const LIMIT_RESUME_MARGIN_MS = 5 * 60_000;
 const LIMIT_RESET_MAX_AHEAD_MS = 8 * 24 * 3_600_000;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];   // Monday = 0, as recurrence.mjs
@@ -238,14 +239,6 @@ export function limitResetAt(err, { now = Date.now(), tz = serverTimeZone() } = 
   } catch {
     return null;
   }
-}
-
-/** "3h 12m" / "12m" / "under a minute". Pure. */
-export function untilText(ms) {
-  const min = Math.floor(Math.max(0, ms) / 60_000);
-  if (min < 1) return 'under a minute';
-  const h = Math.floor(min / 60);
-  return h ? `${h}h ${min % 60}m` : `${min}m`;
 }
 
 /**

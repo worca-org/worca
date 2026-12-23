@@ -1,12 +1,13 @@
 // src/core/design/kinds.mjs
-// Design P7 (Task 1): the one home of the kind predicates, and the build-mode board style that lays every slide or
-// scene out as a scaled 1920×1080 tile in fixed grid tracks (M9). The kit stager, the assembler and the engine read
-// the kinds from here. The board's colours are frame data, not stage CSS, so they stay literal.
+// Design P7 (Task 1): the kind predicates (the two the page asks too live in src/shared/design-names.mjs), and the
+// build-mode board style that lays every slide or scene out as a scaled 1920×1080 tile in fixed grid tracks (M9). The
+// kit stager, the assembler and the engine read the kinds from here. The board's colours are frame data, not stage CSS,
+// so they stay literal.
 
-import { DECK_KINDS } from '../../shared/design-names.mjs';
+import { DECK_KINDS, isBoardKind, isDeckKind } from '../../shared/design-names.mjs';
 import { documentCss } from './doc-kind.mjs';
 
-export { DECK_KINDS };
+export { DECK_KINDS, isBoardKind, isDeckKind };
 
 // A Map, so an inherited name such as `constructor` never resolves to a folder.
 const KIT_FOLDERS = new Map([['web', 'web'], ['presentation', 'deck'], ['pitch', 'deck'], ['video', 'video'], ['document', 'document']]);
@@ -16,19 +17,9 @@ const KIT_SCRIPTS = new Map([
   ['video', Object.freeze(['gsap.min.js', 'film.js'])],
 ]);
 
-/** Whether `kind` is a slide deck (`presentation` or `pitch`). */
-export function isDeckKind(kind) {
-  return DECK_KINDS.includes(kind);
-}
-
 /** Whether `kind` is a film (`video`). */
 export function isFilmKind(kind) {
   return kind === 'video';
-}
-
-/** Whether `kind` builds as a board of 1920×1080 tiles: a deck or a film. */
-export function isBoardKind(kind) {
-  return isDeckKind(kind) || isFilmKind(kind);
 }
 
 /** Whether `kind` is a long-form document (`document`): it flows like a web page but takes no shell slots. */

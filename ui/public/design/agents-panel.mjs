@@ -4,6 +4,7 @@
 // model also carries `pictures: {made, failed, usd} | null`, the round's pictures, shown as one last row while any was made.
 // Every string reaches the DOM through `textContent`; a dot's colour is only ever `var(<crew token>)`.
 // Pure: DOM only through `doc`, nothing at import time.
+import { failedTitle } from '../action-errors.mjs';
 import { button, h as make, setAttr } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { fmtUsd } from '../../../src/shared/format.mjs';
@@ -114,7 +115,7 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
     if (ref && ref.status !== str(r.status)) refused.delete(id);
     if (refused.has(id)) {
       e.stat.className = 'dz-astat is-fail';
-      e.stat.textContent = 'Could not stop';
+      e.stat.textContent = failedTitle(ref.message, 'Could not stop', 'May not have stopped');
       setAttr(e.stat, 'title', ref.message || null);
     } else {
       e.stat.className = 'dz-astat';

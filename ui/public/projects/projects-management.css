@@ -56,7 +56,7 @@
 .ps-branch{min-width:0;}
 .ps-bline{display:flex;align-items:flex-start;gap:8px;}
 .ps-bline .ws-icon{margin-top:2px;color:var(--ink-3);}
-/* The branch is never cut: it wraps (after / _ - where it can, app.js projBranchName). */
+/* The branch is never cut: it wraps (after / _ - where it can, projects/sync-bar.mjs projBranchName). */
 .ps-bname{min-width:0;font-family:var(--mono);font-size:13px;font-weight:500;line-height:1.45;color:var(--ink);overflow-wrap:anywhere;}
 .ps-vs{margin:3px 0 0 23px;font-size:11px;color:var(--ink-2);overflow-wrap:anywhere;}
 .ps-vs code{font-family:var(--mono);font-size:11px;}

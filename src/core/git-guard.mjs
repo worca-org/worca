@@ -53,8 +53,9 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { devNull, homedir } from 'node:os';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { blockedGitFile, gitPlace, realFrom } from './git-pointer.mjs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { blockedGitFile, gitPlace, realFrom, worktreeEntryOf } from './git-pointer.mjs';
+import { openCheckoutParent } from './mount-folder.mjs';
 import { agentIdentity } from './agent-user.mjs';
 
 const LIST_ARGS = ['config', '--list', '--show-scope', '--show-origin', '-z'];
@@ -403,18 +404,28 @@ export const _testing = {
  * name a filter driver. So the worktree is added with `--no-checkout` and its files are checked out by a
  * second git call inside it, with guardedGitEnv(dir). Every `worktree add` worca runs goes through here.
  *
+ * An agent, or a process of its that outlived the run, can put a link to another project at `dir` between the two calls. So
+ * the second one runs in the open folder, reached without following a link, once that is seen to be the worktree the first
+ * one made. Where a call can only go by the path (everywhere but Linux) and something is put there after that look, git still
+ * has the new worktree's own empty index: with that it refuses to write over a file that is there, but for one that the
+ * project it is in ignores (`read-tree -u` does write over those).
+ *
  * `branch` creates that branch at `commitish` (`-b`); `detach` and `force` are git's flags. `env` is the base
- * env (default process.env); `configArgs` go before the subcommand (`-c k=v`). Never throws.
- * @returns {Promise<{ ok: boolean, code: number, stdout: string, stderr: string }>}
+ * env (default process.env); `configArgs` go before the subcommand (`-c k=v`). `undo` removes the half-made worktree when
+ * the checkout fails: git's own removal acts on whatever stands at `dir` by then, so a caller whose `dir` is in a folder
+ * an agent can write in passes one that does not. `replaced`, in the answer and to `undo`: something else stands at `dir`
+ * now, or may, so nothing may be removed there by its path. Never throws.
+ * @returns {Promise<{ ok: boolean, code: number, stdout: string, stderr: string, replaced?: boolean }>}
  */
 export async function guardedWorktreeAdd(projectDir, dir, commitish, {
-  branch = null, detach = false, force = false, env = process.env, configArgs = [], timeout = 120_000, signal,
+  branch = null, detach = false, force = false, env = process.env, configArgs = [], timeout = 120_000, signal, undo = null,
 } = {}) {
-  const run = async (cwd, args) => {
+  const failed = (stderr) => ({ ok: false, code: -1, stdout: '', stderr });
+  const run = async (cwd, args, { place = {}, ready = async () => {} } = {}) => {
     let guarded;
-    try { guarded = await guardedGitEnv(cwd, { env }); } catch (err) { return { ok: false, code: -1, stdout: '', stderr: err.message }; }
+    try { guarded = await guardedGitEnv(cwd, { env }); await ready(); } catch (err) { return failed(err.message); }
     return new Promise((done) => {
-      execFile('git', [...configArgs, ...args], { cwd, env: guarded, timeout, signal, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      execFile('git', [...configArgs, ...args], { cwd, env: { ...guarded, ...place }, timeout, signal, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
         (err, stdout, stderr) => done({
           ok: !err,
           code: err ? (typeof err.code === 'number' ? err.code : -1) : 0,
@@ -426,10 +437,25 @@ export async function guardedWorktreeAdd(projectDir, dir, commitish, {
   const add = await run(projectDir, ['worktree', 'add', '--no-checkout', ...(force ? ['--force'] : []), ...(detach ? ['--detach'] : []),
     ...(branch ? ['-b', branch] : []), '--', dir, commitish]);
   if (!add.ok) return add;
-  // An index that does not exist yet: reset fills it and the files from HEAD, which the add already set.
-  const checkout = await run(dir, ['reset', '--hard', '--quiet']);
+  // An index that does not exist yet: read-tree fills it and the files from HEAD, which the add already set.
+  const fill = async () => {
+    const replaced = `${dir} was replaced while its files were checked out; what stands there now was left alone`;
+    const other = { ...failed(replaced), replaced: true };
+    const parent = await openCheckoutParent(dir);
+    const folder = parent && await parent.child(basename(dir)).finally(() => parent.close());
+    if (!folder) return other;
+    const stillThere = async () => { if (!(await folder.same())) throw new Error(replaced); };
+    try {
+      const entry = await worktreeEntryOf(folder);
+      if (!entry || existsSync(join(entry, 'index'))) return other;
+      const r = await run(folder.at(), ['read-tree', '-m', '-u', 'HEAD'], { place: { GIT_DIR: entry, GIT_WORK_TREE: '.' }, ready: stillThere });
+      return await folder.same() ? r : other;
+    } finally { await folder.close(); }
+  };
+  const checkout = await fill().catch((err) => ({ ...failed(err.message), replaced: true }));
   if (checkout.ok) return { ...checkout, stdout: add.stdout + checkout.stdout, stderr: add.stderr + checkout.stderr };
   // As git does when its own checkout fails: the half-made worktree goes (a created branch stays).
-  await run(projectDir, ['worktree', 'remove', '--force', '--', dir]);
+  if (undo) await undo({ replaced: !!checkout.replaced });
+  else if (!checkout.replaced) await run(projectDir, ['worktree', 'remove', '--force', '--', dir]);
   return checkout;
 }

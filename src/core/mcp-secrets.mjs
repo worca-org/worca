@@ -12,9 +12,10 @@
 //   WORCA_MCP_SECRETS = block | warn | off   default: block with the broker on, else warn.
 // block drops the server from the run's config and says so; warn only says so. Values are
 // never printed. Pure.
+import { QUERY_SECRET_RE } from '../shared/secret-names.mjs';
 
+export { QUERY_SECRET_RE };
 export const SECRET_NAME_RE = /(^|[_-])(TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|COOKIE|SESSION)([_-]|$)|authorization|api[-_]?key|x-api-key|bearer/i;
-export const QUERY_SECRET_RE = /^(api[-_]?key|key|token|access[-_]?token|secret|password|auth|sig|signature)$/i;
 const REF_RE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}$/;
 export const TOKEN_SHAPE_RE = /\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.)/;
 // Exact counts: for .test() `{16}` answers as `{16,}` does, and a `{16,}` run of about 5.5M characters throws RangeError.

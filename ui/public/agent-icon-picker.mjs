@@ -19,7 +19,9 @@ const MSG_UNREADABLE_FILE = 'That file could not be read as an image.';
 const MSG_LOAD_FAILED = 'Custom icons could not be loaded.';
 const MSG_DUPLICATE = 'That icon is already in the gallery.';
 const MSG_ADD_FAILED = 'The icon could not be added.';
+const MSG_ADD_LOST = 'The icon may not have been added. Check the gallery once the connection is back.';
 const MSG_REMOVE_FAILED = 'The icon could not be removed.';
+const MSG_REMOVE_LOST = 'The icon may not have been removed. Check the gallery once the connection is back.';
 
 const trim = (v) => (typeof v === 'string' ? v.trim() : '');
 const UNKNOWN_NAME = 'Custom icon';
@@ -403,7 +405,7 @@ export function createAgentIconPicker({
       }
       await reload();
     } catch {
-      if (!destroyed && current()) say(MSG_ADD_FAILED);
+      if (!destroyed && current()) say(MSG_ADD_LOST);
     } finally {
       busy = false;
       addBtn.disabled = false;
@@ -425,7 +427,7 @@ export function createAgentIconPicker({
         return;
       }
     } catch {
-      if (!destroyed) say(MSG_REMOVE_FAILED);
+      if (!destroyed) say(MSG_REMOVE_LOST);
       return;
     }
     if (destroyed) return;

@@ -11,7 +11,9 @@
 .gv-canvas{position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;
   background:var(--canvas-2) radial-gradient(circle at 1px 1px,var(--line-2) .7px,transparent 1px);background-size:22px 22px;}
 .gv-stage{position:absolute;inset:0;outline:none;}
-.gv-stage.panning{cursor:grabbing;}
+/* A stage that is being moved shows the grabbing hand over everything in it. `cursor` is inherited only by children that
+   declare none, and the cards, the footer rows, the gate and the links do: hence the `*` and the !important. */
+.gv-stage.panning,.gv-stage.panning *{cursor:grabbing !important;}
 .gv-stage.space{cursor:grab;}
 .gv-world{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;will-change:transform;}
 .gv-wires{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:1;}

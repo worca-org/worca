@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSurfaceChatClient, echoAttachments } from '../ui/public/chat/surface-client.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const MODELS = { default: { model: 'm', effort: 'e' }, models: [] };
 const thread = (id, extra = {}) => ({ id, title: 'Chat', kind: 'mine', ...extra });
@@ -80,7 +81,7 @@ test("createThread's three answers: a thread, the id of one to load, or why ther
   assert.equal(refused.client.busy(), false);
   // It asks through the client's own POST, so a dropped connection there reads as one on the message.
   const cut = rig({ createThread: async (post) => { await post('/api/ask/threads', { mode: 'x' }); return {}; }, answers: { 'POST threads': [0] } });
-  assert.deepEqual(await cut.client.send('Hi'), { ok: false, error: 'Worca did not answer (socket gone).' });
+  assert.deepEqual(await cut.client.send('Hi'), { ok: false, error: `It may not have been sent. ${UNREACHABLE_DETAIL}` });
 });
 
 test('onThread hears of a thread before the surface repaints, and drop() forgets it', async () => {

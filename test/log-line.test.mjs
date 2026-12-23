@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   logLineClass, logLineTime, logLineText, serializeLog, cycleSeparatorBefore, newCycleState,
   projectLogRecord, thinkingExcerpt, isThinkingRec, compactLogText,
-} from '../ui/public/log-line.mjs';
+} from '../src/shared/log-line.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 // A fixed local wall-clock instant, so the expected hh:mm:ss is timezone-proof.

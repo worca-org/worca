@@ -13,8 +13,9 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { agentWorktree } from './helpers/own-worktree.mjs';
 import { copyFolder, writeFolderManifest, scanChanges, buildChangesPatch, writeChangesFiles } from '../src/core/folder-copy.mjs';
-import { writeRunManifest, readRunManifest } from '../src/core/run-manifest.mjs';
+import { readRunManifest, updateRunManifest, writeRunManifest } from '../src/core/run-manifest.mjs';
 import { folderMemberTarget, writeChangesRecord, FolderApplyError } from '../src/core/folder-apply.mjs';
 import { folderMemberFiles, releaseFolderMember, rollupChanges } from '../src/core/folder-members.mjs';
 import { checkoutRecordsFor, folderApplyRetainFor, folderFacts, findPipelineRowById, readPipelineStateById } from '../src/core/artifacts.mjs';
@@ -311,19 +312,26 @@ test('archive: every pending Folder member of a workspace row is discarded (no n
   assert.deepEqual(readdirSync(f2), ['notes.txt']);
 });
 
-test('Archive of a mixed workspace run closes the run\'s terminals first while a Folder member\'s copy is pending (it goes with the run root)', async () => {
+test('Archive of a mixed workspace run closes the run\'s terminals first while a Folder member\'s copy is there, its changes listed or not (it goes with the run root)', async () => {
   const { _testing: T } = await import('../ui/server.mjs');
-  const f1 = folder('t1'); const g = folder('tg');
-  const run = await seedRun({ folders: [f1], gitMember: g });
-  const copy = join(run.runRoot, 'repos', projectKey(f1));
-  assert.equal(JSON.parse(row(run.id).workspace_meta).workMode, undefined, 'a mixed row has no run-level workMode');
-  const seen = []; const orig = T.terminals.closeWhere;
-  T.terminals.closeWhere = function (pred, ...rest) { if (pred({ runId: run.id, member: null })) seen.push(existsSync(copy)); return orig.call(this, pred, ...rest); };
-  let r;
-  try { r = await fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd`, { method: 'DELETE' }); } finally { T.terminals.closeWhere = orig; }
-  assert.equal(r.status, 200, await r.clone().text());
-  assert.deepEqual(seen, [true], 'closed while the copy still existed');
-  assert.equal(existsSync(copy), false);
+  for (const listed of [true, false]) {
+    const f1 = folder(`t1${listed}`); const g = folder(`tg${listed}`);
+    const run = await seedRun({ folders: [f1], gitMember: g });
+    const copy = join(run.runRoot, 'repos', projectKey(f1));
+    const wm = JSON.parse(row(run.id).workspace_meta);
+    assert.equal(wm.workMode, undefined, 'a mixed row has no run-level workMode');
+    if (!listed) {
+      delete wm.branches[projectKey(f1)].changes;
+      getDb().prepare('UPDATE pipelines SET workspace_meta = ? WHERE id = ?').run(JSON.stringify(wm), run.id);
+    }
+    const seen = []; const orig = T.terminals.closeWhere;
+    T.terminals.closeWhere = function (pred, ...rest) { if (pred({ runId: run.id, member: null })) seen.push(existsSync(copy)); return orig.call(this, pred, ...rest); };
+    let r;
+    try { r = await fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd&unapplied=1`, { method: 'DELETE' }); } finally { T.terminals.closeWhere = orig; }
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(seen, [true], `closed while the copy still existed, listed: ${listed}`);
+    assert.equal(existsSync(copy), false);
+  }
 });
 
 /** A real repository for a mixed run's Git member (its seeded record names the branch worca-cc/x). */
@@ -344,6 +352,46 @@ test('Discard the checkout of a mixed run\'s Git member keeps the run root while
   assert.equal(r.status, 200, await r.clone().text());
   assert.ok(existsSync(join(f1, 'src', 'feature.mjs')));
   assert.ok(!existsSync(run.runRoot), 'the run root goes with the last member');
+});
+
+test('the last Folder member that is applied or discarded takes the worktrees an agent made in the run root with it', async () => {
+  for (const verb of ['apply', 'discard']) {
+    const f1 = folder(`aw${verb}`); const g = gitRepo(`aw${verb}`);
+    const run = await seedRun({ folders: [f1], gitMember: g });
+    const made = agentWorktree(g, join(run.runRoot, '.scratch', 'try'), 'agent/try');
+    const r = await post(`/api/runs/${run.id}/${verb}?memberKey=${projectKey(f1)}`);
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.ok(!existsSync(run.runRoot));
+    made.assertForgotten(verb);
+  }
+});
+
+test('a Folder member that is applied or discarded keeps the run root while the Git member\'s work in it was never committed', async () => {
+  for (const verb of ['apply', 'discard']) {
+    const f1 = folder(`uc${verb}`); const g = gitRepo(`uc${verb}`);
+    const run = await seedRun({ folders: [f1], gitMember: g });
+    const wt = join(run.runRoot, 'repos', projectKey(g));
+    assert.equal(spawnSync('git', ['worktree', 'add', '-q', '-b', 'worca-cc/x', wt], { cwd: g }).status, 0);
+    getDb().prepare('UPDATE pipelines SET workspace_meta = json_set(workspace_meta, ?, ?) WHERE id = ?').run(`$.branches."${projectKey(g)}".worktreeDir`, wt, run.id);
+    writeFileSync(join(wt, 'work.txt'), 'x\n');
+    const r = await post(`/api/runs/${run.id}/${verb}?memberKey=${projectKey(f1)}`);
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual([existsSync(join(wt, 'work.txt')), existsSync(join(run.runRoot, 'repos', projectKey(f1)))], [true, false], verb);
+  }
+});
+
+test('Discard the checkout of a mixed run\'s Git member keeps the run root while its Folder member\'s changes were never listed', async () => {
+  const f1 = folder('n1'); const g = gitRepo('nco');
+  spawnSync('git', ['branch', 'worca-cc/x'], { cwd: g });
+  const run = await seedRun({ folders: [f1], gitMember: g });
+  const kf = projectKey(f1), kg = projectKey(g);
+  const copy = join(run.runRoot, 'repos', kf);
+  getDb().prepare('UPDATE pipelines SET workspace_meta = json_remove(workspace_meta, ?) WHERE id = ?').run(`$.branches."${kf}".changes`, run.id);
+  await updateRunManifest(run.runRoot, { retain: null });   // the run ended before any teardown
+  assert.deepEqual((await checkoutRun({ id: run.id, members: [kg] })).members.map((m) => m.state), ['checked-out']);
+  assert.deepEqual((await discardCheckout({ id: run.id, members: [kg] })).removed, [kg]);
+  assert.ok(existsSync(join(copy, 'src', 'feature.mjs')), 'the copy is the only place that holds the work');
+  assert.deepEqual((await readRunManifest(run.runRoot)).retain.members.map((m) => m.copyDir), [copy]);
 });
 
 test('Discard worktree of a commit-failed Git member keeps the run root while a Folder member\'s Changes wait', async () => {
@@ -394,7 +442,10 @@ test('Archive of a run whose Git checkout is clean releases the checkout and arc
   const run = await seedRun({ folders: [f1], gitMember: g });
   await checkoutRun({ id: run.id, members: [projectKey(g)] });
   const dir = checkoutRecordsFor(findPipelineRowById(run.id)).members[0].worktreeDir;
-  const r = await fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd`, { method: 'DELETE' });
+  const archive = (more = '') => fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd${more}`, { method: 'DELETE' });
+  assert.deepEqual([(await archive()).status, (await (await post('/api/runs/bulk', { action: 'archive', targets: [{ pipelineId: run.id }] })).json()).done], [409, []]);
+  assert.ok(existsSync(dir), 'one it leaves alone, for its Folder member\'s changes, keeps its checkout');
+  const r = await archive('&unapplied=1');
   assert.equal(r.status, 200, await r.clone().text());
   assert.equal((await r.json()).archived, true);
   assert.ok(!existsSync(dir), 'the checkout folder went with the archive');
@@ -407,7 +458,7 @@ test('A refused Archive of a mixed run (its Git member checked out, or its commi
     const closed = []; const orig = T.terminals.closeWhere;
     T.terminals.closeWhere = function (pred, ...rest) { for (const m of run.keys) if (pred({ runId: run.id, member: m })) closed.push(m); return orig.call(this, pred, ...rest); };
     let r;
-    try { r = await fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd`, { method: 'DELETE' }); } finally { T.terminals.closeWhere = orig; }
+    try { r = await fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd&unapplied=1`, { method: 'DELETE' }); } finally { T.terminals.closeWhere = orig; }
     return [r.status, (await r.json()).error, closed];
   };
   await checkRows([
@@ -439,6 +490,11 @@ test('A refused Archive of a mixed run (its Git member checked out, or its commi
       const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'worca-cc/x', wt], { cwd: g, encoding: 'utf8' });
       assert.equal(add.status, 0, add.stderr);
       const run = await seedRun({ folders: [f1], gitMember: g, commitFailedWt: wt });
+      const kept = join(run.runRoot, 'repos', projectKey(g));     // where the run's own checkout is
+      assert.equal(spawnSync('git', ['worktree', 'move', wt, kept], { cwd: g }).status, 0);
+      const manifest = await readRunManifest(run.runRoot);
+      for (const m of manifest.retain.members) if (m.worktreeDir) m.worktreeDir = kept;
+      await writeRunManifest(run.runRoot, manifest);
       const wm = meta(run.id);
       wm.branches[projectKey(g)] = { source: 'main', feature: 'worca-cc/x' };     // teardown's last-chance DB stamp never landed
       getDb().prepare('UPDATE pipelines SET workspace_meta = ?, branch = ? WHERE id = ?').run(JSON.stringify(wm), JSON.stringify(wm.branches[run.keys[0]]), run.id);

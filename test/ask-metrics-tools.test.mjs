@@ -4,7 +4,7 @@
 // and the graceful "unavailable" without the bundle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { pin as metricsPin } from '../src/core/ask/metrics-proposal.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';

@@ -3,9 +3,9 @@
 import { checkInside, outsideAllowedMessage } from '../../../src/core/fs-scope.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
 import { IMPORT_MAX_INPUTS, importCandidates, parsePathList } from '../../../src/core/workspace-import.mjs';
-import { badRequest, fsAllowedRoots, fsLimitedHere } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // POST /api/workspaces/import-candidates {paths?: string[], text?: string, depth?: 1|2}
 //   -> 200 {candidates, workspaceName, truncated}
@@ -27,7 +27,7 @@ app.post('/api/workspaces/import-candidates', async (req, res) => {
   if (!inputs.length) return badRequest(res, 'give at least one path (paths or text)');
   if (inputs.length > IMPORT_MAX_INPUTS) return badRequest(res, `at most ${IMPORT_MAX_INPUTS} paths per import`);
   // On a hosted Worca the import reads only inside Worca's own folders, like the folder browser.
-  const roots = fsLimitedHere(req) ? await fsAllowedRoots() : null;
+  const roots = ctx.fsLimitedHere(req) ? await ctx.fsAllowedRoots() : null;
   const outsideProblem = roots ? async (p) => ((await checkInside(p, roots)).inside ? null : outsideAllowedMessage(p)) : null;
   res.json(await importCandidates(inputs, { depth: body.depth === 2 ? 2 : 1, projects: await listProjects(), outsideProblem }));
 });

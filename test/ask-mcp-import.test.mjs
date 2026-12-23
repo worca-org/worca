@@ -7,7 +7,7 @@ import { discoverMcpConfigs } from '../src/core/mcp/discover.mjs';
 import { createMcpImportValidator, suggestName, worcaMatch, MCP_IMPORT_ERRORS, MCP_IMPORT_UI_ERRORS } from '../src/core/ask/mcp-import.mjs';
 import { createMcpChangeValidator } from '../src/core/ask/mcp-proposal.mjs';
 import { validateMcpDefinition } from '../src/core/mcp/definitions.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

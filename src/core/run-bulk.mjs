@@ -19,7 +19,10 @@ export async function runBulk({ action, targets = [], groups = [] }, deps) {
     try { if (deps.cancel(t)) out.cancelled.push({ id: t.id, title: t.title }); else fail(t, 'could not cancel: it is starting'); } catch (e) { fail(t, e); }
   }
   for (const t of plan.apply) {
-    try { await deps[action](t); out.done.push({ id: t.id, title: t.title }); } catch (e) { fail(t, e); }
+    try {
+      const r = await deps[action](t);
+      out.done.push({ id: t.id, title: t.title, ...(r?.warnings?.length ? { warnings: r.warnings } : {}) });   // what stayed behind
+    } catch (e) { fail(t, e); }
   }
   return out;
 }

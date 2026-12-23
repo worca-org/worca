@@ -117,8 +117,9 @@ async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW], projects
       // Run page restyle 11: projects with their store keys (the Memory tab's links), only when a test sets them; a
       // promise holds the load.
       if (box.projects && url.endsWith('/api/projects')) return Promise.resolve(box.projects).then((list) => ({ ok: true, status: 200, json: async () => ({ projects: list }) }));
-      // Runs redesign slice 4: the groups the Group row reads, only when a test sets box.groups.
-      if (box.groups && url.includes('/api/run-groups')) return ok({ groups: box.groups });
+      // The groups the Group row reads: a test's own, else none. Always a list, as the server sends it: the page keeps the
+      // groups it has when an answer names none, so the row before would leave its group here.
+      if (url.endsWith('/api/run-groups')) return ok({ groups: box.groups || [] });
       // The run's saved state (rdLoadData), only when a test sets box.runData.
       if (box.runData && url.startsWith(`/api/runs/${P1}?`)) return ok(box.runData);
       // s5: one saved run's detail ({id, body}), only when a test sets box.detail.
@@ -157,7 +158,7 @@ const SUBS = () => ([
 
 // Seed one live pipeline and open its detail screen. `logs` are framed BEFORE the
 // screen opens on purpose: until Task 8 lands there is no live appender, so a line
-// that arrives after the open cannot reach the pane — buildRdLogs hydrates from
+// that arrives after the open cannot reach the pane — the live log hydrates from
 // r.logLines, which is exactly what §5.6 says it does.
 async function openRun(ctx, over = {}, logs = []) {
   frame(ctx, {
@@ -633,7 +634,7 @@ test('the Live log tab is the CARD pipeline: bar, switch, hydrated lines, shared
 
 // Sub-agent labels come from attacker-influenced task descriptions, node labels
 // from the workflow manifest, and subagentType straight off the `subagent`
-// stream — all three are interpolated into innerHTML by rdAgentsBody, so they
+// stream — all three are interpolated into innerHTML by the Agents tab, so they
 // MUST be HTML-escaped. This replaces the two renderSubsTree guards the C9 sweep
 // deleted: the painter changed, the sink did not.
 test('the Agents tab escapes sub-agent labels, group labels and the type pill', async () => {
@@ -924,7 +925,7 @@ test('opening a finished run goes straight to its saved run (glance or tab); wit
 });
 
 // --- P6b Task 14: the Agents tab names v2 groups from the ledger -------------
-// C3: cycleAwareLabel's 4th parameter is only reachable through rdAgentsBody's
+// C3: cycleAwareLabel's 4th parameter is only reachable through the Agents tab's
 // call site — a unit test that passes the ledger directly leaves the app arm
 // dead. This drives the REAL path: WS frames -> run model -> detail -> tab.
 
@@ -951,7 +952,7 @@ const V2_SUBS = () => ([
   { id: 'v1', label: 'Slice worker', nodeId: 'n_impl', cycle: 1, stepKey: 'x:n_impl:1:p1t3', status: 'finished', durationMs: 2000, costUsd: 0.2 },
 ]);
 
-test('Agents: a v2 run names its groups from the ledger (rdAgentsBody passes r.steps)', async () => {
+test('Agents: a v2 run names its groups from the ledger (the Agents tab passes r.steps)', async () => {
   const ctx = await bootRunning();
   await openRun(ctx, { stepper: V2_MANIFEST, steps: V2_STEPS(), subAgents: V2_SUBS() });
   const { window } = ctx;
@@ -2884,12 +2885,13 @@ test('the run page shows Pausing… at the Pause click, keeps it through a stale
     { name: 'a network error puts the run back to Running', run: async () => {
       const ctx = await openRunPage('running');
       const orig = globalThis.fetch;
-      globalThis.fetch = (u, o) => (String(u).includes('/api/pause') ? Promise.reject(new Error('offline')) : orig(u, o));
+      globalThis.fetch = (u, o) => (String(u).includes('/api/pause') ? Promise.reject(new TypeError('Failed to fetch')) : orig(u, o));
       try {
         click(ctx.window, ctx.screen.querySelector('.rd-pause'));
         await settle(ctx.window, 3);
         assert.doesNotMatch(statusOf(ctx.screen).dataset.text, /pausing/i);
         assert.equal(ctx.screen.querySelector('.rd-pause').disabled, false, 'Pause can be clicked again');
+        assert.equal(lastToast(ctx.window.document)?.title, 'The run may not have been paused');
       } finally { globalThis.fetch = orig; }
     } },
   ]);

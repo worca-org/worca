@@ -740,7 +740,7 @@ check('8b', 'n/a: this run reached End — the quiescence warning is proven by p
 // proof's audit, serialized into the page).
 const { getDb } = await load('src/core/db.mjs');
 const { projectKey } = await load('src/core/store.mjs');
-const { writeStoreMeta } = await load('src/core/artifacts.mjs');
+const { writeStoreMeta } = await load('src/core/runs/run-rows.mjs');
 const pkey = projectKey(proj);
 writeStoreMeta(pkey, 'project', { key: pkey, name: 'Proof', path: proj });
 const seededAt = new Date().toISOString();

@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { delimiter, dirname } from 'node:path';
 import { membersOfRow, checkoutPathFor } from '../checkout.mjs';
-import { checkoutRecordsFor } from '../artifacts.mjs';
+import { checkoutRecordsFor } from '../runs/run-state.mjs';
 import { actionBaseEnv } from '../actions/spawn.mjs';
 import { pickBackendSecrets } from '../host-credentials.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';

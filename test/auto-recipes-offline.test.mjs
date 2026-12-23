@@ -7,7 +7,7 @@ import { assembleShape, normalizeShape } from '../src/shared/graph/assemble.mjs'
 import { runGraphOffline } from './helpers/graph-run.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
-import { QUIESCENCE_WARNING } from '../src/core/graph/scheduler.mjs';
+import { QUIESCENCE_WARNING } from '../src/core/graph/dataflow.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);

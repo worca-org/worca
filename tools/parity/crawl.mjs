@@ -19,7 +19,7 @@ import { decodePNG } from '../../assets/promo-kit/tools/analyze.mjs';
 import { buildTemplate } from './crawl-seed.mjs';
 import { enumerateIn, serializeDom, actionsFor } from './crawl-page.mjs';
 import { normalizeLine, deriveMasks, compareCrawls, coverage, mutated, loadCalls, renderCrawlReport } from './crawl-compare.mjs';
-import { catalogue } from './crawl-routes.mjs';
+import { catalogue, TAB_SOURCES } from './crawl-routes.mjs';
 import { appLines } from './stub-apps.mjs';
 import { servedFingerprint } from './reuse.mjs';
 
@@ -398,7 +398,7 @@ export async function crawlSides({ a, bs, dev = null, tree = treeOf, fingerprint
   return { dev, a: await side(a), bs: await Promise.all(bs.map((b) => side(b, { level: b.level ?? 'full' }))) };
 }
 
-/** The registered routes, read in a running app (D5): PAGE_TITLES, SETTING_ENTRIES, GROUP_TABS, marketplace TABS, app.js. */
+/** The registered routes, read in a running app (D5): PAGE_TITLES, SETTING_ENTRIES, GROUP_TABS, marketplace TABS, the tab lists. */
 async function readCatalogue(spec, template, fixed, ids) {
   const t = await startLive(spec, { fixed, template, offline: true });
   const browser = await openBrowser();
@@ -406,12 +406,12 @@ async function readCatalogue(spec, template, fixed, ids) {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`${t.base}/#chat/new`);
     await page.waitForFunction(() => !!(window.__np && window.__np.getRun), null, { timeout: 20000 });
-    const src = await page.evaluate(async () => {
+    const src = await page.evaluate(async (files) => {
       const top = await import('/topnav.mjs'); const si = await import('/settings-index.mjs');
       const gp = await import('/group-page.mjs'); const mp = await import('/marketplace/page.mjs');
       return { views: Object.keys(top.PAGE_TITLES), cards: [...new Set(si.SETTING_ENTRIES.map((e) => e.href).filter(Boolean))],
-        groupTabs: gp.GROUP_TABS, marketplaceTabs: [...mp.TABS], appJs: await (await fetch('/app.js')).text() };
-    });
+        groupTabs: gp.GROUP_TABS, marketplaceTabs: [...mp.TABS], source: (await Promise.all(files.map(async (f) => (await fetch(`/${f}`)).text()))).join('\n') };
+    }, TAB_SOURCES);
     return catalogue({ ...src, ids });
   } finally { await browser.close(); await t.stop(); }
 }

@@ -107,7 +107,7 @@ test('a waiting run\'s Cancel and Run now failures say what failed and the next 
       open(m.host, 't:t_1');
       act(m.host, 't:t_1', 'cancel').click();
       await settle();
-      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'Could not cancel the waiting run', detail: UNREACHABLE_DETAIL }]);
+      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'The waiting run may not have been cancelled', detail: UNREACHABLE_DETAIL }]);
       assert.equal(m.msgEl.textContent, '');
       m.view.destroy();
     } },
@@ -126,7 +126,7 @@ test('a waiting run\'s Cancel and Run now failures say what failed and the next 
       open(m.host, 's:sch_1');
       act(m.host, 's:sch_1', 'run').click();
       await settle();
-      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'Could not start the run now', detail: UNREACHABLE_DETAIL }]);
+      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'The run may have started', detail: UNREACHABLE_DETAIL }]);
       assert.equal(m.msgEl.textContent, '');
       m.view.destroy();
     } },
@@ -141,7 +141,7 @@ test('a waiting run\'s Cancel and Run now failures say what failed and the next 
       await m.view.load();
       m.host.querySelector('.sx-need [data-act="run"]').click();
       await settle();
-      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'Could not start the run now', detail: UNREACHABLE_DETAIL }]);
+      assert.deepEqual(m.toasts, [{ tone: 'err', title: 'The run may have started', detail: UNREACHABLE_DETAIL }]);
       assert.equal(m.calls.filter((c) => c.endsWith('/resolve')).length, 0, 'a failed action resolves nothing');
       m.view.destroy();
     } },

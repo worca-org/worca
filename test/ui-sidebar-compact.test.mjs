@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
+import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 
 const html = readIndexHtml();
@@ -53,7 +53,8 @@ test('the column is 224px and never scrolls itself; #side-scroll is the one scro
 });
 
 test('the phone drawer follows the new widths; no 298 / 76px literal is left', () => {
-  assert.match(css, /\.sidebar\{position:fixed;top:0;bottom:0;left:0;z-index:42;width:min\(224px,86vw\);/);
+  const drawer = css.match(/\.sidebar\{position:fixed;top:0;bottom:0;left:0;z-index:([^;]+);width:min\(224px,86vw\);/);
+  assert.equal(zIndexOf(drawer?.[1]), 42);
   // The Ask threads popover's right:76px sits on the right edge: it is not the rail.
   const rest = css.replace('.ask-pop-threads{top:46px;right:76px;', '');
   assert.doesNotMatch(rest, /\b298\b|\b76px\b/);

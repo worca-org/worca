@@ -167,10 +167,20 @@ project's working tree, so nothing is ever committed to your repo.
                                         call (redacted URL, status, bytes); rotated to .1 at 5 MB
   runs/<pipelineId>/                    detached run roots: run.json, repos/<projectKey>/ worktrees (Git)
                                         or copies (Folder); a Folder run's copy is kept (run.json retain
-                                        "folder-apply") until Apply to folder, Discard or Archive, and a
+                                        "folder-apply") until Apply to folder, Discard or Archive (whose confirm
+                                        says that changes not applied are deleted), and a
                                         workspace run's root until each unapplied Folder member is applied
                                         or discarded; a run without a project works in
-                                        runs/<pipelineId>/work/ (its cwd, no git)
+                                        runs/<pipelineId>/work/ (its cwd, no git). An archive that a stop of the
+                                        server cut short is finished at the next start, and what it left here goes,
+                                        but for a checkout, a copy or files that were out of sight when the run was
+                                        archived and came back since: those stay until Restore and Discard.
+                                        A checkout with work that was never committed stays too, until it is committed
+                                        or the run is archived or deleted by a person who was asked about it
+  actions/patches/<pipelineId>/         patches that can be all that is left of a run's work: what a discarded checkout had
+                                        not committed, and, when the run's folder goes (Archive, Delete, the daily
+                                        clean-up, a deleted workspace), its checkout-discard-*, retained-work* and
+                                        e2b-unapplied-* patches. Worca never removes them
   metrics/
     repos/<owner~repo>/                  git worktree of the project repo, detached at origin/worca-metrics
     snapshots/<owner~repo>/              without git, or a typed GitHub repository: the branch's README.md and

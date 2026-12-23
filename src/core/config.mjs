@@ -12,7 +12,7 @@
 // projectKey(projectDir) (store.mjs), so every worktree of a repo maps to one row.
 
 import { getDb, prepare, tx } from './db.mjs';
-import { projectKey } from './store.mjs';
+import { projectKey, PROJECT_KEY_RE } from './store.mjs';
 import { AUTO_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 import { loadAgentRegistry, registryToSteps } from './agent-registry.mjs';
 import { EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModelEnv, withTierModelEnv, withProviderModesOff, PROVIDER_MODE_ENV_KEYS, isSubagentModelValue, subagentModelIssue, BRIDGE_ROUTING_KEYS, bridgeExcludedTools, isTranslatedApi } from './model-env.mjs';
@@ -1570,7 +1570,7 @@ export const TEAM_METRICS_KEY = 'teamMetrics';
  * "not enabled" and drops every record. `assertProjectKey` makes that a loud failure instead.
  */
 function assertProjectKey(key) {
-  if (typeof key !== 'string' || !/^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/.test(key)) {
+  if (typeof key !== 'string' || !PROJECT_KEY_RE.test(key)) {
     throw new TypeError(`project prefs take a projectKey(), not ${JSON.stringify(key)}. Did you pass a directory?`);
   }
   return key;

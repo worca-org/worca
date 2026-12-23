@@ -52,7 +52,7 @@
 /* hit rect paints above the bars (DOM order) — hover must stay translucent */
 .ch-hit:hover{fill:var(--ink);fill-opacity:.05;}
 .ch-hit:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
-.chart-tip{position:fixed;z-index:70;background:var(--ink);color:var(--on-ink);border-radius:var(--r-sm);
+.chart-tip{position:fixed;z-index:var(--z-tip);background:var(--ink);color:var(--on-ink);border-radius:var(--r-sm);
   padding:8px 11px;font-size:12px;line-height:1.45;pointer-events:none;box-shadow:var(--shadow-pop);}
 .chart-tip .tip-head{font-weight:600;}
 .chart-tip .tip-val{font-family:var(--mono);}
@@ -85,8 +85,7 @@ table.sr-only{display:block;}
 .cr-table tr td.is-neg{color:var(--red-ink);}
 .cr-table tr.cr-enter{animation:cr-slide .18s ease-out;}
 @keyframes cr-slide{from{opacity:0;transform:translateY(-4px);}to{opacity:1;transform:none;}}
-.cr-picker{position:fixed;z-index:60;width:280px;max-height:380px;display:flex;flex-direction:column;gap:6px;padding:8px;
-  background:var(--menu);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-menu);}
+.cr-picker{width:280px;max-height:380px;display:flex;flex-direction:column;gap:6px;padding:8px;}
 .cr-pick-list{overflow:auto;max-height:300px;display:flex;flex-direction:column;}
 .cr-pick-group{font-size:11px;color:var(--ink-3);padding:6px 6px 2px;}
 .cr-pick-row{display:flex;justify-content:space-between;gap:8px;padding:6px;border:0;background:none;text-align:left;

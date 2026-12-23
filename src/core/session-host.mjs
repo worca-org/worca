@@ -319,7 +319,7 @@ export class SessionHost {
       const entry = { opts: o, member: m, enqueuedAt: Date.now(), resolve, reject, onAbort: null, waited: false, inCaller: AsyncLocalStorage.snapshot() };
       if (o.signal) {
         // A waiter whose signal fires leaves the queue at once: no record, no turn, no attempt, and its executor returns,
-        // which frees its agent-pool slot (scheduler.mjs settle). A started dispatch hears the abort through its turn.
+        // which frees its agent-pool slot (graph/dataflow.mjs settle). A started dispatch hears the abort through its turn.
         entry.onAbort = () => {
           const i = this.queue.indexOf(entry);
           if (i < 0) return;
@@ -959,7 +959,7 @@ export class SessionHost {
   /** 'paused' writes `pause` and keeps `openCut` in the snapshot, so the resumed turn carries it (Task 47). Any other
    *  outcome first books a pending cut as an estimate (verify major 1: a host that died after the LAST member's
    *  tool_result, or a Stop never resumed, would drop that member's dollars), then writes `close`. Once. A run that ends
-   *  on Stop or a failure does not wait for its running steps (graph/scheduler.mjs `finish`), so close refuses the
+   *  on Stop or a failure does not wait for its running steps (graph/dataflow.mjs `finish`), so close refuses the
    *  waiters and lets the turn in flight settle first: its records and its cut come before `pause`/`close`. A 'paused'
    *  close cuts that turn first (the run pauses; nothing will keep the rest of the turn). */
   close(outcome) {

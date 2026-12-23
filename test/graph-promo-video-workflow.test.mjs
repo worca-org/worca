@@ -10,9 +10,9 @@ import { checkRows } from './helpers/rows.mjs';
 import {
   GRAPH_PROMO_VIDEO_WORKFLOW as G,
   PROMO_VIDEO_WORKFLOW_ID,
-  promoVideoGraphFingerprint,
   PROMO_VIDEO_SHIPPED_FINGERPRINTS,
 } from '../src/core/graph/promo-video-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 const node = (id) => G.nodes.find((n) => n.id === id);
 const wire = (id) => G.wires.find((w) => w.id === id);
@@ -129,12 +129,12 @@ test('wf_promo_video wiring invariants: gates, barriers, the render step and the
 });
 
 test('wf_promo_video fingerprint: stable, and the current shape is not listed as a prior one', () => {
-  assert.equal(promoVideoGraphFingerprint(G),
+  assert.equal(presentationGraphFingerprint(G),
     'n_capture,n_end,n_explore,n_mascot,n_narrate,n_or,n_render,n_review,n_scenes,n_setup,n_task,n_voice,n_voices,n_write'
     + '|w1,w10,w11,w12,w13,w14,w15,w16,w17,w18,w19,w2,w20,w21,w22,w25,w26,w27,w28,w3,w30,w31,w4,w5,w6,w7,w8,w9');
   // Geometry and config are not part of the shape.
   const moved = { nodes: G.nodes.map((n) => ({ ...n, x: n.x + 7, config: {} })), wires: G.wires };
-  assert.equal(promoVideoGraphFingerprint(moved), promoVideoGraphFingerprint(G));
+  assert.equal(presentationGraphFingerprint(moved), presentationGraphFingerprint(G));
   assert.deepEqual([...PROMO_VIDEO_SHIPPED_FINGERPRINTS], [], 'first ship: no prior shapes');
-  assert.ok(!PROMO_VIDEO_SHIPPED_FINGERPRINTS.includes(promoVideoGraphFingerprint(G)));
+  assert.ok(!PROMO_VIDEO_SHIPPED_FINGERPRINTS.includes(presentationGraphFingerprint(G)));
 });

@@ -6,9 +6,11 @@ import { launchAndWatch } from '../../../src/core/actions/launcher.mjs';
 import { SETUP_ACTION_ID, memberAliases } from '../../../src/core/actions/model.mjs';
 import { instanceIdFor } from '../../../src/core/actions/registry.mjs';
 import { runStack, stopStack } from '../../../src/core/actions/stack.mjs';
-import { appendAuditById, checkoutRecordsFor, findPipelineRowById, memberChangeFacts, readMemberPrStates, readPrState, readRunResultsForRow, runEngineOfRow } from '../../../src/core/artifacts.mjs';
+import { appendAuditById, readMemberPrStates, readPrState } from '../../../src/core/runs/run-record.mjs';
+import { checkoutRecordsFor, memberChangeFacts, readRunResultsForRow, runEngineOfRow, bareWorkspaceKey } from '../../../src/core/runs/run-state.mjs';
+import { findPipelineRowById } from '../../../src/core/runs/run-rows.mjs';
 import { assertFinishedRow, assertNotResolving, baseMembersOfRow, checkRunBase, pickBaseMember, resolveMark, resolveTaskText, settleResolutions, toRecord, updateRunBranch } from '../../../src/core/base-conflicts.mjs';
-import { checkoutPathFor, checkoutRun, checkoutRunUnderLock, discardCheckout, enforceCheckoutCap, membersOfRow, updateBranchRecords, withRunLock } from '../../../src/core/checkout.mjs';
+import { checkoutPathFor, checkoutRun, checkoutRunUnderLock, discardCheckout, enforceCheckoutCap, forgetDeletedCheckouts, membersOfRow, updateBranchRecords, withRunLock } from '../../../src/core/checkout.mjs';
 import { checkoutBlocked } from '../../../src/core/ask/actions-deps.mjs';
 import { readActionsMeta, readProjectActions } from '../../../src/core/config.mjs';
 import { prAutoView } from '../../../src/core/pr-auto.mjs';
@@ -25,31 +27,32 @@ import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
 import { actionsSettings } from '../../../src/core/settings.mjs';
 import { terminalTargets } from '../../../src/core/terminal/context.mjs';
 import { readWorkspaceStacks } from '../../../src/core/workspaces.mjs';
-import { sanitizeBranchName, worktreePathForBranch } from '../../../src/core/worktree.mjs';
+import { sanitizeBranchName } from '../../../src/core/worktree.mjs';
+import { worktreePathForBranch } from '../../../src/core/worktree-registry.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../../../src/shared/workflow-tests/project-text.mjs';
-import { isChangedMember } from '../../public/actions-view.mjs';
+import { isChangedMember } from '../../../src/shared/actions-members.mjs';
 import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { actions, actionsEnabledHere, activeActionSnaps, askViewer, badRequest, bareWorkspaceKey, builtins, busyActionRunIds, checkoutRecOf, emitChanged, ensureSetup, isFinishingRun, isLiveRun, liveActionsOf, memberFor, noRawCommand, presetScopeOf, projectDirForKey, rejectRawTerminalFields, requireActions, requireTerminal, runRowForScope, runs, sendCheckoutError, sendPresetError, setupJobs, setupLate, stackStates, stackTokens, startOrQueue, startRunAs, stopCheckoutServices, terminalError, terminals } from '../../server.mjs';
+import { projectDirForKey } from '../../../src/core/run-resume.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { ENDED_SET } from '../../../src/shared/run-status.mjs';
-import { errorResponse, sendMapped } from '../http.mjs';
+import { badRequest, errorResponse, sendMapped } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 app.get('/api/runs/:id/terminal', (req, res) => {
-  if (!requireTerminal(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
-  res.json({ enabled: true, ...terminalTargets(row, { isLive: isLiveRun }), sessions: terminals.list().filter((s) => s.runId === row.id) });
+  if (!ctx.requireTerminal(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
+  res.json({ enabled: true, ...terminalTargets(row, { isLive: ctx.isLiveRun }), sessions: ctx.terminals.list().filter((s) => s.runId === row.id) });
 });
 
 app.post('/api/runs/:id/terminal', async (req, res) => {
-  if (!requireTerminal(req, res) || !rejectRawTerminalFields(req, res)) return;
+  if (!ctx.requireTerminal(req, res) || !ctx.rejectRawTerminalFields(req, res)) return;
   try {
-    const row = runRowForScope(req, res); if (!row) return;
-    const t = terminalTargets(row, { isLive: isLiveRun });
+    const row = ctx.runRowForScope(req, res); if (!row) return;
+    const t = terminalTargets(row, { isLive: ctx.isLiveRun });
     const want = typeof req.body?.member === 'string' ? req.body.member : null;
     let m = want ? t.members.find((x) => x.projectKey === want) : (t.members.length === 1 ? t.members[0] : null);
     if (!m) return res.status(400).json({ error: want ? 'That project is not part of this run.' : 'Pick a project: this run has more than one.', code: 'MEMBER_REQUIRED' });
@@ -63,25 +66,25 @@ app.post('/api/runs/:id/terminal', async (req, res) => {
     if (!m.cwd && m.state === 'needs-checkout') {
       let co = null;
       try {
-        co = await checkoutRun({ id: row.id, members: [m.projectKey], by, isLive: isLiveRun, isFinishing: isFinishingRun });
-      } catch (e) { return sendCheckoutError(res, e); }   // terminalError knows none of the checkout codes
-      for (const x of co.members.filter((y) => y.state === 'checked-out' && !y.external)) ensureSetup(row.id, x.projectKey, { enabled: actionsEnabledHere(req) });
-      emitChanged('pipelines-changed', 'updated');
-      emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
+        co = await checkoutRun({ id: row.id, members: [m.projectKey], by, isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
+      } catch (e) { return ctx.sendCheckoutError(res, e); }   // terminalError knows none of the checkout codes
+      for (const x of co.members.filter((y) => y.state === 'checked-out' && !y.external)) ctx.ensureSetup(row.id, x.projectKey, { enabled: ctx.actionsEnabledHere(req) });
+      ctx.emitChanged('pipelines-changed', 'updated');
+      ctx.emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
       // The row in hand still says needs-checkout: terminalTargets reads the branch records (resolve-terminal does the same).
-      m = terminalTargets(findPipelineRowById(row.id), { isLive: isLiveRun }).members.find((x) => x.projectKey === m.projectKey) || m;
+      m = terminalTargets(findPipelineRowById(row.id), { isLive: ctx.isLiveRun }).members.find((x) => x.projectKey === m.projectKey) || m;
     }
     if (!m.cwd) {
       // NOT_CHECKED_OUT is only reachable with a checkout just attempted: the member has no branch of this run.
       const code = m.state === 'needs-checkout' ? 'NOT_CHECKED_OUT' : 'NO_FOLDER';
       return res.status(409).json({ error: code === 'NOT_CHECKED_OUT' ? 'This run has no branch in this project to open.' : (m.reason || 'This run has no folder.'), code });
     }
-    const session = await terminals.open({ cwd: m.cwd, scope: 'run', label: `${row.title || row.id} · ${m.projectName}`, runId: row.id,
+    const session = await ctx.terminals.open({ cwd: m.cwd, scope: 'run', label: `${row.title || row.id} · ${m.projectName}`, runId: row.id,
       member: m.projectKey, projectKey: m.projectKey, branch: m.branch, workspace: t.workspace, runLive: t.live, by,
-      cols: req.body?.cols, rows: req.body?.rows, actionSnaps: activeActionSnaps(row.id) });
+      cols: req.body?.cols, rows: req.body?.rows, actionSnaps: ctx.activeActionSnaps(row.id) });
     appendAuditById(row.id, `Terminal opened${byActor(by)} in ${m.projectName}.`, { actor: by });
     res.status(201).json({ session, warning: m.warning || null });
-  } catch (e) { terminalError(res, e); }
+  } catch (e) { ctx.terminalError(res, e); }
 });
 
 /** Workflow tests 3a (final review C1): a test try's branch lives only in Worca's copy of the project. Check out, the base
@@ -93,7 +96,7 @@ function refuseTestTryRow(res, row) {
 }
 
 app.post('/api/runs/:id/checkout', async (req, res) => {
-  const row = runRowForScope(req, res); if (!row) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   if (refuseTestTryRow(res, row)) return;
   let members = Array.isArray(req.body?.members) ? req.body.members.filter((x) => typeof x === 'string') : null;
   const useExisting = req.body?.useExisting === true;
@@ -119,31 +122,31 @@ app.post('/api/runs/:id/checkout', async (req, res) => {
   }
   try {
     // useExisting: the branch is already checked out in the person's own folder; link it (checkout.mjs).
-    const r = await checkoutRun({ id: row.id, members, by: actorOf(req), isLive: isLiveRun, isFinishing: isFinishingRun,
+    const r = await checkoutRun({ id: row.id, members, by: actorOf(req), isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun,
       useExisting });
-    const enabled = actionsEnabledHere(req);
-    for (const m of r.members.filter((x) => x.state === 'checked-out')) ensureSetup(row.id, m.projectKey, { enabled });   // not awaited: frames stream
+    const enabled = ctx.actionsEnabledHere(req);
+    for (const m of r.members.filter((x) => x.state === 'checked-out')) ctx.ensureSetup(row.id, m.projectKey, { enabled });   // not awaited: frames stream
     const { maxCheckouts } = actionsSettings();
     if (maxCheckouts) {
-      enforceCheckoutCap({ max: maxCheckouts, busy: busyActionRunIds([row.id]), stopServices: stopCheckoutServices })
-        .then(({ evicted }) => { if (evicted.length) emitChanged('pipelines-changed', 'updated'); }).catch(() => {});
+      enforceCheckoutCap({ max: maxCheckouts, busy: ctx.busyActionRunIds([row.id]), stopServices: ctx.stopCheckoutServices })
+        .then(({ evicted }) => { if (evicted.length) ctx.emitChanged('pipelines-changed', 'updated'); }).catch(() => {});
     }
-    emitChanged('pipelines-changed', 'updated');
-    emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
+    ctx.emitChanged('pipelines-changed', 'updated');
+    ctx.emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
     res.json(r);
-  } catch (e) { sendCheckoutError(res, e); }
+  } catch (e) { ctx.sendCheckoutError(res, e); }
 });
 
 app.delete('/api/runs/:id/checkout', async (req, res) => {
-  const row = runRowForScope(req, res); if (!row) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   const members = Array.isArray(req.body?.members) ? req.body.members : null;
   try {
     const r = await discardCheckout({ id: row.id, members, force: req.body?.force === true, by: actorOf(req),
-      stopServices: stopCheckoutServices });
-    emitChanged('pipelines-changed', 'updated');
-    emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
+      stopServices: ctx.stopCheckoutServices });
+    ctx.emitChanged('pipelines-changed', 'updated');
+    ctx.emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
     res.json(r);
-  } catch (e) { sendCheckoutError(res, e); }
+  } catch (e) { ctx.sendCheckoutError(res, e); }
 });
 
 // Get the diff (the summary card's worktree notice): a patch of a checkout's uncommitted changes against the
@@ -152,7 +155,7 @@ app.delete('/api/runs/:id/checkout', async (req, res) => {
 // alike. ?member=<projectKey> picks a workspace member. 200 text/x-diff attachment | 204 nothing
 // uncommitted | 409 NOT_CHECKED_OUT.
 app.get('/api/runs/:id/checkout/diff', async (req, res) => {
-  const row = runRowForScope(req, res); if (!row) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   const recs = checkoutRecordsFor(row)?.members || [];
   const member = typeof req.query.member === 'string' ? req.query.member.trim() : '';
   if (!member && recs.length > 1) return badRequest(res, 'member is required for a workspace run');
@@ -176,48 +179,48 @@ app.get('/api/runs/:id/checkout/diff', async (req, res) => {
 });
 
 app.post('/api/runs/:id/setup', async (req, res) => {
-  if (!requireActions(req, res) || !noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
-  const m = memberFor(row, req.body?.member);
+  if (!ctx.requireActions(req, res) || !ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
+  const m = ctx.memberFor(row, req.body?.member);
   if (!m) return badRequest(res, 'member is required for a workspace run');
-  if (!checkoutRecOf(row.id, m.projectKey)) return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
+  if (!ctx.checkoutRecOf(row.id, m.projectKey)) return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
   // Re-running `npm ci` under a live dev server would pull node_modules out from under it.
-  if (liveActionsOf(row.id, m.projectKey)) {
+  if (ctx.liveActionsOf(row.id, m.projectKey)) {
     return res.status(409).json({ error: 'Stop the running actions of this project before running setup again.', code: 'SERVICES_RUNNING' });
   }
   // rerun covers failed, interrupted and skipped (actions were off at checkout, D25), and a manual "Run setup again".
-  ensureSetup(row.id, m.projectKey, { enabled: true, rerun: true });   // requireActions passed above
+  ctx.ensureSetup(row.id, m.projectKey, { enabled: true, rerun: true });   // requireActions passed above
   res.status(202).json({ queued: true, instanceId: instanceIdFor(row.id, m.projectKey, SETUP_ACTION_ID) });
 });
 
 app.post('/api/runs/:id/actions/:actionId/start', async (req, res) => {
-  if (!requireActions(req, res) || !noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
-  const m = memberFor(row, req.body?.member);
+  if (!ctx.requireActions(req, res) || !ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
+  const m = ctx.memberFor(row, req.body?.member);
   if (!m) return badRequest(res, 'member is required for a workspace run');
   const action = readProjectActions(m.projectKey).actions.find((a) => a.id === req.params.actionId);
   if (!action) return res.status(404).json({ error: 'no such action', code: 'NOT_FOUND' });
-  return startOrQueue(req, res, row, m, action);
+  return ctx.startOrQueue(req, res, row, m, action);
 });
 
 // Stop is not gated by D4: a service started before the gate closed can always be stopped.
 app.post('/api/runs/:id/actions/:actionId/stop', async (req, res) => {
-  if (!noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
-  const m = memberFor(row, req.body?.member);
+  if (!ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
+  const m = ctx.memberFor(row, req.body?.member);
   if (!m) return badRequest(res, 'member is required for a workspace run');
-  await actions.stop(instanceIdFor(row.id, m.projectKey, req.params.actionId));
+  await ctx.actions.stop(instanceIdFor(row.id, m.projectKey, req.params.actionId));
   res.json({ ok: true });
 });
 
 app.post('/api/runs/:id/stacks/:stackId/start', async (req, res) => {
-  if (!requireActions(req, res) || !noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
+  if (!ctx.requireActions(req, res) || !ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   if (row.target !== 'workspace') return badRequest(res, 'stacks belong to workspace runs');
   const stack = readWorkspaceStacks(bareWorkspaceKey(row)).find((s) => s.id === req.params.stackId);
   if (!stack) return res.status(404).json({ error: 'no such stack', code: 'NOT_FOUND' });
   const key = `${row.id}:${stack.id}`;
-  if (['starting', 'running'].includes(stackStates.get(key)?.status)) return res.json(stackStates.get(key));
+  if (['starting', 'running'].includes(ctx.stackStates.get(key)?.status)) return res.json(ctx.stackStates.get(key));
   const members = membersOfRow(row);
   const aliases = memberAliases(members.map((m) => ({ projectKey: m.projectKey, name: m.projectName || path.basename(m.projectDir || '') })));
   const nameOf = Object.fromEntries(members.map((m) => [m.projectKey, m.projectName || m.projectKey]));
@@ -229,75 +232,75 @@ app.post('/api/runs/:id/stacks/:stackId/start', async (req, res) => {
   // Resolved lazily, step by step, so the setup state is read when the step is reached.
   const resolveStep = async (st) => {
     const action = readProjectActions(st.member).actions.find((a) => a.id === st.action) || null;
-    let rec = checkoutRecOf(row.id, st.member);
+    let rec = ctx.checkoutRecOf(row.id, st.member);
     // A stack can legitimately name a member the run did not change (a database, a worker): the Actions tab
     // offers no checkout for one and POST /checkout refuses it (NOT_AFFECTED), so the step checks it out
     // itself. The core carries no such guard, and checkoutRun is idempotent, so this is the only place that
     // decides. The fresh stamp is setup `pending`, which the branch below then runs.
     if (!rec) {
       try {
-        const co = await checkoutRun({ id: row.id, members: [st.member], by, isLive: isLiveRun, isFinishing: isFinishingRun });
+        const co = await checkoutRun({ id: row.id, members: [st.member], by, isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
         if (co.members.some((x) => x.projectKey === st.member && x.state === 'no-branch')) {
           return { action, worktreeDir: null, error: `${nameOf[st.member]} has no branch from this run to check out` };
         }
         // The checkout cap is left to the next normal checkout and the keep sweep, as the terminal's and
         // resolve-terminal's own checkouts are: evicting here could stop a service an earlier step just started.
-        emitChanged('pipelines-changed', 'updated');
-        emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
+        ctx.emitChanged('pipelines-changed', 'updated');
+        ctx.emitChanged('actions-changed', 'checkout');   // the Actions strips read their own cache (audit F-2)
       } catch (e) {
         // A throw here would reach runStack as a rejection, which it reports as "no longer has the action":
         // hand it the real reason instead (the branch is in the person's own folder, the run is not finished).
         return { action, worktreeDir: null, error: `${nameOf[st.member]} could not be checked out: ${errText(e)}` };
       }
-      rec = checkoutRecOf(row.id, st.member);
+      rec = ctx.checkoutRecOf(row.id, st.member);
       if (!rec) return { action, worktreeDir: null, error: `${nameOf[st.member]} is not checked out` };
     }
     const setup = rec.setup?.status;
     if (setup === 'failed') return { action, worktreeDir: null, error: `the setup command of ${nameOf[st.member]} failed; run setup again` };
-    const late = setupLate(rec, row.id, st.member);
-    if (late || !['ok', 'none', 'skipped'].includes(setup) || setupJobs.has(`${row.id}:${st.member}`)) {
-      const ok = await ensureSetup(row.id, st.member, { enabled: true, rerun: setup === 'interrupted' || late });   // requireActions passed
+    const late = ctx.setupLate(rec, row.id, st.member);
+    if (late || !['ok', 'none', 'skipped'].includes(setup) || ctx.setupJobs.has(`${row.id}:${st.member}`)) {
+      const ok = await ctx.ensureSetup(row.id, st.member, { enabled: true, rerun: setup === 'interrupted' || late });   // requireActions passed
       if (!ok) return { action, worktreeDir: null, error: `the setup command of ${nameOf[st.member]} did not finish successfully` };
-      rec = checkoutRecOf(row.id, st.member);
+      rec = ctx.checkoutRecOf(row.id, st.member);
     }
     return { worktreeDir: rec?.worktreeDir || null, branch: rec?.branch || null, action };
   };
   // One token per start: Stop (or a newer start) replaces it, and the old loop sees it is cancelled.
   const token = {};
-  stackTokens.set(key, token);
-  const live = () => stackTokens.get(key) === token;
-  const onState = (s) => { if (live()) stackStates.set(key, s); emitChanged('actions-changed', `stack-${s.status}`); };
+  ctx.stackTokens.set(key, token);
+  const live = () => ctx.stackTokens.get(key) === token;
+  const onState = (s) => { if (live()) ctx.stackStates.set(key, s); ctx.emitChanged('actions-changed', `stack-${s.status}`); };
   onState({ stackId: stack.id, runId: row.id, status: 'starting', step: 0, error: null, instances: [] });
-  runStack({ runId: row.id, stack, aliases, registry: actions, resolveStep, onState, isCancelled: () => !live() })
+  runStack({ runId: row.id, stack, aliases, registry: ctx.actions, resolveStep, onState, isCancelled: () => !live() })
     .catch(() => {});   // not awaited
-  res.json(stackStates.get(key));
+  res.json(ctx.stackStates.get(key));
 });
 
 app.post('/api/runs/:id/stacks/:stackId/stop', async (req, res) => {
-  if (!noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
+  if (!ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   const key = `${row.id}:${req.params.stackId}`;
-  const cur = stackStates.get(key);
-  stackTokens.delete(key);                                 // a still-starting runStack sees this before its next step
-  await stopStack(actions, cur);
-  stackStates.delete(key);
-  emitChanged('actions-changed', 'stack-stopped');
+  const cur = ctx.stackStates.get(key);
+  ctx.stackTokens.delete(key);                                 // a still-starting runStack sees this before its next step
+  await stopStack(ctx.actions, cur);
+  ctx.stackStates.delete(key);
+  ctx.emitChanged('actions-changed', 'stack-stopped');
   res.json({ ok: true });
 });
 
 const BUILTIN_ROUTE_KEYS = ['editor', 'terminal', 'fileManager'];
 app.post('/api/runs/:id/builtins/:builtin', async (req, res) => {
-  if (!requireActions(req, res) || !noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
+  if (!ctx.requireActions(req, res) || !ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   const key = req.params.builtin;
   if (!BUILTIN_ROUTE_KEYS.includes(key)) return badRequest(res, `built-in must be one of ${BUILTIN_ROUTE_KEYS.join(', ')}`);
-  const m = memberFor(row, req.body?.member);
+  const m = ctx.memberFor(row, req.body?.member);
   if (!m) return badRequest(res, 'member is required for a workspace run');
   if (readProjectActions(m.projectKey).builtins[key] === false) return res.status(409).json({ error: `${key} is turned off for this project`, code: 'DISABLED' });
-  const rec = checkoutRecOf(row.id, m.projectKey);
+  const rec = ctx.checkoutRecOf(row.id, m.projectKey);
   if (!rec) return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
   let l;
-  try { l = builtinLaunch(key, rec.worktreeDir, builtins(), { vars: { branch: rec.branch, project: m.projectKey, runId: row.id } }); }
+  try { l = builtinLaunch(key, rec.worktreeDir, ctx.builtins(), { vars: { branch: rec.branch, project: m.projectKey, runId: row.id } }); }
   catch (e) { return res.status(409).json({ error: e.message, code: e.code || 'NOT_AVAILABLE' }); }
   // Watched for a moment: a command that fails at once (not found, a typo) says why on the card.
   const r = await launchAndWatch(l, { spawn });
@@ -311,8 +314,8 @@ app.post('/api/runs/:id/builtins/:builtin', async (req, res) => {
 const MAX_EDITOR_LINE = 10_000_000;
 const EDITOR_FILE_STATUS = { BAD_PATH: 400, PROTECTED_PATH: 400, FILE_NOT_FOUND: 404 };
 app.post('/api/runs/:id/open-in-editor', async (req, res) => {
-  if (!requireActions(req, res) || !noRawCommand(req, res)) return;
-  const row = runRowForScope(req, res); if (!row) return;
+  if (!ctx.requireActions(req, res) || !ctx.noRawCommand(req, res)) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   const body = req.body || {};
   const file = body.file;
   const line = body.line;
@@ -327,7 +330,7 @@ app.post('/api/runs/:id/open-in-editor', async (req, res) => {
   if (body.member === undefined && file === undefined && row.target === 'workspace') {
     // The whole run: the folder that holds every member worktree (detached mode's runs/<id>/repos).
     if (membersOfRow(row).some((m) => editorOff(m.projectKey))) return res.status(409).json(offError);
-    const t = terminalTargets(row, { isLive: isLiveRun });
+    const t = terminalTargets(row, { isLive: ctx.isLiveRun });
     if (t.finished) return badRequest(res, 'member is required for a workspace run');
     const parents = new Set(t.members.map((m) => (m.state === 'worktree' && m.cwd ? path.dirname(m.cwd) : null)));
     const [parent] = parents;
@@ -337,10 +340,10 @@ app.post('/api/runs/:id/open-in-editor', async (req, res) => {
     folder = parent;
     vars = { runId: row.id };
   } else {
-    const m = memberFor(row, body.member);
+    const m = ctx.memberFor(row, body.member);
     if (!m) return badRequest(res, 'member is required for a workspace run');
     if (editorOff(m.projectKey)) return res.status(409).json(offError);
-    const tm = terminalTargets(row, { isLive: isLiveRun }).members.find((x) => x.projectKey === m.projectKey);
+    const tm = terminalTargets(row, { isLive: ctx.isLiveRun }).members.find((x) => x.projectKey === m.projectKey);
     if (tm?.state === 'needs-checkout') return res.status(409).json({ error: 'Check out the run first.', code: 'NOT_CHECKED_OUT' });
     if (!tm?.cwd) return res.status(409).json({ error: tm?.reason || 'This run has no folder.', code: 'NO_FOLDER' });
     folder = tm.cwd;
@@ -357,7 +360,7 @@ app.post('/api/runs/:id/open-in-editor', async (req, res) => {
     }
   }
   let l;
-  try { l = builtinLaunch('editor', folder, builtins(), { vars, target }); }
+  try { l = builtinLaunch('editor', folder, ctx.builtins(), { vars, target }); }
   catch (e) { return res.status(409).json({ error: e.message, code: e.code || 'NOT_AVAILABLE' }); }
   const r = await launchAndWatch(l, { spawn });
   if (!r.ok) return res.status(409).json({ error: `Editor did not open: ${r.error}`, code: 'LAUNCH_FAILED' });
@@ -369,7 +372,7 @@ app.post('/api/runs/:id/open-in-editor', async (req, res) => {
 const BUILTIN_NAMES = { editor: 'Editor', terminal: 'Terminal', fileManager: 'The file manager' };
 
 app.get('/api/runs/:id/actions', async (req, res) => {
-  const row = runRowForScope(req, res); if (!row) return;
+  const row = ctx.runRowForScope(req, res); if (!row) return;
   const all = membersOfRow(row);
   const finished = ENDED_SET.has(row.status);
   // Change facts, so the tab can offer only what the run touched. The frozen results.json answers
@@ -404,21 +407,21 @@ app.get('/api/runs/:id/actions', async (req, res) => {
       ...(held ? { heldBy: held } : {}),
       affected: f.affected, files: f.files, added: f.added, removed: f.removed, workMode: f.workMode,
       worktreeDir: m.projectDir ? checkoutPathFor(row, m) : null, checkout: rec, pushed,
-      setupQueued: setupJobs.has(`${row.id}:${m.projectKey}`),
+      setupQueued: ctx.setupJobs.has(`${row.id}:${m.projectKey}`),
       copyCommand: m.br?.feature && m.projectDir ? copyCommandText({ projectDir: m.projectDir, branch: m.br.feature, pushed }) : null,
       setup: cfg.setup, actions: cfg.actions.map(({ id, label, kind, openUrl }) => ({ id, label, kind, openUrl })),
-      builtins: Object.entries(builtins()).filter(([k, v]) => v && cfg.builtins[k] !== false).map(([k, v]) => ({ key: k, label: v.label })) };
+      builtins: Object.entries(ctx.builtins()).filter(([k, v]) => v && cfg.builtins[k] !== false).map(([k, v]) => ({ key: k, label: v.label })) };
   }));
   res.json({
-    enabled: actionsEnabledHere(req), runStatus: row.status, finished,
+    enabled: ctx.actionsEnabledHere(req), runStatus: row.status, finished,
     workspace: row.target === 'workspace',
     checkoutBlocked: checkoutBlocked(row),   // why Check out would be refused (the Diff tab's open icon hides then)
     // A workspace row can have an empty projects list (old or partial rows): never index [0] blindly.
     estimate: { lastSetupMs: (() => { const pk = all[0]?.projectKey; return pk ? readActionsMeta(pk).lastSetupMs || null : null; })() },
     members, totals,
     stacks: row.target === 'workspace' ? readWorkspaceStacks(bareWorkspaceKey(row)) : [],
-    stackStates: [...stackStates.values()].filter((s) => s.runId === row.id),
-    instances: actions.listFor(row.id),
+    stackStates: [...ctx.stackStates.values()].filter((s) => s.runId === row.id),
+    instances: ctx.actions.listFor(row.id),
   });
 });
 
@@ -441,7 +444,7 @@ const bodyMember = (req) => (typeof req.body?.member === 'string' && req.body.me
 const publicMember = ({ tree, ...m }) => m;   // the merge-tree tree id never leaves the server
 const mockOfRow = (row) => { try { return JSON.parse(row.resume_point || 'null')?.mock === true; } catch { return false; } };
 /** D18: a resolve run (its LIVE run UUID, as POST /api/run answered) has not settled yet. A restart forgets it. */
-const resolveRunActive = (runId) => { const e = runs.get(runId); return !!e && !e.settled; };
+const resolveRunActive = (runId) => { const e = ctx.runs.get(runId); return !!e && !e.settled; };
 /** A member's open pull request (a project run's own), else null. */
 function openPrOfMember(row, m) {
   const pr = row.target === 'workspace' ? readMemberPrStates(row.id)[m.projectKey] : readPrState(row.id);
@@ -478,9 +481,9 @@ function assertNoPrFix(row, m) {
 // (no push from just looking at a run); Re-check settles.
 app.post('/api/runs/:id/base-check', async (req, res) => {
   try {
-    const row = runRowForScope(req, res); if (!row) return;
+    const row = ctx.runRowForScope(req, res); if (!row) return;
     if (refuseTestTryRow(res, row)) return;
-    assertFinishedRow(row, { isLive: isLiveRun, isFinishing: isFinishingRun });
+    assertFinishedRow(row, { isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
     const member = bodyMember(req);
     if (member && !membersOfRow(row).some((x) => x.projectKey === member)) {
       return res.status(400).json({ error: 'That project is not part of this run.', code: 'MEMBER_REQUIRED' });
@@ -500,7 +503,7 @@ app.post('/api/runs/:id/base-check', async (req, res) => {
     const members = checked.filter((m) => !nowFinal.some((x) => x.projectKey === m.projectKey));
     if (!auto && nowFinal.length && !members.length) assertPrNotFinal(row, nowFinal[0]);
     const settled = auto ? {} : await settleResolutions(row.id, members, { by, isActive: resolveRunActive });
-    emitChanged('pipelines-changed', 'updated');
+    ctx.emitChanged('pipelines-changed', 'updated');
     // A settle that found leftover markers recorded `conflicts/markers`: answer what is stored.
     res.json({ ok: true, members: members.map((m) => ({ ...publicMember(m), baseCheck: settled[m.projectKey]?.baseCheck || m.baseCheck })), settled });
   } catch (e) { sendBaseError(res, e); }
@@ -509,11 +512,11 @@ app.post('/api/runs/:id/base-check', async (req, res) => {
 // POST /api/runs/:id/update-branch?scope  body: { member? } -> { ok, member, branch, from, to, via, baseCheck, push }
 app.post('/api/runs/:id/update-branch', async (req, res) => {
   try {
-    const row = runRowForScope(req, res); if (!row) return;
+    const row = ctx.runRowForScope(req, res); if (!row) return;
     if (refuseTestTryRow(res, row)) return;
-    const r = await updateRunBranch({ id: row.id, member: bodyMember(req), by: actorOf(req), isLive: isLiveRun,
-      isFinishing: isFinishingRun, isActive: resolveRunActive, assertFree: (r0, m) => { assertPrNotFinal(r0, m); assertNoPrFix(r0, m); } });
-    emitChanged('pipelines-changed', 'updated');
+    const r = await updateRunBranch({ id: row.id, member: bodyMember(req), by: actorOf(req), isLive: ctx.isLiveRun,
+      isFinishing: ctx.isFinishingRun, isActive: resolveRunActive, assertFree: (r0, m) => { assertPrNotFinal(r0, m); assertNoPrFix(r0, m); } });
+    ctx.emitChanged('pipelines-changed', 'updated');
     res.json({ ok: true, ...r });
   } catch (e) { sendBaseError(res, e); }
 });
@@ -522,9 +525,9 @@ app.post('/api/runs/:id/update-branch', async (req, res) => {
 app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
   try {
     await withRunLock(req.params.id, async () => {
-    const row = runRowForScope(req, res); if (!row) return;
+    const row = ctx.runRowForScope(req, res); if (!row) return;
     if (refuseTestTryRow(res, row)) return;
-    assertFinishedRow(row, { isLive: isLiveRun, isFinishing: isFinishingRun });
+    assertFinishedRow(row, { isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
     const m = pickBaseMember(row, bodyMember(req));
     assertNotResolving(m, resolveRunActive);
     assertPrNotFinal(row, m);
@@ -544,6 +547,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       return res.status(409).json({ error: c.status === 'clean' ? 'The merge is clean: use Update branch.' : `Nothing to resolve (${c.status}).`,
         code: 'NOT_CONFLICTING', baseCheck: rec });
     }
+    await forgetDeletedCheckouts({ projectDir: m.projectDir, branch: m.br.feature });   // there would be nothing to discard
     const holders = await branchCheckouts(m.projectDir, m.br.feature);
     if (holders === null || holders.length) {
       return res.status(409).json({ error: `\`${m.br.feature}\` is checked out${holders?.[0] ? ` in ${holders[0]}` : ''}. Discard that checkout first: the new run needs its own worktree.`,
@@ -571,7 +575,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       ...(row.guardrails_id ? { guardrailsId: row.guardrails_id } : {}),
       engine: runEngineOfRow(row),
       // #617: a mock run is resolved by a mock run. Best effort: the resume point records `mock: true` while it
-      // exists; when it was cleared, the server's own mock mode decides (startRunHandler's `serverMockMode()`).
+      // exists; when it was cleared, the server's own mock mode decides (run-start.mjs `serverMockMode()`).
       ...(mockOfRow(row) ? { mock: true } : {}),
       ...(parentTags.length ? { tags: parentTags } : {}),   // #718: the resolve run is the parent's work
       ...(parentLabels.length ? { labels: parentLabels } : {}),   // s2: and its labels, as a Watch PR fix run's
@@ -586,7 +590,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
     let out;
     try {
       // mergeIn: the ref the brief tells the agent to merge, so the run's diff counts only the resolution.
-      out = await startRunAs(req, body, { _resolveOf: { runId: row.id, member: m.projectKey }, ...(roundOf ? { _roundOf: roundOf } : {}),
+      out = await ctx.startRunAs(req, body, { _resolveOf: { runId: row.id, member: m.projectKey }, ...(roundOf ? { _roundOf: roundOf } : {}),
         ...(parentInputs.extrasPaths.length ? { _extrasPaths: parentInputs.extrasPaths, _dropOnceCopied: parentInputs.drop } : {}),
         ...(typeof rec.baseRef === 'string' ? { _mergeIn: { ref: rec.baseRef } } : {}) });
     } catch (e) { out = { status: 500, body: errorResponse(e).body }; }
@@ -599,7 +603,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
     updateBranchRecords(row.id, [m.projectKey], (br) => { if (br.baseResolve?.at === mark.at) br.baseResolve.runId = out.body.runId; });
     const where = row.target === 'workspace' ? ` in \`${m.projectName}\`` : '';
     appendAuditById(row.id, `Started a run to resolve the conflicts with \`${c.baseRef}\` on \`${m.br.feature}\`${where}${byActor(by)}.`, { actor: by });
-    emitChanged('pipelines-changed', 'updated');
+    ctx.emitChanged('pipelines-changed', 'updated');
     res.json({ ok: true, runId: out.body.runId });
     });
   } catch (e) { sendBaseError(res, e); }
@@ -608,12 +612,12 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
 // POST /api/runs/:id/resolve-terminal?scope  body: { member?, cols?, rows? } (no raw fields)
 // -> 201 { session, conflicts, worktreeDir, started } (D4)
 app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
-  if (!requireTerminal(req, res) || !rejectRawTerminalFields(req, res)) return;
+  if (!ctx.requireTerminal(req, res) || !ctx.rejectRawTerminalFields(req, res)) return;
   try {
     await withRunLock(req.params.id, async () => {
-    const row = runRowForScope(req, res); if (!row) return;
+    const row = ctx.runRowForScope(req, res); if (!row) return;
     if (refuseTestTryRow(res, row)) return;
-    assertFinishedRow(row, { isLive: isLiveRun, isFinishing: isFinishingRun });
+    assertFinishedRow(row, { isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
     const m = pickBaseMember(row, bodyMember(req));
     assertNotResolving(m, resolveRunActive);     // else useExisting would link the resolve run's live worktree
     assertPrNotFinal(row, m);
@@ -626,27 +630,27 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
       return res.status(409).json({ error: c.status === 'clean' ? 'The merge is clean: use Update branch.' : `Nothing to resolve (${c.status}).`, code: 'NOT_CONFLICTING', baseCheck: rec });
     }
     // The run's checkout (re-created on demand, #529); a branch already in the person's own clone is linked.
-    const co = await checkoutRunUnderLock({ id: row.id, members: [m.projectKey], by, isLive: isLiveRun, isFinishing: isFinishingRun, useExisting: true });
-    for (const x of co.members.filter((y) => y.state === 'checked-out' && !y.external)) ensureSetup(row.id, x.projectKey, { enabled: actionsEnabledHere(req) });
-    const t = terminalTargets(findPipelineRowById(row.id), { isLive: isLiveRun });
+    const co = await checkoutRunUnderLock({ id: row.id, members: [m.projectKey], by, isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun, useExisting: true });
+    for (const x of co.members.filter((y) => y.state === 'checked-out' && !y.external)) ctx.ensureSetup(row.id, x.projectKey, { enabled: ctx.actionsEnabledHere(req) });
+    const t = terminalTargets(findPipelineRowById(row.id), { isLive: ctx.isLiveRun });
     const tm = t.members.find((x) => x.projectKey === m.projectKey);
     if (!tm?.cwd) return res.status(409).json({ error: 'This run has no checkout to open.', code: 'NO_FOLDER' });
     assertPrNotFinal(row, m);   // again after the awaits: the PR refresh can record a merge meanwhile
     const merge = await startConflictMerge(tm.cwd, { feature: m.br.feature, baseSha: c.baseSha, baseRef: c.baseRef, remote: c.remote });
     if (!merge.ok) return res.status(merge.kind === 'failed' ? 500 : 409).json({ error: scrubGitText(merge.error), code: merge.kind === 'dirty' ? 'DIRTY' : merge.kind === 'in-use' ? 'IN_USE' : 'MERGE_FAILED' });
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseResolve = resolveMark('terminal', rec, { by }); });
-    const session = await terminals.open({ cwd: tm.cwd, scope: 'run', label: `Resolve conflicts · ${tm.projectName}`, runId: row.id,
+    const session = await ctx.terminals.open({ cwd: tm.cwd, scope: 'run', label: `Resolve conflicts · ${tm.projectName}`, runId: row.id,
       member: tm.projectKey, projectKey: tm.projectKey, branch: tm.branch, workspace: t.workspace, runLive: false, by,
-      cols: req.body?.cols, rows: req.body?.rows, actionSnaps: activeActionSnaps(row.id) });
+      cols: req.body?.cols, rows: req.body?.rows, actionSnaps: ctx.activeActionSnaps(row.id) });
     // The conflict list on screen: a fixed command, typed once the shell reaches its prompt (Ask's runCommand seam).
-    terminals.runCommand(session.id, 'git status', { by, source: 'worca', cwd: tm.cwd }).catch(() => { /* a shell without block marks */ });
+    ctx.terminals.runCommand(session.id, 'git status', { by, source: 'worca', cwd: tm.cwd }).catch(() => { /* a shell without block marks */ });
     appendAuditById(row.id, `Started merging \`${c.baseRef}\` into \`${m.br.feature}\` in a terminal${byActor(by)} (${merge.files.length} conflicting file(s)).`, { actor: by });
-    emitChanged('pipelines-changed', 'updated');
+    ctx.emitChanged('pipelines-changed', 'updated');
     res.status(201).json({ session, conflicts: merge.files, worktreeDir: tm.cwd, started: merge.started });
     });
   } catch (e) {
     if (e?.code && BASE_ERR_STATUS[e.code]) return sendBaseError(res, e);
-    terminalError(res, e);
+    ctx.terminalError(res, e);
   }
 });
 
@@ -654,8 +658,8 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
 async function runPresetScope(kind, target) {
   if (kind === undefined || kind === 'global') return { kind: 'global', ref: null };
   if (kind !== target.kind) return null;
-  if (kind === 'project') return presetScopeOf({ kind: 'project', projectDir: await projectDirForKey(target.ref) });
-  return presetScopeOf({ kind: 'workspace', workspaceId: target.ref });
+  if (kind === 'project') return ctx.presetScopeOf({ kind: 'project', projectDir: await projectDirForKey(target.ref) });
+  return ctx.presetScopeOf({ kind: 'workspace', workspaceId: target.ref });
 }
 
 // Save setup as preset (slice 2): the setup a run kept at start (pipelines.run_setup, v62), saved into the viewer's own presets.
@@ -679,9 +683,9 @@ app.post('/api/pipelines/:id/preset', async (req, res) => {
     if (!run.setup) throw Object.assign(new Error('This run started before Worca kept run setups, so there is nothing to save'), { code: 'NO_RUN_SETUP' });
     const scope = await runPresetScope(body.scope && body.scope.kind, run.target);
     if (!scope) return badRequest(res, 'scope names a project or workspace worca does not know');
-    res.status(201).json({ preset: createPresetFromRun(req.params.id, { name: body.name, scope }, { owner: askViewer(req) }) });
+    res.status(201).json({ preset: createPresetFromRun(req.params.id, { name: body.name, scope }, { owner: ctx.askViewer(req) }) });
   } catch (err) {
-    if (!res.headersSent) sendPresetError(res, err);
+    if (!res.headersSent) ctx.sendPresetError(res, err);
   }
 });
 }

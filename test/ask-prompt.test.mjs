@@ -12,7 +12,7 @@ import {
 } from '../src/core/ask/prompt.mjs';
 import { SANDBOX_NOTE } from '../src/core/ask/spawn.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../src/core/auto/recipes.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { chatActionSummary } from '../src/core/ask/receipt.mjs';

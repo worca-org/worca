@@ -138,4 +138,8 @@ test('guard: no copy site spells the extras by hand any more', () => {
     assert.doesNotMatch(src, /codeGraph === false/, `${rel} spells codeGraph by hand`);
     assert.match(src, /pickTemplateExtras/, `${rel} uses the picker`);
   }
+  // The list of shipped workflows and the pick of a step's model touch no extras today: only the hand-made form is refused.
+  for (const rel of ['src/core/graph/shipped-seeds.mjs', 'src/core/node-pick.mjs']) {
+    assert.doesNotMatch(readFileSync(join(root, rel), 'utf8'), /codeGraph === false/, `${rel} spells codeGraph by hand`);
+  }
 });

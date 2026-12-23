@@ -3,7 +3,9 @@
 // builder + persistence/read accessors. No model call in this path — rebuilding
 // assembleResults on the same patch + reviews yields byte-identical JSON.
 import { join } from 'node:path';
-import { recordArtifact, resolvePipelineId, readPipelineExtras } from './artifacts.mjs';
+import { recordArtifact } from './runs/artifact-index.mjs';
+import { resolvePipelineId } from './runs/run-rows.mjs';
+import { readPipelineExtras } from './runs/run-record.mjs';
 import { latestChecklist, checklistTally } from '../shared/review/checklist.mjs';
 import { CHANGES_PATCH_FILE } from './project-kind.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
@@ -151,6 +153,33 @@ export function buildPerProject(members) {
   const out = {};
   for (const m of members) out[m.projectKey] = m.results;
   return out;
+}
+
+/** The diff text of a run over several projects: each project's patch below a line with its key. */
+export const joinMemberPatches = (parts) => parts.map((p) => `# ${p.key}\n${p.patch}`).join('\n\n');
+
+/** joinMemberPatches the other way: project key -> its patch, the same bytes. No line of a git patch starts with "# ". */
+export function splitMemberPatches(text) {
+  const heads = [...text.matchAll(/(?<![^\n])# (\S+)\n/g)];
+  return new Map(heads.map((h, i) => {
+    const start = h.index + h[0].length;
+    return [h[1], text.slice(start, i + 1 < heads.length ? Math.max(start, heads[i + 1].index - 2) : undefined)];
+  }));
+}
+
+/**
+ * What an earlier end of this run saved of the projects `keys`: [{ projectKey, results, patch }], patch null for one the
+ * diff does not name. The entry says `carriedOver`: it shows work that nothing can measure any more, and that no branch
+ * has to hold (run-state.mjs frozenSummary).
+ */
+export async function savedMemberParts(pipelineDir, keys) {
+  if (!keys.length) return [];
+  const read = async (file) => { try { return await readRegularText(join(pipelineDir, file)); } catch { return ''; } };
+  let saved = null;
+  try { saved = JSON.parse(await read(RESULTS_FILE))?.perProject; } catch { /* none, or not readable: nothing to carry */ }
+  const patches = splitMemberPatches(await read(DIFF_PATCH_FILE));
+  return keys.filter((k) => saved && Object.hasOwn(saved, k) && saved[k]?.summary)
+    .map((k) => ({ projectKey: k, results: { ...saved[k], carriedOver: true }, patch: patches.get(k) ?? null }));
 }
 
 /** Sum member summaries into one workspace-level summary. */

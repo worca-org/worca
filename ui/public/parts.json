@@ -37,6 +37,7 @@
     "artifacts/markdown-body.css",
     "workspace-map/create-wizard.css",
     "design-system/scan-loader.css",
+    "design-system/syntax.css",
     "runs/run-flow-decor.css",
     "runs/run-telemetry.css",
     "runs/agent-pills.css",

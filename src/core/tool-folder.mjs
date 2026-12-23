@@ -1,6 +1,6 @@
 // src/core/tool-folder.mjs — what the tool panel's Files and Changes tabs read (issue 1064): one folder of a project, a
 // run member or a chat, listed one level at a time, one file as text, and the folder's uncommitted changes. Read-only:
-// nothing here writes, stages, or follows a link out of the folder. The routes (ui/server.mjs /api/tools/*) pick the
+// nothing here writes, stages, or follows a link out of the folder. The routes (ui/routes/tool-panel/files.mjs) pick the
 // folder from ids; a path from the browser only ever selects inside it.
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';

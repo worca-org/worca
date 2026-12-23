@@ -261,7 +261,7 @@ async function openSocket() {
     let f = null;
     try { f = JSON.parse(ev.data); } catch { return; }
     // A fresh socket forgot every subscription and may have missed frames, including an ask-done (review M6a). Re-sync
-    // over REST like ask-panel.mjs onHello → resync(): openThread re-fetches the snapshot, rebuilds the
+    // over REST like chat/stream.mjs onHello → resync(): openThread re-fetches the snapshot, rebuilds the
     // model and re-subscribes (the server replays a job only while it is still in askJobs).
     if (f.type === 'hello') { if (st.threadId) void openThread(st.threadId).catch(reportLoadError); return; }
     // A title lands for ANY of this user's threads (AskTurn._kickoffTitle → broadcast; extension sockets get every ask-*
@@ -303,7 +303,7 @@ async function onPairingEnded() {
   await probe();   // no token → Connect; the fresh token → paired again
 }
 
-// Load generation, as ask-panel.mjs loadThread: a hello resync and a user's switch can overlap; only the
+// Load generation, as chat/stream.mjs loadThread: a hello resync and a user's switch can overlap; only the
 // newest load may install its model (review m6).
 let loadGen = 0;
 
@@ -422,7 +422,9 @@ async function send() {
   } catch (err) {
     // Only the plain "turn in flight" 409 is "still replying". The engine-broker / credential-missing 409s carry a
     // code; 'thread is being deleted' has none but does not match /in flight/ (POST /api/ask/threads/:id/messages).
-    st.error = err.status === 409 && !err.code && /in flight/i.test(err.message || '') ? 'Chat is still replying; try again once the answer lands.' : err.message;
+    // Offline: perhaps only the answer was lost, and the message is in the chat.
+    st.error = err.kind === 'offline' ? 'Your message may not have been sent. Check the chat before you send it again.'
+      : err.status === 409 && !err.code && /in flight/i.test(err.message || '') ? 'Chat is still replying; try again once the answer lands.' : err.message;
     if (err.kind === 'offline') { st.posting = false; return setPhase('offline'); }
   }
   st.posting = false;
@@ -457,7 +459,7 @@ async function setScope(value) {
 // ---- the composer's controls: files, captures, model, scope, the running-Action match ---------------------------
 const catalogEntry = (id) => ((st.catalog && st.catalog.models) || []).find((x) => x.id === id) || null;
 const lockEngine = () => (st.model ? chatEngineOf(st.model.messages(), st.pick && st.pick.model, st.catalog, st.model.thread() && st.model.thread().engine) : null);
-/** The engine the next message runs on (ask-panel.mjs pickerEngine): the chat's lock, else the picked model's. */
+/** The engine the next message runs on (chat/model-menu.mjs pickerEngine): the chat's lock, else the picked model's. */
 const pickerEngine = () => lockEngine() || engineOfEntry(catalogEntry(st.pick && st.pick.model));
 const reserved = (hasCapture) => reservedSlots({ tab: st.tab, withText: st.withText, quote: st.quote, hasCapture });
 
@@ -703,13 +705,13 @@ function patchHead() {
 
 function patchScope() { if (el) V.patchScopePill(el.scope, el.scopeLabel, scopeView()); }
 
-/** ask-panel.mjs updatePickerButton: the catalog label (+ ⚠ for a flagged model), the effort unless it takes none. */
+/** chat/model-menu.mjs updatePickerButton: the catalog label (+ ⚠ for a flagged model), the effort unless it takes none. */
 function patchModel() {
   if (!el) return;
   const btn = el.modelLabel.parentNode;
   const models = (st.catalog && st.catalog.models) || [];
   const opts = { active: lockEngine(), notReady: st.catalog && st.catalog.notReady, current: st.pick && st.pick.model };
-  // No engine has a model a chat can take: the button asks for a harness to be set up (ask-panel.mjs updatePickerButton).
+  // No engine has a model a chat can take: the button asks for a harness to be set up (chat/model-menu.mjs updatePickerButton).
   if (needsHarness(st.catalog, models.filter((m) => m && !m.hidden), { ...opts, lock: opts.active })) {
     el.modelLabel.textContent = SET_UP_HARNESS;
     el.modelEffort.textContent = '';
@@ -721,7 +723,7 @@ function patchModel() {
   }
   const entry = catalogEntry(st.pick && st.pick.model);
   const eng = pickerEngine();
-  // A chat on an engine whose CLI is not installed here keeps its model, flagged (ask-panel.mjs updatePickerButton).
+  // A chat on an engine whose CLI is not installed here keeps its model, flagged (chat/model-menu.mjs updatePickerButton).
   const notReady = engineNotReady(st.catalog, eng);
   const flagged = !!notReady || (!!entry && (entry.costUnreliable === true || (Array.isArray(entry.secretsMissing) && entry.secretsMissing.length > 0)));
   el.modelLabel.textContent = (entry ? entry.label || entry.id : (st.pick ? st.pick.model : '')) + (flagged ? ' ⚠' : '');
@@ -774,7 +776,7 @@ const rowText = (r) => { const live = st.model && st.model.live(); return live &
 const rowLive = (r) => { const live = st.model && st.model.live(); return !!(live && live.messageId === r.id); };
 const entryFor = (r) => V.buildRow(doc, r, { text: rowText, live: rowLive, renderer, sentQuote: st.sentQuotes.get(r.id) || null, openInWorca });
 
-/** Incremental, like ask-panel.mjs renderTranscript: structure → rebuild; changed rows → replace; ask-delta → repaint
+/** Incremental, like chat/transcript.mjs renderTranscript: structure → rebuild; changed rows → replace; ask-delta → repaint
  *  only that answer from live().text (M3). */
 function renderTranscript({ force = false } = {}) {
   if (!el) return;

@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { backdropClick, pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
@@ -269,7 +270,7 @@ test('Publish: a push refused after the dialog was closed says so in a toast, wi
     status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' })] };
   for (const { boots, answer, title, detail: said } of [
     { boots: { status: [member()] }, answer: () => fail(502, { error: 'remote rejected the push' }), title: `Could not push ${FEATURE}`, detail: 'remote rejected the push. Fix the cause and publish again.' },
-    { boots: ws, answer: () => Promise.reject(new TypeError('Failed to fetch')), title: 'Could not push api', detail: "Worca's server could not be reached. Fix the cause and publish again." },
+    { boots: ws, answer: () => Promise.reject(new TypeError('Failed to fetch')), title: 'api may not have been pushed', detail: UNREACHABLE_DETAIL },
   ]) {
     let release;
     const ctx = await bootPublish({ ...boots, post: () => new Promise((r) => { release = r; }).then(answer) });

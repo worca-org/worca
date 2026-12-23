@@ -2,19 +2,12 @@
 // OpenRouter's daily allowance of `:free` requests (src/core/openrouter-free.mjs), where it
 // comes up: the row in the account menu's spend card, a run's cost pill, the new-run form's
 // warning and Models › Providers. Pure helpers; app.js fetches /api/openrouter/free-daily.
+import { untilText } from '../../src/shared/limit-text.mjs';
 
 /** Below this share of the day's allowance the row turns amber. */
 export const FREE_LOW_AT = 0.1;
 /** A run's typical free requests when this install has no history yet (a small pipeline run). */
 export const FREE_RUN_DEFAULT = 90;
-
-/** "3h 12m" / "12m" / "under a minute". Pure. */
-export function untilText(ms) {
-  const min = Math.floor(Math.max(0, ms) / 60_000);
-  if (min < 1) return 'under a minute';
-  const h = Math.floor(min / 60);
-  return h ? `${h}h ${min % 60}m` : `${min}m`;
-}
 
 /** "00:00 UTC". Pure. */
 export function utcClock(iso) {

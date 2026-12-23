@@ -6,7 +6,7 @@
 // `design-round` card; every refusal is a notice for the chat and no card.
 
 import { join } from 'node:path';
-import { ATTACH_NOTE_MAX, attachmentNote, designRoundSummary, fromDesignNote, givenId, validateDesignRequest } from '../ask/design-payload.mjs';
+import { ATTACH_NOTE_MAX, attachmentNote, designRoundSummary, fromDesignNote, givenId, validateDesignRequest } from './chat/design-payload.mjs';
 import { getThread } from '../ask/store.mjs';
 import { copyThreadAttachments } from './attachments.mjs';
 import { designBuildModels, openBuildInThread, selectThreadDesign } from './chat-thread.mjs';

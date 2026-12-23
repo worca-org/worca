@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, branchFiles, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject, removeProject } from '../src/core/projects.mjs';
@@ -54,6 +54,17 @@ test('removeProject still removes the metrics worktree when the clone directory 
   await removeProject('payments-api');
 
   assert.equal(existsSync(wt), false, 'the metrics worktree directory is removed by gitdir match, even though the clone is gone');
+});
+
+test('the same for a clone in a folder with an accent as Finder writes it, added by the spelling a person types', { skip: process.platform !== 'darwin' && 'only macOS has two spellings of one name' }, async () => {
+  const clone = cloneAs(root, 'Mu\u0308ller', makeOrigin(root, 'accent-api'), 'accent-api');   // decomposed
+  await addProject({ name: 'accent-api', path: clone.normalize('NFC') });
+  await enableTeamMetrics(clone, { mode: 'here' });
+  const wt = worktreePath('accent-api');
+  assert.ok(existsSync(wt), 'the metrics worktree exists before removal');
+  rmSync(dirname(clone), { recursive: true });   // with the accented folder: what is left on the disk cannot say which spelling it had
+  await removeProject('accent-api');
+  assert.equal(existsSync(wt), false);
 });
 
 test('removeProject returns after its prune wait under a held slug lock, and the prune completes once it is released', { skip, timeout: 20_000 }, async () => {

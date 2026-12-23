@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { OFF, ROWS, pageHarness } from './helpers/marketplace-fixtures.mjs';
 import { tabFromParam, tabHash, targetFromParam, updatesChip } from '../ui/public/marketplace/page.mjs';
-import { createSheet } from '../ui/public/marketplace/layers.mjs';
+import { createSheet } from '../ui/public/design-system/layers.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const trackDom = useDomRelease(afterEach);

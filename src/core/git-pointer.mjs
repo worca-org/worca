@@ -7,7 +7,7 @@
 
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import { readRegularTextSync } from './regular-file.mjs';
+import { readRegularText, readRegularTextSync } from './regular-file.mjs';
 
 /** `text` without its last line ends: all git takes off a pointer or a `commondir` (a space at the end is the name's own). */
 function withoutLineEnd(text) {
@@ -29,6 +29,20 @@ export function readGitPointer(dotGit) {
 /** The real path of `p` read from the folder `from` as git reads it (chdir, realpath(3)): a link is followed before the
  *  `..` after it. path.resolve and join drop `link/..` as text and can name another folder. Throws when it is not there. */
 export const realFrom = (from, p) => realpathSync.native(isAbsolute(p) ? p : `${from}/${p}`);
+
+/** The git folder of the linked worktree that stands in the open folder `folder` (real-folder.mjs), a real path. Only when the
+ *  two name each other, as git itself wants before it removes a worktree: the folder's `.git` file names the git folder, whose
+ *  `gitdir` names that very file. null for anything else that stands there. Never throws. */
+export async function worktreeEntryOf(folder) {
+  const small = { maxBytes: 64 * 1024 };
+  try {
+    const pointer = gitPointerIn(await readRegularText(folder.at('.git'), small));
+    if (!pointer) return null;
+    const entry = realFrom(folder.path, pointer);
+    const back = withoutLineEnd(await readRegularText(`${entry}/gitdir`, small));
+    return realFrom(entry, back) === realFrom(folder.path, '.git') ? entry : null;
+  } catch { return null; }
+}
 
 const commonOf = (gitDir) => (existsSync(`${gitDir}/commondir`)
   ? realFrom(gitDir, withoutLineEnd(readRegularTextSync(`${gitDir}/commondir`, { follow: true }))) : gitDir);

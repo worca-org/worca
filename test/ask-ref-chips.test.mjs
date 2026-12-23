@@ -185,7 +185,7 @@ test('ask-ref-chips: run chips follow the run store; an unfinished REST run is r
   const pill = () => div.querySelector('.ask-ref-pill');
   assert.equal(pill().textContent, 'Running');
   const host = w.doc.querySelector('.ask-transcript');
-  host.classList.add('hidden');            // app.js showView hides a page with the class
+  host.classList.add('hidden');            // router.mjs showView hides a page with the class
   w.chips.tick();
   host.classList.remove('hidden');
   host.hidden = true;

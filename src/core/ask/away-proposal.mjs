@@ -66,7 +66,7 @@ export function createAwayChangeValidator({ layers, projectOf, toggle, now }) {
   };
 }
 
-/** The chat's project as the target of a project-level change that names none. The tool (tools.mjs) and the turn that
+/** The chat's project as the target of a project-level change that names none. The tool (away-tools.mjs) and the turn that
  *  mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
 export function pin(input, pinnedScope) {
   const inp = isObj(input) ? input : {};

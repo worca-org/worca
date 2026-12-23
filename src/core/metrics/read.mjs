@@ -18,8 +18,10 @@ import { readTeamMetricsPrefs } from '../config.mjs';
 import { projectKey } from '../store.mjs';
 import { mapLimit } from '../async-util.mjs';
 import { parseRecordLine } from '../../shared/team-metrics/aggregate.mjs';
+import { PROJECT_KEY_RE } from '../../shared/project-key.mjs';
 import { matchesWorkspace } from '../../shared/team-metrics/workspace-match.mjs';
 
+export { PROJECT_KEY_RE } from '../../shared/project-key.mjs';
 export {
   aggregate, resolveRange, weekStartMs, parseRecordLine, toCsv, safeHttpUrl, RANGES, GROUP_BYS, CSV_COLUMNS, isGroupBy,
 } from '../../shared/team-metrics/aggregate.mjs';
@@ -27,7 +29,6 @@ export {
 export const FETCH_TTL_MS = 60_000;
 export const FETCH_FAIL_TTL_MS = 15_000;          // offline: retry soon, but not on every request
 export const MAX_RECORD_FILE_BYTES = 8 * 1024 * 1024;
-export const PROJECT_KEY_RE = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;   // server.mjs imports this (one source)
 
 let _now = () => Date.now();
 // Keyed by the slug's local copy (P6: `branchDirOf` — its worktree, or a team repository's HTTPS snapshot): a typed Folder's

@@ -7,7 +7,7 @@ import { quickFingerprint } from './facts.mjs';
 import { evaluateReadiness as realEvaluate } from './evaluate.mjs';
 import { buildReport, summaryOf } from './report.mjs';
 import { usedEngines, HISTORY_DAYS } from './used.mjs';
-import { runEngineCounts } from '../artifacts.mjs';
+import { runEngineCounts } from '../runs/run-history.mjs';
 import { readinessTools } from '../settings.mjs';
 import { INTERACTIVE_TIMEOUT_MS } from '../git-sync.mjs';
 

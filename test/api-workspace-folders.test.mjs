@@ -99,7 +99,7 @@ test('per-member Changes, Apply and Discard on a workspace run; the run root goe
     { name: 'deleting the workspace while a member\'s Changes wait -> 409; the Changes stay', run: async () => {
       const r = await fetch(`${base}/api/workspaces/${workspace.id}`, { method: 'DELETE' });
       assert.equal(r.status, 409);
-      assert.equal((await r.json()).error, `workspace has a run whose Folder changes are not applied yet (pipeline ${id}); apply or discard them first`);
+      assert.equal((await r.json()).error, `workspace has a run whose Folder changes are not applied yet (pipeline ${id}); apply or discard them, or archive that run, first`);
       assert.equal((await (await get(`/api/runs/${id}/changes?memberKey=${k1}`)).json()).state, 'pending');
     } },
     { name: 'Apply one member: its folder gets the files, its copy goes, the run root stays for the other', run: async () => {

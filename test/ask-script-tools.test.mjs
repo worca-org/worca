@@ -5,7 +5,7 @@
 // no bench, no claude.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { savedRunNeedsCard } from '../src/core/ask/script-approval.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';

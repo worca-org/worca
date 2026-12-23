@@ -7,14 +7,12 @@
 import { toggleMenu, closeMenus } from './menu.mjs';
 import { createTopFit } from './top-fit.mjs';
 import { modelGroups, pickEffortsOn } from '../../../src/shared/connections.mjs';
-import { engineLabel } from '../../../src/shared/engine-switch.mjs';
+import { engineLabel, sessionSupport } from '../../../src/shared/engine-switch.mjs';
 import { openModelColumns, columnsValue, columnsLabel, nodeModelPatch, pickEfforts } from '../models/model-columns.mjs';
 import { markTile } from '../models/brand-marks.mjs';
-import { DEFAULT_MAX_CYCLES, LIMITS } from '../../../src/shared/graph/constants.mjs';
+import { DEFAULT_MAX_CYCLES, LIMITS, SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import { resolveOrOutType } from '../../../src/shared/graph/ports.mjs';
 import { sessionCandidates, sessionIdOf, SESSION_SHARED_SELECTABLE } from '../../../src/shared/graph/sessions.mjs';
-import { SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
-import { sessionSupport } from '../../../src/shared/engine-switch.mjs';
 import { carriesFiles } from '../attach-files.mjs';
 import { flagOn } from '../flags.mjs';
 import { button, h as make } from '../dom.mjs';

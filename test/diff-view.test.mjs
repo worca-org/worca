@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   splitPatchSections, parseFileSection, patchIndex, sectionKey, hunkRange,
   MAX_FILE_SECTION_CODE_UNITS,
-} from '../ui/public/diff-view.mjs';
+} from '../src/shared/diff-view.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const SIMPLE = `diff --git a/src/a.js b/src/a.js
@@ -269,7 +269,7 @@ test('line numbering: both sides local, reset per hunk, CR kept; malformed range
 test('every row under the section cap is parsed — the DOM window is the renderer\'s job', () => {
   // A 6,000-line lockfile hunk is ~60 KB, far below MAX_FILE_SECTION_CODE_UNITS;
   // the parser must hand back all of it with exact numbering and no truncation
-  // flag. app.js windows what it CONNECTS, never what it parses.
+  // flag. diff-pane.mjs windows what it CONNECTS, never what it parses.
   const lines = ['@@ -0,0 +1,6000 @@'];
   for (let i = 1; i <= 6000; i += 1) lines.push(`+${i}`);
   const parsed = parseFileSection(lines.join('\n'));

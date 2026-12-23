@@ -2,21 +2,26 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { DIRECTION_MAX_CHARS } from '../../../src/core/directions.mjs';
 import { engineLocks } from '../../../src/core/engines/readiness.mjs';
-import { actorOf } from '../../../src/core/identity.mjs';
-import { readPipelineForResume } from '../../../src/core/artifacts.mjs';
+import { actorOf, resolveIdentity } from '../../../src/core/identity.mjs';
+import { readPipelineForResume } from '../../../src/core/runs/run-ownership.mjs';
 import { checkConfirmModel } from '../../../src/core/model-guard.mjs';
 import { readNightDecisions } from '../../../src/core/night/store.mjs';
 import { PLAN_ASK_KIND } from '../../../src/shared/ask-kinds.mjs';
 import { StopPausedError } from '../../../src/core/stop-paused.mjs';
 import { engineRefusalFor } from '../../../src/shared/engine-switch.mjs';
 import { rerunOfGuard } from './rerun.mjs';
-import { ResumeError, SETTLED_RUN, answerRun, badRequest, liveRunEntry, pauseRun, postDirection, resumeRun, runs, startRunHandler, stopPausedPipeline, stopRun } from '../../server.mjs';
-import { sendError } from '../http.mjs';
+import { ResumeError } from '../../../src/core/run-resume.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
 const ANSWER_NOT_TAKEN = 'the answer was not taken: the question is no longer pending or the answer does not fit it';
 
-export function register(app) {
-app.post('/api/run', rerunOfGuard, startRunHandler);
+export function register(app, ctx) {
+// POST /api/run -> start a run, or schedule it (startRun, ui/server/run-start.mjs). The request gives the caller and nothing
+// else: what only the server may say about a start never comes from here.
+app.post('/api/run', (req, res, next) => rerunOfGuard(ctx, req, res, next), async (req, res) => {
+  const { status, body } = await ctx.startRun(req.body, { caller: resolveIdentity(req) });
+  res.status(status).json(body);
+});
 
 // ---------------------------------------------------------------------------
 // POST /api/answer  -> resolve a pending question for a run
@@ -24,10 +29,10 @@ app.post('/api/run', rerunOfGuard, startRunHandler);
 // ---------------------------------------------------------------------------
 app.post('/api/answer', async (req, res) => {
   const { runId, id, payload } = req.body || {};
-  if (!runId || !runs.has(runId)) return badRequest(res, 'unknown runId');
+  if (!runId || !ctx.runs.has(runId)) return badRequest(res, 'unknown runId');
   if (!id) return badRequest(res, 'question id is required');
   try {
-    if (!answerRun(runId, id, payload, actorOf(req))) return res.status(409).json({ error: ANSWER_NOT_TAKEN });
+    if (!ctx.answerRun(runId, id, payload, actorOf(req))) return res.status(409).json({ error: ANSWER_NOT_TAKEN });
     res.json({ ok: true });
   } catch (err) {
     // Gate 3 (ask forms, spec §5): the answer was validated and refused, so the
@@ -45,7 +50,7 @@ app.post('/api/answer', async (req, res) => {
 // body: { id, decision: 'approve'|'revise'|'stop', feedback?, source?, edits?, approveEach?, openObjections? }.
 app.post('/api/runs/:id/answer', async (req, res) => {
   const runId = req.params.id;
-  const entry = runs.get(runId);
+  const entry = ctx.runs.get(runId);
   if (!entry) return res.status(404).json({ error: 'unknown run' });
   const { id, decision, feedback, perspectives, edits, approveEach, agreedSeqs, decisions, conflicts, source, openObjections } = req.body || {};
   const pq = entry.pendingQuestion;
@@ -53,7 +58,7 @@ app.post('/api/runs/:id/answer', async (req, res) => {
     return res.status(409).json({ error: 'no plan approval with that id is waiting on this run' });
   }
   try {
-    const taken = answerRun(runId, id, { decision, ...(feedback !== undefined ? { feedback } : {}),
+    const taken = ctx.answerRun(runId, id, { decision, ...(feedback !== undefined ? { feedback } : {}),
       ...(perspectives !== undefined ? { perspectives } : {}),
       ...(edits !== undefined ? { edits } : {}),
       ...(approveEach !== undefined ? { approveEach } : {}),
@@ -82,13 +87,13 @@ app.post('/api/runs/:id/answer', async (req, res) => {
 app.post('/api/stop', async (req, res) => {
   const { runId, pipelineId } = req.body || {};
   try {
-    if (runId && runs.has(runId)) return res.json(await stopRun(runId, actorOf(req)));
+    if (runId && ctx.runs.has(runId)) return res.json(await ctx.stopRun(runId, actorOf(req)));
     if (pipelineId && typeof pipelineId === 'string') {
       // A tab from before a restart may still show the run paused while this server already
       // resumed it: stop the run that is live now, rather than refusing a stale runId.
-      const live = liveRunEntry(pipelineId);
-      if (live && !SETTLED_RUN.has(String(live.status || ''))) return res.json(await stopRun(live.id, actorOf(req)));
-      return res.json(await stopPausedPipeline(pipelineId, actorOf(req)));
+      const live = ctx.liveRunEntry(pipelineId);
+      if (live && !ctx.SETTLED_RUN.has(String(live.status || ''))) return res.json(await ctx.stopRun(live.id, actorOf(req)));
+      return res.json(await ctx.stopPausedPipeline(pipelineId, actorOf(req)));
     }
     return badRequest(res, 'unknown runId');
   } catch (err) {
@@ -107,14 +112,14 @@ app.post('/api/stop', async (req, res) => {
 // A paused run stores it in its resume point; a finished run refuses it (400).
 // ---------------------------------------------------------------------------
 function setRunNightMode(runId, mode, by = 'local') {
-  const entry = runs.get(runId);
+  const entry = ctx.runs.get(runId);
   if (!entry) throw new Error('unknown runId');
   if (typeof entry.orch?.setNightOverride !== 'function') throw Object.assign(new Error('run does not support Away mode'), { code: 'BAD_NIGHT_MODE' });
   entry.orch.setNightOverride(mode, by || 'local');
 }
 app.post('/api/run/night', (req, res) => {
   const { runId, mode } = req.body || {};
-  if (!runId || !runs.has(runId)) return badRequest(res, 'unknown runId');
+  if (!runId || !ctx.runs.has(runId)) return badRequest(res, 'unknown runId');
   try {
     setRunNightMode(runId, mode, actorOf(req));
     res.json({ ok: true });
@@ -126,7 +131,7 @@ app.post('/api/run/night', (req, res) => {
 
 // GET /api/night-decisions?pipelineId=… | ?runId=… — what night mode decided on one run.
 app.get('/api/night-decisions', (req, res) => {
-  const pipelineId = String(req.query.pipelineId || '') || runs.get(String(req.query.runId || ''))?.orch?.pipeline?.id;
+  const pipelineId = String(req.query.pipelineId || '') || ctx.runs.get(String(req.query.runId || ''))?.orch?.pipeline?.id;
   if (!pipelineId) return badRequest(res, 'pipelineId or runId required');
   res.json({ decisions: readNightDecisions(pipelineId) });
 });
@@ -142,13 +147,13 @@ app.get('/api/engine-locks', (req, res) => res.json({ engines: engineLocks() }))
 
 app.post('/api/pause', (req, res) => {
   const { runId } = req.body || {};
-  if (!runId || !runs.has(runId)) return badRequest(res, 'unknown runId');
+  if (!runId || !ctx.runs.has(runId)) return badRequest(res, 'unknown runId');
   try {
-    pauseRun(runId, actorOf(req));
+    ctx.pauseRun(runId, actorOf(req));
     res.json({ ok: true });
   } catch (err) {
     // `status`: what the run is instead, so a tab whose click lost to another pause keeps its Pausing… quietly.
-    if (err?.code === 'CANNOT_PAUSE') return res.status(400).json({ error: err.message, code: 'CANNOT_PAUSE', status: runs.get(runId)?.status || null });
+    if (err?.code === 'CANNOT_PAUSE') return res.status(400).json({ error: err.message, code: 'CANNOT_PAUSE', status: ctx.runs.get(runId)?.status || null });
     if (err?.code === 'TEST_TRY') return res.status(409).json({ error: err.message });
     sendError(res, err);
   }
@@ -162,11 +167,13 @@ app.post('/api/pause', (req, res) => {
 app.post('/api/resume', async (req, res) => {
   try {
     // #1450 "Continue on <model>": refused before anything is written when the run is not waiting on that model.
-    if (req.body?.confirmModel != null) {
-      const refusal = checkConfirmModel(readPipelineForResume(String(req.body?.pipelineId || ''))?.resumePoint ?? null, req.body);
+    // A run that has ended waits on no model either, but it says so in resumeRun's words, which the page settles the run by.
+    const saved = req.body?.confirmModel != null ? readPipelineForResume(String(req.body?.pipelineId || '')) : null;
+    if (req.body?.confirmModel != null && (!saved || ['paused', 'interrupted'].includes(saved.row.status))) {
+      const refusal = checkConfirmModel(saved?.resumePoint ?? null, req.body);
       if (refusal) return res.status(refusal.status).json(refusal.body);
     }
-    const out = await resumeRun(req.body?.pipelineId, {
+    const out = await ctx.resumeRun(req.body?.pipelineId, {
       ignoreCostCap: req.body?.ignoreCostCap === true,
       mock: !!(req.body && req.body.mock),
       pastTeamCap: req.body?.pastTeamCap === true,
@@ -198,7 +205,7 @@ app.post('/api/runs/:id/directions', async (req, res) => {
   if (!text.trim()) return badRequest(res, 'text is required');
   if (text.length > DIRECTION_MAX_CHARS) return badRequest(res, `text must be at most ${DIRECTION_MAX_CHARS} characters`);
   try {
-    const rec = await postDirection(req.params.id, text, 'ui');
+    const rec = await ctx.postDirection(req.params.id, text, 'ui');
     if (!rec) return res.status(404).json({ error: 'pipeline not found' });
     res.status(201).json({ id: rec.id });
   } catch (err) {

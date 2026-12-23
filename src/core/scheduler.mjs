@@ -39,14 +39,15 @@ import {
   normalizeRule, nextOccurrence, countOccurrences, isSubDaily, describeRule, OVERLAP_POLICIES, MISSED_POLICIES,
 } from '../shared/schedule/recurrence.mjs';
 import { proseHead } from './ask/redact.mjs';
+import { TICKET_AFTER_POLICIES, checkIfMissed, normGrace, normMaxFailures } from './schedule-fields.mjs';
+
+export {
+  AFTER_POLICIES, TICKET_AFTER_POLICIES, checkAfterPolicy, checkGraceMin, checkIfMissed, checkMaxFailures, checkRunAt,
+} from './schedule-fields.mjs';
 
 export const TICKET_STATUSES = ['scheduled', 'firing', 'fired', 'canceled', 'skipped', 'missed', 'failed'];
 /** An after-ticket's run_at until its gate opens: an older build's dueTickets never sees it (spec D11). */
 export const AFTER_RUN_AT = '9999-12-31T00:00:00.000Z';
-export const AFTER_POLICIES = ['done', 'any'];
-/** What a ticket may store (plan 04 C2): the HTTP doors keep checking AFTER_POLICIES, so only core writes `hold` (a run
- *  sequence's later members). Under hold a bad or gone run before keeps the ticket waiting instead of missing it. */
-export const TICKET_AFTER_POLICIES = Object.freeze([...AFTER_POLICIES, 'hold']);
 const AFTER_KINDS = ['ticket', 'pipeline'];
 /** Ticket states that still occupy their schedule's single "next occurrence" slot. */
 const OPEN_TICKET = ['scheduled', 'firing'];
@@ -207,15 +208,6 @@ function normAfter(after) {
   const kind = String(after.kind || '');
   const id = typeof after.id === 'string' ? after.id.trim() : '';
   return AFTER_KINDS.includes(kind) && id ? { kind, id } : null;
-}
-
-function normGrace(v, fallback = 360) {
-  const n = Number(v);
-  return Number.isSafeInteger(n) && n >= 0 && n <= 10080 ? n : fallback;
-}
-function normMaxFailures(v, fallback = 3) {
-  const n = Number(v);
-  return Number.isSafeInteger(n) && n >= 0 && n <= 100 ? n : fallback;
 }
 
 // ── tickets ──────────────────────────────────────────────────────────────────
@@ -479,7 +471,7 @@ export const BAD_PIPELINE_REASON = { error: 'ended with an error', stopped: 'was
  *  BAD_PIPELINE_REASON answers for it. Read off PIPELINE_REF_SQL / CHAIN_PIPELINE_SQL's `resumable` column. */
 const resumableInterrupted = (row) => row.status === 'interrupted' && !!row.resumable;
 
-/** When a working run's own clock started (epoch ms): `elapsed_since - elapsed_ms` (src/core/artifacts.mjs keeps the run
+/** When a working run's own clock started (epoch ms): `elapsed_since - elapsed_ms` (src/core/runs/run-record.mjs keeps the run
  *  clock), so `now - runningSince` is its run time, right across a pause and resume (`started_at` keeps the first start).
  *  Null while the row is not working (LIVE_PIPELINE) or has no clock. Pure: it never reads the clock. */
 export function runningSinceOf(row) {
@@ -845,7 +837,7 @@ export function runChains({ isLive = null, keepDone = false, stoppedOnly = false
       // One ship flow: Create PR needs a project run on its own branch; `stacks` = it started from the previous run's.
       canPr: !!(branch && branch.feature && !branch.branchDeleted), stacks: !!(t && t.source_from_previous),
       endedAt: (row && (row.updated_at || row.started_at)) || null,
-      // The `#history/<key>/<id>` key, exactly as listAllPipelines builds it (artifacts.mjs ~2339).
+      // The `#history/<key>/<id>` key, exactly as listAllPipelines builds it (runs/run-history.mjs).
       historyKey: !row ? null : row.target === 'workspace' && row.workspace_key ? `workspaces/${row.workspace_key}` : row.project_key || null,
       projectKey, workspaceId: (row && row.workspace_key) || (t && t.workspace_id) || null, projectDir: (t && t.project_dir) || null,
       // The run's own status and, while it works, its run clock (the Schedules page's line head: paused, was stopped, N min).
@@ -1021,7 +1013,8 @@ export function updateSchedule(id, patch = {}, { now = Date.now(), by = undefine
   }
   if (patch.maxFailures !== undefined) { sets.push('max_failures = ?'); args.push(normMaxFailures(patch.maxFailures, s.maxFailures)); }
   if (patch.ifMissed !== undefined) {
-    if (!MISSED_POLICIES.includes(patch.ifMissed)) throw new Error(`ifMissed must be one of ${MISSED_POLICIES.join(' | ')}`);
+    const v = checkIfMissed(patch.ifMissed, 'ifMissed');
+    if (!v.ok) throw new Error(v.error);
     sets.push('if_missed = ?'); args.push(patch.ifMissed);
   }
   if (patch.graceMin !== undefined) { sets.push('grace_min = ?'); args.push(normGrace(patch.graceMin, s.graceMin)); }

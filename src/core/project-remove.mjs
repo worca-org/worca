@@ -2,9 +2,9 @@
 // Remove project: what refuses it and what it takes with it. DELETE /api/projects and `worca remove` both go through
 // removeProjectChecked, so the CLI never drops a project whose run is still going or parked (a paused run whose
 // project is gone can never be resumed), and never leaves its schedules behind to fire on a missing target.
-// Its own module: projects.mjs sits in an import cycle with the run store and the scheduler.
+// Its own module: scheduler.mjs imports projects.mjs, so these checks cannot stand there.
 
-import { reconcileStaleRunning } from './artifacts.mjs';
+import { reconcileStaleRunning } from './runs/run-ownership.mjs';
 import { canon } from './checkout.mjs';
 import { getDb } from './db.mjs';
 import { samePath } from './project-kind.mjs';

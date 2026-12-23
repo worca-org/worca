@@ -302,7 +302,7 @@ test('an ended run\'s card says the size of its change from the server\'s read (
   h.facts.destroy();
 });
 
-/** The tab's copy of a run it got from a hello after the run ended (app.js makeRun + onHello): its graph and its
+/** The tab's copy of a run it got from a hello after the run ended (runs/run-store.mjs makeRun + app.js onHello): its graph and its
  *  status, none of what it did. */
 const helloCopy = (status, over = {}) => ({ stepper: moment(3).stepper, status, steps: [], active: [], tokens: {},
   wireDeliveries: {}, gate: null, pendingQuestion: null, endReached: undefined, elapsedMs: null, elapsedSince: null, ...over });

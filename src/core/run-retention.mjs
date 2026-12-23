@@ -4,20 +4,24 @@
 // local branch (archivePipeline; the row and its cost stay for Statistics). Off unless set.
 //
 // An archive deletes the local feature branch, so a run whose branch holds commits that exist nowhere
-// else (no other local branch or remote-tracking ref contains its tip) is skipped, as is every run
-// archive itself refuses (retained work, a checked-out run). Nothing is ever forced.
+// else (no other local branch or remote-tracking ref contains its tip) is skipped, as is a run whose own
+// folder has the only copy of its work (Archive removes it): a Folder run whose changes nobody applied or
+// discarded, a run without a project whose files could not be moved, a checkout whose work was never
+// committed. So is every run archive itself refuses (retained work, a checked-out run). Nothing is ever forced.
 
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { promisify } from 'node:util';
+import { join } from 'node:path';
 import { getDb } from './db.mjs';
-import { readPipelineByKey } from './artifacts.mjs';
+import { worcaHome } from './home.mjs';
+import { readPipelineByKey } from './runs/run-lookup.mjs';
+import { findPipelineRowById } from './runs/run-rows.mjs';
+import { appendAuditById } from './runs/run-record.mjs';
+import { cameBackFor, folderApplyRetainFor, openCopiesOf, unharvestedWorkFor } from './runs/run-state.mjs';
+import { onlyOnThisBranch } from './runs/branch-keep.mjs';
 import { archivePipeline } from './pipeline-delete.mjs';
-import { guardedGitEnvSync } from './git-guard.mjs';
-import { gitAnswered, gitAvailable } from './git-available.mjs';
+import { uncommittedCheckoutsOf, withRunLock } from './checkout.mjs';
 import { ENDED } from '../shared/run-status.mjs';
 
-const run = promisify(execFile);
 const MAX_PER_SWEEP = 50;   // archives per sweep: one sweep never holds the server for long; the next one carries on
 
 /** [repoDir, feature] for every branch this run kept, single project or workspace member. Pure. */
@@ -32,20 +36,6 @@ export function keptBranches(state) {
   return state.projectDir && state.branch?.feature ? [[state.projectDir, state.branch.feature]] : [];
 }
 
-/** True when `feature`'s tip is reachable only from `feature` itself: archiving would lose commits. */
-export async function onlyOnThisBranch(repoDir, feature) {
-  if (!existsSync(repoDir) || !gitAvailable()) return false;   // no repo, no branch to lose
-  const env = guardedGitEnvSync(repoDir);
-  try {
-    await run('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${feature}`], { cwd: repoDir, env, timeout: 10_000 });
-  } catch (err) { return !gitAnswered(err); }                     // git says it is gone; a git that gave no answer: keep it
-  try {
-    const { stdout } = await run('git', ['for-each-ref', '--contains', `refs/heads/${feature}`, '--format=%(refname)', 'refs/heads', 'refs/remotes'],
-      { cwd: repoDir, env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
-    return !stdout.split('\n').some((r) => r && r !== `refs/heads/${feature}`);
-  } catch { return true; }                                        // cannot tell: keep it
-}
-
 /**
  * Archive the finished runs last updated more than `days` ago. Never throws.
  * @returns {Promise<{ archived: string[], skipped: Array<{ id:string, reason:string }> }>}
@@ -54,26 +44,66 @@ export async function pruneOldRuns({ days, now = Date.now() } = {}) {
   const out = { archived: [], skipped: [] };
   if (!Number.isInteger(days) || days < 1) return out;
   const cutoff = new Date(now - days * 86_400_000).toISOString();
-  let rows;
-  try {
-    rows = getDb().prepare(`SELECT id, project_key, workspace_key, target FROM pipelines
+  const due = (more, ...args) => getDb().prepare(`SELECT id, project_key, workspace_key, target FROM pipelines
       WHERE archived_at IS NULL AND status IN (${ENDED.map(() => '?').join(', ')}) AND COALESCE(updated_at, started_at) < ?
-      ORDER BY updated_at`).all(...ENDED, cutoff);
-  } catch { return out; }
-  for (const row of rows) {
+      ${more}`).all(...ENDED, cutoff, ...args);
+  let rows;
+  try { rows = due('ORDER BY updated_at'); } catch { return out; }
+  for (const { id } of rows) {
     if (out.archived.length >= MAX_PER_SWEEP) break;
-    const scope = row.target === 'workspace' && row.workspace_key ? { workspaceKey: row.workspace_key } : { key: row.project_key };
-    try {
-      const storeKey = scope.workspaceKey ? `workspaces/${scope.workspaceKey}` : scope.key;
-      const { state } = (await readPipelineByKey(storeKey, row.id)) || {};
-      let unpushed = null;
-      for (const [dir, feature] of keptBranches(state)) if (await onlyOnThisBranch(dir, feature)) { unpushed = feature; break; }
-      if (unpushed) { out.skipped.push({ id: row.id, reason: `branch ${unpushed} has commits on no other branch` }); continue; }
-      await archivePipeline({ ...scope, id: row.id });
-      out.archived.push(row.id);
-    } catch (err) {
-      out.skipped.push({ id: row.id, reason: err?.message || String(err) });
-    }
+    // Alone on the run from the first look: a Check out or an Apply to folder that was asked first is done by then, and
+    // counts below. The list can be minutes old, so the row is asked for again.
+    await withRunLock(id, async () => {
+      const [row] = due('AND id = ?', id);
+      if (!row) return;
+      const skip = await whyKept(row);
+      if (skip) { out.skipped.push({ id, reason: skip }); return; }
+      await archivePipeline({ ...scopeOf(row), id });
+      out.archived.push(id);
+    }).catch((err) => { out.skipped.push({ id, reason: err?.message || String(err) }); });
   }
   return out;
+}
+
+/**
+ * Finish the archives that a stop of the server cut short: an archive marks its run before anything goes, and the run's
+ * artifact rows go last. At boot, before the sweep of the run folders. Never throws.
+ * @param {{ log?: (level:string, msg:string) => void }} [args]
+ * @returns {Promise<string[]>} the runs whose archive is done now
+ */
+export async function finishCutShortArchives({ log = (level, msg) => console[level === 'warn' ? 'warn' : 'log'](`[worca] ${msg}`) } = {}) {
+  const done = [];
+  const cutShort = (more, ...args) => getDb().prepare(`SELECT id, project_key, workspace_key, target FROM pipelines
+      WHERE archived_at IS NOT NULL AND id IN (SELECT pipeline_id FROM artifacts) ${more}`).all(...args);
+  let rows;
+  try { rows = cutShort('ORDER BY archived_at'); } catch { return done; }
+  for (const { id } of rows) {
+    await withRunLock(id, async () => {
+      const [row] = cutShort('AND id = ?', id);   // a Delete that was asked first may have finished it
+      const back = row && cameBackFor(findPipelineRowById(id));
+      if (back) { log('warn', `did not finish the archive of run ${id}: ${back.members.map((m) => m.worktreeDir || m.copyDir).join(', ')} came back since, and may hold work that is nowhere else; ${back.wayOut}`); return; }
+      if (!row || !(await archivePipeline({ ...scopeOf(row), id }))) return;
+      appendAuditById(id, 'Run archived: the server had stopped in the middle of it.');
+      log('info', `finished the archive of run ${id}`);
+      done.push(id);
+    }).catch((err) => log('warn', `could not finish the archive of run ${id}: ${err?.message || err}`));
+  }
+  return done;
+}
+
+const scopeOf = (row) => (row.target === 'workspace' && row.workspace_key ? { workspaceKey: row.workspace_key } : { key: row.project_key });
+
+/** Why the clean-up leaves this run alone, or null: work that would go with it. */
+async function whyKept(row) {
+  const full = findPipelineRowById(row.id);
+  if (folderApplyRetainFor(full)) return 'its Folder changes are neither applied nor discarded';
+  // Its folder was moved away, or its disk is not there: only a person can say that its changes may go.
+  if (openCopiesOf(full).some(([, br]) => br.changes?.state === 'pending') && !existsSync(join(worcaHome(), 'runs', full.id))) return 'its copy with changes nobody applied cannot be found now';
+  if (unharvestedWorkFor(full)) return 'its files are only in the run\'s own folder';
+  const [dirty] = await uncommittedCheckoutsOf(full);
+  if (dirty) return `uncommitted work in ${dirty}`;
+  const scope = scopeOf(row);
+  const { state } = (await readPipelineByKey(scope.workspaceKey ? `workspaces/${scope.workspaceKey}` : scope.key, row.id)) || {};
+  for (const [dir, feature] of keptBranches(state)) if (await onlyOnThisBranch(dir, feature)) return `branch ${feature} has commits on no other branch`;
+  return null;
 }

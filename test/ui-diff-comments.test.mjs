@@ -33,6 +33,7 @@ function armsFor(box) {
     if (/\/comments\/dc_[0-9a-f]{8}$/.test(url) && method === 'PATCH') { box.calls.push(['PATCH', url, opts.body]); return ok({ comment: {} }); }
     if (/\/comments\/dc_[0-9a-f]{8}$/.test(url) && method === 'DELETE') { box.calls.push(['DELETE', url]); return ok({ ok: true }); }
     if (url.endsWith('/comments') && method === 'POST') { box.calls.push(['POST', url, opts.body]); return ok({ comment: {} }); }
+    if (url.endsWith('/comments') && box.cutOff) return Promise.resolve({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } });
     if (url.endsWith('/comments')) return ok({ comments: box.comments, patchAvailable: box.patchAvailable });
     // The Ask panel mounts with the app and openSheet() hits its thread endpoints.
     // Answer them blandly so the hand-off case does not depend on the chat API.
@@ -45,7 +46,7 @@ function armsFor(box) {
 
 // `results` must be non-null or there is no Diff tab at all (the guard is
 // `if (!results)` — falsy, so `{}` would NOT take the empty branch, but it would
-// produce no file rows either). `changedFiles` is what hdDiffFileRows turns into
+// produce no file rows either). `changedFiles` is what diffFileRows turns into
 // the file list, so it has to name the fixture's paths.
 const cmtResults = (files) => ({
   summary: { filesNew: 0, filesChanged: files.length, filesDeleted: 0, linesAdded: 2, linesRemoved: 1, blockingIssues: 0, nitpicks: 0 },
@@ -116,7 +117,7 @@ const WS_ROW = { ...ROW, projectKey: WS_KEY, target: 'workspace', workspaceName:
 const WS_URL = `/api/workspaces/wks-team-0000abcd/runs/${ROW.id}`;
 const WS_HASH = `history/${WS_KEY}/${ROW.id}/details/diff`;
 // The '# <key>' marker is what makes splitPatchSections stamp `project` on the
-// section, and results.perProject is what makes hdDiffFileRows stamp it on the
+// section, and results.perProject is what makes diffFileRows stamp it on the
 // file row. Both are needed, and they must agree.
 const WS_PATCH = `# team-00000001\n${CMT_PATCH}`;
 const wsResults = () => ({
@@ -186,7 +187,7 @@ test('hovering a row arms the + button; Cmd+Enter POSTs the exact anchor', async
   const btn = doc.querySelector('.hd-cmt-add');
   assert.ok(btn, 'armed on hover');
   assert.equal(btn.parentElement.className, 'hd-dl-code',
-    'in the code cell, NEVER in .hd-dl-src — hdApplyHighlights replaceChildren()s that span');
+    'in the code cell, NEVER in .hd-dl-src — applyHighlights replaceChildren()s that span');
   click(window, btn);
   const ta = doc.querySelector('.hd-cmt-input');
   assert.ok(ta, 'the composer opened under the row');
@@ -234,7 +235,7 @@ test('a fast double Cmd+Enter posts exactly once, for a comment and for a reply'
 
 test('the + button refuses to arm on a row with no number on either side', async () => {
   // An unparseable @@ header leaves every row with oldNo === newNo === null, and
-  // hdDiffRow stamps data-old/-new as '' — not anchorable, so no affordance.
+  // diffRow stamps data-old/-new as '' — not anchorable, so no affordance.
   const broken = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ nonsense @@\n+one\n';
   const ctx = await bootComments({ patch: broken });
   const { window } = ctx;
@@ -487,6 +488,18 @@ test('a diff-comments-changed frame for THIS run repaints in place; one for anot
   await settle(ctx.window, 8);
   assert.ok(ctx.calls.filter((c) => c.url.endsWith('/comments')).length > before, 'this run: refetched');
   assert.ok(ctx.window.document.querySelector('[data-comment-id="dc_00000001"]'), 'card rendered in place');
+});
+
+test('a reload whose answer cannot be read keeps the cards it has', async () => {
+  const ctx = await bootComments({ pokes: true, comments: [cmt()] });
+  const doc = ctx.window.document;
+  const asked = () => ctx.calls.filter((c) => c.url.endsWith('/comments')).length;
+  const before = asked();
+  ctx.cbox.cutOff = true;
+  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'diff-comments-changed', storeKey: KEY, pipelineId: ROW.id }) });
+  await settle(ctx.window, 8);
+  assert.ok(asked() > before, 'it was asked for');
+  assert.ok(doc.querySelector('[data-comment-id="dc_00000001"]'), 'the card stays');
 });
 
 test('a poke never re-fetches /diff and never resets the window cursor', async () => {

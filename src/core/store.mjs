@@ -11,11 +11,13 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { blockedGitFile, gitPlace, readGitPointer } from './git-pointer.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
-import { worcaHome } from './projects.mjs';
+import { worcaHome } from './home.mjs';
 import { NO_ANSWER_MS, SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
 import { NO_PROJECT_KEY, isNoProjectKey, WORK_DIR_NAME } from '../shared/no-project.mjs';
+import { PROJECT_KEY_RE } from '../shared/project-key.mjs';
 
 export { NO_PROJECT_KEY, isNoProjectKey } from '../shared/no-project.mjs';
+export { PROJECT_KEY_RE } from '../shared/project-key.mjs';
 
 const _keyCache = new Map();
 
@@ -193,11 +195,6 @@ export function canonicalRootKnown(projectDir) {
   const hit = _rootCache.get(dir);
   return !!(hit && marker && hit.marker === marker && existsSync(hit.common) && live(hit));
 }
-
-/** The SHAPE projectKey() produces — `<slug>-<sha1[:8]>`, lowercase. One source of truth for the
- *  readers that validate a key before a lookup or a path join (ui/server.mjs' /api/memory routes),
- *  next to WORKSPACE_KEY_RE's role in workspaces.mjs. */
-export const PROJECT_KEY_RE = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;
 
 const PIPELINE_ID_RE = /^[0-9a-f]{8}$/;
 

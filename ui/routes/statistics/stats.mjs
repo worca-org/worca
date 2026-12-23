@@ -2,10 +2,9 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { brokerEnabled, brokerUsageSummary, foldUsageByPerson } from '../../../src/core/broker-client.mjs';
 import { getStats, reviewQuality } from '../../../src/core/stats.mjs';
-import { badRequest } from '../../server.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // GET /api/stats?range=today|week|month|lastMonth|custom|all[&from&to][&tag…][&person][&groupBy][&byTag=1[&tagKey…]][&report=1]

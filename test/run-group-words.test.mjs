@@ -50,7 +50,7 @@ test('board 4: a run failed, a run was stopped, the last run failed', () => {
     labels: { 'seq-skip': 'End here', 'seq-retry': 'Retry run 5' } });
 });
 
-// Rows built the way app.js memberRun / runsGroupItem send them: a History member's run carries status, pr and elapsedMs
+// Rows built the way runs/run-items.mjs memberRun / runsGroupItem send them: a History member's run carries status, pr and elapsedMs
 // only (no durationMs, errorSummary, stoppedAt on a live-less member, and no group pr).
 const histRun = (status, extra = {}) => ({ status, pr: null, ...extra });
 const hist = (kind, runs, over = {}) => groupRow({ id: 'g_h', groupKind: kind, title: 'T', groupName: 'worca', cost: null,
@@ -286,6 +286,15 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
     { position: 2, title: 'R2', ticketId: 't2', run: { ticket: { status: 'scheduled', after: { index: 1 } } } }] }, { now: NOW });
   const w = groupCard(wait, { now: NOW });
   assert.deepEqual(act(w), { title: 'Waiting to start', help: 'starts after run 1', verbs: ['start-now', 'cancel'], labels: { 'start-now': 'Start now', cancel: 'Cancel' } });
+  // A start time is told in the page's own clock; without one the words keep the shared 24-hour time.
+  const runAt = '2026-10-18T13:45:00Z';
+  const timed = groupRow({ id: 'g', groupKind: 'chain', title: 'T', cost: null, members: [{ position: 1, title: 'R1', ticketId: 't1', run: { ticket: { status: 'scheduled', runAt } } }] }, { now: NOW });
+  const said = groupCard(timed, { now: NOW, at: () => '1:45 PM' });
+  assert.deepEqual([said.sub, said.action.help], ['starts 1:45 PM', 'starts 1:45 PM']);
+  assert.match(groupCard(timed, { now: NOW }).sub, /^starts \d\d:\d\d$/);
+  assert.match(groupHeadline(timed).sub, /^starts \d\d:\d\d$/);
+  const held = groupRow({ id: 'g', groupKind: 'chain', title: 'T', cost: null, members: [{ position: 1, title: 'R1', ticketId: 't1', run: { ticket: { status: 'scheduled', runAt, held: true } } }] }, { now: NOW });
+  assert.equal(groupCard(held, { now: NOW, at: () => '1:45 PM' }).sub, '', 'a held ticket starts at no time');
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);

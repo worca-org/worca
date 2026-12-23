@@ -6,7 +6,7 @@ import {
   validateDesignPayload, validateDesignPins, renderDesignBlock, validateDesignQuestions, validateDesignAnswers,
   designAnswersEventPrompt, validateDesignRequest, designRoundSummary, DESIGN_LIMITS, ATTACH_NOTE_MAX, attachmentNote,
   DESIGN_VERDICTS, validateDesignDecision, decideDesignTask, givenId, FROM_NOTE_MAX, fromDesignNote,
-} from '../src/core/ask/design-payload.mjs';
+} from '../src/core/design/chat/design-payload.mjs';
 
 const D = { id: 'd_0123456789ab', title: 'ShipRadar', kind: 'web', status: 'done', version: 3, fast: false, projectKey: null };
 const P = { sections: [{ id: 'hero', job: 'Hero' }, { id: 'pricing', job: 'Pricing' }] };
@@ -164,7 +164,7 @@ test('attachmentNote: the upload names line, bounded so a brief at its limit plu
 // 2026-11-10: a card draws what the question needs. `fields` compiles to an ask form (src/shared/forms), so the card is
 // held to the same answer schema, layout and renderer as an agent's form ask.
 test('design_questions fields: each component compiles to a catalog widget; gate 1 has the last word', async () => {
-  const { compileDesignFields, DESIGN_FIELD_WIDGETS } = await import('../src/core/ask/design-payload.mjs');
+  const { compileDesignFields, DESIGN_FIELD_WIDGETS } = await import('../src/core/design/chat/design-payload.mjs');
   assert.deepEqual([...DESIGN_FIELD_WIDGETS], ['select', 'multiselect', 'text', 'textarea', 'number', 'slider', 'toggle', 'date', 'note']);
   const fields = [
     { id: 'name', widget: 'text', label: 'Product name', placeholder: 'Acme' },
@@ -222,7 +222,7 @@ test('a fields card: answers are held to its own schema; the event turn quotes w
 });
 
 test('renderDesignBlock: the pictures line says whether the next round can have pictures made', async () => {
-  const { picturesLine } = await import('../src/core/ask/design-payload.mjs');
+  const { picturesLine } = await import('../src/core/design/chat/design-payload.mjs');
   const line = (design, ready) => renderDesignBlock({ design, plan: null, build: null, pins: [], picturesReady: ready }).split('\n').find((l) => l.startsWith('pictures:'));
   assert.equal(line(D, true), 'pictures: on');
   assert.equal(line(D, false), 'pictures: not set up (no image service: Providers › Image generation)');

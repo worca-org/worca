@@ -33,8 +33,8 @@ function files(dir, re) {
 const STAGE_FILES = Object.freeze({
   // the product: browser modules, routes, server, tools and core, Ask worca's own folder aside (the slash keeps
   // src/core/ask-files.mjs here)
-  code: () => [...files('ui/public', /\.(mjs|js|html|css)$/), ...files('ui/routes', /\.mjs$/), 'ui/server.mjs', ...files('tools', /\.mjs$/),
-    ...files('src', /\.mjs$/).filter((f) => !f.startsWith('src/core/ask/'))],
+  code: () => [...files('ui/public', /\.(mjs|js|html|css)$/), ...files('ui/routes', /\.mjs$/), 'ui/server.mjs',
+    ...files('ui/server', /\.mjs$/), ...files('tools', /\.mjs$/), ...files('src', /\.mjs$/).filter((f) => !f.startsWith('src/core/ask/'))],
   // the docs a user reads today; released changelogs and docs/plans/ are history
   docs: () => [...readdirSync(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`), 'docs/changelog/unreleased.md'],
   ask: () => files('src/core/ask', /\.(mjs|js|md)$/),

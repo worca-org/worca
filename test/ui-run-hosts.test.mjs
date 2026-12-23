@@ -10,6 +10,8 @@ import { createGraphView } from '../ui/public/graph/view.mjs';
 import { manifestPortsFn, manifestTemplate } from '../src/shared/graph/manifest.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { NODE_W } from '../src/shared/graph/geometry.mjs';
+import { agentNodeIdSet, nodeLabelLookup } from '../ui/public/run-page/agent-groups.mjs';
+import { histCountsLine, isGraphRun } from '../ui/public/runs/step-model.mjs';
 
 const MANIFEST = {
   version: 2, template: { id: 'wf_t', name: 'T' },
@@ -561,7 +563,7 @@ test('label helpers (incl. nodeLabelLookup/agentNodeIdSet) read the v2 graph; a 
       np.onState(r, { status: 'running', stepper: MANIFEST, active: [{ nodeId: 'n_a', executionId: 'x:n_a:1' }],
         steps: [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, status: 'start', activeMs: 10, startedAt: '2026-08-26T10:00:00Z' }],
         endReached: false, result: null, warnings: [], wireDeliveries: {}, gate: null });
-      assert.equal(np.isGraphRun(r), true);
+      assert.equal(isGraphRun(r), true);
       assert.deepEqual(np.activeNodes(r).map((a) => a.nodeId), ['n_a']);
       assert.equal(np.statusPill(r).text, 'Planner');
       assert.equal(np.runDotClass(r), 'violet');
@@ -589,22 +591,20 @@ test('label helpers (incl. nodeLabelLookup/agentNodeIdSet) read the v2 graph; a 
       // A run whose manifest has not arrived yet: no active agent to name, and the
       // v1 phaseKey switch that used to name a phase is gone.
       const bare = np.makeRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'running' });
-      assert.equal(np.isGraphRun(bare), false);
+      assert.equal(isGraphRun(bare), false);
       assert.equal(np.statusPill(bare).text, 'Running');
       assert.equal(np.runDotClass(bare), 'peach');
     } },
-    { name: 'nodeLabelLookup and agentNodeIdSet read a v2 manifest\'s graph.nodes (labels; agent ids only)', run: async () => {
-      const window = await bootApp();
-      const np = window.__np;
-      const label = np.nodeLabelLookup(MANIFEST);
+    { name: 'nodeLabelLookup and agentNodeIdSet read a v2 manifest\'s graph.nodes (labels; agent ids only)', run: () => {
+      const label = nodeLabelLookup(MANIFEST);
       assert.equal(label('n_a'), 'Planner');
       assert.equal(label('n_end'), 'End');
       assert.equal(label('nope'), 'nope', 'unknown ids fall back to the id');
-      assert.deepEqual([...np.agentNodeIdSet(MANIFEST)], ['n_a'], 'flow nodes are never Agents-dropdown groups');
+      assert.deepEqual([...agentNodeIdSet(MANIFEST)], ['n_a'], 'flow nodes are never Agents-dropdown groups');
       // v1 manifests keep today's shim-cell readers.
       const v1 = { version: 1, steps: [{ kind: 'agents', nodes: [{ id: 's0_0', uiPhase: 'plan', label: 'Plan' }] }], feedbacks: [] };
-      assert.equal(np.nodeLabelLookup(v1)('s0_0'), 'Plan');
-      assert.deepEqual([...np.agentNodeIdSet(v1)], ['s0_0']);
+      assert.equal(nodeLabelLookup(v1)('s0_0'), 'Plan');
+      assert.deepEqual([...agentNodeIdSet(v1)], ['s0_0']);
     } },
     { name: 'runDotClass on a v2 run uses the PULSING dot families only', run: async () => {
       const window = await bootApp();
@@ -624,11 +624,11 @@ test('isGraphRun is false for a REAL v1 stepper object, not just for a null one'
   const window = await bootApp();
   const np = window.__np;
   const v1 = np.makeRun({ runId: 'r9', title: 't', projectDir: '/p', status: 'running' });
-  assert.equal(np.isGraphRun(v1), false, 'a null stepper is not a graph run');
+  assert.equal(isGraphRun(v1), false, 'a null stepper is not a graph run');
   // A truthiness check (`!!r.stepper`) passes the null case and fails THIS one.
   np.onState(v1, { status: 'running', stepper: { version: 1, steps: [{ kind: 'agents', nodes: [{ id: 's0_0', uiPhase: 'plan', label: 'Plan' }] }], feedbacks: [] } });
   assert.ok(v1.stepper, 'the v1 manifest was adopted');
-  assert.equal(np.isGraphRun(v1), false, 'stepper.version 1 is NOT a graph run');
+  assert.equal(isGraphRun(v1), false, 'stepper.version 1 is NOT a graph run');
   assert.equal(np.statusPill(v1).text, 'Running', 'and a frozen v1 run names no agent');
 });
 
@@ -761,9 +761,9 @@ test('the run page mounts the graph and it survives a shim-signature change', as
   window.location.hash = '';
 });
 
-test('openRunArtifact reads the End chip through the by-id route on Running and the keyed routes on History, titling the viewer with the file name', async () => {
+test('openRunArtifact reads the End chip by the pipeline id for a going run and for a saved project or workspace run, titling the viewer with the file name', async () => {
   await checkRows([
-    { name: 'openRunArtifact reads the End chip through the by-id route on Running and the keyed routes on History', run: async () => {
+    { name: 'openRunArtifact reads the End chip by the pipeline id, whichever page or store the run is in', run: async () => {
       const window = await bootApp();
       const np = window.__np;
       const urls = [];
@@ -772,16 +772,16 @@ test('openRunArtifact reads the End chip through the by-id route on Running and 
       r.pipelineId = 'abcd1234';
       await np.openRunArtifact({ run: r, runId: 'r1' }, '/tmp/p/plan.md');
       await np.openRunArtifact({ run: { id: 'p1' }, runId: 'p1', record: { projectKey: 'proj-alpha-00000001' } }, '/tmp/p/plan.md');
-      await np.openRunArtifact({ run: { id: 'p1' }, runId: 'p1', record: { projectKey: 'workspaces/wks-a-00000001', target: 'workspace' } }, '/tmp/p/plan.md');
-      // A path with no row behind it carries no size: the popup sizes it with a HEAD on the same family's download
+      await np.openRunArtifact({ run: { id: 'w1' }, runId: 'w1', record: { projectKey: 'workspaces/wks-a-00000001', target: 'workspace' } }, '/tmp/p/plan.md');
+      // A path with no row behind it carries no size: the popup sizes it with a HEAD on the same run's download
       // form before it pulls the text.
       assert.deepEqual(urls, [
         '/api/runs/abcd1234/artifact-raw/tmp/p/plan.md?download=1',
         '/api/runs/abcd1234/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
-        '/api/history/proj-alpha-00000001/p1/artifact-raw/tmp/p/plan.md?download=1',
-        '/api/history/proj-alpha-00000001/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
-        '/api/workspaces/wks-a-00000001/runs/p1/artifact-raw/tmp/p/plan.md?download=1',
-        '/api/workspaces/wks-a-00000001/runs/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
+        '/api/runs/p1/artifact-raw/tmp/p/plan.md?download=1',
+        '/api/runs/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
+        '/api/runs/w1/artifact-raw/tmp/p/plan.md?download=1',
+        '/api/runs/w1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
       ]);
       assert.equal(window.document.querySelector('.apv .apv-title').textContent, 'plan.md', 'the payload lands in the popup viewer');
       assert.equal(window.document.querySelectorAll('.apv').length, 1, 'one popup: each open replaced the last');
@@ -936,7 +936,7 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       assert.deepEqual((({ n, m }) => [n, m])(np.runStepLabel(r)), [1, 1]);
       assert.equal(np.paintRunWarnings, undefined, 'the banner painter is gone: the row says the warnings');
       assert.equal(np.progressText(r), 'Finished', 'the P5 line supersedes the "n/m done" counter (spec 2026-10-14 P12)');
-      assert.equal(np.histCountsLine({ ...r, stepper: MANIFEST }), '1 execution · 2 loop deliveries');
+      assert.equal(histCountsLine({ ...r, stepper: MANIFEST }), '1 execution · 2 loop deliveries');
       const v1 = np.makeRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'running' });
       assert.equal(np.progressText(v1), '', 'v1 runs have no progress line');
     } },
@@ -949,7 +949,7 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       const row = await needRowOf(window, 'r1');
       assert.deepEqual(needWords(row), ['warnings', DROP, ''], 'one warning, said once: no "+1 more"');
       assert.equal(row.querySelector('[data-act="details"]'), null, 'nothing more to open');
-      // The scheduler's own list, as it writes it at quiescence (scheduler.mjs): the line, then the dead ends.
+      // The scheduler's own list, as it writes it at quiescence (graph/dataflow.mjs): the line, then the dead ends.
       const QUIET = 'finished at quiescence: End not reached';
       const DEAD = 'dead-ended output: n_a.extra: fired with no wire';
       const q = np.upsertRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'done', kind: 'run', startedAt: '10:00:00', pendingQuestion: null });
@@ -1029,8 +1029,8 @@ test('History: the header meta carries the End chip; the Overview draws no quies
   assert.equal(link.title, '/tmp/p/plan.md');
   link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await new Promise((res) => setTimeout(res, 0));
-  assert.deepEqual(urls, ['/api/history/proj-alpha-00000001/p1/artifact-raw/tmp/p/plan.md?download=1',
-    '/api/history/proj-alpha-00000001/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md'], 'the keyed routes, through historyRunUrl (a HEAD sizes the file first)');
+  assert.deepEqual(urls, ['/api/runs/p1/artifact-raw/tmp/p/plan.md?download=1',
+    '/api/runs/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md'], 'by the run id (a HEAD sizes the file first)');
   np.paintHdHeaderMeta(screen, record, { state: { ...base, endReached: true, result: { type: 'void' } } });
   assert.equal(screen.querySelector('.hd-meta .hd-result').textContent, 'completed');
   np.paintHdHeaderMeta(screen, record, { state: { ...base, endReached: false, result: { type: 'md', path: '/tmp/p/plan.md' } } });
@@ -1529,4 +1529,147 @@ test('a `fill` monitor host (the chat run card\'s Expand overlay) fits into its 
   assert.ok(zoomOf(mon.host.querySelector('.gv-world')) < t.z, 'precondition: the clamp would shrink it');
   m.destroy();
   mon.m.destroy();
+});
+
+// ── the run page's own modules (ui/public/run-page/): what the saved and the live page set differently ──
+import { createAgentsTab, LIVE_AGENTS, SAVED_AGENTS } from '../ui/public/run-page/agents-tab.mjs';
+import { createLiveLog } from '../ui/public/run-page/live-log.mjs';
+import { createRunPages } from '../ui/public/run-page/page-adapter.mjs';
+import { createSessionsTab } from '../ui/public/run-page/sessions-tab.mjs';
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const emptyDoc = (html = '') => trackDom(new JSDOM(`<!doctype html><body>${html}</body>`, { url: 'http://localhost:4317/' })).window.document;
+
+test('the Agents tab: a saved run counts the sub-agents of a card, a live one names its cycle and asks for live figures', () => {
+  const doc = emptyDoc('<section></section>');
+  const sec = doc.querySelector('section');
+  const asked = [];
+  const render = createAgentsTab({ stepModelByNode: () => ({}), stepModelPillHtml: () => '', paintTelemetry: (host, id, opts) => asked.push([id, opts.live]) });
+  const model = { stepper: MANIFEST, telemetryId: 'p1', runEngine: 'claude',
+    steps: [{ nodeId: 'n_a', cycle: 2, status: 'start' }],
+    subAgents: [{ id: 's1', nodeId: 'n_a', cycle: 2, label: 'look around', status: 'running' }] };
+  render(sec, model, SAVED_AGENTS);
+  assert.equal(sec.querySelector('.hd-ag-meta').textContent, '1 sub-agent');
+  render(sec, model, LIVE_AGENTS);
+  assert.equal(sec.querySelector('.rd-ag-meta').textContent, 'cycle 2');
+  assert.deepEqual(asked, [['p1', false], ['p1', true]]);
+});
+
+test('the Sessions tab: a step\'s log button follows the page\'s Logs tab, and a rebuilt tab answers a click once', async () => {
+  const doc = emptyDoc('<section></section>');
+  const turn = { turnId: 't:s1:1', executionId: 'x:n_a:1', nodeId: 'n_a', attempt: 1, memberAgentId: 'T1', startedAt: '2026-10-28T10:42:01.000Z', durationMs: 1000, tokens: {}, memberUsd: 1, hostOverheadUsd: 0, costSource: 'harness', verdict: 'none' };
+  const session = { sid: 's1', label: 'Build', mode: 'subagents', engine: 'claude', status: 'closed', turns: 1, turnRows: [turn], history: [], reconcile: { ok: true, mismatches: [] } };
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ sessions: [session] }) });
+  try {
+    const opened = [];
+    const tab = createSessionsTab({ openLog: (ctx, executionId, nodeId) => opened.push([executionId, nodeId]), openDetailsTab: () => {}, isLive: () => true, isOver: () => false,
+      traysOf: () => null, liveCtx: (run) => ({ run }), currentRecord: (rec) => rec });
+    const saved = async (id, artifacts) => {
+      const sec = doc.body.appendChild(doc.createElement('section'));
+      tab.buildSaved(sec, { id }, { artifacts, state: { status: 'done', stepper: null, steps: [] } });
+      await tick(); await tick();
+      assert.ok(sec.querySelector('.rs-turns'), 'the session is drawn');
+      return sec.querySelector('button[data-log-exec]');
+    };
+    assert.equal((await saved('with-log', [{ kind: 'live-log' }])).dataset.minLevel, 'expert', 'the level of the saved page\'s Logs tab');
+    assert.equal(await saved('no-log', []), null, 'no saved log, no Logs tab, no button');
+    const sec = doc.querySelector('section');
+    const ctx = { run: { pipelineId: 'live-1', stepper: null, steps: [], status: 'running' } };
+    tab.buildLive(sec, ctx);
+    tab.buildLive(sec, ctx);   // the tab opened again
+    await tick(); await tick();
+    const log = sec.querySelector('button[data-log-exec]');
+    assert.equal(log.dataset.minLevel, 'advanced', 'the level of the live page\'s Logs tab');
+    log.click();
+    assert.deepEqual(opened, [['x:n_a:1', 'n_a']]);
+  } finally { globalThis.fetch = before; }
+});
+
+test('the live log: a new line the filter hides stays out of the pane, and a rebuilt tab flips the switch once', () => {
+  const doc = emptyDoc('<section></section>');
+  const sec = doc.querySelector('section');
+  const make = (html) => { const n = doc.createElement('div'); n.innerHTML = html; return n.firstElementChild; };
+  const log = createLiveLog({
+    buildBar: () => make('<div><select class="log-f log-f-source"></select><select class="log-f log-f-level"></select><select class="log-f log-f-step"></select><select class="log-f log-f-cycle"></select><input class="log-search"></div>'),
+    buildSwitch: () => make('<span class="switch autoscroll" role="switch"></span>'),
+    appendLogRec: (host, rec) => { const line = doc.createElement('p'); line.textContent = rec.text; host.appendChild(line); return null; },
+    trimLogDom: () => {}, copyLog: () => {}, pinToBottom: () => {}, openSection: () => sec,
+  });
+  const line = (source, text) => ({ source, level: 'info', text, stepIndex: 0, cycle: 1, ts: 1 });
+  const r = { runId: 'r1', logLines: [line('planner', 'plan'), line('reviewer', 'review')], autoscroll: true,
+    logFilter: { source: 'planner', level: '', step: '', node: '', execution: '', cycle: '', search: '', session: '', sessionMembers: [] } };
+  const shown = () => [...sec.querySelectorAll('.log p')].map((n) => n.textContent);
+  log.build(sec, { run: r });
+  log.build(sec, { run: r });   // the tab opened again
+  assert.deepEqual(shown(), ['plan']);
+  for (const rec of [line('reviewer', 'hidden'), line('planner', 'shown')]) { r.logLines.push(rec); log.append(sec, r); }
+  assert.deepEqual(shown(), ['plan', 'shown']);
+  sec.querySelector('.switch.autoscroll').click();
+  assert.equal(r.autoscroll, false, 'one click, one flip');
+});
+
+test('the page adapters: nothing opens below the Logs tab\'s level, a log that arrives late fills no other step\'s drawer, and the same tab is not opened twice', async () => {
+  const doc = emptyDoc('<div class="screen"><section class="rd-sec" data-sec="workflow"><div class="gv"></div></section></div>');
+  const win = doc.defaultView;
+  const screen = doc.querySelector('.screen');
+  const sec = doc.querySelector('section');
+  const logsCell = { tab: { level: 'advanced' }, sec: { scrollIntoView: () => {} } };
+  const tabs = { cells: new Map([['workflow', { sec, tab: {} }], ['logs', logsCell]]), activate: () => {} };
+  const modes = []; const fills = []; const reads = [];
+  const face = { open: () => {}, setLive: () => {}, body: doc.createElement('div') };
+  const record = { id: 'p1', projectKey: 'proj-1' };
+  const pages = createRunPages({
+    drawer: { mount: (host) => { host.__drawer = face; return face; }, fill: (host, recs, filter) => fills.push([recs.map((x) => x.text), filter.node]), append: () => {} },
+    tabsOf: () => tabs, liveState: () => ({ runId: 'r1', screen }), liveCtx: (r) => ({ run: r }), isOver: () => false,
+    setLiveFilter: (r, patch) => Object.assign(r.logFilter, patch), setLiveMode: (host, mode, tab) => { modes.push([mode, tab]); host.dataset.mode = mode; }, liveHash: (mode, tab) => `running/r1/${mode}/${tab}`,
+    savedState: () => ({ screen, record, id: 'p1', key: 'proj-1', data: { state: { steps: [] } } }), savedLogUrl: () => '/log', setSavedMode: () => {}, savedHash: () => 'history/proj-1/p1/details/logs',
+  });
+  const r = { runId: 'r1', stepper: null, steps: [], logLines: [{ text: 'line' }], logFilter: {} };
+  const graph = doc.querySelector('.gv');
+  const root = doc.documentElement;
+  const before = [globalThis.document, globalThis.fetch];
+  globalThis.document = doc;   // the interface level is read off the page
+  globalThis.fetch = () => new Promise((resolve) => reads.push(resolve));
+  try {
+    pages.mountLiveDrawer(sec, r);
+    root.dataset.level = 'simple';
+    pages.openStepLog(graph, { run: r }, 'x:n_a:1', 'n_a');
+    assert.deepEqual([r.logDrawer, fills], [undefined, []], 'below the Logs tab\'s level');
+    root.dataset.level = 'advanced';
+    pages.openStepLog(graph, { run: r }, 'x:n_a:1', 'n_a');
+    assert.deepEqual(fills, [[['line'], 'n_a']]);
+
+    // The live page's Logs tab, asked for twice: the address already says it, so the page is left alone.
+    pages.focusLogExecution({ run: r }, 'x:n_a:1', 'n_a');
+    pages.focusLogExecution({ run: r }, 'x:n_a:2', 'n_a');
+    assert.deepEqual(modes, [['details', 'logs']]);
+    assert.equal(win.location.hash, '#running/r1/details/logs');
+    assert.equal(r.logFilter.execution, 'x:n_a:2');
+
+    // The saved page: a second card is clicked while the log is still on its way.
+    fills.length = 0;
+    sec.__drawer = null;
+    pages.openSavedCard(screen, { node: 'n_a', label: 'First' }, () => {});
+    pages.openSavedCard(screen, { node: 'n_end', label: 'Second' }, () => {});
+    for (const answer of reads) answer({ ok: true, status: 200, text: async () => '{"text":"saved line"}\n' });
+    for (let i = 0; i < 6; i++) await tick();
+    assert.deepEqual(fills, [[['saved line'], 'n_end']], 'only the step the drawer shows now');
+  } finally { [globalThis.document, globalThis.fetch] = before; }
+});
+
+test('a live workspace run: its Diff tab asks where the files can be opened by the workspace, not by a folder', async () => {
+  const window = await bootApp();
+  const np = window.__np;
+  const urls = [];
+  globalThis.fetch = window.fetch = (u) => { urls.push(String(u)); return Promise.resolve({ ok: true, status: 200, json: async () => ({ patch: '', files: [], actions: [] }) }); };
+  const r = np.upsertRun({ runId: 'w1', title: 't', projectDir: '/p', workspaceId: 'wks-a-00000001', kind: 'workspace-run', status: 'running', startedAt: '10:00:00', pendingQuestion: null });
+  np.onState(r, { id: 'pw1', status: 'running', stepper: MANIFEST, active: [], steps: [] });
+  window.location.hash = 'running/w1/details/diff';
+  window.dispatchEvent(new window.Event('hashchange'));
+  for (let i = 0; i < 6; i++) await tick();
+  const scoped = urls.filter((u) => u.startsWith('/api/runs/pw1/actions'));
+  assert.ok(scoped.length, `the tab asked: ${urls.join(' ')}`);
+  for (const u of scoped) assert.equal(new URL(u, 'http://x').search, '?workspaceId=wks-a-00000001');
+  window.location.hash = '';
 });

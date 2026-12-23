@@ -67,11 +67,30 @@ test('Archive asks first only when it takes a run that could still resume; Delet
   const a = bulkConfirm('archive', planBulk('archive', [T('a', 'merged'), parked]));
   assert.equal(a.title, 'Archive 2 runs?');
   assert.equal(a.confirmLabel, 'Archive');
-  assert.equal(a.danger, true);
+  assert.deepEqual([a.danger, a.focus], [true, 'cancel'], 'a stray Enter keeps the runs, as for Delete');
   assert.match(a.message, /1 interrupted run can't be resumed afterwards: r\./);
   const d = bulkConfirm('delete', planBulk('delete', [parked]));
   assert.match(d.message, /1 interrupted run can't be resumed afterwards: r\./);
   assert.doesNotMatch(bulkConfirm('delete', planBulk('delete', [dead])).message, /resumed/);
+});
+
+test('Archive and Delete name the Folder changes nobody applied, and files that are nowhere else; a run they skip is not counted', () => {
+  const kept = T('f', 'ready', { status: 'done', unapplied: true });
+  const group = T('g', 'ready', { members: [T('m', 'ready', { status: 'done', unapplied: true }), T('w', 'working', { status: 'running', unapplied: true })] });
+  const one = bulkConfirm('archive', planBulk('archive', [T('a', 'merged'), kept]));
+  assert.deepEqual([one.title, one.confirmLabel, one.danger, one.focus, one.message],
+    ['Archive 2 runs?', 'Archive', true, 'cancel', '1 run holds changes that were not applied to your folder; they are deleted for good: f.']);
+  const both = /2 runs hold changes that were not applied to your folder; they are deleted for good: f, m\. Skipped 1 still running/;
+  for (const action of ['archive', 'delete']) assert.match(bulkConfirm(action, planBulk(action, [kept, group])).message, both, action);
+  const files = T('n', 'ready', { status: 'done', unapplied: true, noProject: true });
+  for (const action of ['archive', 'delete']) {
+    assert.ok(bulkConfirm(action, planBulk(action, [kept, files])).message.includes('1 run holds changes that were not applied to your folder; they are deleted for good: f. 1 run holds files that are nowhere else; they are deleted for good: n.'), action);
+  }
+  assert.equal(bulkConfirm('archive', planBulk('archive', [files, { ...files, id: 'm', title: 'm' }])).message, '2 runs hold files that are nowhere else; they are deleted for good: n, m.');
+  const parked = T('r', 'paused', { status: 'interrupted', unapplied: true });
+  assert.match(bulkConfirm('archive', planBulk('archive', [parked])).message, /can't be resumed afterwards: r\. 1 run holds changes/);
+  assert.doesNotMatch(bulkConfirm('stop', planBulk('stop', [T('s', 'working', { unapplied: true })])).message, /folder/, 'Stop keeps the copy');
+  assert.equal(bulkConfirm('restore', planBulk('restore', [kept])), null);
 });
 
 test('Restore asks nothing; Delete\'s confirm opens on Cancel (issue #948)', () => {
@@ -98,6 +117,13 @@ test('runBulk: a group stop cancels the waiting members first, then stops the li
   const r = await runBulk({ action: 'stop', groups: [{ id: 'grp_1', kind: 'user' }] }, fakeDeps(calls, MEMBERS));
   assert.deepEqual(calls, [['cancel', 't2'], ['cancel', 't3'], ['stop', 'p1']]);
   assert.deepEqual([r.done.map((d) => d.id), r.cancelled.map((d) => d.id), r.skipped], [['p1'], ['t2', 't3'], []]);
+});
+
+test('runBulk: what an archive could not take away is said with the run', async () => {
+  const deps = { ...fakeDeps([], []), resolve: (t) => ({ ...t, id: t.pipelineId, title: t.pipelineId, state: 'ready', status: 'done' }),
+    archive: async (t) => (t.id === 'p1' ? { ok: true, warnings: ['kept worca-cc/x: it has moved'] } : { ok: true, warnings: [] }) };
+  const r = await runBulk({ action: 'archive', targets: [{ pipelineId: 'p1' }, { pipelineId: 'p2' }] }, deps);
+  assert.deepEqual(r.done, [{ id: 'p1', title: 'p1', warnings: ['kept worca-cc/x: it has moved'] }, { id: 'p2', title: 'p2' }]);
 });
 
 test('runBulk: a plain Run-after chain arrives with its members inline and its waiting members are cancelled too', async () => {

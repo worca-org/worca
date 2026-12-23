@@ -1,7 +1,7 @@
 // ui/public/chat-settings-view.mjs
 // Pure DOM renderers for the Settings "Chat notifications" card
 // (chat-connectivity-design.md §4.8). Same contract as plugins-view.mjs:
-// detached elements, no fetch, no listeners — app.js owns I/O and mounting;
+// detached elements, no fetch, no listeners — settings/ask-cards.mjs owns I/O and mounting;
 // node:test drives these via jsdom. (One exception: the Ask web fields keep their own
 // dirty flag with input/change listeners on their detached wrapper — no I/O.)
 

@@ -16,6 +16,7 @@ import { normaliseDimension } from '../../src/shared/tag-dimensions.mjs';
 import { MODEL_ROLES, TEAM_ROLE_HARNESSES, ROLE_LABELS } from '../../src/shared/model-roles.mjs';
 import { fmtUsd, relTime as ageOf } from '../../src/shared/format.mjs';
 import { plural } from '../../src/shared/text.mjs';
+import { SKILL_HOOKS_TEXT } from '../../src/shared/skill-texts.mjs';
 export const POLICY_PAUSE_REASONS = Object.freeze(['cost_pipeline_policy', 'cost_total_policy']);
 
 const usd = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -1679,9 +1680,6 @@ function skillRowParts(doc, r) {
   return { tone, state, sub: r.state === 'needs-plugin' || !r.code ? `from ${r.plugin}` : facts.join(' · '), actBtn };
 }
 
-// P1's hooks finding text (skills registry U1: src/core/skills-registry/texts.mjs SKILL_HOOKS_TEXT — the browser cannot
-// import src/core, so a test pins the two equal).
-const SKILL_HOOKS_TEXT = "declares hooks; they run shell commands outside Worca's guardrails when the skill is used";
 // Skills registry spec §4.1: `${CLAUDE_PLUGIN_ROOT}` points into the plugin Worca generates for a set, not the source plugin.
 const SKILL_PLUGIN_ROOT_TEXT = "references its plugin's other files, so it may not work from a set";
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} kB`);

@@ -52,7 +52,7 @@ const DONE = (over = {}) => RUN({ status: 'done', steps: [row('n_plan', 1), row(
   branch: { source: 'main', feature: 'worca/seats' }, ...over });
 const PR = (over = {}) => ({ url: URL_PR, number: 1852, state: 'OPEN', ...over });
 
-/** run-model's clock rule (restated): "14:30" on the same day, "Sat 14:30" on another. */
+/** The clock rule of run-steps.mjs (restated): "14:30" on the same day, "Sat 14:30" on another. */
 function clockText(ms, now) {
   const day = (t) => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
   const hm = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(ms);

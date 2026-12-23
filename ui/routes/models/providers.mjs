@@ -6,7 +6,7 @@ import { freeDailyStatus } from '../../../src/core/openrouter-free.mjs';
 import { testSpeech } from '../../../src/core/speech.mjs';
 import { errorResponse } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // The signed-in person's model credentials, as the credential broker sees them
 // (docs/credential-broker.md). Status only: which slots have a key, never a key.

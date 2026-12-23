@@ -63,7 +63,7 @@
    tree's row is its arrow (turned down while open), its name and its count; its branches hang from a hairline under
    the arrow. The branch in use has the check. The list scrolls; the field stays, and so does the row of the tree
    whose branches are passing under it. */
-.rpc-tree-pop{position:fixed;z-index:60;display:flex;flex-direction:column;width:300px;max-width:calc(100vw - 16px);max-height:min(60vh,420px);padding:8px;}
+.rpc-tree-pop{display:flex;flex-direction:column;width:300px;max-height:min(60vh,420px);padding:8px;}
 .rpc-tree-find{flex-shrink:0;width:100%;}
 .rpc-tree{flex:1;min-height:0;margin-top:6px;overflow:auto;}
 .rpc-tree-root{outline:none;}

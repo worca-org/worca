@@ -8,13 +8,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readMcpStore } from '../mcp/store.mjs';
 import { MOCK_CONNECTOR_PATH } from '../mcp/mock-connector.mjs';
-import { findPipelineRowById, runDirForRow } from '../artifacts.mjs';
+import { findPipelineRowById, runDirForRow } from '../runs/run-rows.mjs';
 import { worcaHome } from '../projects.mjs';
 import { flagEnabled } from '../flags.mjs';
 import { resolveRunEngine } from '../settings-cascade.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { pickEngine } from '../../shared/graph/role-slots.mjs';
 import { CLAUDE_AI_RE, plainName, serverName } from '../../shared/workflow-tests/connector-name.mjs';
+import { FILE_SERVER_WHY, engineNoteLine, fileServerOffLine, pluginsEngineNoteLine } from '../../shared/workflow-tests/project-text.mjs';
 import { selectRunEngine } from '../engines/index.mjs';
 import { guardCall } from './guard-calls.mjs';
 import { createRedactor } from '../redact.mjs';
@@ -36,14 +37,9 @@ export const PREVIEW_CHARS = 80;
 const CALLS_MAX = 200;
 const seenFile = () => join(worcaHome(), 'workflow-tests', 'seen-connectors.json');
 const NO_TOOLS_WHY = 'Worca has no list of its tools; test it once in Connectors.';
-const FILE_SERVER_WHY = "Worca can't pretend for servers from a project file.";
 
-/** Board 30's line for a server from a project file (`.mcp.json` / worca's root config): Connectors cannot Test it. */
-export const fileServerOffLine = (name) => `${name} is switched off: ${FILE_SERVER_WHY}`;
-/** Board 30's line for steps on another engine (user decision 2026-10-27: pretend stays allowed, the dialog warns):
- *  `--strict-mcp-config` and the claude.ai belt are Claude Code's, so that engine's own MCP settings still load. */
-export const engineNoteLine = (label) => `Steps on ${label} can still use connectors from ${label}'s own settings. Pretend can't stop those.`;
-export { pluginsEngineNoteLine } from '../../shared/workflow-tests/project-text.mjs';
+/** What the Test a version dialog says of these servers and engines; the dialog reads the same lines. */
+export { fileServerOffLine, engineNoteLine, pluginsEngineNoteLine };
 
 export function standInDef(name, toolsFile, logFile) {
   return { type: 'stdio', command: process.execPath, args: [MOCK_CONNECTOR_PATH, '--server', name, '--tools', toolsFile, '--log', logFile] };
@@ -121,7 +117,7 @@ export const plainClaudeAiName = (name) => (plainName(name) ? serverName(name) :
 export function stepEngines(graph, { runEngine = null } = {}) {
   const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
   if (!nodes.some((n) => n && n.kind === 'agent')) return [];
-  // Checked as a run checks it (server.mjs runEngineOpts → selectRunEngine), so the note names the engine the try runs
+  // Checked as a run checks it (ui/server/run-start-body.mjs runEngineOpts → selectRunEngine), so the note names the engine the try runs
   // on; one a try could not start on ('mock', an unknown name) names none.
   let engine;
   try {
@@ -161,7 +157,7 @@ export function scriptSteps(graph, registry = {}) {
 }
 
 /**
- * Board 30's notes. `copies` = the registry copies a run without a project would start (server.mjs mcpRunPreview), each
+ * Board 30's notes. `copies` = the registry copies a run without a project would start (ui/server/run-mounts.mjs mcpRunPreview), each
  * with `untested`; `fileServers` = the servers from a project file it would load (no Test exists for them);
  * `userScope` = the `~/.claude.json` servers; `claudeAi` = the names seen (N2); `scripts` = the names of the workflow's
  * script steps; `engines` = the engine ids its steps run on (stepEngines). `engines` out = the display names of the

@@ -50,7 +50,7 @@ test("Diff tab lists files and renders the selected file's hunks", async () => {
   assert.equal(pane.querySelector('.hd-dl-del .hd-dl-code').textContent, '-old');
   assert.equal(pane.querySelector('.hd-dl-hunk').textContent, '@@ -1,2 +1,2 @@');
 
-  // The patch is fetched from the /diff twin of historyLogUrl, exactly once.
+  // The patch is fetched from the run's own /diff address, exactly once.
   const diffCalls = ctx.calls.filter((c) => c.url.endsWith('/diff'));
   assert.equal(diffCalls.length, 1);
   assert.equal(diffCalls[0].url, `/api/history/${KEY}/${ROW.id}/diff`);

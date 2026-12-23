@@ -6,7 +6,7 @@
 // `attachStage` builds it into the tab and opens it from a fresh GET, `detachStage` destroys it, as the Design page's
 // studio did on a leave. Only the person's view settings (viewport, zoom and scroll, slide, film time, HUD) come back,
 // from design-memory.mjs, after a version check; never the design's data. Nothing runs when this file loads.
-import { LIVE_BUILD, pinLabel } from './stage-model.mjs';
+import { pinLabel } from './stage-model.mjs';
 import { createStage } from './stage.mjs';
 import { createPlanList } from './plan-list.mjs';
 import { designMoreMenu, kindWord, takeStart } from './library.mjs';
@@ -15,9 +15,8 @@ import { createPictureLog } from './pictures.mjs';
 import { attrs, button, h } from '../dom.mjs';
 import { iconSvg } from '../icons.mjs';
 import { closeMenus, toggleMenu } from '../workflows/menu.mjs';
+import { OPEN_BUILD_STATUSES } from '../../../src/shared/design-names.mjs';
 
-/** The store's OPEN_BUILD_STATUSES: a build in one is open (a paused one too), and the store refuses a delete. */
-const OPEN_BUILD = Object.freeze([...LIVE_BUILD, 'paused']);
 const isObject = (v) => typeof v === 'object' && v !== null;
 const enc = encodeURIComponent;
 
@@ -161,7 +160,8 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     try { onCards(); } catch { /* the Chat page's own trouble */ }   // the transcript's design cards, drawn before the dock was up
     st.more = designMoreMenu({
       doc, win, button: moreBtn, getDesign: () => st.design, fetch: fetchFn, confirm, prompt, navigate, library: true,
-      buildLive: () => OPEN_BUILD.includes(st.status), onDeleted, onForget: (id) => memory?.forget(id),
+      // The store refuses to delete a design whose build is open, a paused one too.
+      buildLive: () => OPEN_BUILD_STATUSES.includes(st.status), onDeleted, onForget: (id) => memory?.forget(id),
       onRenamed: (row) => {
         if (typeof row.title !== 'string' || !row.title) return;
         st.design.title = row.title;

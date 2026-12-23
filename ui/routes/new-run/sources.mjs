@@ -9,10 +9,9 @@ import { projectKey } from '../../../src/core/store.mjs';
 import { filterProjects, projectFilter } from '../../../src/core/ticket-updates.mjs';
 import { readWorkspace } from '../../../src/core/workspaces.mjs';
 import path from 'node:path';
-import { PLUGIN_NAME_RE, badRequest, readInstalledManifest } from '../../server.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // /api/source-bindings -> which PROFILE of a task source a project/workspace
@@ -102,10 +101,10 @@ app.post('/api/sources/call', async (req, res) => {
   }
   const { plugin, sourceId, op } = body;
   const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
-  if (!PLUGIN_NAME_RE.test(plugin) || !readPluginsLock()[plugin]) {
+  if (!ctx.PLUGIN_NAME_RE.test(plugin) || !readPluginsLock()[plugin]) {
     return res.status(404).json({ error: 'plugin not found' });
   }
-  const manifest = readInstalledManifest(plugin);
+  const manifest = ctx.readInstalledManifest(plugin);
   const source = manifest && (manifest.taskSources || []).find((s) => s.id === sourceId);
   if (!source) return res.status(404).json({ error: 'task source not found' });
   const allowed = new Set(['listTasks', 'getTask', 'validateConfig']);

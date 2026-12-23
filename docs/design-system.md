@@ -98,6 +98,24 @@ None at rest. Only floating surfaces (menus, popovers, dialogs, the dock) use `-
 `--shadow-sheet` and `--shadow-dock`; `--shadow-raised` on the raised chat cards only (› Raised chat cards);
 `--shadow-widget` on the cards beside a chat only (`.chat-widget`, `.chat-run-card`; › Chat widgets).
 
+### Layers (checked)
+What lies over what on a page is one scale of tokens, so a new popup never needs a number of its own:
+| Token | Value | For |
+|---|---|---|
+| `--z-sticky` | 10 | bars that stick inside their own page |
+| `--z-float` | 20 | a control's own drop-down, the canvas cards |
+| `--z-panel` | 30 | side panels over a page: the model card, the search results, Ask's column, the terminal |
+| `--z-nav` | 40 | the top bar's open search, the phone drawer, the menus, a guide's spotlight |
+| `--z-modal` | 50 | dialogs, and what opens from one |
+| `--z-popup` | 60 | `.pop`, and a confirm dialog over the dialog that asks |
+| `--z-tip` | 70 | tips, toasts, Pinpoint, a guide in a dialog |
+| `--z-top` | 9999 | the screensaver, and the sign-in line over it |
+
+A box that must lie over another of its own layer takes a step of 1 to 9 (`calc(var(--z-nav) + 1)`); ten is the next
+layer. Numbers from -1 to 9 without a token are order inside one box, which makes its own stacking context.
+`test/ui-stacking-layers.test.mjs` fails on a literal `z-index` of 10 or more. Tests read a layer with `zIndexOf`
+(`test/helpers/css-rules.mjs`).
+
 ### Focus
 `outline:2px solid var(--ink); outline-offset:2px` on `:focus-visible`; tabs and rows use an inset `-2px` offset. A
 script-focused control (a page that focuses its way back on open, a menu handing focus back to its trigger) hides the
@@ -555,7 +573,7 @@ static hosts and the chat proposal well keep the strip so routes match, but show
 placed in model px from `sessionRects` (`src/shared/graph/sessions.mjs`), never measured, and the strip is an
 obstacle the lanes router clears.
 ### Menu (checked)
-One menu skin. The box is `.menu`: 4px padding, `--panel`, 1px `--line`, `--r-md` (8px), `--shadow-menu`, 13px. A row is
+One menu skin. The box is `.menu`: 4px padding, `--menu`, 1px `--line`, `--r-md` (8px), `--shadow-menu`, 13px. A row is
 `.menu-item`: at least 30px, `--r-sm` (6px), `--hover` on hover and keyboard focus; `.menu-sep` and `.menu-h` (12px /
 600 `--ink-2`) divide and head. A disabled row is `--ink-3` with no hover; a destructive row is `.menu-item.is-danger`
 (red ink, `--red-bg` on hover) and nothing else in a menu is red or amber. `openMenu({ doc, anchor, items, align, side,
@@ -570,15 +588,20 @@ it, ↑/↓ move on, and a pick keeps the menu open. The View menus (Runs, Chats
 and Group by. The run page's View PR ▾ is built with it. The sidebar flyouts (`.nav-fly`), the
 composer pickers (`.ask-pop`) and the split-button menus (`.btn-split-menu`) keep their
 own builders and positions and add `.menu` / `.menu-item`; they carry no box or row skin of their own. No hand-built
-dropdowns. A choice inside a sentence is a
+dropdowns. A popup that a script puts beside its button (`placeFlyout`) also wears `.pop`: fixed, in the `--z-popup`
+layer (› Layers), never wider than the window less 16px. The pickers are `.menu.pop` and set only their width, padding
+and scrolling: the source branch tree (`.rpc-tree-pop`), Add to group (`.group-picker`), labels and tags
+(`.label-picker`), the Statistics cost keys (`.cr-picker`) and Ticket updates' statuses and projects (`.mk-tu-pop`). A
+work item's card on the Team metrics timeline (`.tl-pop`) is a detail card, not a menu: `.pop` and its own box. A choice inside a sentence is a
 `btn btn-sm btn-quiet` holding its words and a 12px ▾, with `aria-haspopup="menu"`, that opens its menu with `toggleMenu`. An item that has a key shows it as its `hint` (the 11px `--ink-2` count slot): the Runs row ⋯ reads `S`, `E`, `⌫`. The model picker's columns (below) build their rows the same way; their provider rows carry a State word, the one amber dot a menu holds.
 The Requirements pages build their header and file menus as `.menu.hd-menu` and place them through their own
 `.req-menu` wrapper (the open list floats under its trigger, right-aligned); their danger row (Remove) takes
 `--red-ink-strong`, which keeps AA on `--panel` and on the `--red-bg` hover.
 ### Row button
-`.row-btn`: a whole divided-list row that a person opens (a Library folder, a Memory row, a keyed project row): full
-width, `--hover` fill and `--r-sm` corner on hover, an inset ring on keyboard focus. Each list keeps its own grid and
-padding. A chevron inside a row is a `.btn-icon` quiet button, not a row.
+`.row-btn`: a whole divided-list row that a person opens (a Library folder, a Memory row, a keyed project row, a folder in
+an artifact list, a row of the tool panel's Overview): full width, `--hover` fill and `--r-sm` corner on hover, an inset
+ring on keyboard focus. Each list keeps its own grid and padding. An artifact list's folders take `--field` on hover, as
+the file rows beside them. A row that opens nothing is a plain `span`, never a `.row-btn`. A chevron inside a row is a `.btn-icon` quiet button, not a row.
 ### Cards versus divided rows
 Prefer divided rows (`.drows` / `.drow`): rows split by one `--line`, no box per item. A card (`.card`, 8px corner,
 24px padding) frames one thing you act on; never a card inside a card (checked). A page list may sit on one card
@@ -1044,7 +1067,7 @@ The title is at most 6 static words ("Could not open the workflow"). Names, ids 
 goes in `detail` too, never in the title, and behind a Details action when it is long. The one named exception is Add
 to group's "Added to Auth rework": the group's name is the title, the item (or "3 runs") the detail (Group picker).
 ### Modals
-`confirmModal({ title, message, confirmLabel, danger })` (`ui/public/app.js`): a destructive confirm names what goes;
+`confirmModal({ title, message, confirmLabel, danger })` (`ui/public/shell/modals.mjs`): a destructive confirm names what goes;
 only inside a confirm is `.btn-danger` solid red. Footer actions and the head Close are 32px `.btn`; inline field
 buttons stay 28px; the card keeps the shared 24px padding (checked by the theme proof's `dialog-sizes`).
 
@@ -1247,10 +1270,10 @@ a coloured word for a state.
 - The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Save as preset,
   Rerun, Away mode (while live), the tools only while the run screen is under 760px
   (Terminal Ctrl+`, Browser Ctrl+Shift+F, Files Ctrl+Shift+E; a disabled tool keeps its reason as its tooltip), then
-  Report this run and Archive (Restore once archived). Archive asks
-  "Archive this run?" and is disabled, with the reason as its tooltip, while a local copy is open or kept work waits.
-  The bar makes no Archive button. Report this run is in ⋯; a failed run also shows Report in the header's
-  finished-run group.
+  Report this run and Archive (Restore once archived). Archive asks "Archive this run?" (the confirm opens on
+  Cancel when it ends a resume, or deletes changes nobody applied or files that are nowhere else) and is disabled,
+  with the reason as its tooltip, while a local copy is open or kept work waits. The bar makes no Archive button.
+  Report this run is in ⋯; a failed run also shows Report in the header's finished-run group.
   ⋯ = this run; ▾ = this pull request.
 - Runs navigation: every row opens its own page in the right pane and the list stays. A group row opens the group
   page; the ⌄ only expands. One row is highlighted at a time, the one whose page is open: a collapsed group whose run

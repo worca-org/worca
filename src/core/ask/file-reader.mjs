@@ -122,7 +122,7 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     return { path: p, offset: start, lines: slice.length, totalLines: lines.length, nextOffset: end < lines.length ? end + 1 : null, text: body,
       ...(cut ? { truncated: true, note: `the file is ${st.size} bytes; only its first ${limits.readMaxBytes} bytes were read (its last line may be cut)` } : {}) };
   }
-  // An image or PDF inside the roots, for a chat that views it (tools.mjs read_file): its size, and a reader for the body.
+  // An image or PDF inside the roots, for a chat that views it (file-tools.mjs read_file): its size, and a reader for the body.
   function readMedia({ path, maxBytes } = {}) {
     const p = check(path, 'read_file');
     const st = statSync(p);
@@ -171,7 +171,7 @@ export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_
     return { matches, truncated: truncated || seen.capped };
   }
   // The pattern is the model's own regular expression, and V8's engine backtracks: `(a+)+$` can spin for hours on one
-  // line. In relay mode these tools run inside the worca server (ui/server.mjs askAgentRelay), so the search runs in a
+  // line. In relay mode these tools run inside the worca server (ui/server/ask-tools.mjs askAgentRelay), so the search runs in a
   // worker thread that is terminated after limits.grepTimeoutMs — a bad pattern costs that turn's call, never the server.
   function grep(input = {}) {
     return new Promise((done, fail) => {

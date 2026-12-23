@@ -1,7 +1,7 @@
 // test/ask-composer-tools.test.mjs — the composer chat's tools: allowlist, canvas edits on a working copy, builds, drafts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultComposerDeps, composerPromptBlock } from '../src/core/ask/composer-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { COMPOSER_LIMITS, composerCardFrom, composerHeaderCard } from '../src/core/ask/composer-payload.mjs';

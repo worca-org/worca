@@ -104,7 +104,7 @@ export async function exportHtml(design, { signal = null, spawnImpl } = {}) {
   requireExportable(design);
   const plan = readExportPlan(design);
   const workDir = designWorkDir(design.id);
-  const deck = DECK_KINDS.has(design.kind);
+  const deck = isDeckKind(design.kind);
   let out;
   try {
     out = deck ? await assembleDeckStandalone({ workDir, plan, signal, spawnImpl }) : assembleDesign({ workDir, plan, mode: 'standalone' });
@@ -638,8 +638,6 @@ export async function copyDistToProject({
   return { target: checked.rel || '.', files: files.length };
 }
 
-/** The kinds a deck PDF is for. */
-const DECK_KINDS = new Set(['presentation', 'pitch']);
 /** The refusal of a kind that prints no PDF. */
 const PDF_KINDS_MESSAGE = 'PDF is for decks and documents.';
 /** worca's own deck kit: a classic IIFE with no fetches, the only script the PDF runs. */
@@ -684,7 +682,7 @@ export function liveSlides({ workDir, plan }) {
  * @throws {ExportRefusal} `decks-only`, `no-chrome`, `no-pdf` or `page-count`, all 422
  */
 export async function printDeckPdf({ design, plan, chrome, signal = null, run = runChrome }) {
-  if (!DECK_KINDS.has(design?.kind)) throw new ExportRefusal(422, 'decks-only', 'PDF is for decks.');
+  if (!isDeckKind(design?.kind)) throw new ExportRefusal(422, 'decks-only', 'PDF is for decks.');
   if (!chrome) throw new ExportRefusal(422, 'no-chrome', 'PDF needs Chrome or Edge on this machine. Install one, or set WORCA_CHROME.');
   const workDir = designWorkDir(design.id);
   const kitScript = readFileSync(DECK_KIT, 'utf8');

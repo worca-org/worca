@@ -7,7 +7,7 @@
 // Pure: a model from the run's facts and the kept work's commands (slice 3: the run page's card head and tracker
 // carry the actions; app.js owns the calls). Git stderr and paths are data, never markup.
 
-/** app.js shellSingleQuote: a path pasted into a POSIX shell. */
+/** history/retained-work.mjs shellSingleQuote: a path pasted into a POSIX shell. */
 const sq = (v) => `'${String(v == null ? '' : v).replaceAll("'", "'\"'\"'")}'`;
 
 export const NOTICE_TITLES = Object.freeze({

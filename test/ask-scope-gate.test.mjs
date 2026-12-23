@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { scopeRefusalText as refuse } from '../src/core/ask/scope.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 

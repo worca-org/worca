@@ -2,7 +2,7 @@
 // - The four folders (src/core/shape, src/shared/shape, ui/public/shape, ui/routes/shape) are gone.
 // - No file under src, ui or agents imports a path with /shape/. Import statements only: a comment may still name
 //   the old path (src/core/requirements/save.mjs, the ui/public/ask/* headers).
-// - The words wf_shape and shaperSmallRuns are only in src/core/db.mjs, the v116 ladder step's literals.
+// - The words wf_shape and shaperSmallRuns are only in src/core/migrations/old-shaper.mjs, the v116 ladder step's literals.
 // - No doc links docs/shape-it-first.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,9 +44,9 @@ test('no file under src, ui or agents imports a path with /shape/', () => {
   assert.deepEqual(hits, []);
 });
 
-test('the words wf_shape and shaperSmallRuns are only in src/core/db.mjs', () => {
+test('the words wf_shape and shaperSmallRuns are only in src/core/migrations/old-shaper.mjs', () => {
   const files = under(['src', 'ui', 'agents'], TEXT).filter((abs) => WORDS.test(readFileSync(abs, 'utf8'))).map(rel);
-  assert.deepEqual(files, ['src/core/db.mjs']);
+  assert.deepEqual(files, ['src/core/migrations/old-shaper.mjs']);
 });
 
 test('no doc links docs/shape-it-first.md', () => {

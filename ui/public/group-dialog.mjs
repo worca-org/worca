@@ -6,6 +6,7 @@
 // `adapter` is the list's routes:
 // { suggest(signal), create({ name, nameSource }), rename?(id, { name, nameSource }) }, each answering parsed JSON,
 // { error } on a refusal or { aborted: true }. Its classes and ids keep the .chat-group-* names it had in the Chats column.
+import { failedTitle } from './action-errors.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 import { createSuggestedName } from './smart-naming.mjs';
 import { keyHint, isMac } from './list-keys.mjs';
@@ -86,7 +87,7 @@ export function openGroupDialog({ doc, mode = 'create', group = null, count = 0,
     if (!modal.isConnected) return;
     if (!r || r.error || !r.group) {
       ok.disabled = false;
-      err.textContent = `Could not save the group.${r && r.error ? ` ${r.error}` : ''}`;
+      err.textContent = `${failedTitle(r?.status, 'Could not save the group.', 'The group may not have been saved.')}${r && r.error ? ` ${r.error}` : ''}`;
       err.hidden = false;
       input.focus();
       return;

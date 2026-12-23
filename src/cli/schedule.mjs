@@ -122,8 +122,8 @@ export function resolveAfterId(prefix, fail) {
   const seen = new Set(tickets.map((h) => h.id));
   const hits = [
     ...tickets,
-    // A ticket's UUID is the RUN id of the run it becomes (ui/server.mjs: `runId = internal.ticket.id`);
-    // the pipeline row's id is a different, shorter 8-hex id (artifacts.mjs shortId). The two spaces
+    // A ticket's UUID is the RUN id of the run it becomes (ui/server/run-start.mjs: `runId = internal.ticket.id`);
+    // the pipeline row's id is a different, shorter 8-hex id (runs/run-create.mjs shortId). The two spaces
     // never overlap today; the Set is a belt so one run can never be offered twice.
     ...getDb().prepare("SELECT id FROM pipelines WHERE id LIKE ? ESCAPE '\\' ORDER BY started_at DESC LIMIT 21")
       .all(like).filter((p) => !seen.has(p.id)).map((p) => ({ kind: 'pipeline', id: p.id })),

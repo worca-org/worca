@@ -6,13 +6,13 @@
 import { parseSkillId } from './ids.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 
+export { SKILL_HOOKS_TEXT } from '../../shared/skill-texts.mjs';
+
 /** Skip reasons that warn (the others are the user's choices: needs-consent, off, opted-out, chat-off). */
 export const SKILL_PROBLEM_REASONS = ['missing-skill', 'plugin-disabled', 'invalid-skill', 'name-taken', 'cap'];
 /** Why a whole skill layer is skipped (`layer.blocked`): Claude Code's --plugin-dir refused on this host, or a run on
  *  another engine with no `.agents/skills` mount to put the skills in. */
 export const SKILL_LAYER_REASONS = ['sideload-disabled', 'cli-no-plugin-dir', 'engine-no-skill-mount'];
-/** A skill whose SKILL.md frontmatter declares `hooks:` is mounted, and says so everywhere it is shown. */
-export const SKILL_HOOKS_TEXT = "declares hooks; they run shell commands outside Worca's guardrails when the skill is used";
 
 const WHY = {
   'missing-skill': 'the skill is no longer installed',

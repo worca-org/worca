@@ -588,7 +588,7 @@ test('v3 — Stop ends the run before the killed host exits: close waits for the
   const stopped = assert.rejects(host.run(mkMember('x:n_a:1', [], { signal: ac.signal }), member('n_a')), (e) => e.name === 'AbortError');
   await new Promise((r) => setImmediate(r));
   ac.abort();
-  await hosts.close('stopped');                                           // graph/scheduler.mjs finish() does not wait for running steps
+  await hosts.close('stopped');                                           // graph/dataflow.mjs finish() does not wait for running steps
   await stopped;
   assert.deepEqual(port.records.slice(-3).map((r) => r.kind), ['turn_end', 'cost', 'close']);
   const cut = rec(port, 'cost');

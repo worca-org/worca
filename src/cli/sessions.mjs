@@ -6,7 +6,7 @@
 // prints that report verbatim.
 
 import { getDb } from '../core/db.mjs';
-import { runDirForRow } from '../core/artifacts.mjs';
+import { runDirForRow } from '../core/runs/run-rows.mjs';
 import { sessionsReport } from '../core/session-trace.mjs';
 import { resolveRunRef } from './runs.mjs';
 import { formatSessionsReport, manifestLabelOf } from './render.mjs';

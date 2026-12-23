@@ -2,7 +2,7 @@
 // listener on the tab panel; every row action names its plugin in data-name.
 import { withButton } from '../feedback.mjs';
 import { kindCounts, pluginIconKind } from './kinds.mjs';
-import { createDialog, LAYER_CLOSED } from './layers.mjs';
+import { createDialog, LAYER_CLOSED } from '../design-system/layers.mjs';
 import { dialogOpen } from '../modal-guard.mjs';
 import { updatesChip } from './page.mjs';
 import { needsReview } from '../../../src/shared/plugin-access.mjs';

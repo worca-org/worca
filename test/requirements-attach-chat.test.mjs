@@ -216,7 +216,12 @@ test('a stored feature block never changes: a newer start and a rename after the
 });
 
 test('the chat route hands the frozen spec to the turn prompt (the renderer is wired, not just exported)', async () => {
-  const { readServerSource } = await import('../src/core/read-server-source.mjs');
-  const src = readServerSource();
-  assert.match(src.replace(/\s+/g, ' '), /askBuildTurnPrompt\(composerBlock \? `\$\{header\}\\n\\n\$\{composerBlock\}` : header, text, inline, chatBlock \? askRenderChatContextPrompt\(chatBlock\) : '', askRenderAttachedRequirementsPrompt\(featureBlocks\)[,)]/);   // the voice options may follow it
+  const f = feat('Wired');
+  const t = await newThread();
+  assert.equal((await send(t.id, { requirements: [{ seq: f.seq }] })).status, 202);
+  const block = userBlocks(await settle(t.id)).find((x) => x.kind === 'feature');
+  const { prompt } = mod._testing.askJobs.get(t.id).turn;   // a finished turn is kept for a while
+  assert.match(block.markdown, /alpha criterion/);
+  assert.ok(prompt.includes(renderAttachedRequirementsPrompt([block])), prompt);
+  assert.match(prompt, /please look/);
 });

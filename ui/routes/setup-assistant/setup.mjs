@@ -7,23 +7,30 @@ import { upstreamEnv } from '../../../src/core/proxy-credentials.mjs';
 import { readSettings } from '../../../src/core/settings.mjs';
 import { defaultProbes, detectSetup } from '../../../src/core/setup/detect.mjs';
 import { SHARE_SETTING_KEYS, buildTeamSetup, teamSetupState } from '../../../src/core/setup/team-file.mjs';
+import { checkAskModelsPatch } from '../../../src/core/setup/slot-checks.mjs';
+import { testModel } from '../../../src/core/model-test.mjs';
+import { randomBytes } from 'node:crypto';
+import { planSetupApply, commitSetupPlan, SetupFieldError, SetupConflictError, runSetupSteps } from '../../../src/core/setup/apply.mjs';
+import { errText } from '../../../src/shared/error-text.mjs';
 import process from 'node:process';
-import { SETUP_AGENT_TEXT, SETUP_JOBS, agentMayBeCaller, egressNow, isTruthy, setupProbesOverride } from '../../server.mjs';
 
-export function register(app) {
+const SETUP_JOB_TTL_MS = 60 * 60_000;
+const SETUP_AGENT_TEXT = 'Setup cannot run from inside the container while agent isolation is on. Open Worca through its published address.';
+
+export function register(app, ctx) {
 const publicSetupJob = (j) => ({ id: j.id, done: j.state !== 'running', ok: j.ok, retry: j.retry, results: j.results, startedAt: j.startedAt, endedAt: j.endedAt });
 
 app.get('/api/setup/detect', async (req, res) => {
-  if (agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
   try {
-    const probes = setupProbesOverride || defaultProbes({ recheck: isTruthy(req.query.recheck),
-      sourceEnv: () => upstreamEnv(egressNow()?.sourceEnv ?? process.env) });
+    const probes = ctx.setupProbesOverride || defaultProbes({ recheck: ctx.isTruthy(req.query.recheck),
+      sourceEnv: () => upstreamEnv(ctx.egressNow()?.sourceEnv ?? process.env) });
     res.json(await detectSetup({ probes }));
   } catch (err) { console.error('[setup] detect failed:', err); res.status(500).json({ error: 'Worca could not check this machine. Try again.' }); }
 });
 
 app.get('/api/setup/team', async (req, res) => {
-  if (agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
   try {
     // The account notice polls nothing: it reads ?homes=1 on boot and on each menu open, which costs no catalog
     // and no claude CLI probe (fit-1-4).
@@ -36,7 +43,7 @@ app.get('/api/setup/team', async (req, res) => {
   } catch (err) { console.error('[setup] team setup failed:', err); res.status(500).json({ error: 'Worca could not read the team setup. Try again.' }); }
 });
 app.post('/api/setup/team/draft', async (req, res) => {
-  if (agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
   try {
     // Only the keys Share may carry leave settings.json (T14): networkProxy, providers and logins are never read.
     const all = readSettings();
@@ -46,9 +53,65 @@ app.post('/api/setup/team/draft', async (req, res) => {
   } catch (err) { console.error('[setup] team draft failed:', err); res.status(500).json({ error: 'Worca could not prepare the team setup. Try again.' }); }
 });
 
+function setupDeps() {
+  return {
+    checkProxy: (patch, login) => ctx.proxyHost.checkSave(patch, { login }),
+    fixedPortNow: () => ctx.proxyHost.fixedPortNow(),
+    applyProxy: (np, beforeFixed) => ctx.proxyHost.applyWritten(np, beforeFixed),
+    reloadLogin: () => ctx.egressNow()?.reloadLogin?.(),
+    // Through proxyHost: next to the egress sidecar the login goes there, never into the box.
+    saveLogin: async (l) => { const r = await ctx.proxyHost.login(l); if (r.status !== 200) throw new Error(r.body?.error || `the proxy login answered ${r.status}`); return r.body.login; },
+    checkModelRoles: (patch, o) => ctx.checkModelRolesPatch(patch, o),
+    checkAskModels: (patch, o) => checkAskModelsPatch(patch, o),
+    testModel: async (id) => {
+      const key = String(id).toLowerCase();
+      if (ctx.modelTestsInFlight.has(key)) return { ok: false, message: 'test already running for this model' };
+      ctx.modelTestsInFlight.add(key);
+      try { return await testModel(id); } finally { ctx.modelTestsInFlight.delete(key); }
+    },
+    ...ctx.setupDepsOverride,
+  };
+}
+
+app.post('/api/setup/apply', async (req, res) => {
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
+  if (!req.is('application/json')) return res.status(415).json({ error: 'Setup needs its answers sent as JSON.', code: 'JSON_REQUIRED' });
+  if (ctx.setupRunning) return res.status(409).json({ error: 'Setup is already applying. Wait for it to finish, then try again.', code: 'SETUP_RUNNING', id: ctx.setupRunning });
+  // Claim the lock synchronously, before the first await, so two POSTs can never both plan (security-1-1).
+  const id = `stp_${randomBytes(6).toString('hex')}`;
+  ctx.setupRunning = id;
+  const deps = setupDeps();
+  let plan;
+  try {
+    plan = await planSetupApply(req.body, deps);
+    await commitSetupPlan(plan, deps);
+  } catch (err) {
+    ctx.setupRunning = null;                                        // every early return releases the lock
+    if (err instanceof SetupFieldError) return res.status(400).json({ error: err.message, field: err.field, ...(err.code ? { code: err.code } : {}) });
+    if (err instanceof SetupConflictError) return res.status(409).json({ error: err.message, code: err.code });
+    console.error('[setup] apply failed before its steps:', err);
+    return res.status(500).json({ error: plan ? 'Settings were not saved. Try Apply again.' : 'Worca could not check this setup. Try Apply again.' });
+  }
+  if (plan.written.some((k) => ['pipelineCostLimitUsd', 'totalCostLimitUsd', 'costLimitResetPeriod'].includes(k))) ctx.emitChanged('budget-changed');
+  if (plan.written.length) ctx.emitChanged('settings-changed');
+  const job = { id, state: 'running', results: [], ok: null, retry: null, startedAt: Date.now(), endedAt: null };
+  ctx.SETUP_JOBS.set(job.id, job);
+  res.status(202).json({ id: job.id, written: plan.written, steps: [...plan.refused, ...plan.steps].map((s) => ({ id: s.id, label: s.label })) });
+  runSetupSteps(plan, { deps, onResult: (r) => { job.results.push(r); ctx.broadcast({ type: 'setup-apply', id: job.id, result: r }); } })
+    .then((out) => Object.assign(job, { ok: out.ok, retry: out.retry }))
+    .catch((err) => Object.assign(job, { ok: false, retry: null, error: errText(err) }))
+    .finally(() => {
+      Object.assign(job, { state: 'done', endedAt: Date.now() });
+      ctx.setupRunning = null;
+      ctx.broadcast({ type: 'setup-apply', id: job.id, done: true, ok: job.ok, retry: job.retry });
+      if (job.results.some((r) => r.state === 'ok' && /-import$|^copilot-signin$/.test(r.id))) ctx.emitChanged('settings-changed');
+      setTimeout(() => ctx.SETUP_JOBS.delete(job.id), SETUP_JOB_TTL_MS).unref?.();
+    });
+});
+
 app.get('/api/setup/apply/:id', (req, res) => {
-  if (agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
-  const job = SETUP_JOBS.get(req.params.id);
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
+  const job = ctx.SETUP_JOBS.get(req.params.id);
   if (!job) return res.status(404).json({ error: 'No such setup apply. It may have finished more than an hour ago.' });
   res.json(publicSetupJob(job));
 });

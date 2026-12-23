@@ -1,7 +1,7 @@
 // test/results-assemble.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bucketFiles, selectKeyChecks, splitNitpicks, linkIssues, assembleResults }
+import { bucketFiles, selectKeyChecks, splitNitpicks, linkIssues, assembleResults, joinMemberPatches, splitMemberPatches }
   from '../src/core/results.mjs';
 
 test('bucketFiles splits new vs changed and sums lines', () => {
@@ -86,4 +86,19 @@ test('assembleResults adds the latest checklist tally only when a review carries
     { kind: 'impl', cycle: 1, issues: [], summary: '', checklist: cl1 },
     { kind: 'impl', cycle: 2, issues: [], summary: '', checklist: cl2 }] });
   assert.deepEqual(out.checklist, { met: 1, unmet: 0, na: 1, missing: 0, total: 2, cycle: 2 });
+});
+
+test('the diff text of several projects comes apart into the same bytes it was joined from', () => {
+  const diff = (body) => `diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n${body}\n`;
+  const parts = [
+    { key: 'web-1234', patch: diff('+# other-5678') },
+    { key: 'empty-0000', patch: '' },
+    { key: 'api-5678', patch: diff(' # web-1234\n-# web-1234\n+x\u2028# web-1234\n+y\r# web-1234\n+z\r') },
+    { key: 'docs-9abc', patch: diff('+last').trimEnd() },
+  ];
+  const text = joinMemberPatches(parts);
+  assert.deepEqual([...splitMemberPatches(text)], parts.map((p) => [p.key, p.patch]));
+  assert.equal(joinMemberPatches([...splitMemberPatches(text)].map(([key, patch]) => ({ key, patch }))), text);
+  assert.deepEqual([...splitMemberPatches(diff('+one project'))], [], 'the diff of a single project has no such line');
+  assert.deepEqual([...splitMemberPatches('')], []);
 });

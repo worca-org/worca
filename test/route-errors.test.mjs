@@ -14,7 +14,7 @@ useTempHome(after);
 
 let homeDir, srv, base, prevHome;
 
-// The project store's one read (src/core/projects.mjs readRows), or the read `armedSql` names, fails while armed;
+// The project store's one read (src/core/project-registry.mjs readRows), or the read `armedSql` names, fails while armed;
 // every other statement runs.
 const realAll = StatementSync.prototype.all;
 let armed = null;
@@ -94,13 +94,13 @@ test('no route answers a 5xx with an error\'s own text unscrubbed', async () => 
   const { readFileSync, readdirSync } = await import('node:fs');
   const { join } = await import('node:path');
   const root = new URL('..', import.meta.url).pathname;
-  const files = ['ui/server.mjs', ...readdirSync(join(root, 'ui/routes'), { recursive: true })
-    .filter((f) => f.endsWith('.mjs')).map((f) => join('ui/routes', f))];
+  const files = ['ui/server.mjs', 'src/core/workspace-map/start.mjs', ...['ui/routes', 'ui/server'].flatMap((dir) => readdirSync(join(root, dir), { recursive: true })
+    .filter((f) => f.endsWith('.mjs')).map((f) => join(dir, f)))];
   // What these send is not a caught error's text, or no 5xx: a line here needs its reason.
   const FINE = new Map([
-    ['ui/server.mjs OFFICE_PDF_STATUS[e.code] || 422', 'an OfficePreviewError holds fixed words'],
-    ['ui/server.mjs PRESET_STATUS[err && err.code] || 500', 'its 500 is a fixed sentence'],
-    ['ui/routes/scripts/scripts.mjs agentErrorStatus(code)', 'only the store\'s own coded messages, else fixed words'],
+    ['ui/server/run-files.mjs OFFICE_PDF_STATUS[e.code] || 422', 'an OfficePreviewError holds fixed words'],
+    ['ui/server/presets.mjs PRESET_STATUS[err && err.code] || 500', 'its 500 is a fixed sentence'],
+    ['ui/routes/scripts/scripts.mjs ctx.agentErrorStatus(code)', 'only the store\'s own coded messages, else fixed words'],
   ]);
   /** The text between the bracket at `open` and its match, quoted brackets skipped. */
   const inside = (src, open, [o, c] = ['(', ')']) => {

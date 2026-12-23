@@ -19,6 +19,7 @@ const settle = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
 const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
 const { createRequirementsView, sizeText, uploadBatches } = await import('../ui/public/requirements-view.mjs');
+const { UNREACHABLE_DETAIL } = await import('../ui/public/action-errors.mjs');
 
 function fakeApi(routes) {
   const calls = [];
@@ -988,7 +989,7 @@ test('error copy: the Replace dialog, the ask panel and the start dialog never s
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   host.querySelector('[data-ui="file-ask-go-ratt_00000000000a"]').click();
   await settle();
-  assert.equal(host.querySelector('.req-file-askmsg').textContent, 'Worca could not finish that. Try again.', 'a network failure too');
+  assert.equal(host.querySelector('.req-file-askmsg').textContent, UNREACHABLE_DETAIL, 'a lost question may have been asked');
   host.querySelector('[data-ui="start-anyway"]').click();
   const reason = document.getElementById('req-dlg-reason');
   reason.value = 'Now.';

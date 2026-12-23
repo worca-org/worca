@@ -7,7 +7,7 @@
 //   - a ticket (a schedule, Run after) reads and copies when it is queued, into its own stage folder, and keeps
 //     request.internal.planPath, request.internal.planRef and the plan's files in request.internal.extrasPaths;
 //   - a fired ticket reads only that copy, never the reference again, and only under a stage folder worca owns: a
-//     stored path elsewhere is refused as a lost copy. Only invokeStartRun sets `_internal`, so a body cannot forge it.
+//     stored path elsewhere is refused as a lost copy. Only the server's own starts carry a ticket, so a body cannot forge it.
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';

@@ -4,7 +4,6 @@
    question, action and design cards draw (.chat-rc-q…), the direction chip and the run's question card. Tokens only, so
    light and dark both work; no coloured left-edge lines (emphasis is a wash or a chip). */
 .gv-wrap-card .run-flow.gv-host .gv-stage,.gv-wrap-card .run-flow.gv-host .gv-world .node{cursor:grab;}
-.gv-wrap-card .run-flow.gv-host .gv-stage.panning,.gv-wrap-card .run-flow.gv-host .gv-stage.panning *{cursor:grabbing !important;}
 /* A card binds no footer accordion, row or result link (the panel is where you drill in): the expert footer bands
    paint, but take no pointer — no pointer cursor, no hover wash, and a press is the stage's pan. */
 .gv-wrap-card .run-flow.gv-host .gv-world .xtoggle,.gv-wrap-card .run-flow.gv-host .gv-world .xrow,.gv-wrap-card .run-flow.gv-host .gv-world .xresult a{pointer-events:none;cursor:inherit;}

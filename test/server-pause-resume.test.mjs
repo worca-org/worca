@@ -216,9 +216,9 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
   // The row the card's Start writes (ui/routes/chat/thread-cards.mjs).
   linkRun(t.id, { runId: 'dead-lineage-uuid-card', cardId, pipelineId: id, status: 'paused', origin: 'card' });
 
-  // A `card` link's failed run wakes the chat (ui/routes/chat/run-events.mjs): the seam takes the turn's start, so no chat
+  // A `card` link's failed run wakes the chat (ui/server/run-events.mjs): the seam takes the turn's start, so no chat
   // turn (and no claude) starts. It reads the seam after a few awaits: the test waits for the wake before putting it back.
-  const wake = await import('../ui/routes/chat/run-events.mjs');
+  const wake = await import('../ui/server/run-events.mjs');
   const prevStart = wake._testing.start;
   const woke = [];
   wake._testing.start = async (o) => { woke.push({ threadId: o.threadId, notice: o.synthetic?.notice }); return { ok: true, assistantMessageId: null, job: null }; };
@@ -289,9 +289,17 @@ test('POST /api/resume confirmModel: 409 when nothing waits, 400 on a mismatch o
   const both = await post('/api/resume', { pipelineId: id, confirmModel: FABLE, model: 'claude-opus-5-5', mock: true });
   assert.equal(both.status, 400);
   assert.equal((await both.json()).code, 'confirm-and-switch');
-  const notPending = await post('/api/resume', { pipelineId: resumableId, confirmModel: FABLE, mock: true });
+  const waiting = await freshResumable('confirm');
+  const notPending = await post('/api/resume', { pipelineId: waiting.id ?? waiting, confirmModel: FABLE, mock: true });
   assert.equal(notPending.status, 409);
   assert.deepEqual(await notPending.json(), { code: 'confirm-not-pending', error: 'This run is not waiting for a model confirmation.' });
+  // A run that has ended says so, in the words of a plain resume: the page settles the run in History by them.
+  const { id: ended } = await seedPipeline(projF, { title: 'ended run', status: 'done', branch: { source: 'main', feature: 'g' } });
+  const said = await Promise.all([{ confirmModel: FABLE }, {}].map(async (extra) => {
+    const r = await post('/api/resume', { pipelineId: ended, mock: true, ...extra });
+    return [r.status, await r.json()];
+  }));
+  assert.deepEqual(said, Array(2).fill([400, { error: 'pipeline is "done", not resumable' }]));
   assert.equal(rpOf(id), before, 'a refused confirm changes nothing');
   assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
 
@@ -340,6 +348,17 @@ test('two concurrent resumes of one paused run: one registers, the other is refu
     sock.close();
     await rm(wt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+test('a run archived while its resume is checked is not resumed: 409, and no entry', async () => {
+  const { id, wt } = await freshResumable('arch');
+  try {
+    const resume = _testing.resumeRun(id, { mock: true });
+    getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+    await assert.rejects(resume, (e) => e.status === 409 && e.body.error === 'pipeline is archived');
+    assert.equal(entriesOf(id).length, 0);
+    assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
+  } finally { await rm(wt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test('a resume that loses the claim to another resumer is dropped quietly: no entry, no error frame, the winner\'s entry unchanged', async () => {

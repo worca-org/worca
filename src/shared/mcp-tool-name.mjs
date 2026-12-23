@@ -1,6 +1,6 @@
 // src/shared/mcp-tool-name.mjs
 // The one parser for Claude Code's MCP tool names (`mcp__<server>__<tool>`), shared by the Ask
-// event reducer (src/core/ask/events.mjs) and the Ask panel (ui/public/ask-panel.mjs). Browser-safe:
+// event reducer (src/core/ask/events.mjs) and the chat page (ui/public/chat/transcript.mjs). Browser-safe:
 // no imports. Server names never contain `__` (MCP registry §4.4: copies are `<base>`, `<base>_<slug>`
 // or `<copy>_w`), so the first `__` after the server name ends it.
 const MCP_TOOL_RE = /^mcp__(.+?)__(.+)$/;

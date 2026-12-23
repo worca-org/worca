@@ -5,7 +5,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
-import { styleRules } from './helpers/css-rules.mjs';
+import { styleRules, zIndexOf } from './helpers/css-rules.mjs';
 import { GETTING_STARTED_STEPS } from '../ui/public/getting-started.mjs';
 
 const TOURS = GETTING_STARTED_STEPS.map((s) => s.id).filter((id) => id !== 'claude');   // that tile opens the harness setup
@@ -149,7 +149,7 @@ test('the Workflows page\'s bars and stage are the stacking contexts those stops
   const css = styleRules();
   const body = (sel) => css.filter((r) => r.sel === sel && !r.media).map((r) => r.body).join(';');
   assert.match(body('.wfv-float'), /position:\s*absolute/);
-  assert.match(body('.wfv-float'), /z-index:\s*\d/);
+  assert.ok(zIndexOf(body('.wfv-float')) > 0, 'a number, not auto');
   assert.match(body('.wfv-stage'), /isolation:\s*isolate/);
 });
 

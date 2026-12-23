@@ -92,9 +92,9 @@ function targetQuery(card) {
 
 /** A text failure line: a network failure in the house words (actionError, with the caught error), a server refusal
  *  in its own words. */
-function failureText(what, r) {
+function refusalLine(what, lost, r) {
   if (r && r.cause !== undefined) {
-    const e = actionError(what, r.cause, { next: NETWORK_NEXT });
+    const e = actionError(what, r.cause, { lost, lostNext: NETWORK_NEXT });
     return `${e.title}: ${e.detail}`;
   }
   return String((r && r.error) || '');
@@ -467,7 +467,7 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
     if (st.dead) return false;
     if (which === 'decline') {
       st.declining = false;
-      const e = actionError('decline the proposal', r && r.cause);
+      const e = actionError('decline the proposal', r && r.cause, { lost: 'The proposal may not have been declined' });
       st.refusal = `${e.title}: ${e.detail}`;
     } else if (r && r.code === 'source-branch-required') {
       st.starting = false;
@@ -579,7 +579,7 @@ function createProposalShell({ block, ctx, controls, cls, label, state = {}, kin
       if (st.dead) return;
       let text;
       if (err && err.status) text = String(err.message || '');
-      else { const e = actionError('undo the decline', err); text = `${e.title}: ${e.detail}`; }
+      else { const e = actionError('undo the decline', err, { lost: 'The decline may not have been undone' }); text = `${e.title}: ${e.detail}`; }
       ctx.announce(text);
       if (kindOf(st.cur) === 'dismissed') { ln.error = text; paintLine(); }
     } finally {
@@ -693,7 +693,8 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     startLabel: () => (st.starting ? (scheduled ? 'Scheduling…' : 'Starting…') : idleLabel),
     startSaid: scheduled ? 'Scheduling the run' : 'Starting the run', send,
     forced: (r) => (Array.isArray(r.members) ? r.members : []),
-    refusalText: (r) => (r && r.plain ? String(r.error) : failureText(scheduled ? 'schedule the run' : 'start the run', r)),
+    refusalText: (r) => (r && r.plain ? String(r.error)
+      : scheduled ? refusalLine('schedule the run', 'The run may not have been scheduled', r) : refusalLine('start the run', 'The run may not have started', r)),
     row: () => (startingNow(st.cur) ? null : { ident: rowIdent() }),
     scheduled: { word: () => `Scheduled · ${whenText()}`, open: openSchedule },
     undoFocus: true, relayout });
@@ -1112,7 +1113,7 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     startLabel: () => (st.starting ? 'Starting…' : plansFirst ? 'Start' : `Start ${n} runs`),
     startSaid: plansFirst ? 'Starting: plans first' : `Starting ${n} runs`, send,
     forced: () => true,
-    refusalText: (r) => failureText('start the runs', r),
+    refusalText: (r) => refusalLine('start the runs', 'The runs may not have started', r),
     row: () => (st.cur.sequenceId ? { ident: { sequenceId: st.cur.sequenceId } } : null),
     onAnswered: closeMembers, relayout });
   const { st, root, full, actions, branchBlock, need, paint, setPick } = shell;

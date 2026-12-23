@@ -484,7 +484,7 @@ test('Logs tab: shared filter bar, lines, cycle separator, and filtering through
       const seps = sec.querySelectorAll('.log-sep');
       assert.equal(seps.length, 1, 'one separator at the cycle 1 -> 2 boundary');
       assert.equal(seps[0].textContent, 'Cycle 2');
-      // The URL is the same historyLogUrl the list card uses, fetched exactly once.
+      // The log is read by the store key (no route by run id serves it), exactly once.
       const logCalls = ctx.calls.filter((c) => c.url.split('?')[0].endsWith('/log'));
       assert.equal(logCalls.length, 1);
       assert.equal(logCalls[0].url.split('?')[0], `/api/history/${KEY}/${ROW.id}/log`);
@@ -905,16 +905,16 @@ test('Clarify: a form ask renders readonly with its stored answer', async () => 
   for (const n of form.querySelectorAll('button, input, textarea, select')) assert.equal(n.disabled, true);
 });
 
-test('Clarify form file URLs use the History twin route (and the /api/workspaces arm for workspace records), never the live run route', async () => {
+test('Clarify form files are read by the run id, for a saved project run and a saved workspace run', async () => {
   await checkRows([
-    { name: 'Clarify: a form file URL uses the History twin, not the live run route', run: async () => {
+    { name: 'Clarify: a saved project run', run: async () => {
       const ctx = await bootDetail({ detail: FORM_DETAIL });
       const sec = await openTab(ctx, 'clarify');
       const img = sec.querySelector('.af-gal-card img');
       assert.equal(img.getAttribute('src'),
-        `/api/history/${encodeURIComponent(KEY)}/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
+        `/api/runs/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
     } },
-    { name: 'Clarify: a workspace record uses the /api/workspaces arm for ask files', run: async () => {
+    { name: 'Clarify: a saved workspace run', run: async () => {
       // A workspace row opens at #history/workspaces/<wid>/<id> and its detail comes from
       // GET /api/workspaces/<wid>/runs/<id> (test/ui-history-workspace.test.mjs pins both),
       // so this case routes itself instead of openTab's project-keyed hash.
@@ -929,7 +929,7 @@ test('Clarify form file URLs use the History twin route (and the /api/workspaces
       await settle(ctx.window);
       const sec = secOf(doc, 'clarify');
       assert.equal(sec.querySelector('.af-gal-card img').getAttribute('src'),
-        `/api/workspaces/wk1/runs/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
+        `/api/runs/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
     } },
   ]);
 });

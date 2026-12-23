@@ -10,7 +10,7 @@
 // themselves, as the person who last started or resumed them. WORCA_AUTO_RESUME=0 turns that off;
 // WORCA_AUTO_RESUME=1 also resumes runs a crash left `interrupted`.
 //
-// Pure helpers only; ui/server.mjs owns the live state.
+// Pure helpers only; ui/server/drain.mjs owns the live state.
 
 import { envOptIn } from './model-env.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';

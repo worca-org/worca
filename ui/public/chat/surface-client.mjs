@@ -2,6 +2,7 @@
 // thread at a time over the Ask panel's reducer (ask-model.mjs), with the send path, Stop, and the frames app.js fans out to
 // it. What is the page's own comes in as options: which thread it is, how a new one is made, what a message carries. Its
 // card answers stay with the page. No DOM.
+import { failureText, lostAnswer, UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { createThreadModel } from '../ask-model.mjs';
 import { chatEngineOf, engineOfEntry } from '../ask-engine.mjs';
 import { safeJson } from '../http.mjs';
@@ -40,7 +41,9 @@ export function createSurfaceChatClient({ fetch: fetchFn, sendWs = () => {}, onC
 
   const threadUrl = (id) => `/api/ask/threads/${encodeURIComponent(id)}`;
   async function post(url, body) {
-    const res = await fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let res;
+    try { res = await fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+    catch (cause) { throw new Error(UNREACHABLE_DETAIL, { cause }); }
     return { status: res.status, body: await safeJson(res) };
   }
 
@@ -160,7 +163,7 @@ export function createSurfaceChatClient({ fetch: fetchFn, sendWs = () => {}, onC
         sendWs({ type: 'subscribe', threadId: tid });
         return { ok: true };
       } catch (e) {
-        return { ok: false, error: `Worca did not answer (${e && e.message ? e.message : e}).` };
+        return { ok: false, error: lostAnswer(e) ? `It may not have been sent. ${failureText(e)}` : failureText(e) };
       } finally {
         sending = false;
         onChange('structure');

@@ -286,6 +286,8 @@ test('Decisions: one section per member with a decision or a receipt; a live mem
   ctx.go('group/g_1/decisions');
   await ctx.settle(8);
   assert.equal(pageOf(ctx).querySelectorAll('.gpage-decision').length, 1, 'p3\'s away-mode decision');
+  const clock = new Date(DECISION.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  assert.ok(pageOf(ctx).querySelector('.gpage-decision .rd-slabel').textContent.includes(clock), 'the page\'s one clock');
   // p4 goes live with the recorded run's last frame: its plan and review receipts, with no decision fetched for it.
   const last = REPLAY_FRAMES[REPLAY_FRAMES.length - 1];
   ctx.dispatch({ type: 'hello', runs: [{ runId: 'r4', pipelineId: 'p4', title: 'Slice 4', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' }] });
@@ -477,13 +479,14 @@ test('plan 04 C10: the Schedules page\'s sequence_stopped row in Earlier opens i
   assert.equal(ctx.window.location.hash, '#group/seq_0a1b2c3d');
 });
 
-// memberRun (app.js) is the only place a finished member's History clock reaches the card: the words rows build the runs by hand.
+// memberRun (runs/run-items.mjs) is the only place a finished member's History clock reaches the card: the words rows build the runs by hand.
 const clockSeq = (stop, mb2) => ({ id: 'seq_0c10c10c', kind: 'sequence', title: 'Clock', projectKey: 'acme', planning: null, state: 'stopped', stop,
   members: [
     { position: 1, title: 'One', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
     { position: 2, title: 'Two', pipelineId: 'p2', ticketId: 't2', status: mb2, pr: null, ticket: null, after: null, adhoc: false }],
   cost: { usd: 0, byPipeline: {} } });
-const hhmmOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+// The person's own clock, as on the run page: 12 or 24 hours by their language.
+const hhmmOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 async function openClock(seq, hist) {
   const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [seq] }) : url.startsWith('/api/history') ? json({ pipelines: hist }) : handler(url, o)));
   await ctx.settle(4);
@@ -515,4 +518,13 @@ test('memberRun: a paused member carries limitResetAt to the card sentence', asy
     { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 60000 },
     { id: 'p2', projectKey: 'acme', title: 'Two', status: 'paused', pauseReason: 'usage_limit', limitResetAt: reset, mtime: 1, elapsedMs: 60000 }]);
   assert.match(gp.textContent, new RegExp(`goes on by itself at ${hhmmOf(reset)}`));
+});
+
+test('memberRun: a limit reset that cannot be read as a time prints no time', async () => {
+  const seq = { ...clockSeq(null, 'paused'), state: 'running' };
+  const gp = await openClock(seq, [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'paused', pauseReason: 'usage_limit', limitResetAt: 'tomorrow', mtime: 1, elapsedMs: 60000 }]);
+  assert.match(gp.textContent, /Paused/);
+  assert.doesNotMatch(gp.textContent, /Invalid Date|by itself at/);
 });

@@ -6,6 +6,7 @@
 // A video also has Video (MP4): the server renders it as a job (film-mp4.mjs), so its dialog opens at once, asks the
 // job how far it is every `pollMs` (a bar from 0 to 100 %), and saves the file when it is ready. Stop, or closing the dialog, stops the render.
 
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { createFlyout } from '../side-flyout.mjs';
 import { layoutDialog } from '../dialog-layout.mjs';
 import { guardModal } from '../modal-guard.mjs';
@@ -546,7 +547,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
         setStatus(d, errorOf(answer, 'Some of these files already exist.'), true);
       } else {
         state = 'idle';
-        setStatus(d, errorOf(answer, 'Could not copy the files'), true);
+        setStatus(d, res ? errorOf(answer, 'Could not copy the files') : `The files may not have been copied. ${UNREACHABLE_DETAIL}`, true);
       }
       paintGo();
       focusIn(d);

@@ -394,7 +394,7 @@ test('schedule cards: decline/apply on a one-off; edit/delete on a series', asyn
 });
 
 test('the real tool bundle: list, get, preview, pause / resume / skip, mark read — and the child\'s writes repaint the page', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { defaultToolDeps } = await import('../src/core/ask/tool-deps.mjs');
   const { defaultScheduleDeps } = await import('../src/core/ask/schedule-deps.mjs');
   const { addNotification } = await import('../src/core/notifications.mjs');

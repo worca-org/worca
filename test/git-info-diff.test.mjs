@@ -92,7 +92,7 @@ test('ALL THREE helpers keep non-ASCII paths literal (core.quotePath=false)', as
 // color.diff/color.ui=always is the same class of setting: it wraps every header in
 // SGR escapes (`\x1b[1mdiff --git …`), so the parser yields one path:null section
 // (get_run_diff then fails closed but silently empty) and the persisted patch is
-// unreadable by ui/public/diff-view.mjs.
+// unreadable by src/shared/diff-view.mjs.
 test('diffPatch pins a/ … b/ against every prefix-changing git setting', async () => {
   const dir = tmpDir('worca-cc-prefix-');
   try {

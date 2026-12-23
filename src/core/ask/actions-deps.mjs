@@ -16,7 +16,8 @@ import { readWorkspace, listWorkspaces, readWorkspaceStacks, updateWorkspaceStac
 import { normalizeStacks, memberAliases } from '../actions/model.mjs';
 import { readActionsState, actionsStateFile } from '../actions/registry.mjs';
 import { membersOfRow, checkoutPathFor } from '../checkout.mjs';
-import { checkoutRecordsFor, retainedWorkFor, findPipelineRowById } from '../artifacts.mjs';
+import { checkoutRecordsFor, retainedWorkFor } from '../runs/run-state.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { projectKey as projectKeyOf } from '../store.mjs';
 import { gitAvailable, GIT_MISSING } from '../git-available.mjs';
 import { defDigest } from '../mcp/definitions.mjs';

@@ -37,7 +37,7 @@ export function controlCheckIntervalMs(env = process.env) {
 
 /** The statuses under which a pipeline no longer has a live orchestrator, so any
  *  command row targeting it is garbage — reaped, never claimed. Mirrors the
- *  SETTLED_RUN notion (ui/server.mjs) minus 'error', which is not a pipelines
+ *  SETTLED_RUN notion (ui/server/live-runs.mjs) minus 'error', which is not a pipelines
  *  status; the store vocabulary is created|running|paused|stopped|interrupted|done. */
 const SETTLED_PIPELINE = ['done', 'stopped', 'paused', 'interrupted'];
 

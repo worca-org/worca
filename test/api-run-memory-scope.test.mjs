@@ -221,3 +221,32 @@ test('resumeRun: a paused defragment run refuses to resume while another one on 
   assert.equal(out.ok, true);
   await untilSettled(out.runId);
 });
+
+test('a resume and a start of one memory scope at the same moment: one of them runs, and a refused resume lets go of the scope', async () => {
+  const { addProject } = await import('../src/core/projects.mjs');
+  const { seedPipeline } = await import('./helpers/db-seed.mjs');
+  const { graphResumePoint } = await import('./helpers/graph-templates.mjs');
+  const { RunHarness } = await import('../src/core/run-harness.mjs');
+  const dir = gitDir('memrace');
+  await addProject({ name: 'memrace', path: dir });
+  const paused = async () => (await seedPipeline(dir, { title: 'paused defragment', status: 'paused', resumePoint: graphResumePoint({ workflowId: 'wf_memory_defrag', memoryScope: 'global' }) })).id;
+  const resume = (id) => _testing.resumeRun(id, { mock: true }).then((r) => ({ status: 200, runId: r.runId }), (e) => ({ status: e.status, ...e.body }));
+  const start = async () => { const r = await post('/api/run', { projectDir: dir, prompt: 'tidy up', workflowId: 'wf_memory_defrag', memoryScope: 'global', guardrailsId: 'normal', mock: true }); return { status: r.status, ...(await r.json()) }; };
+  const one = async (what, pair) => {
+    const got = (await Promise.all(pair)).sort((a, b) => a.status - b.status);
+    assert.deepEqual(got.map((r) => r.status), [200, 409], `${what}: ${JSON.stringify(got)}`);
+    assert.deepEqual([got[1].error, got[1].runId], ['a defragment run for this memory scope is already live', got[0].runId], what);
+    await untilSettled(got[0].runId);
+  };
+  const [a, b, c, id] = [await paused(), await paused(), await paused(), await paused()];
+  const real = RunHarness.prototype.engineResumeRefusal;
+  RunHarness.prototype.engineResumeRefusal = async function () { await new Promise((r) => setTimeout(r, 50)); return real.call(this); };   // the later one comes to its check meanwhile
+  try { await one('two resumes', [resume(a), resume(b)]); } finally { RunHarness.prototype.engineResumeRefusal = real; }
+  await one('a resume and a start', [resume(c), start()]);
+
+  RunHarness.prototype.engineResumeRefusal = async () => ({ error: 'not on this engine', engines: [] });
+  try { assert.equal((await resume(id)).code, 'engine-refused'); } finally { RunHarness.prototype.engineResumeRefusal = real; }
+  const again = await resume(id);
+  assert.equal(again.status, 200, JSON.stringify(again));
+  await untilSettled(again.runId);
+});

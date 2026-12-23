@@ -2,7 +2,7 @@
 // host: the Enabled switch, the update row, Settings (P4's fields), Health (Doctor), Adds, Source and Remove…. Errors
 // stay inside the sheet (P4's error wash); every dependency is injected (CONTRACT §3.5), so the tests drive it with a
 // fake page and api.
-import { createSheet } from './layers.mjs';
+import { createSheet } from '../design-system/layers.mjs';
 import { askDiscard } from '../modal-guard.mjs';
 import { withButton, fieldError, clearFieldErrors } from '../feedback.mjs';
 import { button, h as make } from '../dom.mjs';

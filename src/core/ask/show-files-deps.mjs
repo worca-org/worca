@@ -1,7 +1,8 @@
 // src/core/ask/show-files-deps.mjs — the REAL bundle behind show_files: the one Ask tool that writes into the thread's
 // attachment store (tool-deps.mjs stays read-only by contract). No thread, no tool.
 import { listProjects } from '../projects.mjs';
-import { runDirForRow, resolveIndexedArtifactFileForRow } from '../artifacts.mjs';
+import { runDirForRow } from '../runs/run-rows.mjs';
+import { resolveIndexedArtifactFileForRow } from '../runs/artifact-index.mjs';
 import { terminalTargets } from '../terminal/context.mjs';
 import { addAttachment, getAttachment, attachmentPath, listAttachments, threadFolder, getThread, attachmentSourcePath, attachmentSourceOrigin } from './store.mjs';
 import { worktreesDir } from './worktrees.mjs';

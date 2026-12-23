@@ -17,7 +17,7 @@ function sendIconError(res, err) {
   sendMapped(res, err, iconErrorStatus(err && err.code), { code: err && err.code });
 }
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // /api/agent-icons* -> the installation-wide custom icon gallery, delegated to

@@ -2,11 +2,11 @@
 // Providers row's Save and Test, and a listed voice's sample. Never a key in an answer.
 import { patchSound, providersState } from '../../../src/core/bridge/provider-ops.mjs';
 import { soundState, testSound, voiceSample } from '../../../src/core/sound.mjs';
-import { badRequest, emitChanged } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
 const VOICE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 
-export function register(app) {
+export function register(app, ctx) {
 
 // Behind the global guards only (host and identity, agent caller), as /api/images and the
 // other reads of Models › Providers are: every signed-in person reads the same state, which holds no key. The
@@ -19,7 +19,7 @@ app.get('/api/sound', (_req, res) => {
 app.patch('/api/providers/sound', async (req, res) => {
   try {
     await patchSound(req.body || {});
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json(await providersState());
   } catch (err) {
     return badRequest(res, err && err.message ? err.message : String(err));

@@ -6,10 +6,10 @@ import { modelFacts } from '../../../src/core/model-tiers.mjs';
 import { effectiveNightConfig } from '../../../src/core/night/effective.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { isSafeWorkflowId } from '../../../src/core/workflows.mjs';
-import { badRequest, resolveProjectDir, runs } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // Per-project model/effort config + custom-model registry. Validation lives in
@@ -39,7 +39,7 @@ app.get('/api/config', async (req, res) => {
       subagentModels: SUBAGENT_MODEL_VALUES,
     });
   }
-  const projectDir = resolveProjectDir(raw);
+  const projectDir = ctx.resolveProjectDir(raw);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   // readRunConfig returns the full per-project config: legacy steps/customModels
   // PLUS the run-config workflows{} (node model/effort, feedback cycles) and
@@ -66,7 +66,7 @@ app.get('/api/config', async (req, res) => {
 
 app.post('/api/config', async (req, res) => {
   const body = req.body || {};
-  const projectDir = resolveProjectDir(body.projectDir);
+  const projectDir = ctx.resolveProjectDir(body.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   try {
     await setStep(projectDir, body.step, {
@@ -97,7 +97,7 @@ app.post('/api/config', async (req, res) => {
 // ---------------------------------------------------------------------------
 app.patch('/api/config', async (req, res) => {
   const body = req.body || {};
-  const projectDir = resolveProjectDir(body.projectDir);
+  const projectDir = ctx.resolveProjectDir(body.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const workflowId = typeof body.workflowId === 'string' ? body.workflowId.trim() : '';
   // MAJ-1: every arm below keys a normalized table by workflowId, and
@@ -149,7 +149,7 @@ app.patch('/api/config', async (req, res) => {
     if (body.nightMode !== undefined) {
       // Night mode project layer (a patch; `null` resets to inherited). Validation errors → 400 below.
       writeNightModePrefs(projectKey(projectDir), body.nightMode);
-      for (const e of runs.values()) if (e.projectDir === projectDir) e.orch?.nightConfigChanged?.();
+      for (const e of ctx.runs.values()) if (e.projectDir === projectDir) e.orch?.nightConfigChanged?.();
     }
     const config = await readRunConfig(projectDir);
     res.json({ config, nightMode: projectNightMode(projectDir) });
@@ -169,7 +169,7 @@ app.patch('/api/config', async (req, res) => {
 // query: ?projectDir=&workflowId=
 // ---------------------------------------------------------------------------
 app.delete('/api/config/workflow', async (req, res) => {
-  const projectDir = resolveProjectDir(req.query.projectDir);
+  const projectDir = ctx.resolveProjectDir(req.query.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const workflowId = typeof req.query.workflowId === 'string' ? req.query.workflowId.trim() : '';
   if (!workflowId) return badRequest(res, 'workflowId is required');
@@ -182,7 +182,7 @@ app.delete('/api/config/workflow', async (req, res) => {
 // the add flow moves entirely to the global Models view). DELETE stays so
 // legacy per-project entries can still be cleaned up.
 app.delete('/api/config/models', async (req, res) => {
-  const projectDir = resolveProjectDir(req.query.projectDir);
+  const projectDir = ctx.resolveProjectDir(req.query.projectDir);
   if (!projectDir) return badRequest(res, 'projectDir is required');
   const id = typeof req.query.id === 'string' ? req.query.id : '';
   if (!id.trim()) return badRequest(res, 'id is required');

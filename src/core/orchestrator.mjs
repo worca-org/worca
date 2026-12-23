@@ -17,7 +17,7 @@ import { worktreeTree, treeChanges, idsAt, workLost, earlierContents } from './s
 import { runScratchDir } from './run-manifest.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { readRegularBytes, readRegularText } from './regular-file.mjs';
-import { rm, readdir, access, stat, realpath } from 'node:fs/promises';
+import { rm, readdir, access, stat } from 'node:fs/promises';
 import { readDirections, pendingDirections } from './directions.mjs';
 import { runsOn } from '../shared/connections.mjs';
 
@@ -28,7 +28,7 @@ import {
 import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
-import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME } from './graph/builtin-workflows.mjs';
+import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { classifyLoops } from '../shared/graph/loops.mjs';
 import { buildGraphManifest, manifestTemplate, manifestPortsFn, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
 import { DEFAULT_MAX_CYCLES, KEYED_KINDS } from '../shared/graph/constants.mjs';
@@ -46,7 +46,7 @@ import { ensureHouseBrief } from './house-brief.mjs';
 import { REFINER_SINK, roleReviewOf, roleChecklistOf, runningRoles, rolesForRound, roleTaskId, roleRecord, findingsMarkdown, refinerVerdict, roleTargetOf, roleRoutingVerdict } from '../shared/graph/role-review-step.mjs';
 import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflicts, dispositionsPathFor } from '../shared/review/findings.mjs';
 import { criterionIds } from '../shared/review/coverage.mjs';
-import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/scheduler.mjs';
+import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/dataflow.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
 import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
@@ -76,13 +76,11 @@ import { autoModelsFor } from './auto/runnable.mjs';
 import { probeClaudeAuth, isClaudeSignedOutError, CLAUDE_SIGNED_OUT_MESSAGE } from './preflight.mjs';
 import { configuredClaudeBin } from './cli-resolve.mjs';
 import { helperEngineFor } from './model-env.mjs';
-import {
-  appendAudit, writeReview, reviewKindOf, writeDecomposition, updateTaskStatus,
-  updatePhaseStatus, writeStepQuestions, readStepQuestions, forgetMissingArtifacts,
-  indexedNamesUnder, forgetOtherKinds,
-} from './artifacts.mjs';
+import { appendAudit, writeReview, reviewKindOf, writeStepQuestions, readStepQuestions } from './runs/run-record.mjs';
+import { writeDecomposition, updateTaskStatus, updatePhaseStatus } from './runs/run-parts.mjs';
+import { forgetMissingArtifacts, indexedNamesUnder, forgetOtherKinds } from './runs/artifact-index.mjs';
 import { readAskFile } from './protocol.mjs';
-import { prepareFormAsk, formAnswerValidator, downgradeQuestion, splitSecretAnswers } from './ask-forms.mjs';
+import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from './ask-forms.mjs';
 import { classifyError } from './recoverable-error.mjs';
 import { withRecoveryRetry, RETRYABLE_CLASSES, HELPER_RETRY_ATTEMPTS } from './recovery-backoff.mjs';
 import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
@@ -174,7 +172,7 @@ export class GraphOrchestrator extends RunHarness {
    */
   async _resolveTopology(registry) {
     this.scriptRegistry = loadScriptRegistry({ scriptsDir: this.opts.scriptsDir, agentKeys: Object.keys(registry || {}) });
-    if (this.workflowId === AUTO_WORKFLOW_ID) return this._autoBootstrapTopology();
+    if (capabilitiesOf(this.workflowId).decidesTopology) return this._autoBootstrapTopology();
     // Settings › Memory: a defragment run (memoryScope ⇔ wf_memory_defrag, checked in the
     // constructor) resolves its model/effort pair HERE — the one place every entry point reaches
     // (the Memory view's button, New pipeline, an Ask card, a schedule and the CLI all construct
@@ -364,7 +362,7 @@ export class GraphOrchestrator extends RunHarness {
    * the bootstrap manifest, or null when there is nothing to decide.
    */
   async _decideTopology({ resume = null } = {}) {
-    if (this.workflowId !== AUTO_WORKFLOW_ID) return null;
+    if (!capabilitiesOf(this.workflowId).decidesTopology) return null;
     if (resume) {
       if (resume.manifest?.auto?.status !== 'deciding') return null;   // decided before the pause: the normal resume path
       const saved = resume.auto || {};
@@ -392,7 +390,7 @@ export class GraphOrchestrator extends RunHarness {
       // resume would otherwise re-arm the point it consumed, with a stale
       // round/feedback), _pauseForFailure prefers it and restamps reason/detail, and
       // the stop branch nulls it.
-      if (this.pipeline && this.workflowId === AUTO_WORKFLOW_ID) this.state.resumePoint = this._buildResumePoint(null);
+      if (this.pipeline && capabilitiesOf(this.workflowId).decidesTopology) this.state.resumePoint = this._buildResumePoint(null);
       throw err;
     }
   }
@@ -726,7 +724,7 @@ export class GraphOrchestrator extends RunHarness {
     // through _decideTopology's catch, which rebuilds the point WITH it, so the resume replays
     // the same proposal for free instead of paying a second classifier round. (The answer
     // itself is not persisted: with a proposal open the user answers the replay again. That
-    // catch is gated on workflowId === AUTO_WORKFLOW_ID: a throw after the swap leaves the
+    // catch runs only while the workflow still decides its topology: a throw after the swap leaves the
     // point as it was — the B6 stamp when a proposal was open, none otherwise — and the steps
     // between are bookkeeping over the graph resolveGraph just resolved.)
     this._auto.pending = null;
@@ -915,7 +913,7 @@ export class GraphOrchestrator extends RunHarness {
   /**
    * The template the SCHEDULER runs: the resolved template with every loop wire's
    * EFFECTIVE budget folded into `wire.config.maxCycles`. The scheduler reads
-   * budgets from the template's wire config only (scheduler.mjs `initialAllowance`), so an
+   * budgets from the template's wire config only (dataflow.mjs `initialAllowance`), so an
    * overlay from config_workflow_wires would be silently ignored without this.
    * The manifest (above) carries the same effective values, so Running, the
    * resume point and the engine agree.
@@ -1089,7 +1087,7 @@ export class GraphOrchestrator extends RunHarness {
       // askId} | null); onAsk is the ONE ask channel (gates today).
       onGate: (g) => { this.state.gate = g ? { ...g } : null; this._emit('state', this.getState()); },
       onAsk: (q) => this._schedulerAsk(q),
-      // The scheduler's log is ONE-ARG (`log(QUIESCENCE_WARNING)` in scheduler.mjs `finish`).
+      // The scheduler's log is ONE-ARG (`log(QUIESCENCE_WARNING)` in dataflow.mjs `finish`).
       log: (line, attrs = null) => this._log('orchestrator', 'warn', String(line), attrs),
       onSliceSkip: ({ nodeId, taskId, title, executionId }) => {
         const line = `${nodeId}: task "${title || taskId}" already finished in the earlier attempt; not run again.`;
@@ -1139,7 +1137,7 @@ export class GraphOrchestrator extends RunHarness {
     }
     if (outcome === 'done' && this.pauseRequested) {
       // D17: the scheduler resolves `ended` BEFORE it looks at pauseRequested
-      // (scheduler.mjs `run`), so a pause that landed on a straggler after the
+      // (dataflow.mjs `run`), so a pause that landed on a straggler after the
       // End card fired — an error-pause, or the user's — came back as 'done'. It is
       // a pause: the point was frozen by onSnapshot the moment pause() ran (the
       // straggler's row is still non-terminal in it), reattach() re-invokes that
@@ -1297,7 +1295,7 @@ export class GraphOrchestrator extends RunHarness {
       workflowId: this.workflowId,
       // Auto workflow: the decision state while UNDECIDED (spec §5.6); null once
       // the graph is adopted (workflowId is then the real id) and on saved workflows.
-      auto: this.workflowId === AUTO_WORKFLOW_ID
+      auto: capabilitiesOf(this.workflowId).decidesTopology
         ? {
           humanInLoop: this.humanInLoop, feedback: [...this._auto.feedback], round: this._auto.round,
           prior: this._auto.prior ? jsonClone(this._auto.prior) : null,
@@ -1446,8 +1444,8 @@ export class GraphOrchestrator extends RunHarness {
       // question is the orchestrator's to dismiss, or the run blocks on an
       // answer nobody can give any more.
       this._dismissPendingAsk();
-      // The End-bound path is a first-class artifact (the History artifact route
-      // in P6 serves exactly what listArtifacts() carries).
+      // The End-bound path is a first-class artifact (GET /api/runs/:id/artifact
+      // serves exactly what listArtifacts() carries).
       if (payload.result?.path) {
         this._artifact('result', payload.result.path, {
           nodeId: payload.nodeId, executionId: payload.executionId, port: null, cycle: null,
@@ -1474,7 +1472,7 @@ export class GraphOrchestrator extends RunHarness {
    *
    * A pause() or stop() while the prompt is open REJECTS the pending question
    * (both in run-harness.mjs). The scheduler fails the run on a rejected onAsk
-   * (scheduler.mjs `askGate`) — which would end the loop and lose
+   * (dataflow.mjs `askGate`) — which would end the loop and lose
    * the hold. So on pause the scheduler is halted and the promise is left
    * PENDING: run() then resolves 'paused' with the hold still in the snapshot,
    * and reattach() re-asks it on resume. On stop the scheduler is aborted.
@@ -1547,7 +1545,7 @@ export class GraphOrchestrator extends RunHarness {
     // throw pauses the run. Only the `finish` answer is read as a settlement
     // (settle -> pausedExecution); runComposite ignores an `expand` answer
     // without `phases` (it falls to runUnexpanded) and runPhase ignores the
-    // `phase` answers (scheduler.mjs), so for those two the pause lands
+    // `phase` answers (dataflow.mjs), so for those two the pause lands
     // one call later, at the next ordinary execute's _checkPause() — the shell
     // row ends 'paused' either way and the fan-out re-runs on resume (finished tasks skipped).
     if (args.composite) {
@@ -1690,7 +1688,7 @@ export class GraphOrchestrator extends RunHarness {
    *  _execCtx's allocation): the SAME outcomes as _execute's catch, in the same
    *  order and with the same conditions — the FLOW site — just without a row to
    *  mark. args.executionId / args.ordinal exist on every composite call (argsFor,
-   *  in scheduler.mjs, is spread into each of them). */
+   *  in dataflow.mjs, is spread into each of them). */
   _settleUnstarted(nc, node, args, err) {
     if (isPause(err) || (this.pauseRequested && (isAbort(err) || this.pauseAbort.signal.aborted))) return { paused: true };
     const ctx = { nodeId: node.id, executionId: args.executionId, ordinal: args.ordinal || 1 };
@@ -2255,7 +2253,7 @@ export class GraphOrchestrator extends RunHarness {
   async _runOnce(nc, ctx) {
     const ee = this.execEnv;
     if (!ee) return this._runOnceLocal(nc, ctx);
-    ee.addInputs(Object.values(ctx.bindings || {}).map((t) => t?.path));   // scheduler tokens (scheduler.mjs)
+    ee.addInputs(Object.values(ctx.bindings || {}).map((t) => t?.path));   // scheduler tokens (dataflow.mjs)
     let result;
     try { result = await this._runOnceLocal(nc, ctx); }
     catch (err) { const fatal = ee.fatalError(); throw fatal ? markTerminal(fatal) : err; }
@@ -2574,63 +2572,38 @@ export class GraphOrchestrator extends RunHarness {
   }
 
   /**
-   * Gate 2 for a `{form,data}` ask (spec §5). Prepares the ask; on a refusal the
-   * agent is resumed ONCE with the exact error list plus the data schema and the
-   * SAME round file, and its retry is re-read. A second refusal downgrades to one
-   * generic free-text question built from the form's title, and the run log says
-   * why. Never throws, and never consumes a question round — MAX_QUESTION_ROUNDS
-   * still bounds what the USER sees.
-   * @returns {Promise<{ask:object|null, autoValues:object|null, questions:Array, result:object|undefined}>}
+   * Gate 2 for a `{form,data}` ask (spec §5), with its one repair: the agent is resumed on the
+   * SAME session and round file, and the run log says why a form was refused. Never consumes a
+   * question round — MAX_QUESTION_ROUNDS still bounds what the USER sees. `result` is the
+   * repair's own, or undefined when there was none.
+   * @returns {Promise<{ask:object|null, autoValues:object|null, secrets:object, questions:Array, result:object|undefined}>}
    */
   async _prepareFormAsk(nc, ctx, first, qPath, round, agentLabel) {
     const attr = { nodeId: ctx.nodeId, executionId: ctx.executionId, cycle: ctx.ordinal };
-    let payload = first;
     let result;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      const prepared = await prepareFormAsk({
-        agentMeta: nc.meta,
-        payload: { form: payload.form, data: payload.data },
-        cwd: ctx.projectDir,
-        pipelineDir: this.pipeline.dir,
-        askId: `questions-${ctx.executionId}-r${round}`,
-      });
-      if (prepared.ok) return { ask: prepared.ask, autoValues: prepared.autoValues, secrets: prepared.secrets || {}, questions: [], result };
-
-      const why = prepared.errors.map((e) => `${e.path ? `${e.path}: ` : ''}${e.message}`).join('; ');
-      this._log(agentLabel, 'warn', `form "${payload.form}" was refused: ${why}`, attr);
-      await appendAudit(this.pipeline.dir,
-        `${agentLabel}: form "${payload.form}" was refused; ${why}`);
-      if (attempt === 2) break;
-
-      // ONE repair round: the errors + the schema, and the SAME file to rewrite.
-      ctx.formRepair = {
-        form: payload.form,
-        errors: prepared.errors,
-        schema: nc.meta?.ask?.forms?.[payload.form]?.data || null,
-        file: qPath,
-      };
-      await rm(qPath, { force: true }).catch(() => {});
-      const step = this.state.steps.find((s) => s.key === ctx.executionId);
-      if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
-      try {
-        result = await this._runNodeAttempts(nc, ctx);
-      } finally {
-        ctx.formRepair = null;
-      }
-      this._checkAbort();
-      const retry = await readAskFile(qPath);
-      // The agent may give up on the form and write plain questions instead (or
-      // write nothing): take whatever it DID write, exactly as a legacy round would.
-      if (retry.kind !== 'form') {
-        return { ask: null, autoValues: null, questions: retry.kind === 'questions' ? retry.questions : [], result };
-      }
-      payload = retry;
-    }
-    const title = nc.meta?.ask?.forms?.[payload.form]?.title || '';
-    this._log(agentLabel, 'warn', `form "${payload.form}" downgraded to a free-text question`, attr);
-    await appendAudit(this.pipeline.dir,
-      `${agentLabel}: form "${payload.form}" downgraded to a free-text question after two refusals.`);
-    return { ask: null, autoValues: null, questions: [downgradeQuestion({ form: payload.form, title })], result };
+    const gate = await prepareFormWithRepair({
+      meta: nc.meta, payload: first, cwd: ctx.projectDir, pipelineDir: this.pipeline.dir,
+      askId: `questions-${ctx.executionId}-r${round}`, file: qPath,
+      respawn: async (repair) => {
+        ctx.formRepair = repair;
+        const step = this.state.steps.find((s) => s.key === ctx.executionId);
+        if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
+        try {
+          result = await this._runNodeAttempts(nc, ctx);
+        } finally {
+          ctx.formRepair = null;
+        }
+        this._checkAbort();
+      },
+      report: async ({ kind, form, why }) => {
+        const refused = kind === 'refused';
+        this._log(agentLabel, 'warn', refused ? `form "${form}" was refused: ${why}` : `form "${form}" downgraded to a free-text question`, attr);
+        await appendAudit(this.pipeline.dir, refused
+          ? `${agentLabel}: form "${form}" was refused; ${why}`
+          : `${agentLabel}: form "${form}" downgraded to a free-text question after two refusals.`);
+      },
+    });
+    return { ...gate, result };
   }
 
   /**
@@ -3067,7 +3040,7 @@ export class GraphOrchestrator extends RunHarness {
   async _earlyHarnesses() {
     const dflt = this.claude.engine || 'claude';
     const alone = { engines: [dflt], steps: {}, signInBlocked: null };
-    if (this.workflowId === AUTO_WORKFLOW_ID || this.memoryScope || this._isWorkspaceScan()) return alone;
+    if (capabilitiesOf(this.workflowId).decidesTopology || this.memoryScope || this._isWorkspaceScan()) return alone;
     try {
       const registry = loadAgentRegistry(this.agentsDir);
       const scripts = loadScriptRegistry({ scriptsDir: this.opts.scriptsDir, agentKeys: Object.keys(registry || {}) });

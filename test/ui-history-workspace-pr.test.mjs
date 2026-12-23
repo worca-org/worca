@@ -670,6 +670,16 @@ test('an all-Folder workspace run: no Diff, Changes per member with the summed b
 });
 
 
+test('the numbers of a project whose checkout was lost are not shown as part of its pull request', async () => {
+  const pp = WS_DETAIL.results.perProject;
+  const detail = { ...WS_DETAIL, results: { ...WS_DETAIL.results, perProject: { ...pp, [WEB]: { ...pp[WEB], carriedOver: true } } } };
+  const ctx = await bootShip({ detail, rows: [wsRow([member(API, 'api'),
+    member(WEB, 'web', { affected: false, added: 0, removed: 0, pr: { state: 'OPEN', url: 'https://x/web/pull/1' } })])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  assert.deepEqual([...modalOf(ctx.window).querySelectorAll('#shipit-repos .shipit-repo-stat')].map((n) => n.textContent), ['2 files · +7 −1', '+0 −0']);
+});
+
 test('an unchanged Folder member reads No changes, skipped and is named only in the No changes line', async () => {
   const quiet = member(DOCS, 'docs', { workMode: 'folder', branch: null, sourceBranch: null, survived: false, affected: false,
     added: 0, removed: 0, diffFrozen: false, changes: { state: 'discarded', counts: { added: 0, modified: 0, deleted: 0 } } });

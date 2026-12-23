@@ -13,6 +13,7 @@ import { listRemotes, hasGh, findPrForBranch, prMergeable, createPr, _testing as
 import { commitInfo, _testing as gitSync } from '../src/core/git-sync.mjs';
 import { runTeamGit, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { runGitCapture } from '../src/core/worktree.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
 import { openBranchWorktree } from '../src/core/terminal/worktrees.mjs';
 import { listMemberFiles } from '../src/core/workspace-map/files.mjs';
@@ -97,18 +98,21 @@ import { insertBranchWorktree } from '../src/core/terminal/store.mjs';
 test('worktree cleanup paths while git is missing never run git', async (t) => {
   withNoGit(t);
   await checkRows([
-    { name: 'Check out (the keep policy after a run; the routes are gated): no `git worktree prune` while git is missing', run: async () => {
+    { name: 'Check out (the keep policy after a run; the routes are gated): no registration is dropped while git is missing', run: async () => {
       gitArrives();
       const proj = templateRepo('p0-co', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
       execFileSync('git', ['branch', 'worca-cc/p0co'], { cwd: proj });
-      const box = tmpDir('worca-p0-wt-'); t.after(() => rmSync(box, { recursive: true, force: true }));
-      const gone = join(box, 'wt');
-      execFileSync('git', ['worktree', 'add', '--detach', gone], { cwd: proj });
-      rmSync(gone, { recursive: true, force: true });            // a stale registration: `git worktree prune` would drop it
+      const gone = join(worcaHome(), 'runs', 'p0gone01', 'repos', 'wt');   // Worca's own: a person's stays (worktree-registry.mjs)
+      execFileSync('git', ['worktree', 'add', gone, 'worca-cc/p0co'], { cwd: proj });
+      rmSync(gone, { recursive: true, force: true });            // a stale registration: Check out would drop it
       const { id } = await seedPipeline(proj, { status: 'done', branch: { source: 'main', feature: 'worca-cc/p0co', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
       withNoGit();
       await checkoutRun({ id }).catch(() => {});
       assert.ok(existsSync(join(proj, '.git', 'worktrees', 'wt')), 'the stale registration is still there: git never ran');
+      gitArrives();
+      await checkoutRun({ id });
+      assert.equal(existsSync(join(proj, '.git', 'worktrees', 'wt')), false, 'with git it goes');
+      withNoGit();
     } },
     { name: 'removeBranchWorktree (boot sweep / cap / keep never): kept as unpushed-commits — git itself would find nothing unreached here', run: async () => {
       const copy = gitDir('p0-detached');            // HEAD sits on a branch: a real `git rev-list … --not --branches` prints nothing
@@ -151,7 +155,6 @@ test('kept checkouts are never discarded while git is missing (their edits could
 // the after-run base check must not store "no-branch" for a branch it could not look at.
 import { afterRunBaseCheck } from '../src/core/base-conflicts.mjs';
 import { findPipelineRowById } from '../src/core/artifacts.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
 
 test('the after-run base check stores nothing while git is missing (the branch is still there)', async (t) => {
   withNoGit(t);

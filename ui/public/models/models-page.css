@@ -160,7 +160,7 @@ a.tab.mdl-tab{text-decoration:none;}
 
 /* The model side panel (PAN-1…PAN-6): over the page's right edge, under the 48px top bar, full height. Its containing
    block is .main-row (shell/top-bar.css); z 30 keeps it under Ask's sheet (40) and the menus it opens (45). */
-.mdl-side{position:absolute;inset:0 0 0 auto;z-index:30;width:min(420px,100%);overflow-y:auto;display:flex;flex-direction:column;gap:20px;padding:20px 24px 24px;background:var(--panel);border-left:1px solid var(--line);box-shadow:var(--shadow-sheet);}
+.mdl-side{position:absolute;inset:0 0 0 auto;z-index:var(--z-panel);width:min(420px,100%);overflow-y:auto;display:flex;flex-direction:column;gap:20px;padding:20px 24px 24px;background:var(--panel);border-left:1px solid var(--line);box-shadow:var(--shadow-sheet);}
 .mdl-side-head{display:flex;align-items:center;gap:12px;}
 .mdl-side-titles{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;}
 .mdl-side-title{margin:0;font-size:var(--fs-section);font-weight:600;line-height:var(--lh-title);color:var(--ink);overflow-wrap:anywhere;}
@@ -245,12 +245,12 @@ a.tab.mdl-tab{text-decoration:none;}
 /* Its menu is the Chat picker's (.ask-pop-model, 292px), appended to body and placed below the button by
    side-flyout.mjs: fixed, over the page, under #confirm-modal (60). Two classes, because chat/workflow-card.css (later
    in parts.json) sets .ask-pop{position:absolute} and .ask-pop-model's right and bottom; as design.css .ask-pop.dz-model-pop. */
-.ask-pop.mdl-pick-pop{position:fixed;right:auto;bottom:auto;z-index:58;max-height:min(420px,70vh);}
+.ask-pop.mdl-pick-pop{position:fixed;right:auto;bottom:auto;z-index:calc(var(--z-modal) + 8);max-height:min(420px,70vh);}
 /* The cascading-columns model picker (models/model-columns.mjs, spec 2026-11-26 "The picker"): the Menu skin, appended to
    body and fixed like .mdl-pick-pop; inherit, then Harness, Provider and Model columns that scroll on their own. Below a
    688px viewport it takes the width there is and scrolls sideways. Notes are --ink-2: the mock's grey has no token.
    The grid is scoped to the popup: the catalogue's bare .mdl-cols (above) is a different grid, so the two must not share a rule. */
-.mdl-cols-pop{position:fixed;z-index:58;width:min(672px,calc(100vw - 16px));overflow-x:auto;overflow-y:hidden;}
+.mdl-cols-pop{position:fixed;z-index:calc(var(--z-modal) + 8);width:min(672px,calc(100vw - 16px));overflow-x:auto;overflow-y:hidden;}
 .mdl-cols-inherit{min-height:32px;}
 .mdl-cols-inherit-t{font-weight:500;}
 .mdl-cols-hint,.mdl-cols-note{color:var(--ink-2);font-size:var(--fs-meta);}
@@ -387,7 +387,7 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-card-h + .mdl-more-line{padding-top:0;}
 /* The override menu (DESIGN JOB-9): a .menu box holding the field and the list, appended to body and placed by
    side-flyout.mjs: fixed, over the page, under #confirm-modal (60). */
-.mdl-over-pop{position:fixed;z-index:58;width:320px;max-width:calc(100vw - 16px);max-height:min(460px,70vh);overflow:auto;}
+.mdl-over-pop{position:fixed;z-index:calc(var(--z-modal) + 8);width:320px;max-width:calc(100vw - 16px);max-height:min(460px,70vh);overflow:auto;}
 .mdl-over-pop > input{margin:0 0 4px;}
 .mdl-over-pop [role="menu"]{display:flex;flex-direction:column;}
 .mdl-over-pop .menu-h{display:flex;align-items:center;gap:8px;}
@@ -398,7 +398,7 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-savebar{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 12px 10px 20px;border:1px solid var(--line);border-radius:var(--r-card);background:var(--panel);}
 .mdl-savebar[hidden]{display:none;}
 .mdl-savebar .note{margin-right:auto;font-size:var(--fs-meta);color:var(--ink-2);}
-/* A block an address reveals (app.js revealJobsPart marks #jobs-roles or #jobs-<card> .is-found): the flash of a found
+/* A block an address reveals (models/jobs-controller.mjs revealJobsPart marks #jobs-roles or #jobs-<card> .is-found): the flash of a found
    Settings card (settings-cards.css, settingFound), which reaches only `.mdl-panel > .card` and so missed these. */
 #jobs-root :is(#jobs-roles, .mdl-job-card).is-found{animation:settingFound 3s ease-out;}
 @media (prefers-reduced-motion:reduce){#jobs-root :is(#jobs-roles, .mdl-job-card).is-found{animation:none;box-shadow:0 0 0 3px var(--amber-ring);}}

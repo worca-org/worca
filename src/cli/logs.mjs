@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { getDb } from '../core/db.mjs';
-import { runDirForRow } from '../core/artifacts.mjs';
+import { runDirForRow } from '../core/runs/run-rows.mjs';
 import { readRegularText } from '../core/regular-file.mjs';
 import { RUN_LOG_FILE } from '../core/run-log.mjs';
 import { resolveRunRef } from './runs.mjs';
@@ -44,7 +44,7 @@ Reads come straight from the run's log file; no Worca server needs to be up.
  *  multi-select checkboxes, a single CLI flag cannot, and the terminal use
  *  case is "what went wrong". */
 const LEVELS = ['debug', 'info', 'warn', 'error'];
-/** The same level palette the foreground run uses (worca-cc.mjs LEVEL_COLOR). */
+/** The same level palette the foreground run uses (shared.mjs LEVEL_COLOR). */
 const LEVEL_COLOR = { info: 'reset', debug: 'gray', warn: 'yellow', error: 'red' };
 /** Statuses after which a run writes nothing more, so following can end
  *  (run-report.mjs TERMINAL_STATUSES; 'paused' is parked, not settled). */

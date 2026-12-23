@@ -3,7 +3,7 @@
 // from groupHeadline. `row` is runs-list.mjs groupRow's output: { model (groupModel), members[] (each with `model`,
 // `title`, `position`, `plans?`, `run?`, `startedAt?`), groupKind, stop?, grow? }.
 import { pauseWord } from './pause-words.mjs';
-import { doneStatusWord } from './ship-words.mjs';
+import { CREATE_PR_LABEL, VIEW_PR_LABEL, VIEW_PRS_LABEL, doneStatusWord } from './ship-words.mjs';
 import { reviewReasonText, reviewerStopSentence, REVIEWER_STOP_WORDS } from './reviewer-stop-words.mjs';
 import { buildMembersOf, growStopText, isGrowStop, memberRunNumber, sequenceStopAlso, sequenceStopHead } from './run-sequence-words.mjs';
 
@@ -179,8 +179,15 @@ export function groupReviewReason(row) {
   return stopped ? reviewReasonFor(row, cur) : '';
 }
 
-/** The headline and its sub-line. */
-export function groupHeadline(row) {
+/** A waiting run's own line without its word "Waiting". A start time is told by `at`, the page's clock, where it has one. */
+function waitingLine(mb, at) {
+  const t = mb.run && mb.run.ticket;
+  if (at && t && t.runAt && !t.held) return `starts ${at(t.runAt)}`;
+  return String(mb.model.line || '').replace(/^Waiting\s*·\s*/, '').replace(/^Waiting$/, '');
+}
+
+/** The headline and its sub-line. `at(iso)`: the page's clock for a start time; without it the shared 24-hour one. */
+export function groupHeadline(row, { at = null } = {}) {
   const m = row.model;
   const runs = runsOf(row);
   const total = runs.length;
@@ -218,10 +225,7 @@ export function groupHeadline(row) {
     case 'stopped': return { headline: `Run ${k} was stopped${reviewReasonFor(row, cur) ? ' by the reviewer' : ''}`, sub: after === 0 ? '' : waits };
     case 'paused': return { headline: `Paused at run ${k}`, sub: '' };
     case 'starting': return { headline: `Run ${k} of ${total}`, sub: 'Starting' };
-    case 'waiting': {
-      const line = String(cur.model.line || '').replace(/^Waiting\s*·\s*/, '').replace(/^Waiting$/, '');
-      return { headline: `Run ${k} of ${total}`, sub: line };
-    }
+    case 'waiting': return { headline: `Run ${k} of ${total}`, sub: waitingLine(cur, at) };
     default: return { headline: `Run ${k} of ${total}`, sub: stageWord(cur) };
   }
 }
@@ -262,7 +266,7 @@ export function groupCard(row, ctx = {}) {
   const total = runs.length;
   const cur = currentMember(row);
   const k = cur && !cur.plans ? runs.indexOf(cur) + 1 : 0;
-  const { headline, sub } = groupHeadline(row);
+  const { headline, sub } = groupHeadline(row, { at: ctx.at });
   const line = runsLineOf(row);
   const time = clock(groupTime(row, ctx.now ?? Date.now()));
   const state = m.state;
@@ -294,13 +298,13 @@ export function groupCard(row, ctx = {}) {
   if (SETTLED.has(state)) {
     if (m.prUnknown) { card.help = ''; return card; }
     if (state === 'ready') {
-      act('done', 'No pull request yet', stackWords(row, runs), ['ship'], { ship: 'Create PR' });
+      act('done', 'No pull request yet', stackWords(row, runs), ['ship'], { ship: CREATE_PR_LABEL });
       const why = facts.pr && facts.pr.notOpened;
       if (kind === 'sequence' && typeof why === 'string' && why) card.action.why = `Pull request not opened: ${why}`;
     } else if (m.landed) {
       // The last run's PR went into the branch the first run started from (groupModel `landed`): it held every run's work.
       const num = m.landed.number != null ? `PR #${m.landed.number}` : 'The pull request';
-      act('merged', `${num} merged into ${m.landed.base}`, total > 1 ? `It held the work of ${allRunsWord(total)}.` : '', ['open-pr'], { 'open-pr': 'View PR' });
+      act('merged', `${num} merged into ${m.landed.base}`, total > 1 ? `It held the work of ${allRunsWord(total)}.` : '', ['open-pr'], { 'open-pr': VIEW_PR_LABEL });
     } else {
       const prs = m.prCount || 1;
       // The number comes from the members' PRs (a /api/run-groups group carries none of its own): one distinct PR, one number.
@@ -314,7 +318,7 @@ export function groupCard(row, ctx = {}) {
       const checks = facts.pr && facts.pr.checks ? `Checks ${facts.pr.checks}` : '';
       const watch = facts.pr && facts.pr.watch ? 'Watch is on' : '';
       act(merged ? 'merged' : 'review', title, merged ? '' : [checks, watch].filter(Boolean).join(' · '), ['open-pr'],
-        { 'open-pr': prs >= 2 ? 'View PRs' : 'View PR' });
+        { 'open-pr': prs >= 2 ? VIEW_PRS_LABEL : VIEW_PR_LABEL });
     }
     return card;
   }
@@ -355,7 +359,7 @@ export function groupCard(row, ctx = {}) {
         card.headline = `Run ${k} needs you`;
         card.help = String(cm.line || '');
         act('asks', String(cm.line || 'Needs you'), '', [...cm.actions].filter((a) => a === 'open-pr' || a === 'answer'),
-          { 'open-pr': 'View PR' });
+          { 'open-pr': VIEW_PR_LABEL });
         break;
       }
       card.help = runs.length > k ? 'The runs after it wait until it is answered.' : '';
@@ -386,7 +390,7 @@ export function groupCard(row, ctx = {}) {
     }
     case 'waiting': {
       if (kind === 'sequence') break;
-      act('paused', 'Waiting to start', String(cm.line || '').replace(/^Waiting\s*·\s*/, ''), ['start-now', 'cancel'], { 'start-now': 'Start now', cancel: 'Cancel' });
+      act('paused', 'Waiting to start', waitingLine(cur, ctx.at), ['start-now', 'cancel'], { 'start-now': 'Start now', cancel: 'Cancel' });
       break;
     }
     default: break;

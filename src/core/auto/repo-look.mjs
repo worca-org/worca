@@ -104,8 +104,8 @@ export async function openWorkspaceRepoLook(members, baseDir, { signal = null, l
  * Remove `auto-look-*` dirs under baseDir older than `maxAgeMs` (a crashed chat child's leftovers).
  * Handles both layouts: a single-project look (the dir IS the worktree) and a workspace look
  * (repos/<key>/ worktrees). The source repo of each checkout is read from its `.git` FILE
- * (`gitdir: <repo>/.git/worktrees/<name>`); an unreadable one is just deleted —
- * createDetachedWorktree runs `git worktree prune` in that repo before its next checkout.
+ * (`gitdir: <repo>/.git/worktrees/<name>`); an unreadable one is just deleted. What git still
+ * lists of it holds no branch, and git's own gc drops it.
  * @returns {Promise<{removed:string[], failed:string[]}>}  never throws
  */
 export async function sweepRepoLooks(baseDir, { maxAgeMs = 3_600_000, now = Date.now(), log } = {}) {

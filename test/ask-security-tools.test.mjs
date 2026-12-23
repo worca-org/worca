@@ -10,7 +10,7 @@ import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import {
   securityLineFacts, postureForChat, postureProxyOf, liveExecEnvView, execEnvsForChat, securityBridge, defaultSecurityDeps,

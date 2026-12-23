@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { seedPipeline, seedWorkspacePipeline, seedPipelineRow } from './helpers/db-seed.mjs';
-import { createAskTools, AskToolError, splitUnifiedDiff, sliceBytes, isByteArtifact } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
+import { splitUnifiedDiff, sliceBytes, isByteArtifact } from '../src/core/ask/tools.mjs';
 import { isSecretPath as isProtectedBasename } from '../src/core/secret-paths.mjs';
 import { viewerKindFor, BINARY_KINDS } from '../src/shared/artifact-kinds.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
@@ -1314,16 +1315,33 @@ test('the secret-path owner the chat tools are given never writes', () => {
   assert.deepEqual(src.split('\n').filter((l) => /^import /.test(l)), ["import { lstat, readdir } from 'node:fs/promises';", "import { join } from 'node:path';"]);
 });
 
-// The one repo guard for the read-only chat tool layer (§6.1): tools.mjs, tool-deps.mjs and every
-// src/core/ask/*-deps.mjs / *-proposal.mjs. Each row was a per-module source scan in that module's
+// The one repo guard for the read-only chat tool layer (§6.1): tools.mjs, every family file beside it (*-tools.mjs), the
+// list that joins them, tool-deps.mjs and every *-deps.mjs / *-proposal.mjs of the chat. Each row was a per-module source scan in that module's
 // own test file (named in the row); their mcp-stdio wiring regexes are not carried.
-test('ask tool layer stays write-free (table-driven source scan over tools.mjs, tool-deps.mjs and every src/core/ask/*-deps.mjs / *-proposal.mjs)', async () => {
+const ASK_DIR = new URL('../src/core/ask/', import.meta.url);
+const DESIGN_CHAT_DIR = new URL('../src/core/design/chat/', import.meta.url);
+/** [file, text] of every file that holds chat tools: tools.mjs and one per family. */
+const toolSources = () => ['tools.mjs', ...readdirSync(ASK_DIR).filter((f) => /-tools\.mjs$/.test(f)).sort()].map((f) => [f, readFileSync(new URL(f, ASK_DIR), 'utf8')]);
+test('ask tool layer stays write-free (table-driven source scan over every file with tools, tool-deps.mjs and every *-deps.mjs / *-proposal.mjs)', async () => {
   await checkRows([
-    { name: 'source scan: tools.mjs issues no writes and never touches db.mjs; tool-deps.mjs only reads', run: () => {
-      const src = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
-      assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE)\b/);
-      assert.doesNotMatch(src, /from '\.\.\/db\.mjs'|getDb\(|\btx\(/);
-      assert.doesNotMatch(src, /node:sqlite/);
+    { name: 'source scan: no file with tools imports anything, writes, or touches the database, the stores or the metrics; tool-deps.mjs only reads', run: () => {
+      const sources = toolSources();
+      for (const f of ['tools.mjs', 'comment-tools.mjs', 'chat-action-tools.mjs', 'git-tools.mjs', 'memory-tools.mjs', 'metrics-tools.mjs', 'panel-tab-tools.mjs', 'script-tools.mjs', 'security-tools.mjs']) {
+        assert.ok(sources.some(([name]) => name === f), `the scan reaches ${f}`);
+      }
+      for (const [f, src] of sources) {
+        assert.doesNotMatch(src, /^\s*(import|export)\b[^;]*\bfrom\s*'|^\s*import\s*'|\bimport\(/m, `${f} imports nothing`);
+        assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE)\b/, f);
+        assert.doesNotMatch(src, /db\.mjs'|getDb\(|\btx\(|node:sqlite/, f);
+        assert.doesNotMatch(src, /metrics\/(sync|read)\.mjs|outboxDir|slugDirName|worca-metrics\//, `${f}: no metrics mechanics leak into the tool layer`);
+        assert.doesNotMatch(src, /script-store|script-bench/, `${f}: the store and the bench are reachable only through deps.scripts`);
+      }
+      // The list that joins the families reads the family files and nothing else.
+      const list = readFileSync(new URL('tool-families.mjs', ASK_DIR), 'utf8');
+      const from = [...list.matchAll(/\bfrom\s*'([^']+)'/g)].map((m) => m[1]);
+      assert.ok(from.length > 10, `${from.length} imports`);
+      assert.deepEqual(from.filter((f) => !/^\.\/[a-z-]+-tools\.mjs$/.test(f)), []);
+      assert.equal(list.match(/\bimport\b/g).length, from.length, 'and in no other form');
       const deps = readFileSync(new URL('../src/core/ask/tool-deps.mjs', import.meta.url), 'utf8');
       assert.doesNotMatch(deps, /\b(INSERT|UPDATE|DELETE)\b/);
       assert.doesNotMatch(deps, /\btx\(|writeStoreMeta|writeState|rmSync|writeFile|mkdir|appendFile|unlink/, 'the real reader bundle never writes');
@@ -1331,14 +1349,13 @@ test('ask tool layer stays write-free (table-driven source scan over tools.mjs, 
       assert.match(deps, /import \{ readRegularText \} from '\.\.\/regular-file\.mjs';/, 'and one reader that never follows a link');
       assert.doesNotMatch(deps, /from 'node:fs'(?!\/promises)/);
     } },
-    { name: 'every src/core/ask/*-deps.mjs / *-proposal.mjs: no SQL write verbs and no node:sqlite', run: () => {
-      const dir = new URL('../src/core/ask/', import.meta.url);
-      const mods = readdirSync(dir).filter((f) => /-(deps|proposal)\.mjs$/.test(f));
-      for (const m of ['branch-deps.mjs', 'comment-deps.mjs', 'memory-deps.mjs', 'metrics-deps.mjs', 'metrics-proposal.mjs', 'script-deps.mjs', 'workflow-deps.mjs', 'worktree-deps.mjs']) {
-        assert.ok(mods.includes(m), `the scan reaches ${m}`);
+    { name: 'every *-deps.mjs / *-proposal.mjs of src/core/ask and *-deps.mjs of src/core/design/chat: no SQL write verbs and no node:sqlite', run: () => {
+      const mods = [ASK_DIR, DESIGN_CHAT_DIR].flatMap((dir) => readdirSync(dir).filter((f) => /-(deps|proposal)\.mjs$/.test(f)).map((f) => [f, new URL(f, dir)]));
+      for (const m of ['branch-deps.mjs', 'comment-deps.mjs', 'memory-deps.mjs', 'metrics-deps.mjs', 'metrics-proposal.mjs', 'script-deps.mjs', 'workflow-deps.mjs', 'worktree-deps.mjs', 'design-deps.mjs']) {
+        assert.ok(mods.some(([f]) => f === m), `the scan reaches ${m}`);
       }
-      for (const m of mods) {
-        const src = readFileSync(new URL(m, dir), 'utf8');
+      for (const [m, url] of mods) {
+        const src = readFileSync(url, 'utf8');
         assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE)\b/, m);
         assert.doesNotMatch(src, /node:sqlite/, m);
       }
@@ -1349,29 +1366,19 @@ test('ask tool layer stays write-free (table-driven source scan over tools.mjs, 
       const deps = readFileSync(new URL('../src/core/ask/branch-deps.mjs', import.meta.url), 'utf8');
       assert.doesNotMatch(deps, /fastForward|ensureLocalBranch|syncBaseForRun|syncRepo|update-ref|merge/);
     } },
-    { name: 'test/ask-diff-comment-tools.test.mjs > source scan: tools.mjs is still write-free and db-free; comment-deps holds only the comment bundle', run: () => {
-      const tools = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
-      assert.doesNotMatch(tools, /\b(INSERT|UPDATE|DELETE)\b/);
-      assert.doesNotMatch(tools, /from '\.\.\/db\.mjs'|getDb\(|\btx\(|node:sqlite/);
-      assert.equal(tools.split('\n').filter((l) => /^import /.test(l)).length, 0, 'tools.mjs stays import-free');
+    { name: 'test/ask-diff-comment-tools.test.mjs > source scan: comment-deps holds only the comment bundle', run: () => {
       const deps = readFileSync(new URL('../src/core/ask/comment-deps.mjs', import.meta.url), 'utf8');
       assert.doesNotMatch(deps, /node:sqlite|from '\.\.\/db\.mjs'/);
       assert.ok(deps.includes("from '../diff-comments.mjs'"), 'writes go through the one mutation module');
     } },
-    { name: 'test/ask-memory-tools.test.mjs > source scans: tools.mjs still has no imports and no SQL verbs; memory-deps.mjs is the ONE Ask module that imports the store; the MCP child spreads it', run: () => {
-      const tools = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
-      assert.doesNotMatch(tools, /^import /m, 'tools.mjs imports nothing');
-      assert.doesNotMatch(tools, /\b(INSERT|UPDATE|DELETE)\b/);
+    { name: 'test/ask-memory-tools.test.mjs > source scans: memory-deps.mjs is the ONE Ask module that imports the store; the MCP child spreads it', run: () => {
       const deps = readFileSync(new URL('../src/core/ask/memory-deps.mjs', import.meta.url), 'utf8');
       assert.match(deps, /from '\.\.\/memory-store\.mjs'/);
       assert.doesNotMatch(deps, /from 'node:fs/, 'no direct fs — the store owns every write');
       const toolDeps = readFileSync(new URL('../src/core/ask/tool-deps.mjs', import.meta.url), 'utf8');
       assert.doesNotMatch(toolDeps, /memory-store/, 'tool-deps stays store-free');
     } },
-    { name: 'test/ask-metrics-tools.test.mjs > source scan: the tools module still issues no writes; the deps bundle is the only file naming the metrics core', run: () => {
-      const src = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
-      assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE)\b/);
-      assert.doesNotMatch(src, /metrics\/(sync|read)\.mjs|outboxDir|slugDirName|worca-metrics\//, 'no metrics mechanics leak into the tool layer');
+    { name: 'test/ask-metrics-tools.test.mjs > source scan: the deps bundle is the only file naming the metrics core', run: () => {
       const deps = readFileSync(new URL('../src/core/ask/metrics-deps.mjs', import.meta.url), 'utf8');
       assert.match(deps, /export async function applyMetricsChange/);
       assert.match(deps, /export function defaultMetricsDeps/);
@@ -1381,11 +1388,7 @@ test('ask tool layer stays write-free (table-driven source scan over tools.mjs, 
       assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE)\b/);
       assert.doesNotMatch(src, /from '\.\.\/db\.mjs'|node:fs|node:child_process|metrics\/sync\.mjs/);
     } },
-    { name: 'test/ask-script-tools.test.mjs > source scans: tools.mjs stays import-free and write-free; script-deps.mjs is the ONE Ask module that imports the store and the bench', run: () => {
-      const tools = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
-      assert.doesNotMatch(tools, /^import /m, 'tools.mjs imports nothing');
-      assert.doesNotMatch(tools, /\b(INSERT|UPDATE|DELETE)\b/);
-      assert.doesNotMatch(tools, /script-store|script-bench/, 'the store and the bench are reachable only through deps.scripts');
+    { name: 'test/ask-script-tools.test.mjs > source scans: script-deps.mjs is the ONE Ask module that imports the store and the bench', run: () => {
       const deps = readFileSync(new URL('../src/core/ask/script-deps.mjs', import.meta.url), 'utf8');
       assert.match(deps, /from '\.\.\/script-store\.mjs'/);
       assert.match(deps, /from '\.\.\/script-bench\.mjs'/);
@@ -1398,9 +1401,7 @@ test('ask tool layer stays write-free (table-driven source scan over tools.mjs, 
       assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE)\b/);
       assert.doesNotMatch(src, /from '\.\.\/db\.mjs'|getDb\(|\btx\(|node:sqlite|writeGraphWorkflow|mintAutoWorkflowId/);
     } },
-    { name: 'test/ask-worktree-tools.test.mjs > source scans: tools.mjs still write-free; worktree-deps.mjs holds only the worktree bundle', run: () => {
-      const tools = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
-      assert.doesNotMatch(tools, /from '\.\.\/db\.mjs'|getDb\(|\btx\(|node:sqlite/);
+    { name: 'test/ask-worktree-tools.test.mjs > source scan: worktree-deps.mjs holds only the worktree bundle', run: () => {
       const deps = readFileSync(new URL('../src/core/ask/worktree-deps.mjs', import.meta.url), 'utf8');
       assert.doesNotMatch(deps, /from '\.\.\/db\.mjs'|node:sqlite|writeStoreMeta|writeFile|appendFile|rmSync/);
       for (const m of ['./worktrees.mjs', '../worktree.mjs', './git-allowlist.mjs']) {

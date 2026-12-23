@@ -1,5 +1,6 @@
 // ui/public/settings-network-proxy.mjs — Settings › Network proxy (networkProxy.enabled, Simple level).
 // Save applies live (the server swaps the upstream); a new upstream must pass a Test first (UNTESTED).
+import { lostAnswer } from './action-errors.mjs';
 import { withButton, fieldError, clearFieldErrors } from './feedback.mjs';
 import { makeSwitch } from './switch.mjs';
 import { button, h as make } from './dom.mjs';
@@ -28,7 +29,7 @@ const PASSWORD_NOTES = {
  *  nothing, so a lost one leaves nothing to look up. */
 export async function fetchJson(url, { method = 'GET', body, headers, asks = false } = {}) {
   const r = await jsonResult(method, url, body, { headers });
-  if (r.status === 0) throw new Error(refusalText(0, null, asks ? 'GET' : method));
+  if (r.status === 0) throw Object.assign(new Error(refusalText(0, null, asks ? 'GET' : method)), { status: 0 });
   return r;
 }
 
@@ -264,6 +265,8 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       cur.status.textContent = d?.line || "Couldn't read this machine's proxy settings.";
       return { ok: !!d?.found };
     }, { busy: 'Detecting…', done: 'Filled in' }));
+    // A press without an answer: the status line says what may have happened all the same.
+    const orLost = (lost) => (r) => { if (lostAnswer(r.error)) cur.status.textContent = `${lost}: ${r.error}`; };
     cur.save.addEventListener('click', () => withButton(cur.save, async () => {
       clearFieldErrors(body);
       const patch = patchOf(cur);
@@ -280,7 +283,7 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       if (r.data.upstreamError) { cur.status.textContent = r.data.upstreamError; fieldError(cur.host, r.data.upstreamError, { focus: false }); }
       else cur.status.textContent = (patch.enabled ? SAVED_TEXT : SAVED_OFF_TEXT) + port;
       return { ok: true };
-    }));
+    }).then(orLost('It may not have been saved')));
     cur.login.addEventListener('click', () => withButton(cur.login, async () => {
       clearFieldErrors(body);
       const r = await fj('/api/proxy/login', { method: 'POST', body: { domain: cur.domain.value.trim(), user: cur.user.value.trim(), password: cur.password.value } });
@@ -288,12 +291,13 @@ export function mountNetworkProxyCard({ doc = globalThis.document, fetchJson: fj
       if (!r.ok) { fieldError(({ user: cur.user, domain: cur.domain, password: cur.password, auth: cur.auth })[r.data.field] || cur.user, r.data.error || 'Could not log in'); return { ok: false }; }
       fill(cur, r.data);
       return { ok: true };
-    }, { busy: 'Logging in…', done: 'Logged in', idleDisabled: () => !!PASSWORD_NOTES[cur.auth.value] }));   // stays off in Basic/Digest after "Logged in"
+    }, { busy: 'Logging in…', done: 'Logged in', idleDisabled: () => !!PASSWORD_NOTES[cur.auth.value] })   // stays off in Basic/Digest after "Logged in"
+      .then(orLost('You may be logged in')));
     cur.logout.addEventListener('click', () => withButton(cur.logout, async () => {
       const r = await fj('/api/proxy/logout', { method: 'POST', body: {} });
       if (r.ok) fill(cur, r.data);
       return { ok: r.ok };
-    }, { busy: 'Logging out…', done: 'Logged out' }));
+    }, { busy: 'Logging out…', done: 'Logged out' }).then(orLost('You may still be logged in')));
     /** After a Test: the server's state line only. The inputs keep what the person typed (ux-1-1). */
     const refreshStatus = async () => {
       const r = await fj('/api/proxy/status');

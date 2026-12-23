@@ -215,7 +215,7 @@ test('the projects family: unknown or malformed keys are 404; a registered proje
   // never fail the regex — so the pre-filter itself is pinned in the source, like ask/tools.mjs'
   // import-free scan: the point is that no private fourth copy of the shape appears here.
   const src = readServerSource();
-  assert.match(src, /import \{ projectKey, PROJECT_KEY_RE \} from '\.\.\/src\/core\/store\.mjs';/);
+  assert.match(src, /import \{[^}]*\bPROJECT_KEY_RE\b[^}]*\} from '(?:\.\.\/){2}src\/core\/store\.mjs';/);
   assert.match(src, /if \(!PROJECT_KEY_RE\.test\(key\)\) return null;/, 'resolveMemoryScope pre-filters the key');
   assert.match(src, /if \(!PROJECT_KEY_RE\.test\(String\(key \|\| ''\)\)\) return res\.status\(404\)/, 'so does the defragment wrapper');
   const r = await get(`/api/memory/projects/${project.key}`);

@@ -15,7 +15,7 @@ import { ASK_LIMITS } from './ask/limits.mjs';
 import { tabScope, TabMirrorError } from './tool-tabs-mirror.mjs';
 
 // Changes is parked. To turn it on, import createChangesKind from ui/public/tool-changes.mjs in app.js and register it with toolKinds.
-// Then add 'changes' here and to open_tab's enum and text (src/core/ask/tools.mjs), so the agent can open one.
+// Then add 'changes' here and to open_tab's enum and text (src/core/ask/panel-tab-tools.mjs), so the agent can open one.
 export const TAB_TOOL_KINDS = Object.freeze(['browser', 'terminal', 'files']);
 export const TAB_VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 const TAB_ID_RE = /^tab_[A-Za-z0-9]{1,32}$/;

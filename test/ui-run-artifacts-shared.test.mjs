@@ -503,7 +503,7 @@ test('hydration does not poll before the run has a pipeline id', async () => {
 // The Artifacts tab seeds from GET /api/runs/:id/artifacts, whose rows carry a
 // byte size the live WS event does not. The dedupe replaced the hydrated row
 // WHOLESALE with the event-built one, so the size chip vanished the moment a file
-// was rewritten — and hydrateRunArtifacts skips any row a live event already
+// was rewritten — and the tab's hydration skips any row a live event already
 // delivered, so it never came back for the life of the page.
 test('a live artifact event keeps the byte size the hydrated row already carried', async () => {
   const ctx = await boot();

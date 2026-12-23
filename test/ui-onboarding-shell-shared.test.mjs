@@ -203,7 +203,7 @@ test('Connect Claude Code › Check again: busy while it asks, a result line eve
   ob.down = 'Failed to fetch';               // the server is down: the request itself rejects
   click(window, btn);
   await settle();
-  assert.equal(checked(), "Couldn't check just now: Failed to fetch", 'a rejected request is a failure, not an answer');
+  assert.equal(checked(), "Couldn't check just now: Worca's server could not be reached. Try again once the connection is back.", 'a rejected request is a failure, not an answer');
   assert.equal(btn.disabled, false);
   ob.down = null;
   ob.current = status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: null, configDirectory: null } });

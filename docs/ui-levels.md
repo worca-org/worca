@@ -44,7 +44,7 @@ anything.
 5. **Guides ask before they need a higher mode.** A Getting started step with a
    `level:` above the current mode asks "Switch to Expert?" before the tour
    moves anywhere; "Not now" leaves the mode and the page untouched
-   (`startGuide` in `app.js`). If the mode is lowered while a tour runs, its
+   (`startGuide` in `getting-started/guides.mjs`). If the mode is lowered while a tour runs, its
    next hop rings the account corner, then **Interface mode**, then the mode,
    instead of failing (`gsRaiseLevelHop`).
 6. **Upgrades lose nothing.** An install that already has projects or runs
@@ -98,8 +98,8 @@ and three selectors in `ui/public/style.css` are the whole gate.
 | Something that changes layout size (graph node footers) | gate it in the renderer, not in CSS (`applyDecor` in `graph/run-decor.mjs`) |
 | Copy that stands in for a control a higher mode shows | `data-max-level="simple"` (rare) |
 | A detail tab | add `level:` to its entry in `RD_TABS` / `HD_TABS` / `PD_TABS` |
-| A new page | add it to `VIEW_NAMES`, `VIEW_MIN_LEVEL` and `VIEW_TITLES` in `app.js` and tag its nav buttons; a page that takes over an old address (a Settings tab that became a page) maps it in `MOVED_ROUTES`, so links and bookmarks keep landing |
-| A new Settings tab | add it to `SETTINGS_TABS` and `SETTINGS_TAB_MIN_LEVEL`, tag its tab button, and keep the strip ordered Simple → Advanced → Expert |
+| A new page | add it to `VIEW_NAMES` in `router.mjs`, give it a row in `VIEWS` and an entry in `VIEW_MIN_LEVEL` and `VIEW_TITLES` in `app.js`, and tag its nav buttons; a page that takes over an old address (a Settings tab that became a page) maps it in `MOVED_ROUTES`, so links and bookmarks keep landing |
+| A new Settings tab | add it to `SETTINGS_TABS` in `router.mjs` and to `SETTINGS_TAB_MIN_LEVEL` in `app.js`, tag its tab button, and keep the strip ordered Simple → Advanced → Expert |
 | A Getting started step | add `level:` to its entry in `GETTING_STARTED_STEPS` |
 
 `test/ui-levels.test.mjs` fails when a nav item, Settings tab, Settings or Models page card or

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
+import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 
 const html = readIndexHtml();
 const css = readStyleCss();
@@ -40,9 +40,10 @@ test('Activity sits last in the bar\'s right slot: a quiet button with its icon,
   assert.match(ruleBody('.topnav-badge[data-tone="need"]'), /background:var\(--amber-bg\);color:var\(--amber-ink-strong\);/, 'the Runs badge\'s amber');
   assert.equal(ruleBody('.topnav-badge[data-tone="run"]'), null, 'the blue running tone is gone: the neutral default shows new activity');
   assert.match(ruleBody('.topnav-badge'), /background:var\(--field\);color:var\(--ink-2\);/, 'the neutral badge');
-  for (const d of ['position:fixed;', 'z-index:43;', 'width:440px;', 'max-height:min(560px,calc(100vh - 72px));', 'border-radius:var(--r-card);', 'box-shadow:var(--shadow-pop);']) {
+  for (const d of ['position:fixed;', 'width:440px;', 'max-height:min(560px,calc(100vh - 72px));', 'border-radius:var(--r-card);', 'box-shadow:var(--shadow-pop);']) {
     assert.ok(ruleBody('.activity-pop').includes(d), `.activity-pop has ${d}`);
   }
+  assert.equal(zIndexOf(ruleBody('.activity-pop')), 43, 'as the other flyouts');
   assert.equal(ruleBody('.activity-row button'), null, 'rows carry no actions');
   // The time, the line under the title and an empty tab's text carry information: --ink-2 (4.5:1 and up on --panel
   // and --hover in both themes), not the --ink-3 of labels (2.8:1 on white).

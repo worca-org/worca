@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { createAskToolServer } from '../src/core/ask/mcp-stdio.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
@@ -62,7 +62,7 @@ function recordingDeps(over = {}) {
 
 test('every tool name in the source is in exactly one list: a tool nobody classified fails', () => {
   const names = sourceToolNames();
-  assert.equal(names.length, 121, 'tools.mjs 112, security 6, sequence 1, widgets 2');
+  assert.equal(names.length, 121, 'the chat 112, security 6, sequence 1, widgets 2');
   assert.equal(new Set(names).size, 121, 'no name twice');
   for (const n of names) {
     assert.equal(Number(ALLOWED.has(n)) + Number(REFUSED.has(n)), 1, `${n} is in exactly one list`);

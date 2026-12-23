@@ -4,7 +4,7 @@ import { assembleShape } from '../src/shared/graph/assemble.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
-import { createScheduler } from '../src/core/graph/scheduler.mjs';
+import { createScheduler } from '../src/core/graph/dataflow.mjs';
 
 const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 const PORTS = registryPortsFn(REG);

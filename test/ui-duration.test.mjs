@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { durByNode } from '../ui/public/runs/step-model.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -66,11 +67,10 @@ test('duration: the saved run\'s glance shows the total active time; durByNode b
       assert.equal(factTiles(ctx.window).time, '1m 23s');
     } },
     { name: 'durByNode buckets per nodeId; a row with no nodeId has nothing to bucket onto', run: () => {
-      const fn = ctx.window.__np.durByNode;
-      const a = fn([{ nodeId: 's1_0', phase: 'refiner', activeMs: 1500, runningSince: null }], 0, false);
+      const a = durByNode([{ nodeId: 's1_0', phase: 'refiner', activeMs: 1500, runningSince: null }], 0, false);
       assert.equal(a['s1_0'], 1500);
       // The v1 phase->node fallback died with the v1 manifest.
-      assert.deepEqual(fn([{ phase: 'refine', activeMs: 800, runningSince: null }], 0, false), {});
+      assert.deepEqual(durByNode([{ phase: 'refine', activeMs: 800, runningSince: null }], 0, false), {});
     } },
   ]);
 });

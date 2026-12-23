@@ -113,8 +113,8 @@ test('the graph default runs end to end: End bound, ledger keyed by executionId,
 
       // The LEDGER keeps the bookend rows, keyed BY the executionId, and each row
       // carries `executionId` — without it artifacts.mjs persists execution_id NULL,
-      // stepRowToStep never restores it, and both readers (run-decor's ledgerRows,
-      // render.mjs's summary) stop filtering the bookends on a REHYDRATED run.
+      // stepRowToStep never restores it, and every reader (ledgerRows of
+      // src/shared/run-steps.mjs) stops filtering the bookends on a REHYDRATED run.
       const live = orch.getState();
       // x:sync:1 is a bookend too, but it exists only when a base sync happened (lazy row,
       // covered in test/run-harness-sync.test.mjs); preflight and done are always written.

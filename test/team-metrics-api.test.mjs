@@ -11,7 +11,7 @@ import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { writeRunLedger } from '../src/core/metrics/ledger.mjs';
 import { defaultMetricsDeps } from '../src/core/ask/metrics-deps.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { tmpDir } from './helpers/tmp.mjs';

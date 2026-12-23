@@ -12,7 +12,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { runs, _testing, buildWorkspaceMembers, firstInjectionSource } from '../ui/server.mjs';
+import { runs, _testing } from '../ui/server.mjs';
+import { buildWorkspaceMembers, firstInjectionSource } from '../ui/server/run-start-body.mjs';
 import { alreadyApplied, noteBoot } from '../ui/public/ws-seq.mjs';
 import { checkRows } from './helpers/rows.mjs';
 

@@ -23,8 +23,8 @@ import { isWorkspaceScanWorkflow } from '../graph/builtin-workflows.mjs';
 import { createWorkspaceChangeValidator } from './workspace-proposal.mjs';
 
 /** A run that owns the workspace, by its pipeline row (any process: CLI, another UI) — any run
- *  that has not settled, or a PAUSED Workspace scan (it resumes into the workspace; the server's
- *  ownsWorkspaceTarget): 'run', or 'scan' when every such run is a Workspace scan (its stepper
+ *  that has not settled, or a PAUSED Workspace scan (it resumes into the workspace;
+ *  ownsWorkspaceTarget of workspace-map/start.mjs): 'run', or 'scan' when every such run is a Workspace scan (its stepper
  *  names the template). */
 function liveRun(workspaceId) {
   const rows = getDb().prepare(

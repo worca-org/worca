@@ -64,6 +64,10 @@ function hrefOfKey(key) {
   return scheduleHref(m[1] === 's' ? { scheduleId: m[2] } : { ticketId: m[2] });
 }
 
+// What a request without an answer may have done.
+const MAY_RUN = 'The run may have started';
+const NOT_CANCELLED = 'The waiting run may not have been cancelled';
+
 /**
  * @param {object} o
  * @param {HTMLElement} o.host        the page body (#schedules-page): the calendar aside and the timetable go in here
@@ -101,14 +105,14 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (msgEl) { msgEl.textContent = text || ''; msgEl.className = `form-msg${kind ? ` ${kind}` : ''}`; }
   };
 
-  /** `what` completes "Could not …" (D8): the failure toast then names the action and the next step. Resolves true when
-   *  `fn` succeeded. The list reloads either way. */
-  async function act(fn, okText = '', what = '') {
+  /** `what` completes "Could not …" (D8): the failure toast then names the action and the next step, or says with `lost`
+   *  what may have happened when no answer came. Resolves true when `fn` succeeded. The list reloads either way. */
+  async function act(fn, okText = '', what = '', lost = undefined) {
     say('');
     let ok = false;
     try { await fn(); ok = true; if (okText) say(okText, 'ok'); }
     catch (err) {
-      if (what && deps.notify) deps.notify(actionError(what, err));
+      if (what && deps.notify) deps.notify(actionError(what, err, { lost }));
       else say(err.message, 'err');
     }
     await load();
@@ -145,7 +149,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   }
 
   /** Today's Cancel flow (the waiting runs it strands, then a confirm). Resolves true when the person confirmed. The same
-   *  sentence and cap as app.js's afterDependentsNote (the Archive note). The read is async and no modal is up yet: the
+   *  sentence and cap as projects/project-page.mjs's afterDependentsNote (the Archive note). The read is async and no modal is up yet: the
    *  caller holds the button through holdAct (its item's buttons repaint disabled), or a second click sends a second DELETE. */
   async function confirmCancel(t) {
     let note = '';
@@ -161,7 +165,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   }
   async function cancelTicket(t) {
     if (!(await confirmCancel(t))) return false;
-    return act(() => api('DELETE', `/api/schedules/${t.id}`), 'Schedule cancelled', 'cancel the waiting run');
+    return act(() => api('DELETE', `/api/schedules/${t.id}`), 'Schedule cancelled', 'cancel the waiting run', NOT_CANCELLED);
   }
 
   /** "Cancel the N that wait": a confirm, then the row's bulk cancel. */
@@ -200,9 +204,9 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     const item = row.item;
     const series = row.kind === 'series';
     if (a.act === 'run' && series) {
-      if (await act(() => runSeries(item.id), '', 'start the run now')) { setNote(row.key, 'Extra run started.'); paint(); }
+      if (await act(() => runSeries(item.id), '', 'start the run now', MAY_RUN)) { setNote(row.key, 'Extra run started.'); paint(); }
     } else if (a.act === 'run' || a.act === 'resume') {
-      await act(() => runTicket(item), '', 'start the run now');
+      await act(() => runTicket(item), '', 'start the run now', MAY_RUN);
     } else if (a.act === 'skip') {
       if (await act(() => api('POST', `/api/schedules/${item.id}/skip-next`))) {
         const s = data.schedules.find((x) => x.id === item.id);
@@ -233,17 +237,17 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
   async function needAction(card, b) {
     const ref = card.ref || {};
     const t = ref.item && ref.kind === 'ticket' ? ref.item : (ref.ticketId ? data.tickets.find((x) => x.id === ref.ticketId) : null);
-    const done = (fn, okText = '', what = '', strict = false) => act(async () => { await fn(); await resolveNotices(card.noticeIds, { strict }); }, okText, what);
+    const done = (fn, okText = '', what = '', lost = undefined, strict = false) => act(async () => { await fn(); await resolveNotices(card.noticeIds, { strict }); }, okText, what, lost);
     switch (b.act) {
       case 'run': case 'resume':
-        return done(() => runTicket(t || { id: ref.ticketId }), '', 'start the run now');
+        return done(() => runTicket(t || { id: ref.ticketId }), '', 'start the run now', MAY_RUN);
       case 'run-series':
-        return done(() => runSeries(ref.scheduleId), 'Run started', 'start the run now');
+        return done(() => runSeries(ref.scheduleId), 'Run started', 'start the run now', MAY_RUN);
       case 'resume-series':
-        return done(() => api('POST', `/api/schedules/${ref.scheduleId}/resume`), 'Resumed', 'resume the schedule');
+        return done(() => api('POST', `/api/schedules/${ref.scheduleId}/resume`), 'Resumed', 'resume the schedule', 'The schedule may not have been resumed');
       case 'cancel':
         if (!(await confirmCancel(t || { id: ref.ticketId, title: card.title }))) return false;
-        return done(() => api('DELETE', `/api/schedules/${ref.ticketId}`), 'Schedule cancelled', 'cancel the waiting run');
+        return done(() => api('DELETE', `/api/schedules/${ref.ticketId}`), 'Schedule cancelled', 'cancel the waiting run', NOT_CANCELLED);
       case 'reschedule':
         // The sheet's PATCH re-arms the ticket, and the server resolves its missed notice then (updateTicket).
         if (deps.changeTicket) await deps.changeTicket(t || ref.item);
@@ -257,14 +261,14 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
           if (ref.sequenceId) { await api('POST', `/api/run-sequences/${encodeURIComponent(ref.sequenceId)}/skip`, {}); return; }
           const out = await api('POST', '/api/schedules/chains/start-anyway', { chainId: ref.chainId });
           if (didNotStart(out)) throw new Error(out.failReason || 'The run could not be started.');
-        }, '', 'start the run');
+        }, '', 'start the run', MAY_RUN);
       case 'cancel-waiting': {
         // A stopped line with nothing to start or open: the line foot's request, from its card.
         if (!(await confirmCancelWaiting(ref.waiting))) return false;
-        return done(() => cancelWaitingCall(ref, ref.waiting), '', 'cancel the runs that wait');
+        return done(() => cancelWaitingCall(ref, ref.waiting), '', 'cancel the runs that wait', 'The waiting runs may not have been cancelled');
       }
       case 'dismiss':
-        return done(() => {}, '', 'dismiss it', true);
+        return done(() => {}, '', 'dismiss it', 'It may not have been dismissed', true);
       default:
         return false;
     }
@@ -459,7 +463,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       const ids = m.dismissAll.noticeIds.map(Number);
       const b = h('button', { type: 'button', class: 'btn btn-sm btn-quiet sx-dismiss-all', 'data-act': 'dismiss-all', disabled: busy.has(key),
         'aria-busy': busy.has(key) ? 'true' : null, text: 'Dismiss all' });
-      b.addEventListener('click', (e) => holdAct(e, key, () => act(() => api('POST', '/api/notifications/resolve', { ids }), '', 'dismiss them')));
+      b.addEventListener('click', (e) => holdAct(e, key, () => act(() => api('POST', '/api/notifications/resolve', { ids }), '', 'dismiss them', 'They may not have been dismissed')));
       head.append(b);
     }
     return head;
@@ -539,7 +543,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
           }
           const n = countIn(foot.cancelLabel);
           if (!(await confirmCancelWaiting(n))) return;
-          await act(() => cancelWaitingCall(ref, n), '', 'cancel the runs that wait');
+          await act(() => cancelWaitingCall(ref, n), '', 'cancel the runs that wait', 'The waiting runs may not have been cancelled');
         }));
         f.append(b);
       }

@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getDb, prepare, tx } from '../db.mjs';
 import { canon } from '../../shared/graph/diff-graphs.mjs';
+import { PROJECT_KEY_RE } from '../../shared/project-key.mjs';
 import { normaliseCriteria, normaliseJudge } from '../../shared/workflow-tests/criteria.mjs';
 import { normaliseCheck, normaliseBasics, DEFAULT_BASICS, PROJECT_KINDS, EXAMPLE_FILE_MAX_BYTES } from '../../shared/workflow-tests/checks.mjs';
 
@@ -14,7 +15,6 @@ export const FILE_MAX_BYTES = EXAMPLE_FILE_MAX_BYTES;
 export const FILES_MAX = 8;
 export const PIN_MAX_CHANGES = 5 * 1024 * 1024;
 export const SETUP_MAX = 4000;   // actions/model.mjs MAX_CMD: a project's own setup always fits
-const PROJECT_KEY_RE = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;   // store.mjs PROJECT_KEY_RE, inlined: this module imports no fs code
 const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 export const FINISHED = Object.freeze(['passed', 'failed']);
 /** D35: a test's tries use stand-ins for the connectors ('pretend', the default) or the real ones. */

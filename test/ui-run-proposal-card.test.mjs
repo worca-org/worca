@@ -189,7 +189,7 @@ test('a network failure reads the house words (actionError), never a new sentenc
   const c = await paint(PROJECT_CARD, { startRun: () => ({ ok: false, error: 'network error', cause: new TypeError('Failed to fetch') }) });
   click(c.q('.rpc-start'));
   await settle();
-  assert.match(c.q('.rpc-extra').textContent, /^Could not start the run: Worca's server could not be reached\. .*check the Runs page/);
+  assert.match(c.q('.rpc-extra').textContent, /^The run may not have started: Worca's server could not be reached\. .*check the Runs page/);
   assert.doesNotMatch(c.q('.rpc-extra').textContent, /Nothing was started/, 'only the answer may be lost');
 });
 

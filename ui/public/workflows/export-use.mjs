@@ -1,7 +1,7 @@
 // ui/public/workflows/export-use.mjs — the Export dialog's Version field (plans/workflow-tests-plan.md D17; canvas
 // board 21): which saved version, or the draft, an export exports. Read from the Versions page's overview
-// (GET /api/workflows/:id/versions). The helpers are pure; createExportUse is the field's controller, which app.js's
-// Export dialog (openExportModal, bindExportModal) calls.
+// (GET /api/workflows/:id/versions). The helpers are pure; createExportUse is the field's controller, which the
+// Export dialog (export-modal.mjs) calls.
 import { flagOn } from '../flags.mjs';
 
 /**

@@ -6,6 +6,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createDesignChat } from '../ui/public/design/chat.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { styleRules } from './helpers/css-rules.mjs';
 import { createPictureLog } from '../ui/public/design/pictures.mjs';
 
@@ -639,7 +640,7 @@ test('Pictures in the dock: asked for when the dock is made and at each open, re
   // A refusal flips back, says why and frees the switch: the route's own words (routes.mjs ≈96), the status when the
   // body has none, and a request that never got an answer.
   for (const [o, words] of [[{ patchError: 'design not found' }, 'design not found'], [{ patchStatus: 502 }, 'The Pictures switch was not saved (HTTP 502).'],
-    [{ patchThrow: true }, 'The Pictures switch was not saved.']]) {
+    [{ patchThrow: true }, `The Pictures switch may not have been saved. ${UNREACHABLE_DETAIL}`]]) {
     const r = await rigDock({ design: { pictures: false }, images, ...o });
     const sw2 = r.host.querySelector('.dz-pics-on input[role=switch]');
     sw2.click();
@@ -723,7 +724,7 @@ test('Change posts once, held while out: a 201 closes the popover, a 409 closes 
     [{ status: 409, body: { error: 'A sound card is already open in the chat.' } }, 'A sound card is already open in the chat.', true],
     [{ status: 409, body: {} }, 'Sound was not opened (HTTP 409).', true],
     [{ status: 500, body: { error: 'boom' } }, 'Sound was not opened (HTTP 500).', false],
-    ['throw', 'Sound was not opened (HTTP 0).', false],
+    ['throw', `Sound may not have been opened. ${UNREACHABLE_DETAIL}`, false],
   ]) {
     const x = await rigDock({ design: VIDEO, sound: soundBody(null), soundAsk });
     x.host.querySelector('.dz-set-btn').click(); await x.tick();

@@ -5,7 +5,7 @@
 // Every write goes through `api(method, path, body)` and repaints from the server's read models; no
 // secret value is ever fetched. The modal shells (#plugin-modal, confirm) are app.js's, passed in.
 import { button, h } from './dom.mjs';
-import { bareReason } from './action-errors.mjs';
+import { bareReason, failedTitle } from './action-errors.mjs';
 import { icon } from './icons.mjs';
 import { addVaultNote } from './settings/secret-vault-note.mjs';
 import { relTime } from './plugins-view.mjs';
@@ -19,6 +19,7 @@ import { renderTabs, renderHead, renderToolbar, renderLoadError, renderEmpty, em
   filterServers, serverChipCounts, serverSource, filterSkills, skillChipCounts, skillSource } from './mcp-servers/connectors-shell.mjs';
 import { addBtn, renderSetRail, renderSetHead, renderMemberRow, renderSkillMemberRow, renderSection, renderServerRow, renderSkillRow,
   renderSkillSheetBody } from './mcp-servers/connectors-rows.mjs';
+import { SKILL_HOOKS_TEXT } from '../../src/shared/skill-texts.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
 const enc = encodeURIComponent;
@@ -69,9 +70,6 @@ export function skillCountsText(x) {
   return [...(typeof x.files === 'number' ? [plural(x.files, 'file')] : []), plural(scripts, 'script'),
     plural(Number(x.shellBlocks) || 0, 'shell block')].join(' · ');
 }
-/** A skill whose frontmatter declares hooks (user decision U1: shown, never refused). The words of P1's SKILL_HOOKS_TEXT
- *  (src/core/skills-registry/texts.mjs), which a ui/public module cannot import: test/ui-skills-view.test.mjs keeps them equal. */
-export const SKILL_HOOKS_TEXT = "declares hooks; they run shell commands outside Worca's guardrails when the skill is used";
 /** A POSIX shell script in the skill: badged "shell scripts — Windows" (spec §5 Isolation). */
 export const hasShellScripts = (x) => Array.isArray(x.scripts) && x.scripts.some((p) => /\.sh$/i.test(String(p)));
 /** A set's skill card state line (spec §6.2), in the server's reason order (views.mjs skillReason, the order the "Skills
@@ -684,8 +682,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
         const setName = (into.find((x) => x.id === set) || {}).name;
         const failed = names.filter((_, i) => !put[i] || !put[i].ok);
         if (set && failed.length) {
-          const why = ((put.find((r) => r && !r.ok) || {}).data || {}).error;
-          say(`Imported ${names.join(', ')}; could not add ${failed.join(', ')} to ${setName}${why ? `: ${bareReason(why)}` : ''}. Turn it on from the set.`, 'err');
+          const first = put.find((r) => r && !r.ok) || {};
+          const why = (first.data || {}).error;
+          const what = `Imported ${names.join(', ')}; ${failedTitle(first.status, `could not add ${failed.join(', ')} to`, `${failed.join(', ')} may not be in`)} ${setName}`;
+          say(`${what}${why ? `: ${bareReason(why)}` : ''}. ${failedTitle(first.status, 'Turn it on from the set.', 'Check the set.')}`, 'err');
         } else say(set && put.length ? `Imported ${names.join(', ')} into ${setName}` : detail, 'ok');
         st.servers = null; await load();
       },

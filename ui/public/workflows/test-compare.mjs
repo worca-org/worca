@@ -5,11 +5,11 @@
 // across repaints (BUSY), as the progress page does.
 import { el, btn, startInto, checkWords, mockNote, pathInto, trackTestDialog } from './test-ui.mjs';
 import { icon } from '../icons.mjs';
-import { createDialog } from '../marketplace/layers.mjs';
+import { createDialog } from '../design-system/layers.mjs';
 import { fmtUsd, fmtUsdFine } from '../../../src/shared/workflow-tests/checks.mjs';
 import { estimateOf, aboutUsd, agoText, countsText, fmtDuration, pctDelta, durationDelta, countDelta, fmtTimes, LOOK_AT_EXAMPLE } from '../../../src/shared/workflow-tests/compare.mjs';
 import { serverName } from '../../../src/shared/workflow-tests/connector-name.mjs';
-import { splitPatchSections, parseFileSection } from '../diff-view.mjs';
+import { splitPatchSections, parseFileSection } from '../../../src/shared/diff-view.mjs';
 import { criteriaGroup, pairBlock } from './criteria-rows.mjs';
 import { compareCriteriaParts, compareCriteriaNotes } from './criteria-pages.mjs';
 import { COST_UNKNOWN_NOTE } from '../../../src/shared/workflow-tests/criteria-text.mjs';

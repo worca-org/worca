@@ -1,5 +1,5 @@
 // test/ui-ask-registry.test.mjs — the ask renderer registry (ask-forms design §6,
-// D6): the pure module. That app.js's renderQpanel dispatches through it is pinned
+// D6): the pure module. That runs/question-panel.mjs's renderQpanel dispatches through it is pinned
 // where the panels render: test/ui-question.test.mjs (clarify) and
 // test/ui-running-detail.test.mjs (gate, recovery).
 import { test } from 'node:test';

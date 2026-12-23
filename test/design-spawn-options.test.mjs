@@ -105,7 +105,7 @@ test('M5: the lead targets, in plan order, with shell slots and bands', () => {
   assert.match(leadTarget({ kind: 'web', fast: true }), /16 to 32 sections/);
   assert.match(leadTarget({ kind: 'web', fast: false }), /4 to 8 sections/);
   for (const kind of ['presentation', 'pitch']) assert.match(leadTarget({ kind, fast: true }), /one section per slide/);
-  assert.match(leadTarget({ kind: 'video', fast: true }), /one section per scene/);
+  assert.equal(leadTarget({ kind: 'video', fast: true }), 'one section per scene, at most 40');
   const s = leadSystemPrompt();
   for (const re of [/smallest piece one agent can write alone/i, /hero-copy/, /data-worca-slot/, /band/, /top to bottom/i, /at most 40/, /plan\.json last/i, /<!--worca:head-->/, /<!--worca:sections-->/, /<!--worca:foot-->/, /<head>/, /absolute path/i]) assert.match(s, re);
   const on = leadPlanPrompt({ brief: 'B', kind: 'web', fast: true, questionFile: '/q', planFile: '/p' });

@@ -123,7 +123,7 @@ function cascaded(el, props, pseudo = '') {
   });
   return best ? best.value : null;
 }
-/** The markup app.js's renderers paint for each kind (renderClarifyBody, askFormHost, the gate and recovery step cards,
+/** The markup runs/question-panel.mjs's renderers paint for each kind (renderClarifyBody, askFormHost, the gate and recovery step cards,
  *  the workflow body), as far as the question's styles reach — the form's group box (widgets-layout.mjs groupWidget),
  *  the workflow's "Round N revised" echo and its proposal warnings (renderWorkflowBody, auto-proposal.mjs) included. */
 const ASK_HTML = {

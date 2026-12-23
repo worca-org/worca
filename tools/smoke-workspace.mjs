@@ -192,7 +192,7 @@ async function main() {
     }
     if (!subPills.includes('skill:brainstorming')) return die(`no sub-agent skill pill (got ${JSON.stringify(subPills)})`);
     // Every step that captured pills must be attributable to a stepper cell of kind
-    // 'agents' (§7.7) — the client's `agentNodeIdSet` (app.js) filters the Agents
+    // 'agents' (§7.7) — the client's `agentNodeIdSet` (run-page/agent-groups.mjs) filters the Agents
     // dropdown by exactly this set, so a nodeId outside it renders NO pills at all.
     const agentIds = new Set((stAll.stepper?.steps || [])
       .filter((cell) => cell && cell.kind === 'agents')

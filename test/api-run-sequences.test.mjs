@@ -206,13 +206,14 @@ test("a member's ticket: run now, cancel and change from the Schedules routes an
 });
 
 test('M6: a create that throws after prepare leaves no staged folder, and a tick that throws after a create still answers 201', async () => {
-  const routes = await import('../ui/routes/runs/run-sequences.mjs');
+  const { runSequences } = mod;
+  const { created } = await import('../ui/routes/runs/run-sequences.mjs');
   const seq = await import('../src/core/run-sequences.mjs');
   const { mkdirSync, writeFileSync, existsSync } = await import('node:fs');
   const id = seq.newSequenceId();
   mkdirSync(seq.sequenceFilesDir(id, 1), { recursive: true });
   writeFileSync(join(seq.sequenceFilesDir(id, 1), 'plan.md'), '# Plan\n');
-  assert.throws(() => routes.createPreparedSequence({ id }, () => { throw new Error('database is locked'); }), /database is locked/);
+  assert.throws(() => runSequences.createPreparedSequence({ id }, () => { throw new Error('database is locked'); }), /database is locked/);
   assert.equal(existsSync(seq.sequenceFilesDir(id, 1)), false, 'the staged folder went with the failed create');
   const out = {};
   const res = { status(n) { out.status = n; return this; }, json(b) { out.body = b; return this; } };
@@ -220,7 +221,7 @@ test('M6: a create that throws after prepare leaves no staged folder, and a tick
   const realError = console.error;
   console.error = (...a) => { errs.push(a.join(' ')); };
   try {
-    await routes.created(res, { id: 'seq_0123456789ab' }, { tick: async () => { throw new Error('tick broke'); } });
+    await created({ runSequences }, res, { id: 'seq_0123456789ab' }, { tick: async () => { throw new Error('tick broke'); } });
   } finally { console.error = realError; }
   assert.deepEqual(out, { status: 201, body: { id: 'seq_0123456789ab' } });
   assert.ok(errs.some((e) => /tick broke/.test(e)), 'the failed tick is logged');
@@ -404,7 +405,7 @@ test('chat flow C15, workflowTests on: the door checks the workflows\' live vers
 
 test('chat flow C15 (review focus 4): the one pull request does not open when the planning run ends; the sequence is not ended', async () => {
   const seqs = await import('../src/core/run-sequences.mjs');
-  const routes = await import('../ui/routes/runs/run-sequences.mjs');
+  const { runSequences } = mod;
   const { markTicketFired } = await import('../src/core/scheduler.mjs');
   const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
   const made = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'One PR later', projectKey: gitKey, projectDir: dir, sourceBranch: 'main',
@@ -419,7 +420,7 @@ test('chat flow C15 (review focus 4): the one pull request does not open when th
     seqs.noteMemberPipeline(made.members[0].ticketId, '7b000001');
     assert.equal(seqs.readRunSequence(made.id).state, 'working', 'every member settled, the plans not runs yet: working, never done');
     // The pass reads its plans (the seeded run wrote no index): a growth stop, never the end that opens the one PR.
-    await routes.noteSequenceStatesNow();
+    await runSequences.noteSequenceStatesNow();
     const v = seqs.readRunSequence(made.id);
     assert.deepEqual([v.state, v.stop && v.stop.reason, v.endedAt], ['stopped', 'no-plans', null]);
     assert.ok(!ended.includes('ended'), 'no ended event: the pull request step never ran');

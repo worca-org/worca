@@ -152,9 +152,9 @@ test('server unreachable with rows on screen: the rows stay and only the banner 
 });
 
 test('failed Archive: the toast names the action and the next step', async () => {
-  for (const [bulk, detail] of [
-    [() => res(409, { error: 'The run is live' }), 'The run is live. Reload the list, then try again.'],
-    [() => Promise.reject(new TypeError('Failed to fetch')), UNREACHABLE_DETAIL],
+  for (const [bulk, title, detail] of [
+    [() => res(409, { error: 'The run is live' }), 'Could not archive the selected runs', 'The run is live. Reload the list, then try again.'],
+    [() => Promise.reject(new TypeError('Failed to fetch')), 'The selected runs may not have been archived', UNREACHABLE_DETAIL],
   ]) {
     const { window, doc, recv } = await boot({ history: () => res(200, { pipelines: HIST }), bulk });
     recv({ type: 'hello', runs: [] });
@@ -166,7 +166,7 @@ test('failed Archive: the toast names the action and the next step', async () =>
     click(window, doc.querySelector('#runs-bulk [data-bulk="archive"]'));
     await settle(window, 8);
     const toast = doc.querySelector('#toasts .toast.err');
-    assert.equal(toast.querySelector('.tt').textContent, 'Could not archive the selected runs');
+    assert.equal(toast.querySelector('.tt').textContent, title);
     assert.equal(toast.querySelector('.td').textContent, detail);
     assert.ok(doc.querySelector('#runs-list a.runs-row[data-pipeline-id="aaaa0001"]').closest('.runs-item').querySelector('.runs-check').checked,
       'the selection stays');

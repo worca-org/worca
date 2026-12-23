@@ -55,7 +55,7 @@ export function openPickerShell({ doc, anchor, mode = 'down', title, className =
   openByDoc.get(doc)?.close();
   const anchorEl = typeof anchor === 'function' ? anchor : () => anchor;
   const el = doc.createElement('div');
-  el.className = `label-picker${className ? ` ${className}` : ''}`;
+  el.className = `menu pop label-picker${className ? ` ${className}` : ''}`;
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', title);
   let open = true;

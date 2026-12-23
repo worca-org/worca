@@ -48,7 +48,7 @@ const lastCompound = (s) => s.split(/\s*[>+~]\s*|\s+/).at(-1);
 const SKIP = new Set(['node_modules', 'vendor', 'fonts', 'assets']);
 const walk = (dir, out = []) => { for (const n of readdirSync(dir)) { if (SKIP.has(n)) continue; const f = join(dir, n);
   if (statSync(f).isDirectory()) walk(f, out); else if (/\.(mjs|js)$/.test(n)) out.push(f); } return out; };
-const JS = walk(join(ROOT, 'ui/public'));
+const JS = [...walk(join(ROOT, 'ui/public')), ...walk(join(ROOT, 'src/shared'))];
 const rel = (f) => relative(ROOT, f).split(sep).join('/');
 const code = (t) => t.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, '')).split('\n')
   .map((l) => (/^\s*\/\//.test(l) ? '' : l.replace(/\s\/\/\s.*$/, ''))).join('\n');
@@ -151,14 +151,14 @@ const JS_CHECKBOX_OK = [
   ['scheduled-runs/schedule-dialog.mjs', 'sx-ns-between', 'Only between opt-in'],
   ['scheduled-runs/schedule-dialog.mjs', 'sx-ns-branch', 'opt-in next to the run list: start on the branch that run leaves (board 7)'],
   ['actions-view.mjs', 'act-cb', 'picks projects in the checkout table'], ['actions-config-view.mjs', 'ac-builtin', 'picks built-ins'],
-  ['script-bench-view.mjs', 'expect:fired', 'picks expectations'], ['ask/widgets-input.mjs', "multi ? 'checkbox'", 'a question\'s multi-choice list'], ['app.js', 'folder-pick', 'picks folders'],
-  ['app.js', 'wiz-proj-cb', 'picks projects'], ['app.js', 'wiz-import-cb', 'picks imports'], ['app.js', 'wd-add-row', 'picks rows'],
-  ['app.js', 'pb-include', 'picks items'], ['app.js', 'shipit-repo-pick', 'picks repos'], ['app.js', 'publish-pick', 'picks items'],
+  ['script-bench-view.mjs', 'expect:fired', 'picks expectations'], ['ask/widgets-input.mjs', "multi ? 'checkbox'", 'a question\'s multi-choice list'], ['projects/folder-browser.mjs', 'folder-pick', 'picks folders'],
+  ['workspace-map/wizard.mjs', 'wiz-proj-cb', 'picks projects'], ['workspace-map/wizard.mjs', 'wiz-import-cb', 'picks imports'], ['workspace-map/rescan.mjs', 'wd-add-row', 'picks rows'],
+  ['projects/bulk-add.mjs', 'pb-include', 'picks items'], ['history/ship-it-group.mjs', 'shipit-repo-pick', 'picks repos'], ['history/publish-dialog.mjs', 'publish-pick', 'picks items'],
   ['app.js', 'cb.value = opt', 'picks chips'],
   ['memory-view.mjs', 'mem-seed-all', 'picks: select every note to share'], ['memory-view.mjs', 'mem-seed-check', 'picks notes to share'],
   ['marketplace/browse.mjs', 'mk-hide-installed', 'Hide installed: an opt-in filter next to the list'],
-  ['requirements-view.mjs', 'ipv-crit-', 'picks the ticket criteria to start from'], ['requirements-view.mjs', 'ipv-com-', 'picks the ticket comments to take'],
-  ['requirements-view.mjs', 'ipv-att-', 'picks the ticket attachments to add as files'],
+  ['requirements/import-dialogs.mjs', 'ipv-crit-', 'picks the ticket criteria to start from'], ['requirements/import-dialogs.mjs', 'ipv-com-', 'picks the ticket comments to take'],
+  ['requirements/import-dialogs.mjs', 'ipv-att-', 'picks the ticket attachments to add as files'],
   ['marketplace/remove-view.mjs', 'mk-purge-box', 'opt-in consent in the Remove dialog'],
   ['marketplace/update-view.mjs', 'mk-reviewed', 'acknowledges the reviewed changes'], ['marketplace/update-view.mjs', 'mk-include', 'picks updates'],
   ['workflows/version-dialogs.mjs', 'wfv-sv-use', 'opt-in in the Save version dialog: also use the new version for new runs'],
@@ -233,9 +233,9 @@ test('one menu: the .menu box and .menu-item rows', () => {
 });
 
 // The containers only: .ask-pop-divider, -caption and the other inner parts are not boxes.
-const MENU_BOX = /^(?:\.nav-fly(?:\.acct-menu|\.lvl-menu|\.act-fly)?|\.ask-pop(?:-(?:scope|model|mcp|ctx|chip|at|voice))?|\.btn-split-menu|\.wfv-menu)$/;
-const MENU_ROW = /^(?:\.wfv-menu-item|\.ask-pop-item|\.btn-split-menu button|\.nav \.nav-fly button)$/;
-test('one menu: the five families keep position and size only, no skin of their own', () => {
+const MENU_BOX = /^(?:\.nav-fly(?:\.acct-menu|\.lvl-menu|\.act-fly)?|\.ask-pop(?:-(?:scope|model|mcp|ctx|chip|at|voice))?|\.btn-split-menu|\.wfv-menu|\.rpc-tree-pop|\.group-picker|\.label-picker|\.tag-picker|\.cr-picker|\.mk-tu-pop)$/;
+const MENU_ROW = /^(?:\.pp-mi|\.wfv-menu-item|\.ask-pop-item|\.btn-split-menu button|\.nav \.nav-fly button)$/;
+test('one menu: every family and picker keeps position and size only, no skin of its own', () => {
   const bad = [];
   for (const r of ALL) for (const s of splitTop(r.sel)) {
     if (/:hover|:focus|:disabled/.test(s)) continue;

@@ -2,7 +2,7 @@
 // run's stored choice, and the pass the PR-state poller runs: a run's PR seen MERGED gets exactly one DRAFT release.
 import { join } from 'node:path';
 import { getDb } from './db.mjs';
-import { findPipelineRowById } from './artifacts.mjs';
+import { findPipelineRowById } from './runs/run-rows.mjs';
 import { membersOfRow } from './checkout.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { latestTag, prLifecycleState, createDraftRelease } from './git-info.mjs';

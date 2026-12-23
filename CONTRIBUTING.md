@@ -334,10 +334,16 @@ older test comments can still carry codes or line numbers.
 ## Project structure
 
 ```
-src/core/        engine: protocol, store (SQLite), artifacts, preflight,
+src/core/        engine: protocol, store (SQLite), runs/ (the run store), preflight,
                  claude-runner, phases, orchestrator
-src/cli/         worca-cc.mjs — the `worca` bin
-ui/              server.mjs (express + ws) + public/ (vanilla single-page UI)
+src/cli/         worca-cc.mjs — the `worca` bin; commands.mjs — its commands, one file each
+src/shared/      rules and tables that more than one side reads (server, CLI, browser)
+src/broker/      `worca broker`: the credential broker, which holds the keys apart from the runs
+src/egress/      `worca egress`: the sidecar that holds a corporate proxy's login
+ui/              server.mjs (express + ws), server/ (its parts), routes/<feature>/ (its HTTP routes) and
+                 public/ (vanilla single-page UI); a feature's JS lives in public/<feature>/
+plugins/         the plugins that ship with Worca: task sources, chat channels, MCP servers
+extension/       the browser extension's source
 agents/          data-driven agent set: prompt (worca-cc-<role>.md)
                  + metadata sidecar (<key>.meta.json) per agent
 skills/          worca/SKILL.md — the installable /worca skill
@@ -346,6 +352,15 @@ tools/           install.mjs (copy agents + skill into a project), smoke runners
 test/            node:test suite
 docs/            RELEASING.md and other docs
 ```
+
+Put a new UI module in `ui/public/<feature>/`, beside the feature's CSS and markup. Many older ones still sit
+directly in `ui/public/`: move such a module into its folder in the change that reworks it, not in a move of its own.
+
+`src/shared/` is pure ESM that the server, the CLI and the browser can all load; the server serves it at `/src/shared`.
+A module there imports only other modules of `src/shared/`: no `node:` built-in, nothing of `src/core/`, no package. It
+reads no DOM, no `process` and no network, and has no top-level `let` or `var`. A rule that both sides need lives
+there once, and `src/core/` may re-export it; a rule that only one side uses may live there too. Nothing outside
+`ui/public/` imports a module of `ui/public/`. `test/shared-graph-purity.test.mjs` checks all of this.
 
 Note: `agents/` (the shipped, data-driven agent set) is **not** the same thing
 as `.claude/agents/` (Claude Code agents used to develop this repo). Changes to
@@ -377,7 +392,7 @@ graduate and remove one: [`docs/feature-flags.md`](docs/feature-flags.md).
   and say what the change is for. The **Linked issue** check fails without it, and it is required to merge; a
   maintainer can add the `no-issue` label for a PR that needs none (a typo fix, a release).
 - Area labels (`area:chat`, `area:runs`, `area:requirements`, …) are added automatically from the
-  feature folders the PR touches. The mapping is the `AREAS` list in
+  feature folders and page modules the PR touches. The mapping is the `AREAS` list in
   [`.github/scripts/pr-context.cjs`](.github/scripts/pr-context.cjs).
 - Branch from `dev`, open the PR with **base `dev`**.
 - PRs are integrated with **merge commits** (no squash, no rebase-merge).

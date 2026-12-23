@@ -2,9 +2,9 @@
 // (design-deps.mjs), the design rules appended to its system prompt (DESIGN_CHAT_RULES) and the labels.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { defaultDesignDeps, designPromptBlock } from '../src/core/ask/design-deps.mjs';
+import { defaultDesignDeps, designPromptBlock } from '../src/core/design/chat/design-deps.mjs';
 import { defaultComposerDeps } from '../src/core/ask/composer-deps.mjs';
 import { buildSystemPrompt, DESIGN_CHAT_RULES, DESIGN_LOCKED_FILES } from '../src/core/ask/prompt.mjs';
 import { labelForTool } from '../src/core/ask/events.mjs';

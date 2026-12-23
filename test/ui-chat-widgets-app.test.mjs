@@ -173,7 +173,7 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 5 });
   await ctx.settle(8);
   assert.ok(ctx.calls.some((c) => c.url.split('?')[0] === `/api/run-sequences/${SEQ}`), 'the sequence is read');
-  // A groups load pokes the run store (app.js loadRunGroups → pokeAskRuns(null, 'run-groups')): with no follow yet, that
+  // A groups load pokes the run store (runs/group-pane.mjs loadRunGroups → pokeAskRuns(null, 'run-groups')): with no follow yet, that
   // poke alone makes the sequence-bound row read its sequence again.
   const seqGets = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/run-sequences/${SEQ}`).length;
   const seqReads = seqGets();

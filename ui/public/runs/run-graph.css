@@ -37,13 +37,10 @@
 .run-flow.gv-host .gv-world .node.is-stopped::after,.run-flow.gv-host .gv-world .node.is-error::after{mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7l10 10M17 7 7 17'/%3E%3C/svg%3E") center/12px no-repeat;background:var(--red);}
 .run-flow.gv-host .gv-world .node:has(> .ngate)::after{content:none;}   /* the gate pip owns the corner */
 .run-flow.gv-host .gv-world .ngate{cursor:pointer;animation:dotpulse 1.3s ease-in-out infinite;}
-/* footer leds: paused/stopped colours + the pulse P5 leaves to the run block.
-   `xqPulse` has sqPulse's body; sqPulse itself may attach ONLY to the v1 fan
-   square (test/ui-run-flow-css.test.mjs pins that), so the v2 leds get their own. */
-@keyframes xqPulse{0%,100%{opacity:1;}50%{opacity:.38;}}
+/* footer leds: paused/stopped colours, and the pulse of a running one (sqPulse, runs/run-flow-decor.css). */
 .run-flow.gv-host .gv-world .xfoot .xq.is-paused,.run-flow.gv-host .gv-world .xfoot .xrow.is-paused .led{background:var(--amber);}
 .run-flow.gv-host .gv-world .xfoot .xq.is-stopped,.run-flow.gv-host .gv-world .xfoot .xrow.is-stopped .led{background:var(--red);}
-.run-flow.gv-host .gv-world .xfoot .xq.is-active,.run-flow.gv-host .gv-world .xfoot .xrow.is-active .led{animation:xqPulse 1.5s ease-in-out infinite;}
+.run-flow.gv-host .gv-world .xfoot .xq.is-active,.run-flow.gv-host .gv-world .xfoot .xrow.is-active .led{animation:sqPulse 1.5s ease-in-out infinite;}
 .run-flow.gv-host .gv-world .xrow,.run-flow.gv-host .gv-world .xresult a{cursor:pointer;}
 .run-flow.gv-host .gv-world .xrow:hover,.run-flow.gv-host .gv-world .xtoggle:hover{background:var(--hover);}
 .run-flow.gv-host .gv-world .xresult a{color:var(--blue-ink);text-decoration:none;}
@@ -85,16 +82,12 @@
 /* The whole monitor canvas is a pan surface (drag from a card, a wire or the
    void), so the stage AND the card body advertise `grab`. Everything is scoped
    to .gv-wrap-monitor (D19): `gv-host` is on the Running LIST CARD's host too,
-   and that preview has no gestures at all. `cursor` is inherited only by
-   children that declare none, and the cards do — `.node` default; `.ngate`,
-   `.xrow` and `.xresult a` pointer; History's linked `.node` pointer — so a live pan says `grabbing` through the
-   house blanket idiom (`X, X *{… !important}`) rather than a specificity arms
-   race. Measured in Chrome 152: without the blanket the cursor under a dragged
-   card reads `default` while the stage reads `grabbing`. The clickable rows,
-   gate and link keep `pointer` at rest — they are later at equal specificity. */
+   and that preview has no gestures at all. The clickable rows, gate and link
+   keep `pointer` at rest — they are later at equal specificity. The grabbing
+   hand of a live pan is one rule for every graph (.gv-stage.panning in
+   workflows/node-graph.css). */
 .gv-wrap-monitor .run-flow.gv-host .gv-world .node{cursor:grab;}
 .gv-wrap-monitor .run-flow.gv-host .gv-stage{cursor:grab;}
-.gv-wrap-monitor .run-flow.gv-host .gv-stage.panning,.gv-wrap-monitor .run-flow.gv-host .gv-stage.panning *{cursor:grabbing !important;}
 /* The composer's own `.gv-nav` is rail-aware (right:352px). A run wrap has no
    inspector rail, so the cluster hugs the corner; the hint chip sits bottom-LEFT
    so the two never overlap. Later in the file AND more specific — either wins. */

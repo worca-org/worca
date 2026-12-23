@@ -17,11 +17,10 @@ import { readinessEnabled } from '../../../src/core/repo-readiness/evaluate.mjs'
 import { getReadiness } from '../../../src/core/repo-readiness/projects.mjs';
 import { DEFAULT_SYNC_SETTINGS, assertSyncSettingsInput, syncDefaults } from '../../../src/core/settings.mjs';
 import { normaliseTags } from '../../../src/shared/run-tags.mjs';
-import { agentMayBeCaller, applyProjectSettingsPatch, badRequest, broadcast, projectSettingsState, sendMetricsError, sendPolicyError, syncProjectAction, terminalSameOrigin, tmProject, unsyncableBlock } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 /** P6: the GitHub repository typed in the no-git setup dialog — used only for a Folder whose team repo is unknown. */
 async function typedTeamRepoFor(p, raw) {
   if (raw == null || raw === '' || !teamOverHttps(p.path) || teamRepoState(p.path).kind !== 'none') return null;
@@ -34,21 +33,21 @@ const teamSetups = createKeyedQueue();
 const withTeamSetup = (p, fn) => (teamOverHttps(p.path) ? teamSetups.run(p.key, fn) : fn());
 
 app.get('/api/projects/:key/team-metrics', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try { res.json({ status: await projectMetricsStatus(p, { discover: req.query.discover === '1' }) }); }
-  catch (err) { sendMetricsError(res, err); }
+  catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 app.patch('/api/projects/:key/team-metrics', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const body = req.body || {};
   if (typeof body.record !== 'boolean') return badRequest(res, 'record must be a boolean');
   try { setRecordMyRuns(p.path, body.record); res.json({ status: await projectMetricsStatus(p) }); }
-  catch (err) { sendMetricsError(res, err); }
+  catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 app.post('/api/projects/:key/team-metrics/enable', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const body = req.body || {};
   const mode = body.mode === 'delegate' ? 'delegate' : body.mode === 'here' || body.mode == null ? 'here' : null;
   if (!mode) return badRequest(res, 'mode must be "here" or "delegate"');
@@ -61,28 +60,28 @@ app.post('/api/projects/:key/team-metrics/enable', async (req, res) => {
       typed = await typedTeamRepoFor(p, body.repo);
       const result = await enableTeamMetrics(p.path, { mode, attribution: body.attribution || 'git-user', delegateTo: body.delegateTo || null, change: body.change === true, by: actorOf(req) });
       res.json({ ...result, status: await projectMetricsStatus(p) });
-    } catch (err) { if (typed) writeTeamRepo(p.key, null); sendMetricsError(res, err); }
+    } catch (err) { if (typed) writeTeamRepo(p.key, null); ctx.sendMetricsError(res, err); }
   });
 });
 // By key — the Projects page (and the issue's API). tmProject answers the 404 itself.
 app.get('/api/projects/:key/sync', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const base = typeof req.query.base === 'string' && req.query.base ? req.query.base : null;
-  if (base && !isSafeBranchName(base)) return res.json({ sync: await unsyncableBlock(p.path, p.key, base) });
+  if (base && !isSafeBranchName(base)) return res.json({ sync: await ctx.unsyncableBlock(p.path, p.key, base) });
   res.json({ sync: await projectSyncBlock({ dir: p.path, projectKey: p.key, base, mode: 'status', details: req.query.details === '1' }) });
 });
 app.post('/api/projects/:key/sync', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
-  return syncProjectAction(res, p, req.body || {});
+  const p = await ctx.tmProject(req, res); if (!p) return;
+  return ctx.syncProjectAction(res, p, req.body || {});
 });
 app.get('/api/projects/:key/readiness', async (req, res) => {
   if (!readinessEnabled()) return res.json({ disabled: true });
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   if (!p.exists) return res.json({ readiness: null });          // missing folder: no chip
   res.json({ readiness: await getReadiness(p, { refresh: req.query.refresh === '1' }) });
 });
 app.put('/api/projects/:key/sync/settings', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
   if (!body) return badRequest(res, 'body must be an object');
   // null values reset a key to the instance default (writeSyncPrefs); validate the rest.
@@ -96,17 +95,17 @@ app.put('/api/projects/:key/sync/settings', async (req, res) => {
 // The project's own sync keys (what it overrides), the instance defaults it otherwise follows,
 // and the effective result — the pill dialog's "This project" section needs all three.
 app.get('/api/projects/:key/sync/settings', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   res.json(syncPrefsView(p.key));
 });
 
 // Run tags (#718): the project's default tags, a New run form prefill (the server applies them only as an enforced-tags pre-fill source).
 app.get('/api/projects/:key/tags/defaults', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   res.json({ tags: readProjectDefaultTags(p.key) });
 });
 app.put('/api/projects/:key/tags/defaults', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const t = normaliseTags(req.body?.tags, { strict: true, keep: readProjectDefaultTags(p.key) });
   if (!Array.isArray(req.body?.tags) || t.errors.length) return badRequest(res, t.errors[0] || 'tags must be a list of strings');
   res.json({ tags: writeProjectDefaultTags(p.key, t.tags) });
@@ -118,13 +117,13 @@ app.put('/api/projects/:key/tags/defaults', async (req, res) => {
 const houseBriefOf = (p, force = false) => ensureHouseBrief({ projectKey: p.key, projectDir: p.path, force });
 app.get('/api/projects/:key/house-brief', async (req, res) => {
   try {
-    const p = await tmProject(req, res); if (!p) return;
+    const p = await ctx.tmProject(req, res); if (!p) return;
     res.json(await houseBriefOf(p));
   } catch (err) { res.status(500).json({ error: scrubGitText(err?.message || '') || 'house brief could not be built' }); }
 });
 app.put('/api/projects/:key/house-brief/pinned', async (req, res) => {
   try {
-    const p = await tmProject(req, res); if (!p) return;
+    const p = await ctx.tmProject(req, res); if (!p) return;
     try { writeHouseBriefPins(p.key, req.body?.pinned); }
     catch (err) { if (err?.code === 'EPINS') return badRequest(res, err.message); throw err; }
     res.json(await houseBriefOf(p));
@@ -132,7 +131,7 @@ app.put('/api/projects/:key/house-brief/pinned', async (req, res) => {
 });
 app.post('/api/projects/:key/house-brief/refresh', async (req, res) => {
   try {
-    const p = await tmProject(req, res); if (!p) return;
+    const p = await ctx.tmProject(req, res); if (!p) return;
     res.json(await houseBriefOf(p, true));
   } catch (err) { res.status(500).json({ error: scrubGitText(err?.message || '') || 'house brief could not be built' }); }
 });
@@ -140,13 +139,13 @@ function syncPrefsView(key) {
   return { own: readSyncPrefs(key) || {}, defaults: syncDefaults(), settings: effectiveSyncSettings(key) };
 }
 app.get('/api/projects/:key/settings', async (req, res) => {
-  const project = await tmProject(req, res); if (!project) return;
-  res.json(projectSettingsState(project.path));
+  const project = await ctx.tmProject(req, res); if (!project) return;
+  res.json(ctx.projectSettingsState(project.path));
 });
 app.patch('/api/projects/:key/settings', async (req, res) => {
-  const project = await tmProject(req, res); if (!project) return;
+  const project = await ctx.tmProject(req, res); if (!project) return;
   // A refused team-memory switch keeps its code (NO_GIT, FOLDER_PROJECT, NO_ORIGIN) so the client can say why.
-  try { res.json(await applyProjectSettingsPatch(project, req.body)); } catch (error) { res.status(400).json({ error: errText(error), ...(error?.status === 400 && typeof error.code === 'string' ? { code: error.code } : {}) }); }
+  try { res.json(await ctx.applyProjectSettingsPatch(project, req.body)); } catch (error) { res.status(400).json({ error: errText(error), ...(error?.status === 400 && typeof error.code === 'string' ? { code: error.code } : {}) }); }
 });
 
 // A project's sandbox environment (plans/e2b-execution-design.md §18, docs/e2b.md "Per-project templates"): the
@@ -160,7 +159,7 @@ const execEnvError = (res, err) => {
   return sendError(res, err);
 };
 app.get('/api/projects/:key/exec-env', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try { res.json(execEnvView(p.key)); } catch (err) { execEnvError(res, err); }
 });
 // The writes refuse an isolated agent (as PUT /actions does, D4): the spec decides what every later sandbox of
@@ -169,11 +168,11 @@ app.get('/api/projects/:key/exec-env', async (req, res) => {
 // port — a dev server, an Action service — must not set a spec or spend credit; terminalSameOrigin, D13).
 // (refuseAgentCaller's text is about Actions, hence own codes.)
 function execEnvWriteAllowed(req, res) {
-  if (agentMayBeCaller(req)) {
+  if (ctx.agentMayBeCaller(req)) {
     res.status(403).json({ error: 'Sandbox environments cannot be changed or built from inside the container while agent isolation is on. Open Worca through its published address.', code: 'EXEC_ENV_AGENT_BLOCKED' });
     return false;
   }
-  if (!terminalSameOrigin(req)) {
+  if (!ctx.terminalSameOrigin(req)) {
     res.status(403).json({ error: 'Sandbox environments can only be changed from pages served by this Worca.', code: 'EXEC_ENV_CROSS_ORIGIN' });
     return false;
   }
@@ -181,18 +180,18 @@ function execEnvWriteAllowed(req, res) {
 }
 app.put('/api/projects/:key/exec-env/spec', async (req, res) => {
   if (!execEnvWriteAllowed(req, res)) return;
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try { setProjectEnvSpec(p.key, req.body); res.json(execEnvView(p.key)); } catch (err) { execEnvError(res, err); }
 });
 app.delete('/api/projects/:key/exec-env/spec', async (req, res) => {
   if (!execEnvWriteAllowed(req, res)) return;
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try { clearProjectEnvSpec(p.key); res.json(execEnvView(p.key)); } catch (err) { execEnvError(res, err); }
 });
 // PATCH {backend, values: {field: string|null}}
 app.patch('/api/projects/:key/exec-env/config', async (req, res) => {
   if (!execEnvWriteAllowed(req, res)) return;
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const { backend, values } = req.body || {};
   if (typeof backend !== 'string') return badRequest(res, 'backend must be a string');
   try { setProjectBackendConfig(p.key, backend, values); res.json(execEnvView(p.key)); } catch (err) { execEnvError(res, err); }
@@ -202,24 +201,24 @@ app.patch('/api/projects/:key/exec-env/config', async (req, res) => {
 // execEnvError answers a refused build with its own status. The server has no unhandledRejection handler.
 app.post('/api/projects/:key/exec-env/build', async (req, res) => {
   if (!execEnvWriteAllowed(req, res)) return;
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try {
     const backend = typeof req.body?.backend === 'string' ? req.body.backend : defaultBuildBackend()?.name;
     if (!backend) return badRequest(res, 'no execution backend can build environments');
     const job = startEnvironmentBuild({ projectKey: p.key, backend, mock: mockEnabled(),
-      onState: (j) => broadcast({ type: 'exec-env-build-changed', job: publicBuildJob(j) }) });
+      onState: (j) => ctx.broadcast({ type: 'exec-env-build-changed', job: publicBuildJob(j) }) });
     res.status(202).json({ job: publicBuildJob(job) });
   } catch (err) { execEnvError(res, err); }
 });
 
 app.get('/api/projects/:key/policy', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try { res.json({ status: await projectPolicyStatus(p, { discover: req.query.discover === '1' }) }); }
-  catch (err) { sendPolicyError(res, err); }
+  catch (err) { ctx.sendPolicyError(res, err); }
 });
 
 app.post('/api/projects/:key/policy/enable', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   const body = req.body || {};
   const mode = body.mode === 'follow' ? 'follow' : body.mode === 'here' || body.mode == null ? 'here' : null;
   if (!mode) return badRequest(res, 'mode must be "here" or "follow"');
@@ -229,7 +228,7 @@ app.post('/api/projects/:key/policy/enable', async (req, res) => {
       typed = await typedTeamRepoFor(p, body.repo);
       const result = await enableTeamPolicy(p.path, { mode, delegateTo: body.delegateTo || null, change: body.change === true, title: typeof body.title === 'string' ? body.title : '', by: actorOf(req) });
       res.json({ ...result, status: await projectPolicyStatus(p) });
-    } catch (err) { if (typed) writeTeamRepo(p.key, null); sendPolicyError(res, err); }
+    } catch (err) { if (typed) writeTeamRepo(p.key, null); ctx.sendPolicyError(res, err); }
   });
 });
 }

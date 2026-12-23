@@ -6,8 +6,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { renderIndexHtml } from '../src/core/index-html.mjs';
-import { gitOn, applyGit, onGitChange, refreshGit, GIT_MISSING_TEXT } from '../ui/public/git-gate.mjs';
-import { GIT_MISSING } from '../src/core/git-available.mjs';
+import { gitOn, applyGit, onGitChange, refreshGit } from '../ui/public/git-gate.mjs';
 import { bootGitApp } from './helpers/git-app-boot.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -39,7 +38,6 @@ test('git gate', async () => {
       assert.equal(await refreshGit({ doc, fetchImpl: () => json(503, { available: false }) }), true, 'an error answer keeps the state');
       assert.equal(await refreshGit({ doc, fetchImpl: () => json(200, { available: false }) }), false);
       off(); assert.deepEqual([seen, events], [[true, false], [true, false]]);
-      assert.equal(GIT_MISSING_TEXT, GIT_MISSING.message);
     } },
     { name: 'CSS gate beside the level gate', run: () => {
       assert.match(css, /:root\[data-git="off"\] \[data-needs-git\]\{display:none !important;\}/);

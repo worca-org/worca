@@ -25,7 +25,7 @@ export function tryTitle(example, tryNo) {
 }
 
 /**
- * The /api/run body of one try, startRunHandler's shape. The files ride base64 as `extras`, as the New run form sends
+ * The /api/run body of one try, as ui/server/run-start.mjs startRun reads it. The files ride base64 as `extras`, as the New run form sends
  * them. The draft or the version (`use`) travels in-process through invokeStartRun's workflowTest, never in this body.
  * 3a (D42): a try of an example with a project runs in Worca's copy of that project, from the example's start commit.
  * @param {{name: string, request: string}} example

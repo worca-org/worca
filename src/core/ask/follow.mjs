@@ -20,19 +20,15 @@
 import { fmtMs, fmtRunCost } from '../chat/renderers.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
 import { stopperOf } from '../../shared/run-card.mjs';
+import { TERMINAL_RUN } from '../../shared/run-steps.mjs';
 import { redactAskText } from './redact.mjs';
 
 // Who stopped a run lives with the run's card (src/shared/run-card.mjs, which the browser reads too); its older
-// importers (ui/routes/chat/run-events.mjs, the tests) still take it from here.
+// importers (ui/server/run-events.mjs, the tests) still take it from here.
 export { stopperOf } from '../../shared/run-card.mjs';
 
 const MAX_QUESTION_NOTICES = 3;
 
-/** Statuses the `done`/`error` handlers own: each is stamped on the link together
- *  with the one notice that announces it, so a reader can never see one without
- *  the other. 'paused' is terminal for THIS orchestrator (a resume builds a new
- *  one and re-attaches a fresh follower), which is why it belongs here too. */
-const TERMINAL_STATUS = new Set(['done', 'stopped', 'error', 'paused']);
 
 export function attachRunFollower(orch, {
   threadId, runId, cardId = null, post = () => {}, updateStatus = () => {}, onDetached = null, onEvent = null,
@@ -68,7 +64,7 @@ export function attachRunFollower(orch, {
     state: guard((p) => {
       if (typeof p.title === 'string' && p.title) title = p.title;
       const patch = {};
-      // First truthy sight only (ui/server.mjs wireRun guard): null pre-createPipeline
+      // First truthy sight only (ui/server/live-runs.mjs wireRun guard): null pre-createPipeline
       // snapshots and later re-emits must not churn the stored id.
       if (!seenPipelineId && typeof p.id === 'string' && p.id) {
         seenPipelineId = true;
@@ -84,7 +80,8 @@ export function attachRunFollower(orch, {
       // terminal `_setStatus` in run-harness.mjs has an `_emit('done')` behind it
       // — stop() included, which only requests the abort and lets the run loop
       // unwind into the async stopped path — so nothing is dropped by waiting.
-      if (p.status && !TERMINAL_STATUS.has(p.status)) patch.status = p.status;
+      // TERMINAL_RUN counts 'paused' too: a resume builds a new orchestrator and attaches a fresh follower.
+      if (p.status && !TERMINAL_RUN.has(p.status)) patch.status = p.status;
       updateStatus(patch);
     }),
     exec: guard((p) => {
@@ -117,7 +114,7 @@ export function attachRunFollower(orch, {
       updateStatus({ status });
       if (status === 'paused') {
         // Terminal for THIS orchestrator, not for the run: a resume builds a new
-        // one (ui/server.mjs resumeRun), which re-attaches a fresh follower. So say
+        // one (ui/server/resume.mjs), which re-attaches a fresh follower. So say
         // "paused" — never "finished" — and let go (review of PR #376). An ERROR-
         // pause (errors-pause policy: no `error` event precedes it) names the cause
         // here, since this is the only line the thread will ever see for it.

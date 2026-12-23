@@ -164,7 +164,7 @@ export function createDotOrbs({ doc, win }) {
     o.idle = false; draw(o); kick();
   }
 
-  // a theme switch recolours every orb (app.js applyTheme dispatches worca:theme; the OS flips system mode)
+  // a theme switch recolours every orb (settings/look.mjs applyTheme dispatches worca:theme; the OS flips system mode)
   function recolor() { for (const o of all) { if (o.el.isConnected) { paintColor(o); draw(o); } else o.colored = false; } }
   doc.addEventListener('worca:theme', recolor);
   let dark = null;

@@ -32,7 +32,7 @@
   border-radius:var(--r-xs);background:var(--field);color:var(--ink-2);font:600 var(--fs-caption)/1 var(--sans);font-variant-numeric:tabular-nums;}
 .topnav-badge[data-tone="need"]{background:var(--amber-bg);color:var(--amber-ink-strong);}
 .topnav-badge[hidden]{display:none;}
-.activity-pop{position:fixed;z-index:43;display:flex;flex-direction:column;width:440px;max-height:min(560px,calc(100vh - 72px));
+.activity-pop{position:fixed;z-index:calc(var(--z-nav) + 3);display:flex;flex-direction:column;width:440px;max-height:min(560px,calc(100vh - 72px));
   overflow:hidden;border:1px solid var(--line);border-radius:var(--r-card);background:var(--panel);box-shadow:var(--shadow-pop);}
 .activity-pop[hidden]{display:none;}
 .activity-sec{flex:0 1 auto;min-height:0;overflow-y:auto;padding:6px;}
@@ -64,7 +64,7 @@
    the listbox, and under the phone drawer (42), the flyouts (43), a tour (44) and the modals (50 and up).
    Phones fold the pill into #tsearch-open (the "Responsive nav tiers" block); #tsearch-close lives only there. */
 .tsearch{position:relative;width:100%;min-width:0;}
-.tsearch.is-open{z-index:41;}
+.tsearch.is-open{z-index:calc(var(--z-nav) + 1);}
 .tsearch .tsearch-open,.tsearch .tsearch-close{display:none;}   /* two classes: .btn sets display later */
 .tsearch-field{display:flex;align-items:center;gap:9px;height:34px;padding:0 5px 0 12px;border:1px solid var(--line);border-radius:var(--r-sm);
   background:var(--field);color:var(--ink-3);cursor:text;transition:border-color .15s;}

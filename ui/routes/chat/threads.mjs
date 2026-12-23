@@ -11,7 +11,9 @@ import { THREAD_SORTS, attachmentPath as askAttachmentPath, setActiveDesign as a
 import { removeAskWorktree as askRemoveWorktree } from '../../../src/core/ask/worktrees.mjs';
 import { buildThreadOverview } from '../../../src/core/ask/overview.mjs';
 import { roundsOf } from '../../../src/core/run-rounds.mjs';
-import { findPipelineRowById, openArtifactUnder, readPrState } from '../../../src/core/artifacts.mjs';
+import { findPipelineRowById } from '../../../src/core/runs/run-rows.mjs';
+import { openArtifactUnder } from '../../../src/core/runs/artifact-index.mjs';
+import { readPrState } from '../../../src/core/runs/run-record.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { chatOrigins } from '../../../src/core/chat/conversations.mjs';
 import { attachDesignToThread, createDesignThread, designIdForThread, designIdsForThread, designsForThread, selectThreadDesign } from '../../../src/core/design/chat-thread.mjs';
@@ -20,15 +22,13 @@ import { getDesign, listDesignsByOrigin } from '../../../src/core/design/store.m
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { attachmentDisposition } from '../../../src/core/download-filename.mjs';
-import { isInlineServableMime } from '../../../src/shared/artifact-kinds.mjs';
+import { isInlineServableMime, isOfficePath } from '../../../src/shared/artifact-kinds.mjs';
 import { CHAT_BUSY } from '../../../src/shared/chat-busy.mjs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, REMOTE_MODE, SETTLED_RUN, agentMayBeCaller, askBusyReason, askChatEngine, askCommands, askFollowers, askIdParam, askInFlight, askLinkIsPrFix, askTrackingCount, askValidateScope, askViewer, askWorktreesEnvelope, badRequest, broadcast, broadcastDesignAttached, builtins, channelHost, chatToolFolder, closeChatTerminals, deleteAskThreadFully, emitAskWorktrees, emitChanged, followedRunOf, liveRunEntry, rejectRawTerminalFields, requireTerminal, sendImmutableFile, sendOfficePdf, switchThreadScope, terminalError, terminals, toolTabs } from '../../server.mjs';
 import { currentBranch } from '../../../src/core/worktree.mjs';
 import { tabScope } from '../../../src/core/tool-tabs-mirror.mjs';
-import { isOfficePath } from '../../../src/shared/artifact-kinds.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, optStr, sendError } from '../http.mjs';
 
 /** The runs a chat's recurring schedules fired (D8: materializeNext never links them to the chat), newest first. */
 function scheduleRunIds(threadId, limit) {
@@ -42,15 +42,17 @@ function prFixOf(link) {
   try { const fix = askFindCard(link.threadId, link.cardId)?.block?.card?.fix; return fix && typeof fix === 'object' ? fix : null; } catch { return null; }
 }
 
-export function register(app) {
+const ASK_TEXT_PREVIEW_MAX = 2 * 1024 * 1024; // the viewer's TEXT_PREVIEW_MAX_BYTES (artifacts/common.mjs)
+
+export function register(app, ctx) {
 
 /** A command card's state after a reload (requireTerminal: same origin, not an agent, not hosted-off). */
 app.get('/api/ask/threads/:id/commands/:blockId', (req, res) => {
-  if (!requireTerminal(req, res)) return;
-  const id = askIdParam(res, req.params.id, 'thread');
+  if (!ctx.requireTerminal(req, res)) return;
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
   if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
-  const view = askCommands.view(req.params.blockId);
+  const view = ctx.askCommands.view(req.params.blockId);
   if (!view) return res.status(404).json({ error: 'block not found' });
   res.json(view);
 });
@@ -58,29 +60,29 @@ app.get('/api/ask/threads/:id/commands/:blockId', (req, res) => {
 // A shell in a chat's folder (issue 1064): its worktree, else its project's own folder. Scope 'chat' and the chat's id
 // (in memory only, D11), so the tool panel shows it among that chat's tabs.
 app.post('/api/ask/threads/:id/terminal', async (req, res) => {
-  if (!requireTerminal(req, res) || !rejectRawTerminalFields(req, res)) return;
-  const id = askIdParam(res, req.params.id, 'thread'); if (!id) return;
+  if (!ctx.requireTerminal(req, res) || !ctx.rejectRawTerminalFields(req, res)) return;
+  const id = ctx.askIdParam(res, req.params.id, 'thread'); if (!id) return;
   try {
-    const f = await chatToolFolder(id, req, { member: typeof req.body?.member === 'string' && req.body.member ? req.body.member : null });
+    const f = await ctx.chatToolFolder(id, req, { member: typeof req.body?.member === 'string' && req.body.member ? req.body.member : null });
     if (f.gone) return res.status(404).json({ error: 'thread not found', code: 'SCOPE_GONE' });
     if (f.error) return res.status(409).json({ error: f.error, code: f.code });
     const branch = await currentBranch(f.dir);
-    const session = await terminals.open({ cwd: f.dir, scope: 'chat', chatId: id, label: !f.worktree && branch ? `${f.label} · ${branch}` : f.label,
+    const session = await ctx.terminals.open({ cwd: f.dir, scope: 'chat', chatId: id, label: !f.worktree && branch ? `${f.label} · ${branch}` : f.label,
       projectKey: f.projectKey, branch, by: actorOf(req), cols: req.body?.cols, rows: req.body?.rows });
     res.status(201).json({ session, warning: null });
-  } catch (e) { terminalError(res, e); }
+  } catch (e) { ctx.terminalError(res, e); }
 });
 
 /** worca Chat (the History column's amber dot): how many of this chat's followed, unsettled runs wait on a question
  *  or gate — entry.pendingQuestion, the same truth the Running page reads. */
 function askWaitingCount(threadId) {
-  const set = askFollowers.get(threadId);
+  const set = ctx.askFollowers.get(threadId);
   if (!set) return 0;
   let n = 0;
   for (const f of set) {
     if (f.detached) continue;
-    const entry = liveRunEntry(f.runId);
-    if (entry && !SETTLED_RUN.has(String(entry.status || '')) && entry.pendingQuestion) n += 1;
+    const entry = ctx.liveRunEntry(f.runId);
+    if (entry && !ctx.SETTLED_RUN.has(String(entry.status || '')) && entry.pendingQuestion) n += 1;
   }
   return n;
 }
@@ -89,7 +91,7 @@ app.get('/api/ask/threads', (req, res) => {
   try {
     const raw = Number.parseInt(String(req.query.limit ?? ''), 10);
     const limit = Number.isInteger(raw) && raw > 0 ? Math.min(raw, 200) : 50;
-    const visibleTo = askViewer(req);
+    const visibleTo = ctx.askViewer(req);
     // Plain chats (chats with a design among them); never composer (Workflows editor) threads, which only their own list asks for.
     const mode = isSurfaceMode(req.query.mode) && !req.worcaExtension ? req.query.mode : 'plain';
     // q = the History column's search (title or any message's text); the owner and surface filters above still apply.
@@ -97,7 +99,7 @@ app.get('/api/ask/threads', (req, res) => {
     // origin = the chat integration that opened the thread (null = started in the app), one lookup per page.
     const withOrigins = (rows) => {
       const found = chatOrigins(rows.map((t) => t.id));
-      const named = found.size ? channelHost.list() : [];
+      const named = found.size ? ctx.channelHost.list() : [];
       const label = (o) => named.find((e) => e.plugin === o.plugin && e.channelId === o.channelId)?.displayName || null;
       return rows.map((t) => {
         const o = found.get(t.id);
@@ -105,9 +107,9 @@ app.get('/api/ask/threads', (req, res) => {
       });
     };
     const decorate = (t, origin) => {
-      const trackingRuns = askTrackingCount(t.id);
-      return { ...t, inFlight: !!askInFlight(t.id), tracking: trackingRuns > 0, trackingRuns, waiting: askWaitingCount(t.id) > 0,
-        commands: askCommands.running(t.id), archived: !!t.archivedAt, scope: chatScopeOf(t.context), origin };
+      const trackingRuns = ctx.askTrackingCount(t.id);
+      return { ...t, inFlight: !!ctx.askInFlight(t.id), tracking: trackingRuns > 0, trackingRuns, waiting: askWaitingCount(t.id) > 0,
+        commands: ctx.askCommands.running(t.id), archived: !!t.archivedAt, scope: chatScopeOf(t.context), origin };
     };
     // #948 s2: the Chats column pages (show / sort / cursor). Without them the answer keeps today's top-level keys.
     const cursor = typeof req.query.cursor === 'string' && req.query.cursor ? req.query.cursor : null;
@@ -118,7 +120,7 @@ app.get('/api/ask/threads', (req, res) => {
     const show = ['all', 'needs', 'archived', 'designs'].includes(asked) ? asked : (cursor ? 'all' : null);
     if (show) {
       const sort = THREAD_SORTS.includes(req.query.sort) ? req.query.sort : 'activity';
-      const needIds = [...askFollowers.keys()].filter((tid) => askWaitingCount(tid) > 0);
+      const needIds = [...ctx.askFollowers.keys()].filter((tid) => askWaitingCount(tid) > 0);
       // show=designs lists only chats with a design (`counts.designs`); the other counts stay over every chat. The old designs=1 narrows them all.
       const base = { visibleTo, mode, query, designs: req.query.designs === '1' };
       const pageBase = { ...base, designs: show === 'designs' || base.designs };
@@ -153,11 +155,11 @@ app.delete('/api/ask/threads', async (req, res) => {
   const removed = { threads: 0, worktrees: 0 };
   const failed = [];
   // A shared deployment's "delete all" deletes only the caller's own threads.
-  const viewer = askViewer(req);
+  const viewer = ctx.askViewer(req);
   const deleted = [];
   for (const id of askListThreadIds(viewer ? { ownedBy: viewer } : {})) {
     try {
-      const r = await deleteAskThreadFully(id);
+      const r = await ctx.deleteAskThreadFully(id);
       if (r.deleted) {
         deleted.push(id);
         removed.threads += 1;
@@ -169,7 +171,7 @@ app.delete('/api/ask/threads', async (req, res) => {
   }
   res.json({ ok: true, removed, failed });
   // Shared: name the deleted threads, so other people's tabs keep theirs open.
-  broadcast({ type: 'ask-history-cleared', ...(viewer ? { threadIds: deleted } : {}) });
+  ctx.broadcast({ type: 'ask-history-cleared', ...(viewer ? { threadIds: deleted } : {}) });
 });
 
 app.post('/api/ask/threads', (req, res) => {
@@ -178,9 +180,8 @@ app.post('/api/ask/threads', (req, res) => {
   if (req.worcaExtension && body.mode !== undefined && body.mode !== null) return res.status(403).json({ error: 'the browser extension creates Ask threads only', code: 'extension-route' });
   let title = null;
   if (body.title !== undefined && body.title !== null && body.title !== '') {
-    if (typeof body.title !== 'string' || body.title.length > 120) {
-      return badRequest(res, 'title must be a string of at most 120 characters');
-    }
+    const wrong = optStr(body, 'title', 120);
+    if (wrong) return badRequest(res, wrong);
     title = body.title.trim() || null;
   }
   // Design (P5): a design whose chat is gone (Settings › Delete all chat history) gets a fresh titled thread;
@@ -188,7 +189,7 @@ app.post('/api/ask/threads', (req, res) => {
   if (body.mode === 'design') {
     if (!flagEnabled('design')) return res.status(404).json({ error: 'not found' });
     const design = typeof body.designId === 'string' && DESIGN_ID_RE.test(body.designId) ? getDesign(body.designId) : null;
-    const viewer = askViewer(req);
+    const viewer = ctx.askViewer(req);
     if (!design || (viewer && design.createdBy && design.createdBy !== viewer)) return res.status(404).json({ error: 'design not found' });
     if (design.threadId && askGetThread(design.threadId)) return res.status(409).json({ error: 'this design already has its chat', threadId: design.threadId });
     const thread = createDesignThread({ design, by: actorOf(req) });
@@ -208,16 +209,16 @@ app.post('/api/ask/threads', (req, res) => {
  *  head's switch). A chat with none has neither key. */
 function threadView(id, thread) {
   const designId = designIdForThread(id);
-  return { ...browserThread(thread), engine: askChatEngine(id, thread), ...(designId ? { designId, designs: designsForThread(id) } : {}) };
+  return { ...browserThread(thread), engine: ctx.askChatEngine(id, thread), ...(designId ? { designId, designs: designsForThread(id) } : {}) };
 }
 
 app.get('/api/ask/threads/:id', (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
   const thread = askGetThread(id);
   if (!thread) return res.status(404).json({ error: 'thread not found' });
   if (req.worcaExtension && isSurfaceMode(thread.mode)) return res.status(403).json({ error: 'the browser extension uses Ask threads only', code: 'extension-route' });
-  const job = askInFlight(id);
+  const job = ctx.askInFlight(id);
   res.json({
     // `engine`: the lock the server enforces (D12), so the panel locks on the same answer even when the chat's model
     // has left the catalog.
@@ -228,7 +229,7 @@ app.get('/api/ask/threads/:id', (req, res) => {
     runLinks: askListRunLinks(id),
     // P4 §10: the SAME narrow envelope the list_worktrees MCP tool and the
     // ask-worktrees frame carry — never the full row.
-    worktrees: askWorktreesEnvelope(id),
+    worktrees: ctx.askWorktreesEnvelope(id),
     inFlight: job && job.messageId ? { messageId: job.messageId } : null, // null while the slot is only reserved
   });
 });
@@ -236,23 +237,23 @@ app.get('/api/ask/threads/:id', (req, res) => {
 // The tool panel's Overview (issue 1064): the chat's started runs with their PR watch fix runs, the runs it only
 // mentioned, the started runs' PRs and its applied PR cards, the files it showed and saved, the followed run's branch. Another person's chat is a 404 (the askThreadVisible middleware).
 app.get('/api/ask/threads/:id/overview', async (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
   const thread = askGetThread(id);
   if (!thread || thread.archivedAt) return res.status(404).json({ error: 'thread not found' });
   res.json(await buildThreadOverview(id, {
-    listRunLinks: askListRunLinks, isPrFix: askLinkIsPrFix, findPipelineRowById, scheduleRunIds, readPrState,
-    listMessages: askListMessages, listAttachments: askListAttachments, outDir: askOutDir, followedRunOf,
+    listRunLinks: askListRunLinks, isPrFix: ctx.askLinkIsPrFix, findPipelineRowById, scheduleRunIds, readPrState,
+    listMessages: askListMessages, listAttachments: askListAttachments, outDir: askOutDir, followedRunOf: ctx.followedRunOf,
     sourcePathOf: askAttachmentSourcePath, prFixOf, roundsOf,
     // Artifacts › designs: only the designs this viewer may see (listDesigns' rule: unowned, or theirs).
     designIdsOfThread: (tid) => designIdsForThread(tid),
     originDesignIds: (tid) => listDesignsByOrigin(tid).map((d) => d.id),
-    getDesign: (did) => { const d = getDesign(did); const who = askViewer(req); return d && (!who || !d.createdBy || d.createdBy === who) ? d : null; },
+    getDesign: (did) => { const d = getDesign(did); const who = ctx.askViewer(req); return d && (!who || !d.createdBy || d.createdBy === who) ? d : null; },
   }));
 });
 
 app.patch('/api/ask/threads/:id', async (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
   if (req.worcaExtension && isSurfaceMode(askGetThread(id)?.mode)) return res.status(403).json({ error: 'the browser extension uses Ask threads only', code: 'extension-route' });
   const body = req.body || {};
@@ -265,11 +266,11 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
     }
     if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
     if (body.archived === true) {
-      const reason = askBusyReason(id);
+      const reason = ctx.askBusyReason(id);
       if (reason) return res.status(409).json({ error: CHAT_BUSY[reason], code: 'CHAT_BUSY', reason });
     }
     if (body.archived !== undefined) askSetArchived(id, body.archived);
-    if (body.archived === true) { await closeChatTerminals(id, 'chat archived'); toolTabs.dropScope(tabScope('chat', id)); }
+    if (body.archived === true) { await ctx.closeChatTerminals(id, 'chat archived'); ctx.toolTabs.dropScope(tabScope('chat', id)); }
     if (body.pinned !== undefined) askSetPinned(id, body.pinned);
     return res.json({ thread: browserThread(askGetThread(id)) });
   }
@@ -278,14 +279,14 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
   if (body.activeDesignId !== undefined) {
     if (Object.keys(body).some((k) => k !== 'activeDesignId')) return badRequest(res, 'activeDesignId is sent on its own');
     if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
-    if (askInFlight(id)) return res.status(409).json({ error: 'Wait for the reply to finish, then switch designs.', code: 'TURN_IN_FLIGHT' });
+    if (ctx.askInFlight(id)) return res.status(409).json({ error: 'Wait for the reply to finish, then switch designs.', code: 'TURN_IN_FLIGHT' });
     const pick = body.activeDesignId === null || body.activeDesignId === ''
       ? { ok: false, code: 'BAD_INPUT', error: 'activeDesignId must be a design of this chat' }
       : selectThreadDesign(id, body.activeDesignId);
     if (!pick.ok && pick.code === 'NOT_IN_CHAT') return res.status(404).json({ error: 'design not found in this chat', code: 'NOT_IN_CHAT' });
     if (!pick.ok) return res.status(400).json({ error: pick.error, code: 'BAD_INPUT' });
     askSetActiveDesign(id, pick.id);
-    broadcastDesignAttached(id);
+    ctx.broadcastDesignAttached(id);
     return res.json({ thread: threadView(id, askGetThread(id)) });
   }
   const patch = {};
@@ -314,7 +315,7 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
   if (pick) {
     // The same check as the message POST. Awaited BEFORE the scope branch, so its
     // read-modify-write of the stored context stays synchronous.
-    const mv = await validateModelEffort(body.model, body.effort, { engine: askChatEngine(id, askGetThread(id)) });
+    const mv = await validateModelEffort(body.model, body.effort, { engine: ctx.askChatEngine(id, askGetThread(id)) });
     if (!mv.ok) return badRequest(res, mv.error);
     patch.model = mv.model;
     patch.effort = mv.effort;
@@ -323,43 +324,43 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
   if (body.scope !== undefined) {
     // #397 / P4: the chat's scope pill. switchThreadScope replaces only the target keys, so the last page
     // context (view, run, diff file) survives a pill change. Refused while a reply runs (that turn froze its scope).
-    const sv = askValidateScope(body.scope);
+    const sv = ctx.askValidateScope(body.scope);
     if (!sv.ok) return badRequest(res, sv.error);
     const cur = askGetThread(id);
     if (!cur) return res.status(404).json({ error: 'thread not found' });
-    if (askInFlight(id)) return res.status(409).json({ error: ASK_SCOPE_BUSY, code: 'TURN_IN_FLIGHT' });
+    if (ctx.askInFlight(id)) return res.status(409).json({ error: ctx.ASK_SCOPE_BUSY, code: 'TURN_IN_FLIGHT' });
     scopeNext = { body: sv.scope, divider: !sameScope(chatScopeOf(cur.context), chatScopeOf(sv.scope)) && askListMessages(id).length > 0 };
   }
   // After every field is validated. The label lookup only reads synchronous stores, so the catch is a guard.
-  if (scopeNext) { try { await switchThreadScope(id, scopeNext.body, { divider: scopeNext.divider }); } catch (err) { if (err.code === 'TURN_IN_FLIGHT') return res.status(409).json({ error: ASK_SCOPE_BUSY, code: 'TURN_IN_FLIGHT' }); throw err; } }
+  if (scopeNext) { try { await ctx.switchThreadScope(id, scopeNext.body, { divider: scopeNext.divider }); } catch (err) { if (err.code === 'TURN_IN_FLIGHT') return res.status(409).json({ error: ctx.ASK_SCOPE_BUSY, code: 'TURN_IN_FLIGHT' }); throw err; } }
   const thread = Object.keys(patch).length ? askUpdateThread(id, patch) : askGetThread(id);
   if (!thread) return res.status(404).json({ error: 'thread not found' });
   res.json({ thread: browserThread(thread) });
 });
 
 app.delete('/api/ask/threads/:id', async (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
   const t = askGetThread(id);
   if (!t) return res.status(404).json({ error: 'thread not found' });
-  const r = await deleteAskThreadFully(id);
+  const r = await ctx.deleteAskThreadFully(id);
   // No threadId, as ask-history-cleared: the row an owner lookup would read is gone.
-  if (r.deleted) broadcast({ type: 'ask-thread-deleted', threadIds: [id] });
-  if (t.groupId) emitChanged('ask-groups-changed', 'removed');   // #948 s3: its delete may have dropped the group
+  if (r.deleted) ctx.broadcast({ type: 'ask-thread-deleted', threadIds: [id] });
+  if (t.groupId) ctx.emitChanged('ask-groups-changed', 'removed');   // #948 s3: its delete may have dropped the group
   res.json({ ok: true });
 });
 
 // P4 §10: manual worktree delete from the panel. Allowed while a turn is in
 // flight — the model's next operation on it gets a clean tool error.
 app.delete('/api/ask/threads/:id/worktrees/:wtId', async (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
-  const wtId = askIdParam(res, req.params.wtId, 'worktree');
+  const wtId = ctx.askIdParam(res, req.params.wtId, 'worktree');
   if (!wtId) return;
   try {
     if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
     const out = await askRemoveWorktree({ threadId: id, wtId });
-    emitAskWorktrees(id);   // every open tab's count/popover follows the delete
+    ctx.emitAskWorktrees(id);   // every open tab's count/popover follows the delete
     res.json(out);
   } catch (err) {
     if (err && err.name === 'AskWorktreeError') return res.status(404).json({ error: err.message });
@@ -367,9 +368,9 @@ app.delete('/api/ask/threads/:id/worktrees/:wtId', async (req, res) => {
   }
 });
 app.get('/api/ask/threads/:id/attachments/:attId', async (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
-  const attId = askIdParam(res, req.params.attId, 'attachment');
+  const attId = ctx.askIdParam(res, req.params.attId, 'attachment');
   if (!attId) return;
   if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
   const att = askGetAttachment(id, attId);
@@ -401,7 +402,7 @@ app.get('/api/ask/threads/:id/attachments/:attId', async (req, res) => {
   }
   if (req.query.as === 'pdf') {
     if (att.kind === 'text' || !isOfficePath(att.name)) return res.status(415).json({ error: 'Only Office documents convert to PDF.', code: 'NOT_OFFICE' });
-    return await sendOfficePdf(res, { name: att.name, open: openBody, notFound: 'attachment not found' });
+    return await ctx.sendOfficePdf(res, { name: att.name, open: openBody, notFound: 'attachment not found' });
   }
   const headers = { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': download ? attachmentDisposition(att.name) : 'inline' };
   // A show_files SVG is drawn through <img> only; opened in its own tab, the sandbox CSP keeps its scripts dead
@@ -413,15 +414,15 @@ app.get('/api/ask/threads/:id/attachments/:attId', async (req, res) => {
   // the transcript re-creates every <img> on each structural render.
   const fh = await openBody();
   if (!fh) return res.status(404).json({ error: 'attachment not found' });
-  return await sendImmutableFile(res, fh, headers);
+  return await ctx.sendImmutableFile(res, fh, headers);
 });
 app.post('/api/ask/threads/:id/attachments/:attId/reveal', async (req, res) => {
-  const id = askIdParam(res, req.params.id, 'thread');
+  const id = ctx.askIdParam(res, req.params.id, 'thread');
   if (!id) return;
-  const attId = askIdParam(res, req.params.attId, 'attachment');
+  const attId = ctx.askIdParam(res, req.params.attId, 'attachment');
   if (!attId) return;
-  if (agentMayBeCaller(req)) return res.status(403).json({ error: 'Show in folder cannot be used from inside the container while agent isolation is on.', code: 'REVEAL_AGENT_BLOCKED' });
-  if (REMOTE_MODE) return res.status(403).json({ error: 'Folders open on the machine worca runs on, so Show in folder is off on a hosted worca.', code: 'REVEAL_REMOTE' });
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'Show in folder cannot be used from inside the container while agent isolation is on.', code: 'REVEAL_AGENT_BLOCKED' });
+  if (ctx.REMOTE_MODE) return res.status(403).json({ error: 'Folders open on the machine worca runs on, so Show in folder is off on a hosted worca.', code: 'REVEAL_REMOTE' });
   if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
   if (!askGetAttachment(id, attId)) return res.status(404).json({ error: 'attachment not found' });
   // The original, or (a run's worktree is gone once the run ended) the same file in the project's own folder.
@@ -433,7 +434,7 @@ app.post('/api/ask/threads/:id/attachments/:attId/reveal', async (req, res) => {
   const source = target.file;
   const dir = path.dirname(source);
   let l;
-  try { l = revealLaunch(source, dir, builtins()); }
+  try { l = revealLaunch(source, dir, ctx.builtins()); }
   catch (e) { return res.status(409).json({ error: e.message, code: e.code || 'NOT_AVAILABLE' }); }
   const r = await launchAndWatch(l, { spawn });
   if (!r.ok) return res.status(409).json({ error: `The file manager did not open: ${r.error}`, code: 'LAUNCH_FAILED' });

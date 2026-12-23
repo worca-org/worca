@@ -75,11 +75,15 @@ function sender(submit) {
   return { err, btn, send: answerSender({ doc, submit }, err) };
 }
 
-test('answerSender: a reason string reads "Not sent: …"; false reads SEND_FAILED; true hides the line', async () => {
+test('answerSender: a reason reads "Not sent: …", a lost send "It may not have been sent: …"; false reads SEND_FAILED; true hides the line', async () => {
   const s = sender(async () => 'this question is no longer pending');
   assert.equal(await s.send({ decision: 'approve' }), false);
   assert.equal(s.err.hidden, false);
   assert.equal(s.err.textContent, 'Not sent: this question is no longer pending');
+
+  const lost = sender(async () => ({ lost: 'the server could not be reached' }));
+  assert.equal(await lost.send({ decision: 'approve' }), false);
+  assert.equal(lost.err.textContent, 'It may not have been sent: the server could not be reached');
 
   const f = sender(async () => false);
   await f.send({});

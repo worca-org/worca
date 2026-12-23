@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { renderNodeInspector } from '../ui/public/graph/inspector.mjs';
@@ -122,11 +122,13 @@ test('R-ux-4, R-ux-5: script and flow node settings show no limit field', () => 
 });
 
 test('R-ux-4: no other screen (Settings, New run, project agent settings) offers a node limit', () => {
-  const ui = fileURLToPath(new URL('../ui/public/', import.meta.url));
-  const allowed = new Set(['graph/inspector.mjs', 'graph/composer.mjs']);
-  const hits = readdirSync(ui, { recursive: true }).filter((f) => /\.(mjs|js|html)$/.test(f))
-    .filter((f) => /timeLimitMinutes|idleLimitMinutes|Time limit \(min\)|Idle limit \(min\)/.test(readFileSync(join(ui, f), 'utf8')))
-    .map((f) => relative(ui, join(ui, f)).replaceAll('\\', '/')).filter((f) => !allowed.has(f));
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  // The workflow editor's own two files, and the check of a saved workflow.
+  const allowed = new Set(['ui/public/graph/inspector.mjs', 'ui/public/graph/composer.mjs', 'src/shared/graph/validate.mjs']);
+  const hits = ['ui/public', 'src/shared'].flatMap((dir) => readdirSync(join(root, dir), { recursive: true }).map((f) => join(dir, String(f))))
+    .filter((f) => /\.(mjs|js|html)$/.test(f))
+    .filter((f) => /timeLimitMinutes|idleLimitMinutes|Time limit \(min\)|Idle limit \(min\)/.test(readFileSync(join(root, f), 'utf8')))
+    .map((f) => f.replaceAll('\\', '/')).filter((f) => !allowed.has(f));
   assert.deepEqual(hits, []);
 });
 

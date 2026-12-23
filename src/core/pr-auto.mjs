@@ -10,7 +10,7 @@ import { readWorkspace } from './workspaces.mjs';
 import { readWorkspaceSettings } from './workspace-settings.mjs';
 import { resolveWorkspacePolicy } from './policy/sync.mjs';
 import { fieldsForRun } from './policy/effective.mjs';
-import { findPipelineRowById, runDirForRow } from './artifacts.mjs';
+import { findPipelineRowById, runDirForRow } from './runs/run-rows.mjs';
 import { appendRunLog } from './run-log.mjs';
 import { readRunSequence, sequenceOfPipeline } from './run-sequences.mjs';
 

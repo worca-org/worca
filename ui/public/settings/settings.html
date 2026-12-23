@@ -954,7 +954,7 @@
               <div class="add-project-actions engine-save-row" style="margin-top:14px"><small class="hint" id="askEngineMsg"></small><button type="button" id="askEngineSave" class="btn btn-primary btn-sm">Save</button></div>
             </section>
 
-            <!-- The switch is the library's Switch (app.js paintChatLinksSettings): it saves at once, so the card has no Save. -->
+            <!-- The switch is the library's Switch (settings/ask-cards.mjs paintChatLinksSettings): it saves at once, so the card has no Save. -->
             <section class="card settings-card" id="chat-links-card" data-min-level="simple" data-flag="toolPanel" data-flag-chip>
               <div class="card-head"><div class="label-row"><h2>Links in answers</h2></div></div>
               <div class="drows">
@@ -1071,7 +1071,7 @@
               <span class="howto-slot" data-howto-slot="settings"></span>
             </div>
             <!-- A Memory defragment run uses its run engine's "Memory defragment" helper job (Models › Jobs › Helper jobs) when
-                 that harness has one, else that harness's own Quick jobs role (Models › Jobs › Roles): app.js
+                 that harness has one, else that harness's own Quick jobs role (Models › Jobs › Roles): settings-page.mjs
                  paintMemoryModelLink sets the address and the words. -->
             <p class="hint mem-model-link" data-min-level="expert">The model every Memory defragment run uses is a helper job: <a href="#models/jobs/helpers">Models › Jobs › Helper jobs</a>.</p>
             <p id="memory-msg" class="form-msg" aria-live="polite"></p>

@@ -1,7 +1,7 @@
 // ui/public/run-workflow-card.mjs — the Live workflow card's model (run page restyle 12, C11): the run page Overview's
 // last card shows the run's workflow, whole in a 300px well or, on a narrow run screen while the run goes, the running
 // step alone in a 260px well. Its words come from the run status line (S3: its tone, `at` and `foot`), and its switch
-// is one choice for every run. Pure: no DOM; app.js paints it (paintWorkflowCard).
+// is one choice for every run. Pure: no DOM; run-page/task-tab.mjs paints it (paintWorkflowCard).
 import { ENDED_SET } from '../../src/shared/run-status.mjs';
 import { plural } from '../../src/shared/text.mjs';
 

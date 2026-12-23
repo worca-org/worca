@@ -6,12 +6,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { defaultTabDeps } from '../src/core/ask/tab-deps.mjs';
 import { buildMcpConfig } from '../src/core/ask/spawn.mjs';
 import { buildSystemPrompt, DESIGN_NO_PICTURES } from '../src/core/ask/prompt.mjs';
-import { designPromptBlock } from '../src/core/ask/design-deps.mjs';
+import { designPromptBlock } from '../src/core/design/chat/design-deps.mjs';
 import { DESIGN_KINDS } from '../src/core/design/ids.mjs';
 
 const { call, openWs, waitFor, settled, mod } = await bootDesignChat(after);

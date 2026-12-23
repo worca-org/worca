@@ -4,7 +4,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { styleRules } from './helpers/css-rules.mjs';
+import { styleRules, zIndexOf } from './helpers/css-rules.mjs';
 import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const LIB_URL = new URL('../ui/public/workflows/library.mjs', import.meta.url).href;
@@ -563,7 +563,9 @@ test('a placed Task / End: the focus its gone "+" or Add to canvas held goes to 
 
 test('the Library card is 380px wide, a min(380px, 100% − 16px) overlay at <= 760px', () => {
   assert.match(rule('.wfl'), /^flex:0 0 380px;width:380px;/);
-  assert.match(rule('.wfl', '(max-width:760px)'), /^position:absolute;top:8px;right:8px;bottom:8px;z-index:35;width:min\(380px,calc\(100% - 16px\)\);/);
+  const over = rule('.wfl', '(max-width:760px)');
+  assert.match(over, /^position:absolute;top:8px;right:8px;bottom:8px;z-index:[^;]+;width:min\(380px,calc\(100% - 16px\)\);/);
+  assert.equal(zIndexOf(over), 35);
   assert.match(rule('.wfl[data-open="false"]'), /^width:0;flex-basis:0;/, 'the closed card still collapses');
 });
 

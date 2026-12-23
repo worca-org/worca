@@ -43,7 +43,6 @@
 .wf-pop-head h2{margin:0;font-size:var(--fs-section);font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .wf-pop-canvas{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;background:var(--canvas-2) radial-gradient(circle,var(--line-2) 1.1px,transparent 1.1px);background-size:22px 22px;}
 .wf-pop-canvas .gv-stage.gv-flow{position:absolute;inset:0;width:auto;height:100% !important;cursor:grab;}   /* the view sets an inline height from its rows; the popup's stage always fills the canvas */
-.wf-pop-canvas .gv-stage.panning,.wf-pop-canvas .gv-stage.panning *{cursor:grabbing !important;}
 .wf-pop-canvas .gv-nav{right:16px;bottom:16px;}
 .wf-pop-hint{padding:10px 20px;border-top:1px solid var(--line);font-size:var(--fs-meta);color:var(--ink-3);}
 .wf-discs{display:flex;flex-direction:column;margin-top:16px;border-top:1px solid var(--line);}

@@ -232,6 +232,18 @@ test('files carry the same headers, with Range', async () => {
   assert.equal(empty.status, 200); assert.equal(empty.headers['content-length'], '0');
   assert.equal((await raw(`/design-preview/${t}/run/assets/empty.png`, { headers: { range: 'bytes=0-3' } })).status, 416);
 });
+test('several ranges get the whole file, a HEAD no body, and a refused range keeps the policy but not the type', async () => {
+  const { t, raw } = await boot();
+  const at = `/design-preview/${t}/run/assets/p.woff2`;
+  const whole = 'wOF2-font-bytes';
+  const several = await raw(at, { headers: { range: 'bytes=0-1,5-6' } });
+  assert.deepEqual([several.status, several.headers['content-range'], several.text], [200, undefined, whole]);
+  const head = await raw(at, { method: 'HEAD', headers: { range: 'bytes=0-3' } });
+  assert.deepEqual([head.status, head.headers['content-range'], head.headers['content-length'], head.text], [206, `bytes 0-3/${whole.length}`, '4', '']);
+  const past = await raw(at, { headers: { range: 'bytes=999-' } });
+  assert.deepEqual([past.status, past.headers['content-range'], past.headers['content-type']], [416, `bytes */${whole.length}`, undefined]);
+  assert.ok(past.headers['content-security-policy'].startsWith('sandbox allow-scripts;'), 'the refusal is sandboxed too');
+});
 test('inline=1 passes through; nothing else does', async () => {
   const { t, raw, calls } = await boot();
   await raw(`/design-preview/${t}/build/?inline=1`); assert.equal(calls.at(-1).inline, true);

@@ -21,7 +21,7 @@ export function openGroupPicker({ doc, anchor, groups, recent = [], onPick, onCr
   let n = 0;
   const mk = (tag, cls, text) => h(doc, tag, cls, text);
   const acts = new Map();
-  const el = mk('div', 'group-picker');
+  const el = mk('div', 'menu pop group-picker');
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', 'Add to group');
   const q = mk('input', 'input gp-search');

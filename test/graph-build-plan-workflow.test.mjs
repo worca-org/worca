@@ -10,9 +10,9 @@ import { realPortsFn } from './helpers/graph-ports.mjs';
 import {
   GRAPH_BUILD_PLAN_WORKFLOW as G,
   BUILD_PLAN_WORKFLOW_ID,
-  buildPlanGraphFingerprint,
   BUILD_PLAN_SHIPPED_FINGERPRINTS,
 } from '../src/core/graph/build-plan-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 const wire = (id) => G.wires.find((w) => w.id === id);
 const into = (nodeId, port) => G.wires.filter((w) => w.to.node === nodeId && w.to.port === port);
@@ -89,8 +89,8 @@ test('Build a plan takes a plan', () => {
 });
 
 test('Build a plan fingerprint: the first shape is listed as a prior one, the current shape is not', () => {
-  assert.equal(buildPlanGraphFingerprint(G), 'n_decompose,n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5,w6,w7');
+  assert.equal(presentationGraphFingerprint(G), 'n_decompose,n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5,w6,w7');
   assert.deepEqual([...BUILD_PLAN_SHIPPED_FINGERPRINTS], ['n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5'], 'the outgoing shape, so an unedited seed is refreshed');
-  assert.equal(BUILD_PLAN_SHIPPED_FINGERPRINTS.includes(buildPlanGraphFingerprint(G)), false);
+  assert.equal(BUILD_PLAN_SHIPPED_FINGERPRINTS.includes(presentationGraphFingerprint(G)), false);
   assert.ok(Object.isFrozen(BUILD_PLAN_SHIPPED_FINGERPRINTS));
 });

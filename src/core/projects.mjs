@@ -8,45 +8,23 @@
 // persist inside a single db.mjs tx(). Each row is keyed by projectKey(path)
 // (store.mjs), so every worktree of a repo maps to one row.
 
-import { existsSync, statSync, realpathSync, lstatSync } from 'node:fs';
+import { existsSync, realpathSync, lstatSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
-import { getWorcaRoot, defaultRoot, worcaProjectsFolder } from './settings.mjs';
+import { defaultRoot } from './home.mjs';
+import { worcaProjectsFolder } from './settings.mjs';
 import { isWithin } from './fs-scope.mjs';
 import { getDb, prepare, tx } from './db.mjs';
-import { projectKey, canonicalProjectRoot, isNoProjectWorkDir, isNoProjectKey } from './store.mjs';
+import { projectKey, canonicalProjectRoot, isNoProjectWorkDir } from './store.mjs';
 import { gitAvailable, gitState } from './git-available.mjs';
 import { detectVcs, normalizeVcs, samePath } from './project-kind.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
-import { WORKSPACE_SCAN_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { isDir, listProjects, readRows } from './project-registry.mjs';
 
 export { detectVcs, displayPath } from './project-kind.mjs';
-
-/**
- * Absolute path to the .worca-cc data directory. Base resolution precedence:
- *   1. WORCA_HOME env (non-empty)  — tests/smoke isolation + CLI override
- *   2. persisted Settings root        — the user-chosen "Worca CC root folder"
- *   3. defaultRoot()                  — the OS home
- * Read fresh every call, so a saved root applies to new operations w/o restart.
- */
-export function worcaHome() {
-  const env = process.env.WORCA_HOME;
-  if (!(env && env.trim()) && process.env.NODE_TEST_CONTEXT &&
-      !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) {
-    // Under the node:test runner the real ~/.worca-cc must be unreachable: a test
-    // (or a fire-and-forget write outliving its teardown) that resolves the home
-    // with no WORCA_HOME set would silently pollute the user's real store.
-    // WORCA_TEST_ALLOW_HOME_FALLBACK opts out for tests that exercise the
-    // settings/home fallback tiers and sandbox HOME/USERPROFILE themselves.
-    throw new Error(
-      'worcaHome(): WORCA_HOME is unset under the node:test runner; ' +
-      'tests must never touch the real ~/.worca-cc (use test/helpers/temp-home.mjs#useTempHome)'
-    );
-  }
-  const base = env && env.trim() ? env : (getWorcaRoot() || defaultRoot());
-  return join(resolve(base), '.worca-cc');
-}
+export { worcaHome } from './home.mjs';
+export { listProjects, runOnboarded } from './project-registry.mjs';
 
 /**
  * Expand a leading ~ and resolve to an absolute path. Mirrors the web server's
@@ -59,73 +37,6 @@ export function normalizeProjectPath(input) {
   let p = input.trim();
   if (p.startsWith('~')) p = join(defaultRoot(), p.slice(1));   // HOME, USERPROFILE, else the OS home (an env-scrubbed child)
   return resolve(p);
-}
-
-/** True when the path exists and is a directory. */
-function isDir(p) {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Read the raw registry rows from the DB, ordered by creation then name for a
- * stable list. Never throws (a fresh DB simply has no rows). The DB call is
- * synchronous (node:sqlite); we return the plain array.
- * @returns {Array<{key:string, name:string, path:string, vcs:string|null}>}
- */
-function readRows() {
-  getDb(); // ensure the singleton is open + migrated before preparing
-  return prepare(
-    'SELECT key, name, path, vcs FROM projects ORDER BY created_at, name'
-  ).all();
-}
-
-/**
- * List saved projects, each annotated with a runtime `exists` flag (true when the
- * path is an existing directory). The flag is computed, never persisted. `key` is
- * the registry key (store.mjs#projectKey at registration) — the id the Ask Worca
- * catalog and propose_run use, so callers never re-derive it from the path.
- * `vcs` is the stored kind ('git' | 'none'; a NULL row reads as 'git'), never re-inferred.
- * Reads from the projects table; never throws.
- * @returns {Promise<Array<{key:string, name:string, path:string, exists:boolean, vcs:'git'|'none'}>>}
- */
-export async function listProjects() {
-  return readRows().map((e) => ({ key: e.key, name: e.name, path: e.path, exists: isDir(e.path), vcs: normalizeVcs(e.vcs) }));
-}
-
-/**
- * Whether a saved pipelines row still has what a resume needs onboarded here: its project (matched as the
- * server's projectDirForKey does: the stored key, else the key of a registered path), or for a workspace run the
- * workspace itself with every member it ran with still a member (a member is any repo, not necessarily a registered
- * project). A first workspace scan runs before its workspace exists (its finalize creates it), so without the
- * workspace row it only needs its member folders. A run without a project is its own work folder: always true.
- * Sync (a by-row read for the history, detail and bulk paths); never throws.
- * @param {{id?:string, project_key?:string, target?:string, workspace_key?:string|null, workspace_meta?:string|null}} row
- * @returns {boolean}
- */
-export function runOnboarded(row) {
-  if (!row || isNoProjectKey(row.project_key)) return true;
-  getDb();
-  if (row.target === 'workspace' && row.workspace_key) {
-    let members = null;
-    try { members = JSON.parse(row.workspace_meta || 'null')?.projects; } catch { /* unreadable: nothing to resume */ }
-    const dirs = Array.isArray(members) ? members.map((m) => (m && typeof m.projectDir === 'string' ? resolve(m.projectDir) : null)) : [];
-    if (!dirs.length || dirs.includes(null)) return false;
-    if (!prepare('SELECT 1 FROM workspaces WHERE id = ?').get(row.workspace_key)) {
-      const wf = row.id ? prepare(`SELECT json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.workflowId') AS wf
-        FROM pipelines WHERE id = ?`).get(row.id)?.wf : null;
-      return wf === WORKSPACE_SCAN_WORKFLOW_ID && dirs.every(isDir);
-    }
-    const inWs = new Set(prepare('SELECT project_key AS path FROM workspace_projects WHERE workspace_id = ?')
-      .all(row.workspace_key).map((r) => resolve(r.path)));
-    return dirs.every((d) => inWs.has(d));
-  }
-  const rows = readRows();
-  if (rows.some((r) => r.key === row.project_key)) return true;
-  return rows.some((r) => { try { return projectKey(r.path) === row.project_key; } catch { return false; } });
 }
 
 /**

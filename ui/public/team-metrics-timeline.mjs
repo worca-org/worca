@@ -1,8 +1,8 @@
 // ui/public/team-metrics-timeline.mjs
 // Team metrics → Timeline (docs/team-metrics.md "Timeline"): work items as bars on a calendar,
 // month → week → day, for the people who plan the work rather than run it. Pure DOM: takes the
-// work items built by src/shared/team-metrics/timeline.mjs and returns detached elements; app.js
-// owns fetching, state and the delegated events (every control carries a data-tl-* attribute).
+// work items built by src/shared/team-metrics/timeline.mjs and returns detached elements;
+// team-metrics/metrics-page.mjs owns fetching, state and the delegated events (every control carries a data-tl-* attribute).
 // Calendar windows are in the viewer's LOCAL time — a PM reads "Thursday", not a UTC day.
 import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
@@ -428,7 +428,7 @@ export function renderTimeline(m, { doc = globalThis.document } = {}) {
 /** The card a bar opens: what it is, where it stands, and the runs behind it. */
 export function renderTimelinePopover(it, { doc = globalThis.document, now = Date.now() } = {}) {
   const st = TL_STATUS[it.status];
-  const pop = h(doc, 'div', `tl-pop tl-t-${st.tone}`);
+  const pop = h(doc, 'div', `pop tl-pop tl-t-${st.tone}`);
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', it.title);
   const top = h(doc, 'div', 'tl-pop-top');

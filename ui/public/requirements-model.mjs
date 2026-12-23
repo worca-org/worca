@@ -11,7 +11,7 @@ import { lockEngineOptions } from './engine-locks.mjs';
 import { button, h as node, svg } from './dom.mjs';
 import { strokeSvg } from './icons.mjs';
 
-/** The info icon the page's notes lead with (the same drawing as requirements-view's ICONS.info). */
+/** The info icon the page's notes lead with (the same drawing as ICONS.info of requirements/parts.mjs). */
 export function infoIcon(doc, size = 14) {
   const s = strokeSvg(doc, [], { size });
   s.append(svg(doc, 'circle', { cx: 12, cy: 12, r: 9 }), svg(doc, 'path', { d: 'M12 8h.01M11 12h1v5h1' }));

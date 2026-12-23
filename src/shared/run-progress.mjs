@@ -6,9 +6,10 @@
 // It moves on real sub-steps only (finished agents, finished tasks, review passes), never on
 // time (P2), and never backwards (P3): the stage is the highest one the LEDGER has reached, and
 // the caller's memo keeps the maximum fill across frames. Supersedes node-graph v2 D15 (P12).
-import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
+import { KEYED_KINDS } from './graph/constants.mjs';
 import { PROGRESS_STAGES } from './graph/agent-meta.mjs';
 import { ENDED_SET } from './run-status.mjs';
+import { ledgerRows, TERMINAL_ROW } from './run-steps.mjs';
 import { plural } from './text.mjs';
 
 export { PROGRESS_STAGES };
@@ -21,8 +22,6 @@ export const REVIEW_CAP = 0.8;
 export const START_SHARE = 0.1;
 
 const ORDER = Object.freeze([...PROGRESS_STAGES, 'ready']);
-const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
-const TERMINAL_ROW = new Set(['done', 'error', 'stopped', 'paused']);
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
 
 const clamp01 = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
@@ -43,7 +42,7 @@ export function progressWidth(f) {
   return `${(clamp01(f) * 100).toFixed(2)}%`;
 }
 
-/** The P4 tone. This mirrors app.js runStatusMeta's family order EXACTLY; a test pins the two together. */
+/** The tone. This mirrors ui/public/runs/step-model.mjs runStatusMeta's family order EXACTLY; a test pins the two together. */
 export function progressTone(st) {
   const s = String((st && st.status) || '');
   if (PARKED.has(s)) return 'amber';
@@ -74,12 +73,9 @@ function graphWires(st) {
   const m = st && st.stepper;
   return m && m.graph && Array.isArray(m.graph.wires) ? m.graph.wires.filter(Boolean) : [];
 }
-/** Execution rows, bookends dropped (run-decor ledgerRows' rule, restated: shared code cannot import ui/). */
-function ledger(st) {
-  return (Array.isArray(st && st.steps) ? st.steps : [])
-    .filter((r) => r && r.executionId && r.nodeId != null && !BOOKENDS.has(r.executionId));
-}
-/** Node ids in flight. An `active` entry whose own row is already terminal is dropped (run-decor's rule). */
+/** The execution rows that name a step: the bar counts by step, so a row without one says nothing here. */
+const ledger = (st) => ledgerRows(st).filter((r) => r.nodeId != null);
+/** Node ids in flight. An `active` entry whose own row is already terminal is dropped, as on the graph (run-decor). */
 function activeIds(st, rows) {
   const own = new Map(rows.map((r) => [r.executionId, r]));
   const ids = new Set();

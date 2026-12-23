@@ -1,0 +1,12 @@
+
+/* Highlighted code (highlight.js writes the .hljs-* classes): one set of colours for the code editor, the diff and the
+   artifact viewer. A new host joins the first list of every rule; the colours are the --hd-syntax-* tokens. */
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-comment,.hljs-quote,.hljs-punctuation){color:var(--hd-syntax-comment);}
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-keyword,.hljs-operator,.hljs-meta,.hljs-deletion){color:var(--hd-syntax-keyword);}
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-type,.hljs-built_in,.hljs-attr,.hljs-attribute,
+  .hljs-selector-class,.hljs-selector-id,.hljs-selector-tag){color:var(--hd-syntax-type);}
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--hd-syntax-string);}
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet,
+  .hljs-variable,.hljs-template-variable){color:var(--hd-syntax-literal);}
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-title,.hljs-section,.hljs-name){color:var(--hd-syntax-title);}
+:is(.code-editor,.hd-diff-pane,.apv-code) :is(.hljs-comment,.hljs-quote){font-style:italic;}

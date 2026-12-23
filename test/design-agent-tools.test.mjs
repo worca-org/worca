@@ -5,6 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { designEngineGate } from '../src/core/design/engines.mjs';
@@ -116,7 +117,7 @@ test('the capture kit is the one worca ships: it starts an app and opens a page'
 test('no web switch and no picture download are left', async () => {
   assert.equal('designWeb' in chatPrefs(), false);
   assert.equal('designWeb' in await setChatPrefs({ designWeb: true }), false, 'a stored or sent switch is ignored');
-  const files = readdirSync(new URL('../src/core/design/', import.meta.url));
+  const files = readdirSync(new URL('../src/core/design/', import.meta.url), { recursive: true }).map((f) => basename(String(f)));
   for (const gone of ['web-access.mjs', 'web-mcp.mjs', 'web-image.mjs', 'project-image.mjs']) assert.equal(files.includes(gone), false, gone);
 });
 

@@ -83,7 +83,7 @@
 .mv-pv-ctl{display:grid;gap:10px;align-content:start;}
 .mv-pv-btns{grid-column:1 / -1;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;align-items:center;}
 
-/* Add model's step 2 (app.js showAddList; models/add-model-dialog.mjs renderAddStep2): the import that was a dialog of
+/* Add model's step 2 (models/add-model-flow.mjs showAddList; models/add-model-dialog.mjs renderAddStep2): the import that was a dialog of
    its own. The provider's sheet mounts in #mimp-body without its title, note, buttons and message (the screen has them),
    and its card chrome is dropped here rather than in two renderers. The endpoint's address with "List models" beside
    it, then the hosted presets. */
@@ -102,7 +102,7 @@
 #mimp-body .mvi{box-shadow:none;border:0;background:transparent;padding:0;margin:0;max-height:none;overflow:visible;}
 #mimp-body .mv-editor-title{display:none;}
 
-/* Model editor dialog (app.js openModelEditorDialog; configurable-models-design.md §4.10). The
+/* Model editor dialog (models/model-dialog.mjs openModelEditorDialog; configurable-models-design.md §4.10). The
    editor renders its own .card, so the host only sizes and scrolls it. */
 .mv-editor-host{width:min(880px,100%);}
 .mv-editor-host .mv-editor{margin:0;}

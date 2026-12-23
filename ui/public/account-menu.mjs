@@ -4,6 +4,7 @@
 // row. Pure: models, detached DOM and painters that write into the elements they are handed — no
 // fetch, no listeners. app.js fetches, mounts and routes; every figure and name is painted as text.
 import { BUDGET_WARN_AT, DEFAULT_FMT, fmtResetAt, periodWord, windowSaved, signedUsd, SAVED_NOTE } from './stats-view.mjs';
+import { bareReason, lostAnswer } from './action-errors.mjs';
 import { freeDailyRow } from './openrouter-free-view.mjs';
 import { button, h, svg } from './dom.mjs';
 import { ICONS, iconSvg } from './icons.mjs';
@@ -226,7 +227,7 @@ export function paintAwayRow(btn, row, { busy = false, err = '' } = {}) {
   }
   const hint = btn.querySelector('.mi-hint');
   if (hint) hint.textContent = row.hint;
-  const tip = err ? `${row.tip} (Could not change it: ${err})` : row.tip;
+  const tip = err ? `${row.tip} (${lostAnswer(err) ? `It may not have changed: ${bareReason(err)}` : `Could not change it: ${err}`})` : row.tip;
   btn.title = tip;
   btn.setAttribute('aria-description', tip);
   if (row.disabled || busy) btn.setAttribute('aria-disabled', 'true');

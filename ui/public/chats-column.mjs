@@ -3,6 +3,7 @@
 // the .runs-bulk bar (list-dom.mjs paintBulkBar), createRunsSelection / rangeKeys, the roving Tab stop (list-dom.mjs
 // createListRove), the resize handle and the shared list keys. It owns the fetch and the paging; the panel owns
 // opening, new chat, rename and delete (deps).
+import { failedTitle } from './action-errors.mjs';
 import { renderRunsList } from './runs-list.mjs';
 import { createRunsSelection, rangeKeys } from './runs-selection.mjs';
 import { listKeyAction, LIST_FIELD, isMac } from './list-keys.mjs';
@@ -227,10 +228,11 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     noteNear(plan.apply);
     const done = [];
     let error = '';
+    let lost = false;
     for (const r of plan.apply) {
       const res = await patch(r.id, { archived: !unarchive }).catch(() => null);
       if (res && res.ok) done.push(r);
-      else if (!error) error = res ? ((await res.json().catch(() => ({}))).error || '') : 'The server is not reachable.';
+      else if (!error) { lost = !res; error = res ? ((await res.json().catch(() => ({}))).error || '') : refusalText(0); }
     }
     st.sel.clear();
     st.selecting = false;
@@ -241,7 +243,10 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       notify({ tone: 'ok', title: `${unarchive ? 'Restored' : 'Archived'} ${word(done.length)}`, detail: plan.title,
         action: unarchive ? null : { label: 'Undo', run: async () => { for (const r of done) await patch(r.id, { archived: false }).catch(() => null); await refresh(); } } }, { doc });
     }
-    if (error) notify({ tone: 'err', title: `Could not ${unarchive ? 'restore' : 'archive'} the chat`, detail: error }, { doc });
+    if (error) {
+      notify({ tone: 'err', title: lost ? `The chat may not have been ${unarchive ? 'restored' : 'archived'}` : `Could not ${unarchive ? 'restore' : 'archive'} the chat`,
+        detail: error }, { doc });
+    }
   }
   async function pin(r) {
     await patch(r.id, { pinned: !r.pinned }).catch(() => null);
@@ -265,14 +270,14 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   const word = (n) => `${n} chat${n === 1 ? '' : 's'}`;
   const moreOf = (r) => list.querySelector(`.runs-more[data-row-key="${r.key}"]`) || viewBtn;
   /** `ok` and `action` may be functions of the server's answer (Archive group counts what it changed). */
-  async function groupWrite(run, { ok, detail = '', fail, action = null }) {
+  async function groupWrite(run, { ok, detail = '', fail, lost, action = null }) {
     const r = await run();
     st.sel.clear();
     st.selecting = false;
     await refresh();
     const of = (v) => (typeof v === 'function' ? v(r) : v);
     if (r && !r.error) notify({ tone: 'ok', title: of(ok), detail, action: of(action) }, { doc });
-    else notify({ tone: 'err', title: fail, detail: (r && r.error) || '' }, { doc });
+    else notify({ tone: 'err', title: failedTitle(r?.status, fail, lost), detail: (r && r.error) || '' }, { doc });
     return r;
   }
   function openDialog({ mode, chats, group = null, opener = null, onAdded = null }) {
@@ -303,7 +308,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       onNew: () => openDialog({ mode: 'create', chats, opener: opener(), onAdded: (r) => afterChatsAdd(r, chats, before, opener) }) });
   }
   async function afterChatsAdd(r, chats, before, opener) {
-    if (!r || r.error || !r.group) { notify({ tone: 'err', title: 'Could not group the chats', detail: (r && r.error) || '' }, { doc }); return; }
+    if (!r || r.error || !r.group) { notify({ tone: 'err', title: failedTitle(r?.status, 'Could not group the chats', 'The chats may not have been grouped'), detail: (r && r.error) || '' }, { doc }); return; }
     noteRecentGroup(storage, 'chats', r.group.id);
     st.sel.clear();
     st.selecting = false;
@@ -320,7 +325,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   }
   async function undoChatsAdd(token, before) {
     const r = await call('POST', '/api/ask/groups/undo', { token });
-    if (!r || r.error) { notify({ tone: 'err', title: 'Could not undo', detail: (r && r.error) || '' }, { doc }); return; }
+    if (!r || r.error) { notify({ tone: 'err', title: failedTitle(r?.status, 'Could not undo', 'It may not have been undone'), detail: (r && r.error) || '' }, { doc }); return; }
     await refresh();
     st.sel.clear();
     if (before.keys.length) st.sel.selectAll(before.keys);
@@ -339,16 +344,16 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     // ⋯ on a selected chat adds the whole selection, as the bar's Group N and G do.
     addToGroup: (rows) => addToGroup(rows.length === 1 && st.sel.has(rows[0].key) ? selectedRows() : rows, moreOf(rows[0])),
     leaveGroup: (r) => { void groupWrite(() => call('DELETE', `/api/ask/groups/${gid(r.groupId)}/threads/${gid(r.id)}`),
-      { ok: 'Removed from group', detail: groupOf(r)?.name || '', fail: 'Could not remove the chat' }); },
+      { ok: 'Removed from group', detail: groupOf(r)?.name || '', fail: 'Could not remove the chat', lost: 'The chat may not have been removed' }); },
     renameGroup: (g) => openDialog({ mode: 'rename', chats: g.members, group: { id: g.groupId, name: g.title, nameSource: g.nameSource }, opener: moreOf(g) }),
     ungroup: (g) => { void groupWrite(() => call('DELETE', `/api/ask/groups/${gid(g.groupId)}?deleteChats=false`),
-      { ok: 'Group removed', detail: g.title, fail: 'Could not remove the group' }); },
+      { ok: 'Group removed', detail: g.title, fail: 'Could not remove the group', lost: 'The group may not have been removed' }); },
     archiveGroup: (g) => {
       noteNear([g]);
       // D5: the toast counts the chats the server changed, and Undo restores exactly those (one PATCH each, the
       // slice-2 thread route), so a chat that was archived before stays archived.
       void groupWrite(() => call('POST', `/api/ask/groups/${gid(g.groupId)}/archive`, { archived: true }),
-        { ok: (r) => `Archived ${word(r.threadIds.length)}`, detail: g.title, fail: 'Could not archive the group',
+        { ok: (r) => `Archived ${word(r.threadIds.length)}`, detail: g.title, fail: 'Could not archive the group', lost: 'The group may not have been archived',
           action: (r) => ({ label: 'Undo', run: async () => {
             for (const id of r.threadIds) await patch(id, { archived: false }).catch(() => null);
             await refresh();
@@ -362,7 +367,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
         message: `“${g.title}” and its ${word(g.total)}${archivedN > 0 ? ` (${archivedN} archived)` : ''} are removed. This cannot be undone.` });
       if (!ok) { if (opener.isConnected) opener.focus(); return; }
       const r = await groupWrite(() => call('DELETE', `/api/ask/groups/${gid(g.groupId)}?deleteChats=true`),
-        { ok: 'Group deleted', detail: g.title, fail: 'Could not delete the group' });
+        { ok: 'Group deleted', detail: g.title, fail: 'Could not delete the group', lost: 'The group may not have been deleted' });
       if (r && Array.isArray(r.threadIds)) onChatsGone(r.threadIds);
       rove.focus(rove.rove());
     },

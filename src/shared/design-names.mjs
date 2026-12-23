@@ -1,9 +1,33 @@
 // src/shared/design-names.mjs
 // Design P6 (L6.9, L6.12): the names the browser and the server share. It loads nothing, so the export dialog shows
-// the very file name the server sends, and the Library uses the same kind labels.
+// the very file name the server sends, the Library uses the same kind labels, and the stage reads a section id, a kind
+// and a build status as the server does.
 
 export const DESIGN_KIND_LABELS = Object.freeze({ web: 'Web page', presentation: 'Presentation', pitch: 'Pitch deck', video: 'Video', document: 'Document' });
 export const DECK_KINDS = Object.freeze(['presentation', 'pitch']);
+/** Whether `kind` is a slide deck (`presentation` or `pitch`). */
+export function isDeckKind(kind) {
+  return DECK_KINDS.includes(kind);
+}
+/** Whether `kind` builds as a board of 1920×1080 tiles: a deck or a film (`video`). */
+export function isBoardKind(kind) {
+  return isDeckKind(kind) || kind === 'video';
+}
+// A section's id names its folder, its element and its files. The preview bridge is a classic script that can load
+// nothing: it keeps its own copy of this rule and of the cap below.
+export const SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+export const MAX_SECTIONS = 40;
+
+// The build statuses by what they mean for a round. `planning` to `paused` are open, the others are its end.
+/** A build in one of these is still running or can resume: `paused` is open, `interrupted` is not. */
+export const OPEN_BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating', 'paused']);
+/** A build in one of these has agents at work: the open ones less `paused`. */
+export const LIVE_BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating']);
+/** A build in one of these has ended its round. */
+export const END_BUILD_STATUSES = Object.freeze(['done', 'stopped', 'error', 'interrupted']);
+/** Build statuses a Continue (the Resume button) picks up; `done` too, but only with reason `partial`. */
+export const CONTINUABLE_BUILD_STATUSES = Object.freeze(['paused', 'interrupted', 'stopped', 'error']);
+
 // The kinds that print to PDF: the export menu and the server's PDF dispatcher both read this one list.
 export const PDF_KINDS = Object.freeze(['presentation', 'pitch', 'document']);
 // M6: the Build fast label when the switch is on.

@@ -1,5 +1,5 @@
 // src/core/project-added.mjs
-// The work that follows registering a project, shared by the app (afterProjectRegistered in ui/server.mjs) and
+// The work that follows registering a project, shared by the app (afterProjectRegistered in ui/server/clone-jobs.mjs) and
 // `worca add`, so a project added from the CLI gets what the app gives it: its team metrics and team policy discovered
 // at once (removing a project drops its policy cache, so a re-added project must not read "no team policy" until the
 // hourly discovery), and its readiness evaluated. The readiness answer is kept in this process only: it warms the chip in

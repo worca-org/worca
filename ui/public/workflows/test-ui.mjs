@@ -1,6 +1,6 @@
 // ui/public/workflows/test-ui.mjs — the small DOM helpers the workflow tests views share (plans/workflow-tests-part2-plan.md
-// Task 10). textContent only; dialogs on the shared createDialog layout (marketplace/layers.mjs).
-import { createDialog } from '../marketplace/layers.mjs';
+// Task 10). textContent only; dialogs on the shared createDialog layout (design-system/layers.mjs).
+import { createDialog } from '../design-system/layers.mjs';
 import { icon } from '../icons.mjs';
 import { button, h as el } from '../dom.mjs';
 

@@ -45,6 +45,9 @@ export const SWITCH_ENGINES = MODEL_ENGINE_NAMES;
 
 /** The engines whose models connect through their own sign-in (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code). */
 export const SIGN_IN_ENGINE_NAMES = Object.freeze(ENGINE_NAMES.filter((e) => ENGINES[e].signin));
+/** Engines with helper-model slots of their own (title, overview, PR description, Auto classifier, night decider).
+ *  Copilot runs its helper jobs too, but on its default model: it has no slot to set. The sign-in engines' run on Claude. */
+export const HELPER_ENGINES = Object.freeze(['claude', 'codex']);
 
 /** The engines a Chat runs on, Claude first (the `chat` flag above, without the unverified ones). */
 export const CHAT_ENGINE_NAMES = Object.freeze(ENGINE_NAMES.filter((e) => ENGINES[e].chat && ENGINES[e].chat.verified !== false));

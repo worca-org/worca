@@ -251,12 +251,12 @@ model {
 
       server = module 'HTTP + WebSocket server' {
         description 'Express static UI, REST API and a WebSocket bridge. The composition root: it starts runs in-process, ticks scheduled runs, hosts chat channels, serves Chat and the terminal, and creates pull requests. Default port 4317.'
-        technology 'ui/server.mjs'
+        technology 'ui/server.mjs, ui/server/, ui/routes/'
       }
 
       harness = module 'Run harness' {
         description 'Engine-agnostic run shell: run() and resume(), run root and worktrees, guardrails, run context, cost limits, recovery, questions, git checkpoints, step ledger, logs, artifacts, heartbeat.'
-        technology 'src/core/run-harness.mjs'
+        technology 'src/core/run-harness.mjs, run-git-setup.mjs, run-memory.mjs, run-engine-gate.mjs, run-teardown.mjs'
       }
 
       orchestrator = module 'Graph orchestrator' {
@@ -266,7 +266,7 @@ model {
 
       scheduler = module 'Graph scheduler' {
         description 'The in-run dataflow loop: token store, drain/launch walk, per-wire loop budgets and their human gates. Does no IO, so the execution order is deterministic. Not the scheduled-runs store.'
-        technology 'src/core/graph/scheduler.mjs'
+        technology 'src/core/graph/dataflow.mjs'
       }
 
       executor = module 'Executor' {
@@ -809,7 +809,7 @@ deployment {
       description 'The core library, loaded by the UI server and by every CLI run over one SQLite database.'
       technology 'UI server · CLI'
       metadata {
-        criteria 'Modules of the core library under src/core and ui/server.mjs, loaded in-process by the UI server or a CLI run.'
+        criteria 'Modules of the core library under src/core, ui/server.mjs and ui/server/, loaded in-process by the UI server or a CLI run.'
         order 'dependencies'
       }
 

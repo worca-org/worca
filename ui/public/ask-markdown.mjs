@@ -4,9 +4,9 @@
 // pinned packages directly). Failure latches to plain text after three
 // attempts — the MAX_RESOURCE_FAILURES precedent of hljs-loader.mjs — never an
 // endless retry. Code blocks are highlighted only on ask-done, with the same
-// detached-staging commit rules as app.js hdApplyHighlights:
+// detached-staging commit rules as diff-pane.mjs applyHighlights:
 // text must round-trip byte-for-byte and only class-carrying SPANs may appear.
-import { SUPPORTED_LANGUAGE_IDS } from './syntax-highlight.mjs';
+import { SUPPORTED_LANGUAGE_IDS } from '../../src/shared/hljs-languages.mjs';
 import { copyButton, copyFromButton } from './copy-button.mjs';
 
 const ALLOWED_TAGS = Object.freeze(['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'a',
@@ -134,7 +134,7 @@ export function createMarkdownRenderer({ doc, load, hljsLoader }) {
       const source = code.textContent;
       let html = '';
       try { html = binding.highlight(source); } catch { continue; }
-      // hdApplyHighlights staging rules, verbatim: detached holder, byte-exact
+      // applyHighlights' staging rules (diff-pane.mjs), verbatim: detached holder, byte-exact
       // text, SPAN-only markup whose only attribute is a valid class.
       const holder = doc.createElement('span');
       holder.innerHTML = html;

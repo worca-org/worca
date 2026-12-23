@@ -162,6 +162,7 @@ test('withButton: busy -> done -> idle, failure skips done, a throw becomes {ok:
       assert.equal(btn.textContent, 'Test');
       assert.equal(btn.disabled, false);
       assert.deepEqual(await withButton(btn, async () => { throw new Error('boom'); }), { ok: false, error: 'boom' });
+      assert.deepEqual(await withButton(btn, async () => { throw Object.assign(new Error('no answer'), { status: 0 }); }), { ok: false, error: 'no answer', status: 0 });
       assert.equal(btn.textContent, 'Test');
     } },
   ]);

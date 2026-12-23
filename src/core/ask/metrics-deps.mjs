@@ -12,7 +12,7 @@ import { listProjects } from '../projects.mjs';
 import { readWorkspace, updateWorkspace } from '../workspaces.mjs';
 import { readTeamMetricsPrefs } from '../config.mjs';
 import { projectKey } from '../store.mjs';
-import { findPipelineRowById } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { listScopes, readScope } from '../metrics/read.mjs';
 import { labelSharedActors, sharedActorNames } from '../metrics/shared-actors.mjs';
 import { joinPeople } from '../../shared/team-metrics/people.mjs';

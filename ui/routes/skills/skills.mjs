@@ -14,12 +14,22 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
-import { SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, badRequest } from '../../server.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
-export function register(app) {
+// The read-only SKILL.md drawer: the text of a catalog skill's SKILL.md (the plugin's or the library's copy). Only a
+// regular file inside the skill's folder: a linked plugin keeps whatever links it holds (P1's readSkillMd lstat's for the
+// same reason), O_NOFOLLOW refuses a link swapped in after the realpath, and O_NONBLOCK makes a FIFO named SKILL.md a 404
+// instead of a request that holds a thread forever. The size is checked on what was read, so a file that grows between
+// the stat and the read is still capped. A file that cannot be reached (a link loop, no permission) is a 404 too: its
+// error would name a server path.
+const SKILL_MD_UNREACHABLE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM', 'EISDIR']);
 
+export function register(app, ctx) {
+
+// A hosted worca (remote access on): the server's folders and its user's ~/.claude/skills are not the viewer's, and on a
+// shared instance they hold other people's run checkouts. Folder and Claude Code imports stay local-only.
+const SKILL_FOLDER_IMPORTS = ctx.DEPLOYMENT !== 'hosted';
 const SKILL_STAGE_RE = /^[0-9a-f]{16}$/;
 const SKILL_SOURCE_KINDS = ['dir', 'paste', 'home', 'git'];
 const skillStageDir = (stage) => skLibrary.stageDirOf(stage);   // checks the id again: a bad one is a 400 inside the routes' try

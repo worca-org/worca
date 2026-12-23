@@ -530,7 +530,7 @@ test("fix round 1: criteria a test never checked (Worca's spending limit, or the
   const { registerWorkflowTestRoutes } = await import('../src/core/workflow-tests/routes.mjs');
   const { createCriteriaJudge } = await import('../src/core/workflow-tests/criteria-runner.mjs');
   const { judgeCriterion } = await import('../src/core/workflow-tests/judge.mjs');
-  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).workflowTestDeps;
+  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps({ ...(await import('../ui/server.mjs')), serverMockMode: () => true });
   const { JSDOM } = await import('jsdom');
   const { renderCompare } = await import('../ui/public/workflows/test-compare.mjs');
   const LIM = '/api/workflows/wf_api_lim/tests';

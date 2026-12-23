@@ -23,6 +23,7 @@ import { readPipelineByKey, readPipelineForResume } from '../src/core/artifacts.
 import { listProposals, proposalsDir } from '../src/core/memory-proposals.mjs';
 import { memoryLoadedPath } from '../src/core/memory-sync.mjs';
 import { memoryCaps, settingsFile } from '../src/core/settings.mjs';
+import { markTerminal } from '../src/core/failure-policy.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -452,13 +453,14 @@ test('resume(): the REAL call site syncs the interrupted mount back before remou
   await assertNoProposals(orch2);
 });
 
-test('stopPaused(): a paused run stopped for good still captures what the interrupted execution wrote', { timeout: 120000 }, async () => {
+/** A run paused while its implementer was at work, right after that step wrote the project note `name`. */
+async function pausedMidWrite(name) {
   const dir = gitDir('mem');
   let orchRef = null;
   const runners = {
     producer: async (ctx) => {
       if (ctx.node.key === 'implementer') {
-        await writeFile(join(ctx.memoryMount, 'project', 'midstop.md'), 'Written before the pause.\n');
+        await writeFile(join(ctx.memoryMount, 'project', `${name}.md`), 'Written before the pause.\n');
         queueMicrotask(() => orchRef.pause());
         return new Promise((_r, rej) => {
           const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
@@ -473,11 +475,31 @@ test('stopPaused(): a paused run stopped for good still captures what the interr
   });
   orchRef = orch1;
   assert.equal((await orch1.run()).status, 'paused');
-  const pk = orch1.members[0].projectKey;
+  return { dir, orch1, pk: orch1.members[0].projectKey };
+}
+
+test('stopPaused(): a paused run stopped for good still captures what the interrupted execution wrote', { timeout: 120000 }, async () => {
+  const { dir, orch1, pk } = await pausedMidWrite('midstop');
   const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, resume: readPipelineForResume(orch1.state.id) });
   assert.equal((await orch2.stopPaused('ada')).status, 'stopped');
   await assertStoredByRun(orch1, projectScope(pk), 'midstop');   // the stop synced the interrupted execution's write
   await assertNoProposals(orch1);
+});
+
+test('a resumed run that ends before its memory is mounted, stopped or on an error, still stores what the paused step wrote', { timeout: 120000 }, async () => {
+  const ends = [
+    ['stopped', (o) => { o.stop('ada'); o._checkAbort(); }],
+    ['error', () => { throw markTerminal(new Error('no slot')); }],
+    ['paused', () => { throw new Error('no slot now'); }],   // parked again on the failure: stored now, and once
+  ];
+  for (const [status, end] of ends) {
+    const { dir, orch1, pk } = await pausedMidWrite('midwait');
+    const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, resume: readPipelineForResume(orch1.state.id) });
+    orch2._takeRunSlot = async () => end(orch2);
+    assert.equal((await orch2.resume()).status, status);
+    await assertStoredByRun(orch1, projectScope(pk), 'midwait');
+    await assertNoProposals(orch1);
+  }
 });
 
 // ── C8: the checked ledger — memory.json is in the agent-writable pipeline dir ──────────────

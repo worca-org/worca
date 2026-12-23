@@ -8,7 +8,7 @@ delete process.env.WORCA_MOCK;
 const { test, after } = await import('node:test');
 const { default: assert } = await import('node:assert/strict');
 const { spawn, spawnSync } = await import('node:child_process');
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
 const { fileURLToPath } = await import('node:url');
@@ -274,8 +274,10 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
 test('both sources start the vault once, after the flag migration and before the egress proxy, which then does not wait again', () => {
   const server = readServerSource();
   const cli = readFileSync(join(REPO, 'src/cli/worca-cc.mjs'), 'utf8');
-  for (const [name, src] of [['server', server], ['cli', cli]]) {
-    const count = (needle) => src.split(needle).length - 1;
+  // Once in the whole command line: the commands have their own files, and one of them could start it a second time.
+  const everyCommand = readdirSync(join(REPO, 'src/cli')).filter((f) => f.endsWith('.mjs')).map((f) => readFileSync(join(REPO, 'src/cli', f), 'utf8')).join('\n');
+  for (const [name, src, whole] of [['server', server, server], ['cli', cli, everyCommand]]) {
+    const count = (needle) => whole.split(needle).length - 1;
     assert.equal(count('startSecretVault({'), 1, name);
     assert.equal(count('await migrateSecretVaultFlag()'), 1, name);
     const start = src.indexOf('startSecretVault({');

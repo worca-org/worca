@@ -13,8 +13,10 @@
 // import contract; that is why the constant does NOT live next to
 // SPAWN_ENV_BASE in claude-runner.mjs.
 
-import { ENGINES, ENGINE_NAMES, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES } from '../shared/engine-switch.mjs';
+import { ENGINES, ENGINE_NAMES, HELPER_ENGINES, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES } from '../shared/engine-switch.mjs';
 import { HARNESS_EFFORTS, HARNESS_DEFAULT_EFFORTS } from '../shared/connections.mjs';
+
+export { HELPER_ENGINES };
 
 // Reasoning-effort vocabularies: the names core and its adapters know the shared per-harness lists by (connections.mjs
 // HARNESS_EFFORTS, the one the browser reads too). Frozen, so a caller that wants its own order or subset copies first.
@@ -48,8 +50,6 @@ export function copilotWireModel(id) {
 export const MODEL_ENGINES = [...MODEL_ENGINE_NAMES];
 /** The engines a run's agent nodes can run on (engines/index.mjs). */
 export const RUN_ENGINES = [...ENGINE_NAMES];
-/** Engines with helper-model slots of their own (title, overview, PR description, Auto classifier, night decider). */
-export const HELPER_ENGINES = ['claude', 'codex'];
 /** The engine a run's helper jobs run on. A run on an own-sign-in engine (OWN_SIGNIN_ENGINES: Cursor, Gemini CLI, Goose,
  *  OpenCode, Qwen Code) hands them to Claude: they read untrusted text, and those engines' shells cannot be switched off (no verified read-only mode). Copilot runs its own on its default model (no helper slots). The memory defrag and
  *  the workspace scan are agent nodes of the run, not helper jobs. */

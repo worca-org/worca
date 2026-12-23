@@ -14,7 +14,7 @@
 //
 // Sandbox: HOME, USERPROFILE and WORCA_HOME all point at one mkdtemp dir. WORCA_HOME alone is not
 // enough: settings.json (theme, interface mode, model catalog, budgets, provider tokens) lives
-// under HOME/USERPROFILE (src/core/settings.mjs#settingsFile), and so do ~/.claude.json and
+// under HOME/USERPROFILE (src/core/home.mjs#settingsFile), and so do ~/.claude.json and
 // ~/.claude/skills. Every demo repo carries a LOCAL demo git identity. Server-wide mock mode
 // (WORCA_MOCK) stays off — it paints a MOCK pill next to the logo — so runs use the per-run
 // `mock: true` body flag. Chrome gets the real HOME back (a Chrome with a fresh HOME never
@@ -459,7 +459,7 @@ const FINISHED = [
 ];
 
 const { tx } = await import(new URL('../src/core/db.mjs', import.meta.url).href);
-const { updatePipelineTitle } = await import(new URL('../src/core/artifacts.mjs', import.meta.url).href);
+const { updatePipelineTitle } = await import(new URL('../src/core/runs/run-record.mjs', import.meta.url).href);
 const { diffNameStatus, diffNumstat, diffPatch } = await import(new URL('../src/core/git-info.mjs', import.meta.url).href);
 const { assembleResults, persistResults, persistDiffPatch } = await import(new URL('../src/core/results.mjs', import.meta.url).href);
 

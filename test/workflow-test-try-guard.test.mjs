@@ -21,6 +21,8 @@ import { composeSpawnEnv } from '../src/core/engines/spawn.mjs';
 import { _runOptsForTests as runOpts } from '../src/core/phases.mjs';
 import { envForShell, buildEnvelope } from '../src/core/graph/script-runner.mjs';
 import { tryShellEnv } from '../src/core/workflow-tests/shell-step.mjs';
+import { runCommandCheck } from '../src/core/workflow-tests/result.mjs';
+import { tryProfileOf } from '../src/core/workflow-tests/try-profile.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let home;
@@ -342,7 +344,7 @@ test('fix 3: forge and registry tokens never reach a try (any spelling, not thro
   assert.deepEqual([triedSpawn.NPM_TOKEN, triedSpawn.GITLAB_TOKEN], [undefined, undefined]);
 });
 
-test('fix 4: the setup step keeps the package-registry tokens, never a forge token; agents, checks and scripts get the full strip', () => {
+test('fix 4: the setup step keeps the package-registry tokens, never a forge token; agents, checks and scripts get the full strip', async () => {
   const registry = { NPM_TOKEN: 'r1', NODE_AUTH_TOKEN: 'r2', NPM_CONFIG__AUTH: 'r3', npm_config__authToken: 'r4', 'npm_config_//r.example/:_authToken': 'r5' };
   const forge = { GH_TOKEN: 'f1', GITHUB_TOKEN: 'f2', GITLAB_TOKEN: 'f3', GLAB_TOKEN: 'f4', CI_JOB_TOKEN: 'f5', AZURE_DEVOPS_EXT_PAT: 'f6', SYSTEM_ACCESSTOKEN: 'f7',
     GH_ENTERPRISE_TOKEN: 'f8', GITHUB_ENTERPRISE_TOKEN: 'f9' };
@@ -368,14 +370,24 @@ test('fix 4: the setup step keeps the package-registry tokens, never a forge tok
     assert.deepEqual([script.NPM_TOKEN, script.GITLAB_TOKEN], [undefined, undefined], 'a Library script step: full strip');
     const spawned = composeSpawnEnv({ tryGuard: { logFile: join(home, 's.ndjson') } }).env;
     assert.deepEqual([spawned.NPM_TOKEN, spawned.GITLAB_TOKEN], [undefined, undefined], 'an agent: full strip');
+    // The try's setup command, run by its profile: it writes down what it was given.
+    const { dir } = await createPipeline(home, { title: 'setup env' });
+    const cwd = mkdtempSync(join(home, 'setup-'));
+    const host = {
+      opts: { workflowTest: true, trySetup: { cmd: 'printf "%s|%s|%s" "$NPM_TOKEN" "$NODE_AUTH_TOKEN" "$GITLAB_TOKEN" > env.txt', timeoutMs: 20_000 } },
+      members: [{ projectKey: 'p' }], workDirs: new Map([['p', cwd]]), pipeline: { dir }, abort: new AbortController(),
+      _isTestTry: () => true, _setupStage: () => {}, _checkAbort: () => {}, _untrackedDirs: async () => [],
+    };
+    await tryProfileOf(host).setupStage();
+    assert.equal(readFileSync(join(cwd, 'env.txt'), 'utf8'), 'r1|r2|', 'the setup gets the registry tokens and no forge token');
+    const git = tryProfileOf(host).gitEnv();
+    assert.deepEqual([git.NPM_TOKEN, git.GITLAB_TOKEN], [undefined, undefined], 'Worca\'s own git in the try\'s copy: neither');
+    let given = null;
+    await runCommandCheck({ cmd: 'npm test', timeoutMin: 1 }, { cwd, run: async ({ env }) => { given = env; return { ok: true, exitCode: 0, tail: '', ms: 1 }; } });
+    assert.deepEqual([given.NPM_TOKEN, given.GITLAB_TOKEN], [undefined, undefined], 'a command check: full strip');
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
-  const harness = readFileSync(new URL('../src/core/run-harness.mjs', import.meta.url), 'utf8');
-  const setupBody = harness.slice(harness.indexOf('async _runTrySetup()'), harness.indexOf('writeTrySetup(this.pipeline.dir'));
-  assert.match(setupBody, /tryShellEnv\(\{[^}]*keepRegistryAuth: true \}\)/, 'the setup asks for the registry tokens');
-  assert.equal((harness.match(/keepRegistryAuth/g) || []).length, 1, 'and nothing else in the harness does');
-  assert.doesNotMatch(readFileSync(new URL('../src/core/workflow-tests/result.mjs', import.meta.url), 'utf8'), /keepRegistryAuth/, 'the command check never does');
 });
 
 test('fix 4: more forge verbs for an expansion-named gh / glab', () => {

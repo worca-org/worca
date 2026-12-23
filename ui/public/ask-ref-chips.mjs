@@ -1,6 +1,6 @@
 // ui/public/ask-ref-chips.mjs — inline chips for what an assistant answer names: a GitHub or Azure DevOps pull
 // request, a GitHub issue, an Azure DevOps work item, a worca run or a chat (src/shared/chip-refs.mjs decides which).
-// The Chat page's answer pass only (ask-panel.mjs renderAnswerPiece); the markdown renderer and its other surfaces
+// The Chat page's answer pass only (chat/transcript.mjs renderAnswerPiece); the markdown renderer and its other surfaces
 // stay as they are. It reads the SANITIZED fragment (links, and text outside code/pre) and builds every chip with DOM
 // APIs and textContent, never from markup. One controller per panel: a cache keyed by ref, one batched
 // POST /api/ask/refs/resolve per render pass (none while the answer streams), and run chips that follow the run store
@@ -92,7 +92,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     const r = hit && hit.result;
     return r && r.ok === true && (RESULT_KINDS[ref.kind] || []).includes(r.kind) ? r : null;
   };
-  // app.js hides a whole page with the .hidden class (showView), a part of one with [hidden]: the run cards' rule.
+  // router.mjs hides a whole page with the .hidden class (showView), a part of one with [hidden]: the run cards' rule.
   const shown = (el) => !!el && el.isConnected && !(el.closest && el.closest('.hidden, [hidden]'));
 
   const glyph = (name) => strokeSvg(doc, GLYPHS[name] || GLYPHS.ref, { size: 14, stroke: 1.9, cls: 'ask-ref-ic' });

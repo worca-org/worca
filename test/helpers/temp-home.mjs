@@ -1,6 +1,6 @@
 // test/helpers/temp-home.mjs
 // Shared test isolation for the durable store. worcaHome() resolves to
-// <WORCA_HOME or os.homedir()>/.worca-cc (src/core/projects.mjs), and the
+// <WORCA_HOME or os.homedir()>/.worca-cc (src/core/home.mjs), and the
 // store key for a temp repo is <basename>-<sha1(path)[:8]> (src/core/store.mjs).
 // Tests that run a pipeline therefore write meta/plans/reviews under the REAL
 // ~/.worca-cc/store unless WORCA_HOME is overridden — orphaning a dir per run.

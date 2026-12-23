@@ -11,11 +11,11 @@ import { confirmDialog } from './confirm-modal.mjs';
 import { useDomRelease } from './jsdom-release.mjs';
 import { settle } from './wait.mjs';
 import { proposalFor } from './auto-proposal-fixture.mjs';
-import { MAX_FILE_SECTION_CODE_UNITS } from '../../ui/public/diff-view.mjs';
+import { MAX_FILE_SECTION_CODE_UNITS } from '../../src/shared/diff-view.mjs';
 import { MAX_HIGHLIGHT_INPUT_BYTES } from '../../ui/public/syntax-highlight.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
-// app.js connects at most this many source rows per step (HD_DIFF_WINDOW_LINES);
+// A diff connects at most this many source rows per step (diff-pane.mjs takes the number from app.js);
 // app.js exports nothing, so the tests pin the number here.
 export const WINDOW = 5000;
 

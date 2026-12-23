@@ -1,8 +1,12 @@
 // src/core/design/ids.mjs
 // Design ids and the section-id rules every Design writer shares (SPEC C-1, section 6).
-// Imports only node:crypto, so the write guard can take WINDOWS_RESERVED from here without reaching db.mjs.
+// Imports only node:crypto and the pure src/shared/design-names.mjs, so the write guard can take WINDOWS_RESERVED from
+// here without reaching db.mjs.
 
 import { randomBytes } from 'node:crypto';
+import { MAX_SECTIONS, SECTION_ID_RE } from '../../shared/design-names.mjs';
+
+export { MAX_SECTIONS, SECTION_ID_RE };
 
 export class DesignError extends Error {
   /** @param {'BAD_REQUEST'|'NOT_FOUND'|'CONFLICT'|'BAD_SHELL'|'IO'} code
@@ -17,8 +21,6 @@ export const DESIGN_KINDS = Object.freeze(['web', 'presentation', 'pitch', 'vide
 export const DESIGN_ID_RE = /^d_[0-9a-f]{12}$/;
 export const BUILD_ID_RE = /^b_[0-9a-f]{12}$/;
 export const AGENT_ID_RE = /^a_[0-9a-f]{8}$/;
-export const SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
-export const MAX_SECTIONS = 40;
 /** Windows device names (L1.7: com0 and lpt0 included). Section ids are lowercase, so no `i` flag. */
 export const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 /** C-6 `css.file` uses these as file names next to the sections, so a section may not take them. */

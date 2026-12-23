@@ -2,7 +2,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileLogFilter, logFacets } from '../ui/public/log-filter.mjs';
-import { projectLogRecord } from '../ui/public/log-line.mjs';
+import { projectLogRecord } from '../src/shared/log-line.mjs';
 import { SID as FIX_SID, SESSION_STEPPER, groupedRunningState } from './helpers/session-run-state.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { openDetail, settle as settleHd, DETAIL, detailOn, historyFetch, detailHash } from './helpers/history-detail-boot.mjs';

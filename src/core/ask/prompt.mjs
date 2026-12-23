@@ -21,6 +21,7 @@ import { chatDescriptor } from '../engines/chat.mjs';   // a locked-down chat's 
 import { engineLabel, chatAttachRefusal } from '../../shared/engine-switch.mjs';   // #943: the handoff transcript's words
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { CARD_TYPES } from '../../shared/chat-card-types.mjs';
+import { PROJECT_KEY_RE } from '../../shared/project-key.mjs';
 
 // The engines E2B runs, in words (rule 3): "Claude, Codex, Copilot or Cursor", from the catalog.
 const REMOTE_ENGINE_WORDS = REMOTE_ENGINES.length > 1 ? `${REMOTE_ENGINES.slice(0, -1).map(engineLabel).join(', ')} or ${engineLabel(REMOTE_ENGINES.at(-1))}` : engineLabel(REMOTE_ENGINES[0]);
@@ -594,7 +595,6 @@ export const DESIGN_CHAT_RULES = [
 /** DESIGN_CHAT_RULES' line for a locked-down chat: where its file tools reach the design. */
 export const DESIGN_LOCKED_FILES = "D13. Open the design's files with read_file, grep and glob at the absolute paths get_design returns for the active design: paths.work, and paths.project when the design has a project. Those paths are open to them even outside a worktree.";
 
-const PROJECT_KEY_RE = /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;
 const PIPELINE_ID_RE = /^[0-9a-f]{8}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // A slug, not free text: `view` is the one client-supplied field rendered inside
@@ -605,7 +605,7 @@ const VIEW_RE = /^[a-z][a-z0-9-]{0,31}$/i;
 // A repo-relative diff path, not free text: it is rendered inside the trusted
 // block, so it is length-bounded here and flattened at render time.
 const DIFF_PATH_MAX = 512;
-// A run page's parts (ui/public/app.js RD_TABS / HD_TABS): the glance, then each Details tab.
+// A run page's parts (ui/public/app.js RD_TABS, history/saved-tabs.mjs HD_TABS): the glance, then each Details tab.
 // History calls its Q&A tab `clarify`; the Running page calls it `qa`.
 // Ask worca beside the page: Changes (a Folder run) and Actions are Details tabs too — a message sent from them was a 400;
 // so were Task and Memory (run page restyle 11, D23).

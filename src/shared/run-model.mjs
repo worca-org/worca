@@ -23,8 +23,9 @@ import { liveRoleRows } from './review/role-review.mjs';
 import { parseAzurePrUrl } from './azure-remote.mjs';
 import { parseBitbucketPrUrl } from './bitbucket-remote.mjs';
 import { ENDED_SET } from './run-status.mjs';
+import { clockAt } from './run-steps.mjs';
 import { pauseWord } from './pause-words.mjs';
-import { doneStatusWord } from './ship-words.mjs';
+import { CREATE_PR_LABEL, VIEW_PR_LABEL, doneStatusWord } from './ship-words.mjs';
 import { plural } from './text.mjs';
 
 export const RUN_STATES = Object.freeze({
@@ -45,7 +46,7 @@ export const PR_UNKNOWN_LOOK = Object.freeze({ word: 'Finished', dot: 'grey', ic
 
 export const ACTION_LABEL = Object.freeze({
   stop: 'Stop', pause: 'Pause', answer: 'Answer', resume: 'Resume', 'start-now': 'Start now', cancel: 'Cancel',
-  retry: 'Retry', report: 'Report', archive: 'Archive', ship: 'Create PR', 'open-pr': 'View PR', 'ask-changes': 'Ask for changes',
+  retry: 'Retry', report: 'Report', archive: 'Archive', ship: CREATE_PR_LABEL, 'open-pr': VIEW_PR_LABEL, 'ask-changes': 'Ask for changes',
 });
 
 /** Run-scope actions that live in the run page's ⋯ menu, never in its bar (slice 2). The group header and the Chat
@@ -158,15 +159,6 @@ function stateOf(run, pr) {
   return 'stopped';
 }
 
-/** "21:00" today, "Mon 03:00" on another day, in `timeZone` (the caller's local zone by default). */
-function clock(iso, { now = Date.now(), timeZone } = {}) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '';
-  const day = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
-  const hm = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(t);
-  return day(t) === day(now) ? hm : `${new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short' }).format(t)} ${hm}`;
-}
-
 function labelOfNode(run, nodeId) {
   const nodes = (run.stepper && run.stepper.graph && run.stepper.graph.nodes) || [];
   const n = nodes.find((x) => x && x.id === nodeId);
@@ -196,7 +188,7 @@ function singleLine(state, run, prog, pr, opts) {
       // A held ticket waits on a stopped run sequence (plan 04 C10): "starts after" would be stale; the sequence's
       // stop line says why it waits, once.
       if (run.ticket && run.ticket.held) return 'Waiting';
-      const at = run.ticket && run.ticket.runAt ? clock(run.ticket.runAt, opts) : '';
+      const at = run.ticket && run.ticket.runAt ? clockAt(Date.parse(run.ticket.runAt), opts) : '';
       // D11: what it waits for. A slice of a group names the group and the run; a member names its run; a plain
       // after-ticket names the run before it.
       const a = (run.ticket && run.ticket.after) || null;

@@ -75,7 +75,7 @@ export function ticketIsCurrent(ticket, seq, body) {
   return ticket.seq === seq && ticket.body === JSON.stringify(body);
 }
 
-/** Why the plugin name cannot be exported, '' when it can. `{raw, name}` is app.js's exportPluginName(): a name that
+/** Why the plugin name cannot be exported, '' when it can. `{raw, name}` is workflows/export-modal.mjs's exportPluginName(): a name that
  *  normalises to nothing must stop the export — sending no name would publish under the pipeline's name instead.
  *  The server's name pattern also starts with a letter, so "2fa" is refused here rather than as a 400 after the click. */
 export function marketplaceNameProblem({ raw, name }) {

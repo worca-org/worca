@@ -277,8 +277,8 @@ oldest checkouts beyond N are discarded. A run with a running action is never di
 neither is the run just checked out. Empty means no cap.
 
 Discard saves uncommitted changes first, as `checkout-discard-<projectKey>-<timestamp>.patch` in
-the run's artifact folder (or `<worca home>/actions/patches/<runId>/`). If that save fails, Discard
-stops and asks before it throws the changes away.
+`<worca home>/actions/patches/<runId>/`, which stays when the run is archived or deleted. If that save
+fails, Discard stops and asks before it throws the changes away; the cap and `until-pr` keep the checkout then.
 
 ## Conflicts with the base branch
 

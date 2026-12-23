@@ -28,10 +28,10 @@ import { actionsSettings, agentGenModel as storedAgentGenModel, askEngineSetting
 import { describeTitleModel } from '../../../src/core/title.mjs';
 import process from 'node:process';
 import { whereWorcaRuns } from '../../../src/core/security-posture.mjs';
-import { APP_INFO, REMOTE_MODE, actionsEnabledHere, agentMayBeCaller, applySettingsPatch, autoDetectedBuiltins, awayPersonOf, effectiveUiLevel, emitMemoryChanged, liveDefragRun, memoryError, previewPortMode, refuseAgentCaller, requireFsAllowed, teamOriginOk, teamWarn } from '../../server.mjs';
 import { sendMapped } from '../http.mjs';
+import { memoryError } from './memory.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // #943: the notes runs in a sandbox propose, and the ones earlier runs left (memory-proposals.mjs). A local run writes
 // the store itself; a person approves each proposal here (Memory › Waiting for approval) or with `worca memory proposals
@@ -55,7 +55,7 @@ app.get('/api/memory/proposals', async (req, res) => {
 app.post('/api/memory/proposals/:id/:action', async (req, res, next) => {
   if (req.params.action !== 'approve' && req.params.action !== 'reject') return next();   // any other action: no route, 404
   try {
-    if (!teamOriginOk(req, res)) return;
+    if (!ctx.teamOriginOk(req, res)) return;
     const id = String(req.params.id || '');
     const item = (await listProposals(memoryRoot())).find((p) => p.id === id);
     if (!item) return res.status(404).json({ error: 'proposal not found' });
@@ -63,14 +63,14 @@ app.post('/api/memory/proposals/:id/:action', async (req, res, next) => {
       await rejectProposal(memoryRoot(), id);
       return res.json({ ok: true });
     }
-    const live = liveDefragRun(item.scope);
+    const live = ctx.liveDefragRun(item.scope);
     if (live) return res.status(409).json({ error: 'a defragment run is live on this memory scope. Wait for it to finish', runId: live.id });
     const project = await proposalProject(item);
     if (item.scope !== 'global' && !project) return res.status(404).json({ error: 'the project of this proposal is no longer registered' });
     const r = await approveProposal(memoryRoot(), id, { caps: memoryCaps(project ? { projectDir: project.path } : null), prepare: teamClientText });
     if (!r) return res.status(404).json({ error: 'proposal not found' });
-    emitMemoryChanged(item.scope);
-    if (project) await queueTeamChanges(project.key, [item.name], { source: `run:${item.runId}` }).catch(teamWarn);
+    ctx.emitMemoryChanged(item.scope);
+    if (project) await queueTeamChanges(project.key, [item.name], { source: `run:${item.runId}` }).catch(ctx.teamWarn);
     res.json({ ok: true, applied: r.applied });
   } catch (err) { return memoryError(res, err); }
 });
@@ -133,7 +133,7 @@ const settingsState = () => ({
   networkWait: networkWaitSettings(),                     // Settings › Runs › Wait for the network
   runLimits: runLimits(),                                 // Settings › Runs › Machine load
   testWorkersAuto: autoTestWorkers(),                     // what an unset runLimits.testWorkers means here
-  uiLevel: effectiveUiLevel(),                            // simple | advanced | expert (docs/ui-levels.md)
+  uiLevel: ctx.effectiveUiLevel(),                            // simple | advanced | expert (docs/ui-levels.md)
   flags: allFlags(),                                      // { key: bool } resolved (docs/feature-flags.md)
   git: (({ available, version }) => ({ available, version }))(currentGitState()),   // is git usable here (CONTRACT §0)
   memoryDefrag: memoryDefragModel(),                      // Settings › Memory: the STORED { model, effort } (null = the workflow default)
@@ -169,9 +169,9 @@ const settingsState = () => ({
   keepAwake: keepAwakeEnabled(),                          // the account menu's Keep awake switch
   chatLinksInPanel: chatLinksInPanel(),
   actions: actionsSettings(),                             // Settings › Runs › Actions (issue #529)
-  actionsDetected: autoDetectedBuiltins(),                // what Editor / Terminal fall back to when left blank (null = none found)
-  actionsGate: { remote: REMOTE_MODE, enabled: actionsEnabledHere(), previewPorts: previewPortMode(), previewPortsLocked: REMOTE_MODE },
-  box: whereWorcaRuns(process.env, { remoteMode: REMOTE_MODE }),   // native | container | hardened | hosted (Add project, Security)
+  actionsDetected: ctx.autoDetectedBuiltins(),                // what Editor / Terminal fall back to when left blank (null = none found)
+  actionsGate: { remote: ctx.REMOTE_MODE, enabled: ctx.actionsEnabledHere(), previewPorts: ctx.previewPortMode(), previewPortsLocked: ctx.REMOTE_MODE },
+  box: whereWorcaRuns(process.env, { remoteMode: ctx.REMOTE_MODE }),   // native | container | hardened | hosted (Add project, Security)
 });
 
 /** Settings ▸ Auto workflow model: the stored id + what the classifier will actually use
@@ -248,8 +248,8 @@ app.get('/api/credentials', async (req, res) => {
 });
 
 app.get('/api/settings', async (req, res) => {
-  const person = awayPersonOf(req);   // B4: a signed-in person sees their own Away switch
-  res.json({ ...settingsState(), ...(person ? { nightModeToggle: nightModeToggleFor(person), nightModePerPerson: person } : {}), ...(await autoModelState()), ...(await prDescriptionModelState()), ...(await agentGenModelState()), ...(await namingModelState()), ...(await commandSummaryModelState()), ...(await requirementsInterviewState()), chat: chatPrefs(), app: APP_INFO });
+  const person = ctx.awayPersonOf(req);   // B4: a signed-in person sees their own Away switch
+  res.json({ ...settingsState(), ...(person ? { nightModeToggle: nightModeToggleFor(person), nightModePerPerson: person } : {}), ...(await autoModelState()), ...(await prDescriptionModelState()), ...(await agentGenModelState()), ...(await namingModelState()), ...(await commandSummaryModelState()), ...(await requirementsInterviewState()), chat: chatPrefs(), app: ctx.APP_INFO });
 });
 
 app.post('/api/settings', async (req, res) => {
@@ -257,13 +257,13 @@ app.post('/api/settings', async (req, res) => {
   const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
   // D4: actions.editor / actions.terminal are command paths the built-ins route spawns as the server user.
   // runLimits.keepRunsDays archives (deletes the files of) old runs: an agent never sets it either.
-  if ((has('actions') || has('runLimits')) && agentMayBeCaller(req)) return refuseAgentCaller(res);
+  if ((has('actions') || has('runLimits')) && ctx.agentMayBeCaller(req)) return ctx.refuseAgentCaller(res);
   // Hosted with browsing limited: the Worca root and projects root move only within Worca's own
   // folders (both widen what can be browsed, and the setters probe the path). Clearing is fine.
-  if (!(await requireFsAllowed(req, res, [has('root') ? normalizeProjectPath(body.root) : null,
+  if (!(await ctx.requireFsAllowed(req, res, [has('root') ? normalizeProjectPath(body.root) : null,
     has('projectsRoot') ? normalizeProjectPath(body.projectsRoot) : null]))) return;
   try {
-    const { actionsWarnings } = await applySettingsPatch(body, { person: awayPersonOf(req) });
+    const { actionsWarnings } = await ctx.applySettingsPatch(body, { person: ctx.awayPersonOf(req) });
     res.json({ ...settingsState(), ...(await autoModelState()), ...(await prDescriptionModelState()), ...(await agentGenModelState()), ...(await namingModelState()), ...(await commandSummaryModelState()), ...(await requirementsInterviewState()), chat: chatPrefs(),
       ...(actionsWarnings ? { actionsWarnings } : {}) });
   } catch (err) {

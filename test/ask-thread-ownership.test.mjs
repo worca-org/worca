@@ -11,7 +11,7 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { askRoot, claimThreadDir, createThread } from '../src/core/ask/store.mjs';
 import { defaultMemoryDeps, refreshAskMemoryMount } from '../src/core/ask/memory-deps.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

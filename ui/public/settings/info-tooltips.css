@@ -14,7 +14,7 @@
 .info-tip:hover::before{border-color:var(--hover-outline);}
 .info-tip:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 /* The shared floating bubble (created once by app.js, filled per icon). */
-.info-bubble{position:fixed;z-index:70;background:var(--ink);color:var(--on-ink);border-radius:var(--r-card);
+.info-bubble{position:fixed;z-index:var(--z-tip);background:var(--ink);color:var(--on-ink);border-radius:var(--r-card);
   padding:10px 13px;font-size:12px;line-height:1.5;max-width:340px;box-shadow:var(--shadow-pop);
   pointer-events:none;}
 .info-bubble code{font-family:var(--mono);font-size:.92em;background:var(--on-ink-code);
@@ -110,7 +110,7 @@
 }
 /* A pane is a plain block — it is deliberately NOT .view (see index.html). */
 .settings-pane{display:block;}
-/* The open pane's head (app.js paintSettingsHead): its tab's icon and name. On a wide screen it stays at the top while
+/* The open pane's head (settings/settings-page.mjs paintSettingsHead): its tab's icon and name. On a wide screen it stays at the top while
    the pane scrolls, on the page's own background, and a card a link scrolls to lands below it with room for its ring. */
 .settings-pane-head{display:flex;align-items:center;gap:10px;margin:0 0 12px;}
 .settings-pane-head > svg{width:20px;height:20px;flex:none;color:var(--ink-2);}
@@ -145,7 +145,7 @@ fieldset.source legend{font-weight:600;font-size:13px;padding:0 6px;color:var(--
 .extra-pill-x:hover{color:var(--red-ink);background:var(--red-bg);}
 
 /* @-mention popup: attached-file completions anchored under the prompt caret */
-.mention-popup{position:fixed;z-index:70;min-width:180px;max-width:320px;max-height:210px;overflow-y:auto;
+.mention-popup{position:fixed;z-index:var(--z-tip);min-width:180px;max-width:320px;max-height:210px;overflow-y:auto;
   background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r-card);box-shadow:var(--shadow-pop);padding:5px;}
 .mention-item{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--ink-2);
   font-family:inherit;font-weight:500;font-size:var(--fs-meta);padding:7px 10px;border-radius:var(--r-sm);cursor:pointer;

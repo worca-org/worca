@@ -9,7 +9,8 @@ import { icon } from './icons.mjs';
 import { paintStatusDot } from './status-dot.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
-import { ledgerRows, rowMs } from './graph/run-decor.mjs';
+import { ledgerRows } from '../../src/shared/run-steps.mjs';
+import { rowMs } from './graph/run-decor.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
 /** A link the page may follow: an in-app route (`#…`) or http(s). */

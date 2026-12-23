@@ -13,8 +13,8 @@ const read = (p) => (p === INDEX_HTML ? readIndexHtml() : readFileSync(new URL(`
 test('no user-visible "Settings › Models" / "Settings › Providers" and no #settings/models link is left (comments aside)', () => {
   const files = [
     INDEX_HTML,
-    ...readdirSync(new URL('../ui/public/', import.meta.url)).filter((f) => /\.(m?js)$/.test(f)).map((f) => `ui/public/${f}`),
-    ...readdirSync(new URL('../src/core/ask/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `src/core/ask/${f}`),
+    ...['ui/public', 'src/shared'].flatMap((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true }).filter((f) => /\.(m?js)$/.test(f)).map((f) => `${dir}/${f}`)),
+    ...['src/core/ask', 'src/core/design/chat'].flatMap((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `${dir}/${f}`)),
   ];
   assert.ok(files.length > 40, `${files.length} files`);
   const bare = (src) => src.replace(/(^|[\s;,(){}[\]])\/\*[\s\S]*?\*\//g, '$1').replace(/<!--[\s\S]*?-->/g, '')

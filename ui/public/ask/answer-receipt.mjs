@@ -1,6 +1,6 @@
 // ui/public/ask/answer-receipt.mjs — the receipt a question card leaves once answered: the decision, named ("Another cycle
 // started", "Retried", "Requirements agreed"), never "Answered". Plain words plus a per-tab note keyed by run id AND
-// question id (engine ids such as `gate-review-1` repeat across runs and resumes), written by app.js postAnswer BEFORE
+// question id (engine ids such as `gate-review-1` repeat across runs and resumes), written by runs/question-panel.mjs postAnswer BEFORE
 // its POST (question-resolved can land before the 200). Moved out of ui/public/shape/step-receipt.mjs (plan 08, slice
 // 08-2): that file names the Shaper's own steps through `words` and keeps using this one store.
 import { askKindOf } from './registry.mjs';

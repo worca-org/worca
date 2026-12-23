@@ -3,7 +3,8 @@
 // into per-feature files. Pure planner + writer; same input → same output (no clocks, sorted output).
 //   --check [--stats [--tree]] plan only; exit 1 on any problem (unmapped, new pin, over cap, bad name, missing part, gate;
 //                              on a split tree: a movable route left in ui/server.mjs, a route above its static mount
-//                              not in central-routes.json, or a monolith kept next to ui/public/parts.json);
+//                              not in central-routes.json, a route in a function of ui/server.mjs, an export of it not in
+//                              server-exports.json, or a monolith kept next to ui/public/parts.json);
 //                              --tree prints every generated file with its line count
 //   --apply                    write the split into --root (default: cwd) on a clean checkout; a split tree: 0 files changed
 //   --dry-run [--json F] [--tests safety|none]
@@ -23,7 +24,8 @@ import { splitCss, lineCount } from './split-by-feature/css.mjs';
 import { splitHtml } from './split-by-feature/html.mjs';
 import { readPartsManifest } from '../src/core/public-assets.mjs';
 import { compareTrees, childEnv } from './split-by-feature/equivalence.mjs';
-import { catchUpCommand, residualRouteProblems, topZoneRouteProblems, keptMonolithProblems, express4SyntaxProblems } from './split-by-feature/after-split.mjs';
+import { catchUpCommand, residualRouteProblems, topZoneRouteProblems, keptMonolithProblems, express4SyntaxProblems, functionRouteProblems,
+  serverExportProblems, SERVER_EXPORTS_REL } from './split-by-feature/after-split.mjs';
 import { expressMajor } from './express-routes.mjs';
 
 export const MIGRATION_VERSION = 1;
@@ -46,7 +48,9 @@ function afterSplitProblems(root, mapText) {
   const central = new Set(JSON.parse(readFileSync(join(root, CENTRAL_REL), 'utf8')).map((r) => `${r.method} ${r.path}`));
   const cmd = catchUpCommand(root);
   const serverSrc = readFileSync(join(root, 'ui/server.mjs'), 'utf8');
+  const exported = JSON.parse(readFileSync(join(root, SERVER_EXPORTS_REL), 'utf8'));
   return [...topZoneRouteProblems(serverSrc, map, central, cmd), ...residualRouteProblems(serverSrc, map, pinned, cmd),
+    ...functionRouteProblems(serverSrc, map, cmd), ...serverExportProblems(serverSrc, exported),
     ...keptMonolithProblems(join(root, 'ui/public'), cmd), ...(expressMajor(root) === 5 ? express4SyntaxProblems(root) : [])];
 }
 

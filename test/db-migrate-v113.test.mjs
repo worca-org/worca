@@ -11,9 +11,8 @@ import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { realPortsFn } from './helpers/graph-ports.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import {
-  GRAPH_BUILD_PLAN_WORKFLOW as CUR, BUILD_PLAN_WORKFLOW_ID as ID, buildPlanGraphFingerprint,
-} from '../src/core/graph/build-plan-workflow.mjs';
+import { GRAPH_BUILD_PLAN_WORKFLOW as CUR, BUILD_PLAN_WORKFLOW_ID as ID } from '../src/core/graph/build-plan-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 useTempHome(after);
 
@@ -35,7 +34,7 @@ test('a fresh home lists wf_build_plan under the coding domain, and the stored g
     assert.equal(row.origin, null, 'a worca seed, not a plugin row');
     assert.equal(row.archived_at, null);
     const graph = JSON.parse(row.graph);
-    assert.equal(buildPlanGraphFingerprint(graph), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(graph), presentationGraphFingerprint(CUR));
     const { errors } = validateGraph({ ...CUR, nodes: graph.nodes, wires: graph.wires }, realPortsFn());
     assert.deepEqual(errors, [], JSON.stringify(errors, null, 1));
   } finally { db.close(); }
@@ -56,7 +55,7 @@ test('v113: a v112 DB gains the Build a plan row and keeps its rows', () => {
     assert.ok(row, 'seeded on the ladder');
     assert.equal(row.name, 'Build a plan');
     assert.equal(row.domain, 'coding');
-    assert.equal(buildPlanGraphFingerprint(JSON.parse(row.graph)), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(JSON.parse(row.graph)), presentationGraphFingerprint(CUR));
     assert.deepEqual(db.prepare('SELECT * FROM workflows WHERE id <> ? ORDER BY id').all(ID), before,
       'the other seeds and the user row are byte-identical');
   } finally { db.close(); }
@@ -71,7 +70,7 @@ test('a database dev stamped 113 (its v113 was pipelines.started_by_source, with
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const row = rowFor(db);
     assert.ok(row, 'seeded: it has started_by_source, so dev stamped it');
-    assert.equal(buildPlanGraphFingerprint(JSON.parse(row.graph)), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(JSON.parse(row.graph)), presentationGraphFingerprint(CUR));
   } finally { db.close(); }
 });
 

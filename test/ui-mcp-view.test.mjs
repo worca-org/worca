@@ -746,7 +746,7 @@ test('Import from other tools opens the modal after GET /api/mcp/discover; a fin
 
 for (const [name, answer, why] of [
   ['An Into-set refusal', { ok: false, status: 404, data: { error: 'no such set' } }, /could not add files to General.*no such set/],
-  ['A connection lost', { ok: false, status: 0, data: { error: UNREACHABLE_DETAIL } }, /could not add files to General.*Worca's server could not be reached\. Turn it on from the set\./],
+  ['A connection lost', { ok: false, status: 0, data: { error: UNREACHABLE_DETAIL } }, /files may not be in General.*Worca's server could not be reached\. Check the set\./],
 ]) test(`${name} after a good import is an error toast naming what was not added`, async () => {
   const toasts = [];
   const m = mount({ over: { ...IMPORT_OVER, 'PUT /api/mcp/sets/general/members/manual%3Afiles': answer }, notify: (t) => toasts.push(t) });

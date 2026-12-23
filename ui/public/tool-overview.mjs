@@ -200,12 +200,12 @@ export function createOverview({ doc, win, source }) {
     li.dataset.tovKey = String(r.key);
     let row;
     if (typeof r.href === 'string' && /^https?:\/\//i.test(r.href)) {   // a link only to the web: never javascript: or data:
-      row = make('a', 'tov-row');
+      row = make('a', 'row-btn tov-row');
       row.setAttribute('href', r.href);
       row.setAttribute('target', '_blank');
       row.setAttribute('rel', 'noopener noreferrer');
     } else if (typeof r.open === 'function') {
-      row = make('button', 'tov-row');
+      row = make('button', 'row-btn tov-row');
       row.type = 'button';
       row.addEventListener('click', () => { try { r.open(); } catch { /* the opener's own trouble */ } });
     } else {

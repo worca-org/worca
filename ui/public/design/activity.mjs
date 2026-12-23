@@ -13,7 +13,8 @@
 // loadTitle(designId) → a Promise of the title (anything but a non-empty string, or a rejection, keeps
 // "Design"); onChange() runs when a loaded title lands on a row still listed.
 
-const OPEN_BUILD = ['planning', 'building', 'integrating', 'paused'];
+import { OPEN_BUILD_STATUSES } from '../../../src/shared/design-names.mjs';
+
 const PLAIN_TITLE = 'Design';
 
 const realTitle = (t) => typeof t === 'string' && t.trim() !== '';
@@ -46,7 +47,7 @@ export function createDesignActivity({ loadTitle, onChange }) {
     frame(f) {
       if (f?.type !== 'design-build' || typeof f.designId !== 'string' || !f.designId) return false;
       const id = f.designId;
-      if (!OPEN_BUILD.includes(f.status)) return rows.delete(id);   // it finished; an unknown id loads nothing
+      if (!OPEN_BUILD_STATUSES.includes(f.status)) return rows.delete(id);   // it finished; an unknown id loads nothing
       const waiting = waitingOf(f.waiting);
       const row = rows.get(id);
       if (row) {

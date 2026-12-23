@@ -209,6 +209,6 @@ export const e2bBackend = Object.freeze({
 export function e2bEnvironmentName(projectKey) {
   const name = `${E2B_DEFAULT_TEMPLATE}-${projectKey}`;
   if (name.length <= 63) return name;
-  const hash = projectKey.slice(-9);                                        // '-' + 8 hex (store.mjs PROJECT_KEY_RE)
+  const hash = projectKey.slice(-9);                                        // '-' + 8 hex (src/shared/project-key.mjs PROJECT_KEY_RE)
   return `${name.slice(0, 63 - hash.length).replace(/-+$/, '')}${hash}`;
 }

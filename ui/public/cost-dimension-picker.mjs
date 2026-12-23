@@ -17,7 +17,7 @@ export function openDimensionPicker({ doc = globalThis.document, anchor, options
   placeholder = 'Search keys', empty = 'No matching keys.', noneLabel = null, onPick, onClose = () => {} }) {
   closeDimensionPicker(doc);
   const anchorEl = () => (typeof anchor === 'function' ? anchor() : anchor);
-  const el = h(doc, 'div', 'cr-picker');
+  const el = h(doc, 'div', 'menu pop cr-picker');
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', title);
   const search = h(doc, 'input', 'input cr-pick-search');

@@ -32,7 +32,7 @@ import { widgetView, bindTargets, widgetMark, aboutOf, rowsHero } from '../../..
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
-import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
+import { failedTitle, UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { createRunReads } from './run-source.mjs';
 import { createRunCardFacts } from './run-card-facts.mjs';
 import { paintRunCard } from './run-card-view.mjs';
@@ -850,7 +850,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     /** One press's answer: { status, body } or { failed: detail } (a network failure, or none in pressTimeoutMs). */
     async function postPress(at, widgetId, buttonId) {
       let timer = null;
-      const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ failed: 'No answer' }), pressTimeoutMs); });
+      const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ failed: 'Worca did not answer in time. Check what was changed before you try again.' }), pressTimeoutMs); });
       const asked = (async () => {
         try {
           const res = await fetch(pressUrl(at, widgetId, buttonId), { method: 'POST' });
@@ -883,7 +883,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (destroyed) return;
       if (thread === at && data) paint();   // ready again; the hold comes with the next signal
       if (thread !== at || wanted() !== at) return;
-      if (out.failed) { say({ tone: 'err', title: `Could not press "${label}".`, detail: out.failed }); return; }
+      if (out.failed) { say({ tone: 'err', title: `"${label}" may not have been pressed.`, detail: out.failed }); return; }
       const err = typeof out.body.error === 'string' ? out.body.error : '';
       if (out.ok) {
         if (typeof out.body.cardId === 'string' && out.body.cardId) ctx.revealCard(out.body.cardId);
@@ -918,7 +918,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       const out = await post(id, { folded: next });
       if (out.ok || destroyed || thread !== at || !data) return;
       flip(!next);
-      say({ tone: 'err', title: 'Could not fold the widget.', detail: out.detail });
+      say({ tone: 'err', title: failedTitle(out.status, 'Could not fold the widget.', `The widget may not have been ${next ? 'folded' : 'unfolded'}.`), detail: out.detail });
     }
 
     /** Where the focus goes after a hide (C11): the next card beside it (in its group, or loose); in a group with no
@@ -956,14 +956,14 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         const res = await fetch(groupUrl(at, key), { method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ folded: next }) });
         out = res.ok ? { ok: true } : { ok: false, detail: await reasonOf(res) };
       } catch (e) {
-        out = { ok: false, detail: UNREACHABLE_DETAIL };
+        out = { ok: false, status: 0, detail: UNREACHABLE_DETAIL };
       }
       if (out.ok || destroyed || thread !== at) return;
       const back = { ...groupFold };
       if (had === undefined) delete back[key]; else back[key] = had;
       groupFold = back;
       paint();
-      say({ tone: 'err', title: next ? 'Could not fold the run.' : 'Could not open the run.', detail: out.detail });
+      say({ tone: 'err', title: failedTitle(out.status, `Could not ${next ? 'fold' : 'open'} the run.`, `The run may not have been ${next ? 'folded' : 'opened'}.`), detail: out.detail });
     }
 
     async function hide(view) {
@@ -980,7 +980,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (!out.ok) {
         hiding.delete(id);
         paint();
-        say({ tone: 'err', title: 'Could not hide the widget.', detail: out.detail });
+        say({ tone: 'err', title: failedTitle(out.status, 'Could not hide the widget.', 'The widget may not have been hidden.'), detail: out.detail });
         return;
       }
       say({ tone: 'info', title: 'Hidden', detail: title, key: 'chat-widget-hidden', action: { label: 'Undo', run: () => undo(at, id) } });
@@ -992,7 +992,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       try {
         res = await fetch(widgetUrl(at, id), { method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ hidden: false }) });
       } catch (e) {
-        notify({ tone: 'err', title: 'Could not show the widget again.', detail: UNREACHABLE_DETAIL, subject: chatSubject(at) });
+        notify({ tone: 'err', title: 'The widget may still be hidden.', detail: UNREACHABLE_DETAIL, subject: chatSubject(at) });
         return;
       }
       if (destroyed) return;

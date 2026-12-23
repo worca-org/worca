@@ -1,6 +1,6 @@
 // src/core/run-sequences.mjs — run sequences (plan 04 C1, C3; README S16): a stored list of ordinary run requests, 2 to
 // 20, for one Git project. Every member is a ticket, member 1 too: it is due now, and each later one waits for the ticket
-// before it under the `hold` policy (scheduler.mjs TICKET_AFTER_POLICIES) and starts on its branch. A member is found
+// before it under the `hold` policy (schedule-fields.mjs TICKET_AFTER_POLICIES) and starts on its branch. A member is found
 // from its own row, never only through its ticket (tickets are purged after 30 days), and its plan and files are staged
 // under <worcaHome>/sequences/<id>/<position>/, removed when the sequence ends, never with a ticket (a retry needs them).
 // Synchronous store; tx() from db.mjs (never nested). The pure states live in run-sequence-state.mjs, the checks and

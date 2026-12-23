@@ -3,16 +3,15 @@
 import { upstreamEnv } from '../../../src/core/proxy-credentials.mjs';
 import { PROXY_AGENT_TEXT } from '../../../src/core/proxy-host.mjs';
 import process from 'node:process';
-import { agentMayBeCaller, detectSystemProxyImpl, egressNow, emitChanged, proxyHost } from '../../server.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 // In a container with the egress sidecar every call below forwards to it (src/core/proxy-host-sidecar.mjs): a typed
 // password passes through this process in memory for that one call, and nothing is written in the box.
-const proxyStatusPayload = async () => proxyHost.status();
+const proxyStatusPayload = async () => ctx.proxyHost.status();
 
 /** D9: login, logout, test and settings act as the user; an agent under isolation must not. */
 function refuseProxyAgent(req, res) {
-  if (!agentMayBeCaller(req)) return false;
+  if (!ctx.agentMayBeCaller(req)) return false;
   res.status(403).json({ error: PROXY_AGENT_TEXT, code: 'PROXY_AGENT_BLOCKED' });
   return true;
 }
@@ -34,10 +33,10 @@ app.get('/api/proxy/detect', async (req, res) => {
   // Like the proxy routes that act: it fetches a PAC file and starts processes, so an agent run is refused.
   if (refuseProxyAgent(req, res)) return;
   // In a container the box's own settings point at the sidecar: the sidecar's corporate proxy is the answer.
-  const side = proxyHost.sidecar();
+  const side = ctx.proxyHost.sidecar();
   if (side) { res.set('Cache-Control', 'no-store').json(await side.detect()); return; }
   // Linux falls back to the HTTPS_PROXY Worca started with: the pre-swap sourceEnv, never its own local proxy URL.
-  res.set('Cache-Control', 'no-store').json(await detectSystemProxyImpl({ env: upstreamEnv(egressNow()?.sourceEnv ?? process.env) }));
+  res.set('Cache-Control', 'no-store').json(await ctx.detectSystemProxyImpl({ env: upstreamEnv(ctx.egressNow()?.sourceEnv ?? process.env) }));
 });
 
 app.post('/api/proxy/login', async (req, res) => {
@@ -48,7 +47,7 @@ app.post('/api/proxy/login', async (req, res) => {
   // The native host saves through the vault and maps its refusals itself; the catch makes sure an async
   // rejection always answers, with only an error code (D12).
   try {
-    const r = await proxyHost.login(login);
+    const r = await ctx.proxyHost.login(login);
     res.status(r.status).json(r.body);
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ error: `the login could not be saved (${err && typeof err.code === 'string' ? err.code : 'error'})` });
@@ -58,7 +57,7 @@ app.post('/api/proxy/login', async (req, res) => {
 app.post('/api/proxy/logout', async (req, res) => {
   if (refuseProxyAgent(req, res)) return;
   try {
-    const r = await proxyHost.logout();
+    const r = await ctx.proxyHost.logout();
     res.status(r.status).json(r.body);
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ error: `the login could not be deleted (${err && typeof err.code === 'string' ? err.code : 'error'})` });
@@ -70,7 +69,7 @@ app.post('/api/proxy/logout', async (req, res) => {
 app.post('/api/proxy/test', async (req, res) => {
   if (refuseProxyAgent(req, res) || refuseNonJson(req, res)) return;
   const body = req.body || {};
-  const r = await proxyHost.test(owns(body, 'networkProxy') ? body.networkProxy : undefined,
+  const r = await ctx.proxyHost.test(owns(body, 'networkProxy') ? body.networkProxy : undefined,
     { record: true, ...(owns(body, 'login') ? { login: body.login } : {}) });
   res.status(r.status).json(r.body);
 });
@@ -79,9 +78,9 @@ app.put('/api/proxy/settings', async (req, res) => {
   if (refuseProxyAgent(req, res) || refuseNonJson(req, res)) return;
   if (!owns(req.body, 'networkProxy')) return res.status(400).json({ error: 'networkProxy is required (null clears it)', field: 'networkProxy' });
   try {
-    const r = await proxyHost.saveSettings(req.body.networkProxy);
+    const r = await ctx.proxyHost.saveSettings(req.body.networkProxy);
     if (r.refused) return res.status(r.refused.status).json(r.refused.body);
-    emitChanged('settings-changed');
+    ctx.emitChanged('settings-changed');
     res.json(r);
   } catch (err) {
     res.status(400).json({ error: err && err.message ? err.message : String(err), field: 'networkProxy' });

@@ -7,7 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { buildSystemPrompt, buildComposerSystemPrompt, ASK_SYSTEM_RULES, codexSystemRules } from '../src/core/ask/prompt.mjs';
 import { createCatalog } from '../src/core/ask/catalog.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { modelFacts, MODEL_PICK_POLICY } from '../src/core/model-tiers.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

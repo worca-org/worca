@@ -3,7 +3,7 @@
    "a dialog is up" check yields to it); .apv lifts it above the other .viewer-modals (50), below the confirm
    dialog (60). The head carries the file, its step · cycle · size, ←/→, Download, Full screen and Close; .is-full fills
    the screen (Fullscreen API) or the window (fallback); .is-info (no preview) always fills the window. */
-.apv{position:fixed;inset:0;z-index:55;display:grid;place-items:center;padding:24px;background:var(--scrim);}
+.apv{position:fixed;inset:0;z-index:calc(var(--z-modal) + 5);display:grid;place-items:center;padding:24px;background:var(--scrim);}
 .apv-card{width:min(980px,100%);max-height:88vh;min-height:0;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow-sheet);overflow:hidden;animation:apvIn .14s ease-out;}
 .apv-card:focus{outline:none;}
 @keyframes apvIn{from{opacity:0;transform:scale(.985);}to{opacity:1;transform:none;}}
@@ -36,13 +36,6 @@
    wraps. */
 .apv-code,.apv-stage .artifact-diff{white-space:pre;overflow-x:visible;word-break:normal;width:max-content;min-width:100%;box-sizing:border-box;}
 .apv-stage .artifact-markdown pre{overflow-x:visible;white-space:pre-wrap;word-break:break-word;}
-.apv-code :is(.hljs-comment,.hljs-quote,.hljs-punctuation){color:var(--hd-syntax-comment);}
-.apv-code :is(.hljs-keyword,.hljs-operator,.hljs-meta,.hljs-deletion){color:var(--hd-syntax-keyword);}
-.apv-code :is(.hljs-type,.hljs-built_in,.hljs-attr,.hljs-attribute,.hljs-selector-class,.hljs-selector-id,.hljs-selector-tag){color:var(--hd-syntax-type);}
-.apv-code :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--hd-syntax-string);}
-.apv-code :is(.hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet,.hljs-variable,.hljs-template-variable){color:var(--hd-syntax-literal);}
-.apv-code :is(.hljs-title,.hljs-section,.hljs-name){color:var(--hd-syntax-title);}
-.apv-code :is(.hljs-comment,.hljs-quote){font-style:italic;}
 /* The shared diff and markdown renderers' light colours fall under AA on the popup's --canvas-2 / --field
    (meta 2.7, hunk and del 3.9, links 4.3): the History diff pane's choices. */
 .apv-stage .artifact-diff-line:is(.meta,.hunk){color:var(--ink-2);}
@@ -100,8 +93,7 @@
 .afb-filter::placeholder{color:var(--ink-2);}
 .afb-filter::-webkit-search-cancel-button{display:none;}
 .afb-list{min-height:0;overflow:auto;padding:6px 8px 10px;}
-.afb-folder{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:10px 10px 10px 6px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:500 15px/1.3 var(--sans);text-align:left;cursor:pointer;}
-.afb-folder:hover{background:var(--field);}
+.afb-folder{display:flex;align-items:center;gap:10px;min-height:40px;padding:10px 10px 10px 6px;color:var(--ink);font:500 15px/1.3 var(--sans);}
 .afb-folder svg{flex:0 0 auto;width:20px;height:20px;color:var(--ink-2);stroke-width:1.6;}
 .afb-folder .afb-chev{width:14px;height:14px;stroke-width:2;}
 .afb-folder[aria-expanded="true"] .afb-chev{transform:rotate(90deg);}
@@ -113,7 +105,7 @@
 .afb-fold{padding:0 0 6px 20px;}
 .afb-file{position:relative;display:flex;align-items:center;border-radius:var(--r-sm);}
 .afb-main{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:12px;padding:8px 42px 8px 8px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;}
-.afb-main:hover{background:var(--field);}
+.afb-folder:hover,.afb-main:hover{background:var(--field);}   /* a file's icon tile turns --panel on it, so the folder rows beside the files take it too */
 .afb-ic{flex:0 0 auto;width:26px;height:26px;border-radius:var(--r-sm);display:grid;place-items:center;background:var(--field);color:var(--ink-2);}
 .afb-main:hover .afb-ic{background:var(--panel);}
 .afb-ic svg{width:15px;height:15px;}

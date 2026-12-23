@@ -5,7 +5,7 @@
 // (scheduler.mjs) owns every write. One SQL read per call.
 
 import { getDb } from './db.mjs';
-import { rowElapsedMs } from './artifacts.mjs';
+import { rowElapsedMs } from './runs/run-state.mjs';
 import { AFTER_RUN_AT, OPEN_PIPELINE, BAD_PIPELINE_REASON } from './scheduler.mjs';
 
 /** Ticket states that mean "its time came". `scheduled` and `firing` are still ahead. */

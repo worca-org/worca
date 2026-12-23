@@ -19,7 +19,7 @@ import {
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { PROPOSAL_KINDS, PATCHABLE_CARD_TYPES } from '../src/core/ask/proposal-kinds.mjs';
@@ -2334,6 +2334,22 @@ test('agent mode off, or relay mode: the bridge is never asked and the mcp json 
 });
 
 // ── Tool panel tabs (issue 1064 slice 3) ──────────────────────────────────────────────────────────────
+test('the mcp json is built from what the turn holds: its reader, engine and model, and each open bridge', async () => {
+  const s = seed();
+  const bridge = (name) => ({ name, dispose() {} });
+  const [commands, proxy, tabs] = ['commands', 'proxy', 'tabs'].map(bridge);
+  const specs = [];
+  const { turn } = makeTurn(s, { reader: 'ada', agentMode: true, model: 'claude-opus-5-5' }, {
+    commandBridge: () => commands, proxyBridge: () => proxy, tabsBridge: () => tabs,
+    buildMcpConfig: (spec) => { specs.push(spec); return { mcpServers: {} }; },
+    runClaudeImpl: async () => { throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' }); },
+  });
+  await turn.run();
+  const { threadId, reader, engine, model, relay } = specs[0];
+  assert.deepEqual({ threadId, reader, engine, model, relay }, { threadId: s.thread.id, reader: 'ada', engine: 'claude', model: 'claude-opus-5-5', relay: null });
+  assert.deepEqual([specs[0].commands, specs[0].proxy, specs[0].tabs], [commands, proxy, tabs]);
+});
+
 test('tab tools: the bridge URL rides the mcp json, the token only spawnEnv; disposed when the turn ends', async () => {
   const s = seed();
   let raw = null; let spawnEnv = null; const asked = []; let disposed = 0;

@@ -11,11 +11,13 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { appendRegularFile, readRegularText } from './regular-file.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
+import { DIRECTION_MAX_CHARS } from '../shared/run-limits.mjs';
+
+export { DIRECTION_MAX_CHARS };
 
 export const DIRECTIONS_FILE = 'directions.ndjson';
 /** Artifact kind indexed in the `artifacts` table (mirrors RUN_LOG_KIND). */
 export const DIRECTIONS_KIND = 'directions';
-export const DIRECTION_MAX_CHARS = 4000;
 
 /** Run statuses whose inbox no step will ever read again, so a direction posted
  *  now would be written and silently never applied. A PAUSED run is deliberately
@@ -23,7 +25,7 @@ export const DIRECTION_MAX_CHARS = 4000;
  *  accepting a direction for a run that is not currently live.
  *
  *  Lives HERE because both surfaces that accept a direction must agree on it —
- *  the HTTP route (postDirection in ui/server.mjs) and the chat `/direct` command
+ *  the HTTP route (postDirection in ui/server/run-control.mjs) and the chat `/direct` command
  *  (command-router.mjs). They disagreed: chat resolved against a live-only set
  *  that excluded `paused`, so the one state the inbox exists for was refused on
  *  the one surface built for it. */

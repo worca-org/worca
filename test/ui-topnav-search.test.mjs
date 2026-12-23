@@ -10,7 +10,7 @@ import { searchRows } from '../ui/public/global-search.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
+import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 
 // The search exactly as index.html ships it (the `.topnav-c` slot's content).
 const html = readIndexHtml();
@@ -448,7 +448,8 @@ test('the look: a 34px field with a 1px border and no ring at rest (A2), the ope
   assert.equal(ruleBody('.tsearch .tsearch-open,.tsearch .tsearch-close'), 'display:none;', 'desktop: no phone buttons');
   assert.equal(ruleBody('.tsearch-kbd:empty'), 'display:none;', 'no empty chip before the script names the chord');
   const pop = ruleBody('.tsearch-pop');
-  assert.match(pop, /position:absolute;z-index:30;top:calc\(100% \+ 8px\);/);
+  assert.match(pop, /position:absolute;z-index:[^;]+;top:calc\(100% \+ 8px\);/);
+  assert.equal(zIndexOf(pop), 30);
   assert.match(pop, /width:100%;min-width:360px;/);
   assert.match(pop, /border-radius:var\(--r-card\);/);
   assert.match(pop, /var\(--shadow-pop\);/);
@@ -466,9 +467,7 @@ test('stacking: open, the whole search sits over the terminal pane, under the ph
   const z = (selector) => {
     const body = ruleBody(selector);
     assert.ok(body, `${selector} is styled`);
-    const m = body.match(/(?:^|;|\s)z-index:(\d+)/);
-    assert.ok(m, `${selector} declares a z-index`);
-    return Number(m[1]);
+    return zIndexOf(body);
   };
   // .topnav, .main-col and .app make no stacking context, so .tsearch.is-open competes in the root one.
   for (const sel of ['.app', '.main-col', '.topnav']) assert.doesNotMatch(ruleBody(sel), /z-index|transform|filter|opacity|isolation|contain/, `${sel} adds no stacking context`);
@@ -477,7 +476,7 @@ test('stacking: open, the whole search sits over the terminal pane, under the ph
   assert.equal(open, 41);
   assert.ok(open > z('.term-pane'), 'over the terminal pane');
   assert.ok(open < z('.nav-fly') && open < z('.guide-scrim') && open < z('.viewer-modal'), 'under the flyouts, a tour and the modals');
-  assert.ok(open < Number(css.match(/\n {2}\.sidebar\{position:fixed;[^}]*z-index:(\d+);/)[1]), 'under the phone drawer');
+  assert.ok(open < zIndexOf(css.match(/\n {2}\.sidebar\{(position:fixed;[^}]*)\}/)[1]), 'under the phone drawer');
 });
 
 test('phones: the pill folds into a 32px search button; open, the input is a full-width row over the bar and the listbox spans the screen less 16px', () => {
@@ -486,8 +485,9 @@ test('phones: the pill folds into a 32px search button; open, the input is a ful
   const block = css.slice(start, css.indexOf('\n}\n', start));
   assert.match(block, /\n {2}\.tsearch-field\{display:none;\}/);
   assert.match(block, /\n {2}\.tsearch \.tsearch-open\{display:inline-flex;\}/, 'a 32px square: .btn .btn-icon in markup');
-  assert.match(block, /\n {2}\.tsearch\.is-open::before\{content:"";position:fixed;top:0;left:0;right:0;z-index:30;height:48px;background:var\(--panel\);\}/);
-  assert.match(block, /\n {2}\.tsearch\.is-open \.tsearch-field\{display:flex;position:fixed;top:7px;left:8px;right:8px;z-index:31;\}/);
+  const bar = block.match(/\n {2}\.tsearch\.is-open::before\{content:"";position:fixed;top:0;left:0;right:0;z-index:([^;]+);height:48px;background:var\(--panel\);\}/);
+  const field = block.match(/\n {2}\.tsearch\.is-open \.tsearch-field\{display:flex;position:fixed;top:7px;left:8px;right:8px;z-index:([^;]+);\}/);
+  assert.deepEqual([zIndexOf(bar?.[1]), zIndexOf(field?.[1])], [30, 31], 'the field over the bar it lies on');
   assert.match(block, /\n {2}\.tsearch\.is-open \.tsearch-open\{visibility:hidden;\}/, 'the covered search button is no Tab stop while the row is open');
   assert.match(block, /\n {2}\.tsearch\.is-open \.tsearch-close\{display:inline-flex;/);
   assert.match(block, /\n {2}\.tsearch-pop\{position:fixed;top:56px;left:8px;right:8px;width:auto;min-width:0;transform:none;/);

@@ -17,7 +17,7 @@ async function call(t, fetchImpl, path, body, method = body === undefined ? 'GET
   return r.json();
 }
 
-/** The live runs from one WebSocket `hello` frame (pendingQuestion is only sent there: summarizeRuns in ui/server.mjs). */
+/** The live runs from one WebSocket `hello` frame (pendingQuestion is only sent there: summarizeRuns in ui/server/live-runs.mjs). */
 export function helloRuns(t, { ms = 10_000 } = {}) {
   return new Promise((ok, fail) => {
     const ws = new WebSocket(`${t.base.replace(/^http/, 'ws')}/ws`);
@@ -46,7 +46,7 @@ export async function finishRun(t, runId, { fetchImpl = fetch, helloImpl = hello
     if (st && SETTLED.has(st.status)) return st;
     const q = (await helloImpl(t)).find((r) => r.runId === runId)?.pendingQuestion;
     if (q?.kind === PLAN_ASK_KIND) await call(t, fetchImpl, `/api/runs/${encodeURIComponent(runId)}/answer`, { id: q.id, decision: 'approve' });
-    else if (q?.kind === AUTO_ASK_KIND) {   // accepted as the harness's own auto answer does (autoAnswerPayload in src/core/run-harness.mjs)
+    else if (q?.kind === AUTO_ASK_KIND) {   // accepted as the harness's own auto answer does (autoAnswerPayload in src/core/run-text.mjs)
       await call(t, fetchImpl, '/api/answer', { runId, id: q.id, payload: { decision: 'accept', name: q.workflow?.name, nodes: {} } });
     } else if (CLARIFY_ASK_KINDS.has(q?.kind)) await call(t, fetchImpl, '/api/answer', { runId, id: q.id, payload: { answers: [] } });
     else if (q) throw new Error(`seed: run stopped on ask kind ${q.kind}`);

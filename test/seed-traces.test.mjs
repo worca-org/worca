@@ -50,7 +50,7 @@ let sandboxHome;
 const prevEnv = {};
 before(async () => {
   // The goldens record a launch ORDER, which the scheduler bounds by
-  // WORCA_MAX_PARALLEL (src/core/graph/scheduler.mjs#defaultMaxParallel, default
+  // WORCA_MAX_PARALLEL (src/core/graph/dataflow.mjs#defaultMaxParallel, default
   // 4). Pin it so an inherited value cannot reorder a trace.
   prevEnv.WORCA_MAX_PARALLEL = process.env.WORCA_MAX_PARALLEL;
   process.env.WORCA_MAX_PARALLEL = '4';
@@ -85,7 +85,7 @@ const TRACE_DIR = fileURLToPath(new URL('./fixtures/seed-traces/', import.meta.u
 const PROMPT = 'seed trace probe';
 
 /**
- * The gate key, keyed off the ASK PAYLOAD: `wireId` is on it (scheduler.mjs:670)
+ * The gate key, keyed off the ASK PAYLOAD: `wireId` is on it (graph/dataflow.mjs)
  * and `deliveryNo` rides the ask payload since MAJ-11 (Task 16); the id-parse
  * below is a loud fallback for a payload from an older resume point and must
  * never be the primary key.

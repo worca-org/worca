@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { defaultSequenceDeps } from '../src/core/ask/sequence-deps.mjs';
 import { sequenceToolFamily, PROPOSE_RUN_SEQUENCE_DESCRIPTION } from '../src/core/ask/sequence-tools.mjs';

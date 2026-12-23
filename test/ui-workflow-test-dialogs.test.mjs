@@ -4,9 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
-import { openFromRunDialog, openPickRunDialog, canUseAsExample, openTestVersionDialog, defaultPicks, scriptCaution, engineNoteLine, fileServerOffLine,
+import { openFromRunDialog, openPickRunDialog, canUseAsExample, openTestVersionDialog, defaultPicks, scriptCaution,
   defaultExampleName } from '../ui/public/workflows/test-dialogs.mjs';
-import * as serverConnectors from '../src/core/workflow-tests/connectors.mjs';
 import { runStatusBadge } from '../ui/public/workflows/test-ui.mjs';
 import { AUTO_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 
@@ -340,11 +339,6 @@ test('board 30: a file server, a server in your own settings, other engines, and
   const one = openTv({ examples: [{ id: 1, name: 'A', tries: 1 }] }, { a: null });
   await tick();
   assert.match(one.doc.querySelectorAll('.wft-conn .radio-card-text')[1].textContent, /it does it in every try: once in this test\.$/);
-});
-
-test('the engine and file-server lines are the server\'s own sentences (drift guard: the browser cannot load src/core)', () => {
-  for (const label of ['Codex', 'Gemini CLI', 'A']) assert.equal(engineNoteLine(label), serverConnectors.engineNoteLine(label));
-  for (const name of ['wiki_files', 'x']) assert.equal(fileServerOffLine(name), serverConnectors.fileServerOffLine(name));
 });
 
 test('C16 with no saved version; two equal versions; one example starts at its own tries (G10); the cap must be a number', async () => {

@@ -132,7 +132,7 @@ test('C5 — verdictSummary keeps counts only', () => {
 
 test('C5 — a grouped run writes one verdict record per hosted execution, on its latest dispatch', { timeout: 120000 }, async () => {
   const orch = createOrchestrator({ projectDir: gitDir('sessorch'), workflowId: 'wf_sess_orch', prompt: 'demo', auto: true, claude: { mock: true } });
-  const routed = new Map();                                              // what the scheduler routed on (scheduler.mjs exec 'done')
+  const routed = new Map();                                              // what the scheduler routed on (graph/dataflow.mjs exec 'done')
   orch.on('exec', (e) => { if (e.status === 'done' && e.verdict) routed.set(e.executionId, e.verdict.hasBlocking ? 'blocking' : 'clean'); });
   assert.equal((await orch.run()).status, 'done');
   const st = orch.getState();

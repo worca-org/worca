@@ -17,21 +17,22 @@ import { getDb, prepare, tx } from './db.mjs';
 import { runnableOf, readRunnableWorkflow, readRunTemplate, rowChanges, snapshotBeforeWrite } from './workflow-tests/runnable.mjs';
 import { resolveRunConfig, readConfig, EFFORTS, stepSlotDefaults, modelForEngine, projectRolesFor, modelConnection, modelHasBaseUrlRouting, resolveModelEnv, listModels } from './config.mjs';
 import { claudeAuthFromEnv } from './preflight.mjs';
-import { factoryNodePick, factoryRolePick, needsClaudeSignIn, variedEffort } from './factory-models.mjs';
+import { factoryRolePick, needsClaudeSignIn, variedEffort } from './factory-models.mjs';
+import { NO_PICK, resolveNodePick } from './node-pick.mjs';
 import { utilityModelFor } from './settings-cascade.mjs';
 import { isSubagentModelValue, SUBAGENT_MODELS, ALL_EFFORTS, effortsForEngine, MODEL_ENGINES } from './model-env.mjs';
 
 /** Enum guard for one resolveGraph layer: a legal value passes, anything else
  *  is `undefined` so firstDefined falls through to the next layer. */
 const validSubagentModel = (v) => (isSubagentModelValue(v) ? v : undefined);
-import { slugify } from './artifacts.mjs';
+import { slugify } from '../shared/slug.mjs';
 import { DEFAULT_AGENTS_DIR, loadAgentRegistry } from './agent-registry.mjs'; // fileURLToPath-based (Windows-safe)
 import { loadScriptRegistry } from './script-registry.mjs';
 import { readPluginsLock } from './plugins-lock.mjs';                 // a DISABLED plugin's rows are hidden
 import { validateGraph, formatIssue, AGENT_TUNABLES } from '../shared/graph/validate.mjs';
 import { classifyLoops } from '../shared/graph/loops.mjs';
 import { KEYED_KINDS } from '../shared/graph/constants.mjs';
-import { pickOrDrop, cleanPick, resolveRolePicks, overPick, pickEngine } from '../shared/graph/role-slots.mjs';
+import { pickOrDrop, cleanPick, resolveRolePicks, overPick } from '../shared/graph/role-slots.mjs';
 import { MODEL_ENGINE_NAMES } from '../shared/engine-switch.mjs';
 import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
 import { pickTemplateExtras } from '../shared/graph/template.mjs';
@@ -647,19 +648,6 @@ function harnessEnv(engine, projectDir) {
   return { runs: engineRuns(engine, projectDir), efforts: effortsForEngine(engine), effortOn };
 }
 
-const NO_PICK = Object.freeze({ pick: Object.freeze({}), dropped: null });
-
-/** The request the engine dropped, when it came from the WINNING raw layer (the first naming a model, else the first
- *  naming an effort): `{ model?, effort?, source }`, else null. A dropped layer some higher layer overrode never ran.
- *  @param {Array<[object|null|undefined, {dropped:object|null}, string|((field:string)=>string)]>} layers raw, owned, source */
-function wantedOf(layers) {
-  const named = layers.map(([raw, res, source]) => ({ pick: cleanPick(raw), res, source }));
-  const win = named.find((l) => l.pick?.model) || named.find((l) => l.pick?.effort);
-  if (!win || !win.res.dropped) return null;
-  const source = typeof win.source === 'function' ? win.source(win.pick.model ? 'model' : 'effort') : win.source;
-  return { ...win.res.dropped, source };
-}
-
 /** Whether the run's engine runs a model (the catalog's answer): the membership pickOrDrop is handed. */
 const engineRuns = (engine, projectDir) => (m) => !!modelForEngine(m, engine, { projectDir: projectDir || null });
 
@@ -837,77 +825,14 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     // variant still inherits the user's model/effort for that role.
     const legacy = stepsCfg[authored] || {};
     const cfg = node.config && typeof node.config === 'object' ? node.config : {};
-    const selO = owned(sel);
-    // The legacy per-role layer (wf_default's storage) applies on ANY engine: `owned` already keeps a pick only when
-    // the run's engine runs it, so a Claude pick on an opencode/codex run (and vice versa) is dropped exactly like a
-    // node pick, while a pick the engine CAN run is honored. Before multi-engine, this was claude-only, which silently
-    // discarded per-role picks the run window's Advanced → Agents rows save on other engines.
-    const legacyO = owned(legacy);
-    const selP = selO.pick;
-    const legacyP = legacyO.pick;
-    // A workflow pick that pins a harness counts as set (spec rule 6): a Settings step slot skips it.
-    const cfgPinned = !ignore && !!pickEngine(cfg);
-    const teamSkipped = !!(selP.model || selP.effort || legacyP.model || legacyP.effort) || cfgPinned;
-    const teamO = teamSkipped ? NO_PICK : owned(slotDefaults[authored]);
-    const team = teamO.pick;
-    // The factory default at the template's position, when the authored config names neither model nor effort.
     const rr = roleReviewOf(cfg);
-    const fac = factoryNodePick(authored, rr);
-    let cfgEff = cfg;
-    let factoryApplied = false;
-    let nodeDefaultWanted = null;
-    if (fac && !named(cfg.model) && !named(cfg.effort)) {
-      const higher = !!(selP.model || selP.effort || legacyP.model || legacyP.effort || team.model || team.effort);
-      // Your role beats Worca's factory default: the default only fills a slot no role covers (the role layer below
-      // then applies, as it does on any node no other layer names). A Worca role default is nobody's role: the factory
-      // default wins over it; a stored "Let <tool> decide" is a role.
-      const mine = !pair && !higher ? await roleFor(authored, meta, { floor: false }) : NO_PICK;
-      if (mine.kind === 'cli-decides' || (mine.kind === 'role' && mine.pick.model)) {
-        // nothing: the role applies
-      } else if (!pair && !higher && await signedOutFor(fac.pick.model)) {
-        nodeDefaultWanted = cleanPick(fac.pick);
-        factoryNotes.push({ setting: fac.setting, nodeId: node.id, wanted: nodeDefaultWanted });
-      } else {
-        cfgEff = { ...fac.pick, ...cfg };
-        factoryApplied = true;
-      }
-    }
-    const cfgO = owned(cfgEff);
-    const cfgP = cfgO.pick;
-    const baseModel = firstDefined(selP.model, legacyP.model, team.model, cfgP.model);
-    // An effort only travels with the model that advertises it: an override naming its own model must not
-    // inherit a lower layer's effort — the legacy per-role effort included (a per-run overlay or a node pick
-    // naming a model on wf_default).
-    const baseEffort = selP.model ? selP.effort
-      : firstDefined(selP.effort, legacyP.effort, team.effort, (legacyP.model || team.model) ? undefined : cfgP.effort);
-    // #1450: a layer that names only an effort still takes its model from the role (or Worca's default), at that
-    // layer's effort: a node with no model would run on the tool's own default.
-    const roleO = baseModel === undefined ? await roleFor(authored, meta) : NO_PICK;
-    const roleP = roleO.pick;
-    // No silent fallbacks: the winning layer's request, when the engine dropped it (only layers that were consulted;
-    // the merged `sel` is the run overlay where it names the field itself, else the project). A pinned pair bypasses.
-    const ownSel = cleanPick(over.nodes?.[node.id]);
-    const layerWanted = pair ? null : wantedOf([
-      [sel, selO, (field) => (ownSel?.[field] ? 'run' : 'project')],
-      [legacy, legacyO, 'project'],
-      [teamSkipped ? null : slotDefaults[authored], teamO, 'slot'],
-      [cfgEff, cfgO, factoryApplied ? factorySource : 'template'],
-      [roleO.raw, roleO, 'slot'],
-    ]);
-    // A dropped factory default is recorded as wanted when nothing else was.
-    const wanted = layerWanted || (!pair && nodeDefaultWanted ? { ...nodeDefaultWanted, source: 'default' } : null);
-    const nodeModel = pair ? pair.model : (roleP.model ?? baseModel);
-    // An effort-only layer's effort rides the role's model when that model offers it, else the role's own effort.
-    const layerEffortOnRole = roleP.model && baseEffort !== undefined ? owned({ model: roleP.model, effort: baseEffort }).pick.effort : undefined;
-    let nodeEffort = pair ? pair.effort : (roleP.model ? (layerEffortOnRole ?? roleP.effort) : baseEffort);
-    // The node's harness: the winning layer's (baseModel's order) when it pinned one, else the run's. A pinned pair and a
-    // role's model run on the run's harness.
-    const won = [selP, legacyP, team, cfgP].find((p) => p && p.model !== undefined) || null;
-    const nodeEngine = pair || roleP.model ? engine : (won?.engine || engine);
-    const pinned = !pair && !roleP.model && !!won?.engine;
-    // An effort-only layer in the default harness's vocabulary riding a pinned model: that harness's nearest one.
-    if (nodeEngine !== engine) nodeEffort = effortOn(nodeEffort, nodeEngine) || undefined;
-    if (nodeDefaultWanted) factoryNotes.at(-1).used = { model: nodeModel ?? runModel, effort: nodeEffort ?? null };
+    // The merged step pick is this run's where the overlay names the field, else the project's.
+    const np = await resolveNodePick({
+      nodeId: node.id, authored, name: meta?.displayName || '', sel, over: over.nodes?.[node.id], legacy, slot: slotDefaults[authored], cfg, roleReview: rr,
+      pair, runModel, auto: ignore, engine, factorySource, owned, signedOutFor, roleFor: (o) => roleFor(authored, meta, o),
+    });
+    const { model: nodeModel, effort: nodeEffort, engine: nodeEngine, config: cfgEff } = np;
+    if (np.factoryNote) factoryNotes.push(np.factoryNote);
     // A role-review node's per-role picks (run overlay > project > helper job > template); a pinned agentPair runs every
     // role on it. The second-opinion role takes its factory default as its template layer.
     const spec = pair ? null : rr;
@@ -943,14 +868,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
       rolePicks[fr.roleKey] = { ...(eff ? { effort: eff } : {}), source: 'default', wanted: fr.pick };
       factoryNotes.push({ setting: fr.setting, nodeId: node.id, role: fr.roleKey, wanted: fr.pick, used: { model: nodeModel ?? runModel, effort: eff } });
     }
-    sourceOf[node.id] = {
-      model: pair ? 'pair' : roleP.model ? (roleO.kind === 'worca-default' ? 'worca-default' : 'role')
-        : selP.model ? (ownSel?.model ? (ignore ? 'auto' : 'run') : 'project') : legacyP.model ? 'legacy'
-          : team.model ? 'slot' : cfgP.model ? (factoryApplied ? 'factory' : 'template')
-            : roleO.kind === 'cli-decides' ? 'cli-decides' : runModel ? 'run-model' : null,
-      ...(roleP.model && roleO.kind === 'role' ? { modelRole: roleOf(`steps.${authored}`, { name: meta?.displayName || '' }) } : {}),
-      factoryRole,
-    };
+    sourceOf[node.id] = { model: np.source, ...(np.modelRole ? { modelRole: np.modelRole } : {}), factoryRole };
     nodes[node.id] = {
       nodeId: node.id,
       kind: 'agent',
@@ -967,7 +885,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
       effort: nodeEffort,
       // The harness the step runs on; `pinned` when the winning pick named it (the run setup snapshot keeps it).
       engine: nodeEngine,
-      ...(pinned ? { pinned: true } : {}),
+      ...(np.pinned ? { pinned: true } : {}),
       // #1450: who chose the model — the premium guard's "nobody chose" (model-guard.mjs) and the UI's captions.
       modelSource: sourceOf[node.id].model,
       // workspaceFanOut forces fan-out on a workspace run (the generic
@@ -995,7 +913,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
           : !!firstDefined(sel.askQuestions, legacy.askQuestions, cfg.askQuestions, meta.questionsDefault, false)),
       awaitAll: !!cfg.awaitAll,
       ...(rolePicks && Object.keys(rolePicks).length ? { roles: rolePicks } : {}),
-      ...(wanted ? { wanted } : {}),
+      ...(np.wanted ? { wanted: np.wanted } : {}),
     };
     agentsByKey[key] = meta;
     agentKeys.add(key);

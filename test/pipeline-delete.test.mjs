@@ -18,9 +18,14 @@ import {
 } from '../src/core/worktree.mjs';
 import { writeRunManifest, updateRunManifest } from '../src/core/run-manifest.mjs';
 import { deleteWorkspace } from '../src/core/workspaces.mjs';
+import { updateBranchRecords } from '../src/core/checkout.mjs';
+import { createSchedule, createTicket } from '../src/core/scheduler.mjs';
+import { createRunSequence } from '../src/core/run-sequences.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { claimForArchive } from '../src/core/runs/run-ownership.mjs';
+import { agentWorktree, isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
@@ -132,6 +137,285 @@ test('deletePipeline removes dir, indexed plan/review files, local branch; keeps
     assert.equal(existsSync(worktreeDir), false, 'worktree gone');
     assert.ok(!(await listLocalBranches(repo)).includes(branch), 'local branch deleted');
   } finally {
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+  }
+});
+
+// Archive deletes a run's branch with `git branch -D`. What stops it from taking a person's commits is git's refusal while a
+// worktree holds the branch, and that worktree may be out of reach right now.
+test('archive keeps a branch that a worktree out of reach holds, and says so; the run\'s own missing checkout is no reason', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/shared-branch';
+  /** Archive a run of `repo` as a project run and as a workspace run: [name, report]. */
+  const archive = {
+    project: async (repo, branch) => {
+      await freshStore(repo, { id: 'reach001', base: 'reach', datePrefix: '22-12-26', status: 'done', branch });
+      return deletePipeline({ key: 'proj-00000001', id: 'reach001' });
+    },
+    workspace: async (repo, branch) => {
+      await freshWorkspaceStore({ wkey: 'wks-reach-0000aaaa', id: 'wsreach1', base: 'reach', datePrefix: '22-12-26', status: 'done', members: [{ projectDir: repo, branch }] });
+      return deletePipeline({ workspaceKey: 'wks-reach-0000aaaa', id: 'wsreach1' });
+    },
+  };
+  const cases = Object.entries(archive).flatMap(([kind, run]) => [
+    { name: `${kind}: the person's own worktree holds the run's branch`, run: async () => {
+      const repo = await freshRepo();
+      gitIn(repo, 'branch', feature);
+      const own = worktreeOutOfReach(repo, feature);
+      const commit = gitIn(repo, 'rev-parse', feature).stdout.trim();
+      const report = await run(repo, { source: 'main', feature, commit, worktreeDir: join(repo, '.worca-cc', 'worktrees', 'long-gone'), worktreeRemoved: true, branchKept: true });
+      assert.equal(report.ok, true);
+      assert.ok(report.warnings.some((w) => /branch-delete/.test(w) && w.includes(feature)), JSON.stringify(report.warnings));
+      assert.equal(report.branch, null, 'no branch is reported as removed');
+      own.assertKept(kind);
+    } },
+    { name: `${kind}: the run's branch goes, the person's other worktree stays`, run: async () => {
+      const repo = await freshRepo();
+      const own = worktreeOutOfReach(repo, 'theirs');
+      const wt = await createWorktree({ projectDir: repo, pipelineId: 'mine01', sourceBranch: 'main', featureBranch: feature });
+      const report = await run(repo, { source: 'main', feature, worktreeDir: wt.worktreeDir });
+      assert.deepEqual(report.warnings, []);
+      assert.ok(!(await listLocalBranches(repo)).includes(feature));
+      own.assertKept(kind);
+    } },
+    { name: `${kind}: the run's own checkout was deleted by hand`, run: async () => {
+      const repo = await freshRepo();
+      const wt = await createWorktree({ projectDir: repo, pipelineId: 'mine02', sourceBranch: 'main', featureBranch: feature });
+      await rm(wt.worktreeDir, { recursive: true, force: true });
+      const report = await run(repo, { source: 'main', feature, worktreeDir: wt.worktreeDir });
+      assert.deepEqual(report.warnings, []);
+      assert.ok(!(await listLocalBranches(repo)).includes(feature), 'its branch goes with the run');
+    } },
+    { name: `${kind}: a person checked the run out and moved the folder`, run: async () => {
+      const repo = await freshRepo();
+      const wt = await createWorktree({ projectDir: repo, pipelineId: 'mine03', sourceBranch: 'main', featureBranch: feature });
+      gitIn(wt.worktreeDir, 'commit', '-q', '--allow-empty', '-m', 'their commit in the checkout');
+      const tip = gitIn(wt.worktreeDir, 'rev-parse', 'HEAD').stdout.trim();
+      const putBack = moveAway(wt.worktreeDir);
+      const report = await run(repo, { source: 'main', feature, worktreeDir: wt.worktreeDir, checkout: { at: '2026-12-22T00:00:00Z', policy: 'on-demand' } });
+      assert.ok(report.warnings.some((w) => w.includes(`kept ${feature}: its checkout`) && w.includes(wt.worktreeDir)), JSON.stringify(report.warnings));
+      assert.equal(gitIn(repo, 'rev-parse', `refs/heads/${feature}`).stdout.trim(), tip);
+      assert.ok(isRegistered(repo, wt.worktreeDir));
+      putBack();
+      assert.equal(gitIn(wt.worktreeDir, 'rev-parse', 'HEAD').stdout.trim(), tip, 'the moved checkout works once it is back');
+    } },
+    { name: `${kind}: a folder of the person's was linked to the run and is gone`, run: async () => {
+      const repo = await freshRepo();
+      gitIn(repo, 'branch', feature);
+      const report = await run(repo, { source: 'main', feature, worktreeDir: join(repo, '.worca-cc', 'worktrees', 'long-gone'), worktreeRemoved: true, branchKept: true,
+        checkout: { at: '2026-12-22T00:00:00Z', policy: 'external', external: true, dir: join(repo, '..', 'no-such-folder') } });
+      assert.deepEqual(report.warnings, []);
+      assert.ok(!(await listLocalBranches(repo)).includes(feature), 'git has no worktree on it, so nothing of theirs is on it');
+    } },
+  ]);
+  try { await checkRows(cases); }
+  finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive forgets the worktrees an agent made anywhere in the run root, one that holds the run\'s branch too', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/inner01';
+  try {
+    await checkRows(['project', 'workspace'].map((kind) => ({ name: kind, run: async () => {
+      const repo = await freshRepo();
+      const own = worktreeOutOfReach(repo, 'theirs');
+      const store = kind === 'project'
+        ? await freshStore(repo, { id: 'inner001', base: 'inner', datePrefix: '23-12-26', status: 'stopped', branch: null })
+        : await freshWorkspaceStore({ wkey: 'wks-inner-0000aaaa', id: 'inner001', base: 'inner', datePrefix: '23-12-26', status: 'stopped', members: [{ projectDir: repo, branch: null }] });
+      const runRoot = join(store.home, '.worca-cc', 'runs', 'inner001');
+      const wt = await createWorktree({ projectDir: repo, pipelineId: 'inner001', sourceBranch: 'main', featureBranch: feature, baseDir: join(runRoot, 'repos'), checkoutName: 'm' });
+      gitIn(wt.worktreeDir, 'checkout', '-q', '--detach');
+      const br = { source: 'main', feature, worktreeDir: wt.worktreeDir, runRootMode: 'detached' };
+      if (kind === 'project') getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify(br), 'inner001');
+      else getDb().prepare("UPDATE pipelines SET workspace_meta = json_set(workspace_meta, '$.branches', json(?)) WHERE id = ?").run(JSON.stringify({ 'member-00000001': br }), 'inner001');
+      const inCheckout = agentWorktree(repo, join(wt.worktreeDir, 'sub', 'task'), 'agent-task');
+      const holdsTheRuns = agentWorktree(repo, join(runRoot, 'scratch', 'copy'), feature);
+      const report = await deletePipeline({ ...(kind === 'project' ? { key: store.key } : { workspaceKey: 'wks-inner-0000aaaa' }), id: 'inner001' });
+      assert.deepEqual([report.warnings, existsSync(runRoot)], [[], false]);
+      assert.ok(!(await listLocalBranches(repo)).includes(feature), 'the run\'s branch goes with it');
+      inCheckout.assertForgotten('below the checkout');
+      holdsTheRuns.assertForgotten('beside it, in the run root');
+      own.assertKept('the person\'s own');
+    } })));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('an archive the server stopped in: the next Archive finishes it, wherever it stopped, and only then does one find nothing to do', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/cut-short';
+  try {
+    await checkRows([
+      { name: 'right after it noted what its branch was at', before: async () => {} },
+      { name: 'the checkout and the branch are gone', before: async ({ repo, wt }) => { gitIn(repo, 'worktree', 'remove', '--force', wt.worktreeDir); gitIn(repo, 'branch', '-D', feature); } },
+      { name: 'only the run root is left', before: async ({ repo, wt, pdir, root }) => { await rm(pdir, { recursive: true }); await rm(join(root, 'plans', '23-12-26-cut.md')); getDb().prepare('DELETE FROM artifacts WHERE pipeline_id = ?').run('cut00001'); gitIn(repo, 'worktree', 'remove', '--force', wt.worktreeDir); gitIn(repo, 'branch', '-D', feature); }, runRoot: true },
+      { name: 'only the artifact rows and their files are left', before: async ({ repo, wt, pdir }) => { await rm(pdir, { recursive: true }); gitIn(repo, 'worktree', 'remove', '--force', wt.worktreeDir); gitIn(repo, 'branch', '-D', feature); } },
+    ].map(({ name, before, runRoot }) => ({ name, run: async () => {
+      const repo = await freshRepo();
+      const wt = await createWorktree({ projectDir: repo, pipelineId: 'cut00001', sourceBranch: 'main', featureBranch: feature });
+      const { key, home, root, pdir } = await freshStore(repo, { id: 'cut00001', base: 'cut', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature, worktreeDir: wt.worktreeDir } });
+      const rr = join(home, '.worca-cc', 'runs', 'cut00001');
+      if (runRoot) await mkdir(join(rr, 'repos'), { recursive: true });
+      const claim = claimForArchive('cut00001');
+      noteTip('cut00001', gitIn(repo, 'rev-parse', feature).stdout.trim());
+      await before({ repo, wt, pdir, root });
+      const report = await deletePipeline({ key, id: 'cut00001' });
+      assert.deepEqual([report.alreadyArchived, report.archived, report.warnings], [undefined, true, []]);
+      assert.deepEqual([pdir, rr, wt.worktreeDir, join(root, 'plans', '23-12-26-cut.md')].filter(existsSync), []);
+      assert.ok(!(await listLocalBranches(repo)).includes(feature));
+      assert.deepEqual(await listArtifacts('cut00001'), []);
+      assert.equal(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get('cut00001').archived_at, claim, 'archived when it was asked for');
+      assert.equal((await deletePipeline({ key, id: 'cut00001' })).alreadyArchived, true);
+    } })));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('two archives of one run at once, from two processes: one does it, the other finds it done', async () => {
+  const prev = process.env.WORCA_HOME;
+  try {
+    const repo = await freshRepo();
+    const { key } = await freshStore(repo, { id: 'twice001', base: 'twice', datePrefix: '23-12-26', status: 'done', branch: null });
+    const both = await Promise.all([0, 1].map(() => deletePipeline({ key, id: 'twice001' })));
+    assert.deepEqual(both.map((r) => !!r.alreadyArchived).sort(), [false, true]);
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+/** What an archive writes in the run's record right after its claim. */
+const noteTip = (id, tip) => getDb().prepare("UPDATE pipelines SET branch = json_set(branch, '$.archiveBranch', json(?)) WHERE id = ?").run(JSON.stringify({ tip }), id);
+
+test('an archive that is finished later deletes its own branch and no other of that name', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/reused';
+  const tipOf = (repo) => gitIn(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${feature}`).stdout.trim();
+  const commitOn = (repo) => { gitIn(repo, 'checkout', '-q', feature); gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'newer work'); gitIn(repo, 'checkout', '-q', 'main'); return tipOf(repo); };
+  /** A finished run whose archive left a folder it could not remove; its branch is gone. */
+  const leftover = async (kind) => {
+    const repo = await freshRepo();
+    gitIn(repo, 'branch', feature);
+    const br = { source: 'main', feature, worktreeRemoved: true, branchKept: true };
+    const { home } = kind === 'project' ? await freshStore(repo, { id: 'left0001', base: 'left', datePrefix: '23-12-26', status: 'done', branch: br })
+      : await freshWorkspaceStore({ wkey: 'wks-left-0000aaaa', id: 'left0001', base: 'left', datePrefix: '23-12-26', status: 'done', members: [{ projectDir: repo, branch: br }] });
+    const scope = kind === 'project' ? { key: 'proj-00000001' } : { workspaceKey: 'wks-left-0000aaaa' };
+    const locked = join(home, '.worca-cc', 'runs', 'left0001', 'locked');
+    await mkdir(locked, { recursive: true }); await writeFile(join(locked, 'x'), 'x'); await chmod(locked, 0o500);
+    const first = await deletePipeline({ ...scope, id: 'left0001' });
+    await chmod(locked, 0o700);
+    assert.ok(first.warnings.some((w) => /^run-root/.test(w)), JSON.stringify(first.warnings));
+    assert.equal(tipOf(repo), '', 'the run\'s branch went');
+    return { repo, projectKey: kind === 'project' ? 'proj-00000001' : 'member-00000001', again: () => purgePipeline({ ...scope, id: 'left0001' }) };
+  };
+  try {
+    await checkRows([
+      ...['project', 'workspace'].flatMap((kind) => [
+        { name: `${kind}: another run made the branch again and has a commit on it`, run: async () => {
+          const { repo, projectKey, again } = await leftover(kind);
+          gitIn(repo, 'branch', feature);
+          const tip = commitOn(repo);
+          seedPipelineRow({ id: 'newer001', projectKey, status: 'done', branch: { source: 'main', feature } });
+          assert.deepEqual([(await again()).deleted, tipOf(repo)], [true, tip]);
+        } },
+        { name: `${kind}: a person made the branch again where it was`, run: async () => {
+          const { repo, again } = await leftover(kind);
+          gitIn(repo, 'branch', feature);
+          const tip = tipOf(repo);
+          assert.deepEqual([(await again()).deleted, tipOf(repo)], [true, tip]);
+        } },
+      ]),
+      ...[
+        { name: 'the server stopped right after the branch went, and a person made it again', tip: 'the old one', kept: /kept worca-cc\/reused: it has moved/ },
+        { name: 'the server stopped before anything was noted', kept: /kept worca-cc\/reused: / },
+        { name: 'the server stopped before the branch went', tip: 'its own', kept: null },
+      ].map(({ name, tip, kept }) => ({ name, run: async () => {
+        const repo = await freshRepo();
+        gitIn(repo, 'branch', feature);
+        const old = tipOf(repo);
+        const now = commitOn(repo);
+        const { key } = await freshStore(repo, { id: 'left0002', base: 'left', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature, ...(tip === 'its own' ? { commit: now } : {}) } });
+        claimForArchive('left0002');
+        if (tip) noteTip('left0002', tip === 'its own' ? now : old);
+        const report = await deletePipeline({ key, id: 'left0002' });
+        assert.deepEqual([tipOf(repo), report.warnings.length], kept ? [now, 1] : ['', 0], JSON.stringify(report.warnings));
+        if (kept) assert.match(report.warnings[0], kept);
+      } })),
+    ]);
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('an archive that failed starts from nothing the next time: the branch it could not delete goes then, with what the run has committed since', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/retry';
+  const repo = await freshRepo();
+  const holder = join(tmpDir('holder-'), 'w');
+  gitIn(repo, 'worktree', 'add', '-q', '-b', feature, holder);
+  const { key, pdir } = await freshStore(repo, { id: 'retry001', base: 'retry', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+  const locked = join(pdir, 'extras');
+  await writeFile(join(locked, 'x.md'), 'x'); await chmod(locked, 0o500);
+  try {
+    await assert.rejects(deletePipeline({ key, id: 'retry001' }));
+    await chmod(locked, 0o700);
+    gitIn(holder, 'commit', '-q', '--allow-empty', '-m', 'after the first try');
+    updateBranchRecords('retry001', [key], (br) => { br.commit = gitIn(holder, 'rev-parse', 'HEAD').stdout.trim(); });
+    gitIn(repo, 'worktree', 'remove', '--force', holder);
+    assert.deepEqual((await deletePipeline({ key, id: 'retry001' })).warnings, []);
+    assert.ok(!(await listLocalBranches(repo)).includes(feature));
+  } finally {
+    if (existsSync(locked)) await chmod(locked, 0o700);
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+  }
+});
+
+test('archive keeps a branch another run in the list works on too, says which, and the last of them takes it', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/two-"runs"-é';
+  try {
+    await checkRows([
+      { name: 'a project run', second: (repo) => seedPipelineRow({ id: 'shared02', projectKey: 'proj-00000001', status: 'done', branch: { source: 'main', feature, worktreeDir: join(repo, 'gone') } }), scope: { key: 'proj-00000001' } },
+      { name: 'a workspace run', second: (repo) => seedPipelineRow({ id: 'shared02', projectKey: 'other-0000bbbb', workspaceKey: 'wks-shared-0000aaaa', target: 'workspace', status: 'paused',
+        workspaceMeta: { projects: [{ projectKey: 'proj-00000001', projectDir: repo }], branches: { 'proj-00000001': { source: 'main', feature } } } }), scope: { workspaceKey: 'wks-shared-0000aaaa' } },
+    ].map(({ name, second, scope }) => ({ name, run: async () => {
+      const repo = await freshRepo();
+      gitIn(repo, 'branch', feature);
+      const { key } = await freshStore(repo, { id: 'shared01', base: 'shared', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+      second(repo);
+      const first = await deletePipeline({ key, id: 'shared01' });
+      assert.ok(first.warnings.length === 1 && first.warnings[0].includes(`kept ${feature}`) && first.warnings[0].includes('shared02'), JSON.stringify(first.warnings));
+      assert.deepEqual([first.branch, (await listLocalBranches(repo)).includes(feature)], [null, true]);
+      assert.deepEqual((await deletePipeline({ ...scope, id: 'shared02' })).warnings, []);
+      assert.ok(!(await listLocalBranches(repo)).includes(feature));
+    } })));
+    // Another project, a run that ended before it got to it, a restored run whose branch its archive had deleted, a workflow
+    // test's own copy, or a run whose branch was dropped: none of them needs this branch.
+    const repo = await freshRepo();
+    gitIn(repo, 'branch', feature);
+    const { key } = await freshStore(repo, { id: 'shared03', base: 'shared', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+    seedPipelineRow({ id: 'elsewhr1', projectKey: 'other-0000bbbb', status: 'done', branch: { source: 'main', feature } });
+    seedPipelineRow({ id: 'never001', projectKey: key, status: 'error', branch: { source: 'main', plannedFeature: feature } });
+    seedPipelineRow({ id: 'restord1', projectKey: key, status: 'done', branch: { source: 'main', feature, archiveBranch: { tip: 'x', gone: true } } });
+    seedPipelineRow({ id: 'dropped1', projectKey: key, status: 'done', branch: { source: 'main', feature, branchDeleted: DROPPED } });
+    seedPipelineRow({ id: 'atest001', projectKey: key, status: 'done', branch: { source: 'main', feature } });
+    getDb().prepare("UPDATE pipelines SET is_test = 1 WHERE id = 'atest001'").run();
+    assert.deepEqual((await deletePipeline({ key, id: 'shared03' })).warnings, []);
+    assert.ok(!(await listLocalBranches(repo)).includes(feature));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('finishing an archive that fails again: the run stays archived, for the next try', { skip: process.platform === 'win32' }, async () => {
+  const prev = process.env.WORCA_HOME;
+  const repo = await freshRepo();
+  const { key, pdir } = await freshStore(repo, { id: 'cut00002', base: 'cut', datePrefix: '23-12-26', status: 'done' });
+  const claim = claimForArchive('cut00002');
+  const locked = join(pdir, 'extras');
+  await writeFile(join(locked, 'x.md'), 'x');
+  await chmod(locked, 0o500);
+  try {
+    if (process.getuid() !== 0) {
+      await assert.rejects(deletePipeline({ key, id: 'cut00002' }));
+      assert.equal(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get('cut00002').archived_at, claim);
+    }
+    await chmod(locked, 0o700);
+    assert.equal((await deletePipeline({ key, id: 'cut00002' })).archived, true);
+    assert.equal(existsSync(pdir), false);
+  } finally {
+    if (existsSync(locked)) await chmod(locked, 0o700);
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   }
 });
@@ -302,6 +586,32 @@ test('discardRetainedWorktrees snapshots every retained workspace member before 
     assert.ok(existsSync(pdir), 'workspace history survives');
     const saved = await readPipelineByKey('workspaces/wks-retain', 'retainws');
     assert.ok(Object.values(saved.state.branches).every((br) => br.commitFailed === undefined));
+  } finally {
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+  }
+});
+
+test('Discard of kept work keeps the run folder while another project\'s work in it was never committed', async () => {
+  const [repoA, repoB] = [await freshRepo(), await freshRepo()];
+  const wtA = await createWorktree({ projectDir: repoA, pipelineId: 'retainuc', sourceBranch: 'main', featureBranch: 'worca-cc/retainuc-a' });
+  await writeFile(join(wtA.worktreeDir, 'a.txt'), 'x\n');
+  const prev = process.env.WORCA_HOME;
+  const own = { source: 'main', feature: 'worca-cc/retainuc-b' };
+  await freshWorkspaceStore({
+    wkey: 'wks-retainuc', id: 'retainuc', base: 'retained-uncommitted', datePrefix: '04-06-26', status: 'done',
+    members: [
+      { projectDir: repoA, branch: { source: 'main', feature: wtA.branch, worktreeDir: wtA.worktreeDir, commitFailed: { code: 'commit_failed', step: 'commit', message: 'hook', at: 'x' } } },
+      { projectDir: repoB, branch: own },
+    ],
+  });
+  try {
+    const wtB = await createWorktree({ projectDir: repoB, pipelineId: 'retainuc', sourceBranch: 'main', featureBranch: own.feature, baseDir: join(worcaHome(), 'runs', 'retainuc', 'repos'), checkoutName: 'b' });
+    const meta = JSON.parse(getDb().prepare("SELECT workspace_meta FROM pipelines WHERE id = 'retainuc'").get().workspace_meta);
+    const keyB = Object.keys(meta.branches).find((k) => meta.branches[k].feature === own.feature);
+    updateBranchRecords('retainuc', [keyB], (br) => { br.worktreeDir = wtB.worktreeDir; });
+    await writeFile(join(wtB.worktreeDir, 'b.txt'), 'x\n');
+    const report = await discardRetainedWorktrees({ workspaceKey: 'wks-retainuc', id: 'retainuc' });
+    assert.deepEqual([report.discarded, report.runRoot, existsSync(wtA.worktreeDir), existsSync(join(wtB.worktreeDir, 'b.txt'))], [true, null, false, true], JSON.stringify(report));
   } finally {
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   }
@@ -619,7 +929,7 @@ test('discard honors a manifest-only retention (DB stamp lost in the F2 crash wi
   const repo = await freshRepo();
   const prev = process.env.WORCA_HOME;
   const wt = await createWorktree({
-    projectDir: repo, pipelineId: 'manifonly', sourceBranch: 'main', featureBranch: 'worca-cc/manifonly',
+    projectDir: repo, pipelineId: 'manifly01', sourceBranch: 'main', featureBranch: 'worca-cc/manifonly',
   });
   await writeFile(join(wt.worktreeDir, 'm.txt'), 'kept\n');
   await freshStore(repo, { id: 'manifly01', base: 'manif-only', datePrefix: '04-06-26', status: 'error' });
@@ -638,6 +948,42 @@ test('discard honors a manifest-only retention (DB stamp lost in the F2 crash wi
   } finally {
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   }
+});
+
+test('a run.json that names a folder or a branch that is not the run\'s own: Discard leaves both alone, and Archive is not held up', async () => {
+  const prev = process.env.WORCA_HOME;
+  try {
+    await checkRows([
+      { name: 'a folder of the person\'s', dir: async ({ theirs }) => theirs },
+      { name: 'another run\'s checkout', dir: async ({ runs, theirs }) => { const d = join(runs, 'other001', 'repos', 'm'); await mkdir(dirname(d), { recursive: true }); gitIn(theirs, 'worktree', 'add', '-q', d); return d; } },
+      { name: 'a link in the run\'s own folder', dir: async ({ runRoot, theirs }) => { await mkdir(join(runRoot, 'repos'), { recursive: true }); await symlink(theirs, join(runRoot, 'repos', 'm'), process.platform === 'win32' ? 'junction' : undefined); return join(runRoot, 'repos', 'm'); } },
+      { name: 'a link above it', dir: async ({ runs, runRoot, theirs }) => { const d = join(runs, 'other001', 'repos', 'm'); await mkdir(dirname(d), { recursive: true }); gitIn(theirs, 'worktree', 'add', '-q', d); await symlink(dirname(d), join(runRoot, 'repos'), process.platform === 'win32' ? 'junction' : undefined); return join(runRoot, 'repos', 'm'); } },
+    ].map(({ name, dir }) => ({ name, run: async () => {
+      const repo = await freshRepo(); const theirs = await freshRepo();
+      const { key, home } = await freshStore(repo, { id: 'forged01', base: 'forged', datePrefix: '23-12-26', status: 'error', branch: { source: 'main', feature: 'worca-cc/none' } });
+      const runs = join(home, '.worca-cc', 'runs'); const runRoot = join(runs, 'forged01');
+      await mkdir(runRoot, { recursive: true });
+      const worktreeDir = await dir({ runs, runRoot, theirs });
+      await writeFile(join(worktreeDir, 'README.md'), 'not committed\n');
+      await writeRunManifest(runRoot, { pipelineId: 'forged01', runRootMode: 'detached', isWorkspace: false, members: [],
+        retain: { reason: 'commit_failed', members: [{ projectKey: key, worktreeDir, branch: 'main' }] } });
+      const report = await discardRetainedWorktrees({ key, id: 'forged01' });
+      assert.deepEqual([report.discarded, report.worktrees, report.patches], [false, [], []]);
+      assert.equal((await deletePipeline({ key, id: 'forged01' })).archived, true);
+      assert.equal(await readFile(join(name === 'a link above it' ? join(runs, 'other001', 'repos', 'm') : name.startsWith('a link') ? theirs : worktreeDir, 'README.md'), 'utf8'), 'not committed\n');
+    } })));
+
+    const repo = await freshRepo();
+    gitIn(repo, 'branch', 'theirs');
+    const { key, home } = await freshStore(repo, { id: 'forged02', base: 'forged', datePrefix: '23-12-26', status: 'error',
+      branch: { source: 'main', feature: 'worca-cc/mine', baseSha: gitIn(repo, 'rev-parse', 'main').stdout.trim() } });
+    const runRoot = join(home, '.worca-cc', 'runs', 'forged02');
+    const wt = await createWorktree({ projectDir: repo, pipelineId: 'forged02', sourceBranch: 'main', featureBranch: 'worca-cc/mine', baseDir: join(runRoot, 'repos'), checkoutName: 'm' });
+    await writeRunManifest(runRoot, { pipelineId: 'forged02', runRootMode: 'detached', isWorkspace: false, members: [],
+      retain: { reason: 'not_written', members: [{ projectKey: key, worktreeDir: wt.worktreeDir, branch: 'theirs', code: 'not_written' }] } });
+    assert.equal((await discardRetainedWorktrees({ key, id: 'forged02' })).discarded, true, 'its own checkout goes');
+    assert.ok((await listLocalBranches(repo)).includes('theirs'), 'a branch that only run.json names is nobody\'s to delete');
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });
 
 test('runDirForRow matches the archive resolver: case-insensitive -<id> suffix', async () => {
@@ -835,4 +1181,277 @@ test('purgePipeline: files and local branch go, the row stays anonymised with it
   } finally {
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   }
+});
+
+test('an archive that failed after its branch was gone: one a person makes under that name since is not the next Archive\'s to take', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/again';
+  const repo = await freshRepo();
+  gitIn(repo, 'branch', feature);
+  const { key, pdir } = await freshStore(repo, { id: 'again001', base: 'again', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+  const locked = join(pdir, 'extras');
+  await writeFile(join(locked, 'x.md'), 'x'); await chmod(locked, 0o500);
+  try {
+    await assert.rejects(deletePipeline({ key, id: 'again001' }));
+    await chmod(locked, 0o700);
+    assert.ok(!(await listLocalBranches(repo)).includes(feature), 'precondition: the branch went first');
+    gitIn(repo, 'checkout', '-q', '-b', feature); gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'their work'); gitIn(repo, 'checkout', '-q', 'main');
+    const tip = gitIn(repo, 'rev-parse', feature).stdout.trim();
+    assert.equal((await deletePipeline({ key, id: 'again001' })).archived, true);
+    assert.equal(gitIn(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${feature}`).stdout.trim(), tip);
+  } finally {
+    if (existsSync(locked)) await chmod(locked, 0o700);
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+  }
+});
+
+test('archive notes where the branch is in the run\'s record before anything goes', async () => {
+  const prev = process.env.WORCA_HOME;
+  const repo = await freshRepo();
+  const { worktreeDir, branch: feature } = await createWorktree({ projectDir: repo, pipelineId: 'noted001', sourceBranch: 'main', featureBranch: 'worca-cc/noted' });
+  const { key } = await freshStore(repo, { id: 'noted001', base: 'noted', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature, worktreeDir } });
+  const tip = gitIn(repo, 'rev-parse', feature).stdout.trim();
+  const { patchFs } = await import('./helpers/fs-gate.mjs');
+  let seen = null;
+  const undo = ['rm', 'unlink', 'rmdir'].map((fn) => patchFs(fn, (real) => async (...a) => {
+    seen ??= getDb().prepare("SELECT archived_at IS NOT NULL AS claimed, json_extract(branch, '$.archiveBranch.tip') AS tip FROM pipelines WHERE id = 'noted001'").get();
+    return real(...a);
+  }));
+  try {
+    await deletePipeline({ key, id: 'noted001' });
+    assert.deepEqual({ ...seen }, { claimed: 1, tip }, 'a stop of the server from here on is one the next Archive can finish');
+  } finally { undo.reverse().forEach((f) => f()); if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive asks right before it deletes the branch: a run that starts on it while the run folder is removed keeps it', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/taken';
+  const { patchFs } = await import('./helpers/fs-gate.mjs');
+  const other = (more) => seedPipelineRow({ id: 'newer001', projectKey: 'proj-00000001', status: 'running', branch: { source: 'main', ...more } });
+  try {
+    await checkRows([
+      { name: 'it only says which branch it will use', start: async () => other({ plannedFeature: feature }), says: /kept worca-cc\/taken: run newer001 is starting on it/ },
+      { name: 'a workspace run says which name its projects\' branches start with', start: async () => seedPipelineRow({ id: 'newer001', projectKey: 'proj-00000001', workspaceKey: 'wks-newer-0000aaaa', target: 'workspace', status: 'running',
+        branch: { source: 'main', plannedFeature: 'worca-cc' }, workspaceMeta: { projects: [{ projectKey: 'proj-00000001' }], branches: {} } }), planned: 'worca-cc-taken', says: /kept worca-cc-taken: run newer001 is starting on it/ },
+      { name: 'it is about to be set up on it', start: async () => other({ feature }), says: /kept worca-cc\/taken: run newer001 works on it too/ },
+      { name: 'something has it checked out', start: async (repo) => { await createWorktree({ projectDir: repo, pipelineId: 'newer001', sourceBranch: 'main', featureBranch: feature }); }, says: /branch-delete: .*worca-cc\/taken.*newer001/ },
+      { name: 'nothing starts', start: async () => {}, says: null },
+          { name: 'at the very last moment', last: true, start: async () => other({ feature }), says: /kept worca-cc\/taken: run newer001 works on it too/ },
+    ].map(({ name, start, says, last = false, planned: feature = 'worca-cc/taken' }) => ({ name, run: async () => {
+      const repo = await freshRepo();
+      gitIn(repo, 'branch', feature);
+      const { key, home } = await freshStore(repo, { id: 'older001', base: 'older', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+      const root = join(home, '.worca-cc', 'runs', 'older001');
+      await mkdir(join(root, '.scratch'), { recursive: true });
+      await writeFile(join(root, '.scratch', 'big.bin'), 'x');
+      let begun = 0;
+      const undo = ['rm', 'unlink', 'rmdir'].map((fn) => patchFs(fn, (real) => async (p, ...a) => {
+        const out = await real(p, ...a);
+        if (!last && !begun && !existsSync(join(root, '.scratch', 'big.bin'))) { begun += 1; await start(repo); }
+        return out;
+      }));
+      let looks = 0;   // the archive asks where the repository is for its own look at the branch, and then for git's
+      if (last) undo.push(patchFs('realpath', (real) => async (p, ...a) => {
+        if (String(p).endsWith('.git') && !existsSync(root) && ++looks === 2) { begun += 1; await start(repo); }
+        return real(p, ...a);
+      }));
+      let report;
+      try { report = await deletePipeline({ key, id: 'older001' }); } finally { undo.reverse().forEach((f) => f()); }
+      assert.equal(begun, 1, 'precondition: the other run began in the middle of the archive');
+      assert.deepEqual([(await listLocalBranches(repo)).includes(feature), report.branch], [!!says, says ? null : feature]);
+      if (says) assert.match(report.warnings.join('\n'), says); else assert.deepEqual(report.warnings, []);
+    } })));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('a cut-short archive, then Restore: what a person commits on the branch since stays at the next Archive, which says so', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/restored';
+  const repo = await freshRepo();
+  gitIn(repo, 'branch', feature);
+  const { key } = await freshStore(repo, { id: 'rest0001', base: 'rest', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+  try {
+    claimForArchive('rest0001'); noteTip('rest0001', gitIn(repo, 'rev-parse', feature).stdout.trim());
+    await restorePipeline({ key, id: 'rest0001' });
+    gitIn(repo, 'checkout', '-q', feature); gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'their work'); gitIn(repo, 'checkout', '-q', 'main');
+    const report = await deletePipeline({ key, id: 'rest0001' });
+    assert.ok((await listLocalBranches(repo)).includes(feature));
+    assert.match(report.warnings.join(), /kept worca-cc\/restored: it has moved/);
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('run.json alone says that a checkout is kept, and only the run\'s record names its place: Archive refuses', async () => {
+  const prev = process.env.WORCA_HOME;
+  const repo = await freshRepo();
+  const wt = await createWorktree({ projectDir: repo, pipelineId: 'place001', sourceBranch: 'main', featureBranch: 'worca-cc/place', baseDir: join(tmpDir('old-home-'), 'runs', 'place001', 'repos'), checkoutName: 'm' });
+  await writeFile(join(wt.worktreeDir, 'README.md'), 'not committed\n');
+  const { key, home } = await freshStore(repo, { id: 'place001', base: 'place', datePrefix: '23-12-26', status: 'error', branch: { source: 'main', feature: 'worca-cc/place', worktreeDir: wt.worktreeDir } });
+  try {
+    await writeRunManifest(join(home, '.worca-cc', 'runs', 'place001'), { pipelineId: 'place001', runRootMode: 'detached', isWorkspace: false, members: [],
+      retain: { reason: 'commit_failed', members: [{ projectKey: key, worktreeDir: wt.worktreeDir }] } });
+    await assert.rejects(deletePipeline({ key, id: 'place001' }), { code: 'RETAINED_WORKTREE' });
+    assert.equal(await readFile(join(wt.worktreeDir, 'README.md'), 'utf8'), 'not committed\n');
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive says so when git cannot delete the branch', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'worca-cc/stuck';
+  const repo = await freshRepo();
+  gitIn(repo, 'branch', feature);
+  const { key } = await freshStore(repo, { id: 'stuck001', base: 'stuck', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+  await writeFile(join(repo, '.git', 'refs', 'heads', `${feature}.lock`), '');   // another git at work on it, or one that was killed
+  try {
+    const report = await deletePipeline({ key, id: 'stuck001' });
+    assert.ok((await listLocalBranches(repo)).includes(feature));
+    assert.equal(report.branch, null);
+    assert.match(report.warnings.join('\n'), /branch-delete: .*stuck/);
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('Discard of kept work writes a line with the patch in the run\'s history', async () => {
+  const prev = process.env.WORCA_HOME;
+  const repo = await freshRepo();
+  const wt = await createWorktree({ projectDir: repo, pipelineId: 'audit001', sourceBranch: 'main', featureBranch: 'worca-cc/audit' });
+  await writeFile(join(wt.worktreeDir, 'README.md'), 'not committed\n');
+  const { key } = await freshStore(repo, { id: 'audit001', base: 'audit', datePrefix: '23-12-26', status: 'error', branch: { source: 'main', feature: wt.branch, worktreeDir: wt.worktreeDir,
+    commitFailed: { code: 'commit_failed', step: 'commit', message: 'hook', at: '2026-12-22T00:00:00.000Z' } } });
+  try {
+    const { patches } = await discardRetainedWorktrees({ key, id: 'audit001', by: 'ada' });
+    const lines = getDb().prepare("SELECT text FROM pipeline_events WHERE pipeline_id = 'audit001'").all().map((e) => e.text);
+    assert.ok(patches.length === 1 && lines.some((t) => /Discarded 1 retained worktree/.test(t) && t.includes(patches[0])), JSON.stringify(lines));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive keeps a branch that a workspace run is starting on when the name has no room for the project\'s own part', async () => {
+  const prev = process.env.WORCA_HOME;
+  const { sanitizeBranchName } = await import('../src/shared/branch-name.mjs');
+  const planned = sanitizeBranchName(`worca-cc/${'long-'.repeat(40)}`);
+  const repo = await freshRepo();
+  const feature = sanitizeBranchName(`${planned}-api`);   // as resolveMemberBranches names it
+  gitIn(repo, 'branch', feature);
+  const { key } = await freshStore(repo, { id: 'longnm01', base: 'longnm', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature } });
+  try {
+    seedPipelineRow({ id: 'longnm02', projectKey: key, workspaceKey: 'wks-long-0000aaaa', target: 'workspace', status: 'running', branch: { plannedFeature: planned }, workspaceMeta: { projects: [{ projectKey: key }], branches: {} } });
+    const { warnings } = await deletePipeline({ key, id: 'longnm01' });
+    assert.ok((await listLocalBranches(repo)).includes(feature));
+    assert.match(warnings.join('\n'), /run longnm02 is starting on it/);
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive deletes a branch with commits that are on no other branch only when a run is known to have left it there', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'feature/login';
+  const mine = 'proj-00000001'; const other = 'other-00000001';
+  /** Another run of the project, in the list or not, with this branch record. */
+  const another = (branch, { projectKey = mine, archived = true } = {}) => {
+    seedPipelineRow({ id: 'known002', projectKey, status: 'done', branch });
+    if (archived) getDb().prepare("UPDATE pipelines SET archived_at = 'x' WHERE id = 'known002'").run();
+  };
+  const rows = [
+    { name: 'the run was merged, and a person made the branch again', br: ({ old }) => ({ commit: old, baseSha: old }), kept: true },
+    { name: 'a person went on with the branch', br: ({ below }) => ({ commit: below, tipSha: below }), kept: true },
+    { name: 'the record says nothing of it', br: () => ({}), kept: true },
+    { name: 'only a later check of the base saw it there', br: ({ tip }) => ({ baseCheck: { status: 'clean', headSha: tip }, startHead: tip }), kept: true },
+    { name: 'a run of another project left one of that name there', br: () => ({}), also: ({ tip }) => another({ source: 'main', feature, commit: tip }, { projectKey: other }), kept: true },
+    ...Object.entries({ tipSha: (tip) => ({ tipSha: tip }), commit: (tip) => ({ commit: tip }), baseSha: (tip) => ({ baseSha: tip }), 'an Apply of kept work': (tip) => ({ retainedApplied: { sha: tip } }), 'a push': (tip) => ({ published: { sha: tip } }) })
+      .map(([name, br]) => ({ name: `the run left it there: ${name}`, br: ({ tip }) => br(tip) })),
+    { name: 'an archived run of the project left it there', br: () => ({}), also: ({ tip }) => another({ source: 'main', feature, commit: tip }) },
+    { name: 'an archived run committed onto it (run on the source branch)', br: () => ({}), also: ({ tip }) => another({ source: feature, feature: 'worca-cc/hidden', sameAsSource: true, mergeBack: { merged: true, sha: tip } }) },
+    { name: 'it is on another branch too', br: () => ({}), also: ({ repo }) => gitIn(repo, 'branch', 'keeps-it', feature) },
+    { name: 'it was pushed', br: () => ({}), also: ({ repo, tip }) => gitIn(repo, 'update-ref', `refs/remotes/origin/${feature}`, tip) },
+  ];
+  try {
+    await checkRows([false, true].flatMap((workspace) => rows.filter((r) => !workspace || !r.also).map(({ name, br, also, kept = false }) => ({ name: `${workspace ? 'workspace' : 'project'}: ${name}`, run: async () => {
+      const repo = await freshRepo();
+      const at = (ref) => gitIn(repo, 'rev-parse', '--verify', '--quiet', ref).stdout.trim();
+      const old = at('main');
+      gitIn(repo, 'switch', '-q', '-c', feature); gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'one');
+      const below = at('HEAD');
+      gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'two'); gitIn(repo, 'switch', '-q', 'main');
+      const tip = at(feature);
+      const branch = { source: 'main', feature, worktreeRemoved: true, branchKept: true, ...br({ old, below, tip }) };
+      const run = { id: 'login001', base: 'login', datePrefix: '23-12-26', status: 'done' };
+      if (workspace) await freshWorkspaceStore({ wkey: 'wks-login-0000aaaa', ...run, members: [{ projectDir: repo, branch }] });
+      else await freshStore(repo, { ...run, branch });
+      also?.({ repo, tip });
+      const report = await deletePipeline({ ...(workspace ? { workspaceKey: 'wks-login-0000aaaa' } : { key: mine }), id: 'login001' });
+      assert.deepEqual([at(`refs/heads/${feature}`), report.warnings.length], [kept ? tip : '', kept ? 1 : 0], JSON.stringify(report.warnings));
+      if (kept) assert.match(report.warnings[0], /kept feature\/login: it has commits that are on no other branch, and no run is known to have left it there; delete it yourself/);
+    } }))));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive keeps a branch that a run which waits for its start will use, and says so', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'feature/next-app';
+  const T = Date.parse('2027-01-01T00:00:00Z');
+  const daily = { freq: 'daily', time: '09:00', tz: 'UTC', anchor: '2027-01-01' };
+  const set = (table, id, cols) => getDb().prepare(`UPDATE ${table} SET ${Object.keys(cols).map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(cols), id);
+  const ticket = (projectDir, request, opts = {}) => createTicket({ projectDir, runAtMs: T, request, ...opts });
+  const inWorkspace = (repo, id = 'wks-next-0000aaaa') => {
+    getDb().prepare("INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, 'x', 'x')").run(id, id);
+    if (repo) getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, 0)').run(id, repo);
+    return id;
+  };
+  const sequence = (repo) => createRunSequence({ id: 'seq_0123456789ab', title: 'S', projectKey: 'proj-00000001', projectDir: repo, sourceBranch: feature, members: [{ title: 'one', request: {} }, { title: 'two', request: {} }] });
+  /** Every run of the sequence has its row: only the sequence itself names the branch. */
+  const started = (repo) => { const s = sequence(repo); for (const m of s.members) set('scheduled_runs', m.ticketId, { status: 'fired', pipeline_id: `run${m.position}` }); getDb().prepare("UPDATE run_sequence_members SET pipeline_id = 'run' || position").run(); return s; };
+  /** A sequence that starts from main, the first run of which works on the branch; `cols`: how far that run is. No ticket waits. */
+  const member = (repo, cols) => {
+    const s = createRunSequence({ id: 'seq_0123456789ab', title: 'S', projectKey: 'proj-00000001', projectDir: repo, sourceBranch: 'main', members: [{ title: 'one', request: { featureBranch: feature } }, { title: 'two', request: {} }] });
+    for (const m of s.members) set('scheduled_runs', m.ticketId, { status: 'failed' });
+    for (const [k, v] of Object.entries(cols)) getDb().prepare(`UPDATE run_sequence_members SET ${k} = ? WHERE position = 1`).run(v);
+  };
+  const run = (status, branch) => seedPipelineRow({ id: 'early002', projectKey: 'proj-00000001', status, branch });
+  const scheduled = /a scheduled run will use it/; const series = /a schedule starts its runs on it/; const open = /a run sequence that has not ended uses it/; const told = /run early002 was told to use it and is not set up yet/;
+  const rows = [
+    ['a scheduled run starts from it', (repo) => ticket(repo, { sourceBranch: feature }), scheduled],
+    ['a scheduled run works on it', (repo) => ticket(repo, { featureBranch: feature }), scheduled],
+    ['a scheduled run was missed', (repo) => set('scheduled_runs', ticket(repo, { sourceBranch: feature }).id, { status: 'missed' }), scheduled],
+    ['a scheduled run is about to start', (repo) => set('scheduled_runs', ticket(repo, { sourceBranch: feature }).id, { status: 'firing' }), scheduled],
+    ['a scheduled run is on its way, and has no row yet', (repo) => set('scheduled_runs', ticket(repo, { sourceBranch: feature }).id, { status: 'fired' }), scheduled],
+    ['a scheduled run has started', (repo) => set('scheduled_runs', ticket(repo, { sourceBranch: feature }).id, { status: 'fired', pipeline_id: 'other003' }), null],
+    ['a scheduled run was canceled', (repo) => set('scheduled_runs', ticket(repo, { sourceBranch: feature }).id, { status: 'canceled' }), null],
+    ['a scheduled run of another project', async () => ticket(await freshRepo(), { sourceBranch: feature }), null],
+    ['a scheduled run that starts from the archived run\'s branch, whatever its name', (repo) => ticket(repo, {}, { after: { kind: 'pipeline', id: 'next0001' }, sourceFromPrevious: true }), scheduled],
+    ['a scheduled run that only waits for the archived run', (repo) => ticket(repo, {}, { after: { kind: 'pipeline', id: 'next0001' } }), null],
+    ['a scheduled run after the ticket the archived run came from', (repo) => { const t = ticket(repo, {}); set('scheduled_runs', t.id, { status: 'fired', pipeline_id: 'next0001' }); ticket(repo, {}, { after: { kind: 'ticket', id: t.id }, sourceFromPrevious: true }); }, scheduled],
+    ['a scheduled run after the ticket that resumes the archived run', (repo) => { const t = ticket(repo, {}); set('scheduled_runs', t.id, { resume_pipeline_id: 'next0001' }); ticket(repo, {}, { after: { kind: 'ticket', id: t.id }, sourceFromPrevious: true }); }, scheduled],
+    ['a scheduled run of a workspace that has the project, on a branch of another name', (repo) => ticket(null, { featureBranch: 'feature/nex' }, { workspaceId: inWorkspace(repo) }), null],
+    ['a scheduled run of a workspace, with the project\'s part after its name', (repo) => ticket(null, { featureBranch: 'Feature/Next' }, { workspaceId: inWorkspace(repo) }), scheduled],
+    ['a scheduled run of a workspace, one project of which starts from it', (repo) => ticket(null, { sourceBranchByKey: { 'proj-00000001': feature } }, { workspaceId: inWorkspace(repo) }), scheduled],
+    ['a scheduled run of a workspace without the project', () => ticket(null, { sourceBranch: feature }, { workspaceId: inWorkspace(null) }), null],
+    ['a schedule', (repo) => { const { ticket: t } = createSchedule({ projectDir: repo, request: { sourceBranch: feature }, rule: daily }); if (t) set('scheduled_runs', t.id, { status: 'canceled' }); }, series],
+    ['a schedule that has ended', (repo) => { const { schedule, ticket: t } = createSchedule({ projectDir: repo, request: { sourceBranch: feature }, rule: daily }); set('schedules', schedule.id, { status: 'ended' }); if (t) set('scheduled_runs', t.id, { status: 'canceled' }); }, null],
+    ['a run sequence', started, open],
+    ['a run sequence that has ended', (repo) => set('run_sequences', started(repo).id, { ended_at: 'x' }), null],
+    ['a run sequence that was canceled', (repo) => set('run_sequences', started(repo).id, { canceled_at: 'x' }), null],
+    ['a run of a sequence whose start failed: a person can try it again', (repo) => member(repo, {}), open],
+    ['a run of a sequence that has started', (repo) => member(repo, { pipeline_id: 'other003' }), null],
+    ['a run of a sequence that was skipped', (repo) => member(repo, { skipped_at: 'x' }), null],
+    ['a paused run that is not set up yet and starts from it', () => run('paused', { start: { source: feature } }), told],
+    ['a paused run that is not set up yet and will work on it', () => run('paused', { plannedFeature: feature }), told],
+    ['a paused run whose set-up failed and that starts from it', () => run('paused', { source: feature, plannedFeature: 'worca-cc/x', reuse: false }), told],
+    ['a paused run that is set up and started from it', () => run('paused', { source: feature, feature: 'worca-cc/x', worktreeDir: '/gone' }), null],
+    ['a stopped run that was never set up', () => run('stopped', { start: { source: feature }, plannedFeature: feature }), null],
+    ['a paused run of a workspace that starts from it', (repo) => seedPipelineRow({ id: 'early002', projectKey: 'zzz-00000001', workspaceKey: 'wks-next-0000aaaa', target: 'workspace', status: 'paused', branch: { start: { source: 'dev', members: { 'proj-00000001': { source: feature, feature: null } } } },
+      workspaceMeta: { projects: [{ projectKey: 'proj-00000001', projectDir: repo }], branches: {} } }), told],
+    ['a paused run of a workspace, all of whose projects start from it', (repo) => seedPipelineRow({ id: 'early002', projectKey: 'zzz-00000001', workspaceKey: 'wks-next-0000aaaa', target: 'workspace', status: 'paused', branch: { start: { source: feature } },
+      workspaceMeta: { projects: [{ projectKey: 'proj-00000001', projectDir: repo }], branches: {} } }), told],
+    ['a paused run of a workspace that has the project, before its row lists any', (repo) => seedPipelineRow({ id: 'early002', projectKey: 'zzz-00000001', workspaceKey: inWorkspace(repo), target: 'workspace', status: 'paused', branch: { start: { source: feature } } }), told],
+    ['a paused run of a workspace without the project', () => seedPipelineRow({ id: 'early002', projectKey: 'zzz-00000001', workspaceKey: 'wks-next-0000aaaa', target: 'workspace', status: 'paused', branch: { start: { source: feature } },
+      workspaceMeta: { projects: [{ projectKey: 'zzz-00000001', projectDir: '/elsewhere' }], branches: {} } }), null],
+  ];
+  try {
+    await checkRows(rows.map(([name, waits, why]) => ({ name, run: async () => {
+      const repo = await freshRepo();
+      gitIn(repo, 'branch', feature);
+      await freshStore(repo, { id: 'next0001', base: 'next', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature, worktreeRemoved: true, branchKept: true } });
+      await waits(repo);
+      const report = await deletePipeline({ key: 'proj-00000001', id: 'next0001' });
+      assert.deepEqual([(await listLocalBranches(repo)).includes(feature), report.warnings.length], [!!why, why ? 1 : 0], JSON.stringify(report.warnings));
+      if (why) assert.match(report.warnings[0], why);
+    } })));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });

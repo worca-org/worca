@@ -12,6 +12,10 @@ export const SECRETISH_RE = /auth|secret|password|credential|api_?key|(?:^|_)key
 // keep their own copies.
 export const SECRET_HEADER_RE = /authorization|api[-_]?key|token|secret|cookie|password/i;
 
+// A URL query parameter whose value is a credential (`?api_key=…`): the server refuses a typed value for one, and the
+// form ticks its placeholder as secret.
+export const QUERY_SECRET_RE = /^(api[-_]?key|key|token|access[-_]?token|secret|password|auth|sig|signature)$/i;
+
 /** Whether an HTTP header name looks like it carries a credential. SECRET_HEADER_RE (Cookie, a loose token) or,
  *  spelled with underscores, SECRETISH_RE: `auth`, `credential` and a whole `key` word catch the names
  *  SECRET_HEADER_RE misses (X-Auth-Key, X-Access-Key, X-Credential, Ocp-Apim-Subscription-Key). A `key` inside

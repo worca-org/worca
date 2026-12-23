@@ -4,6 +4,8 @@
 // as `loaded`). It reaches the DOM, the timers and the token route only through its arguments, and does nothing until
 // `load`.
 
+import { MAX_SECTIONS, SECTION_ID_RE } from '../../../src/shared/design-names.mjs';
+
 export const FRAME_NS = 'worca-design';
 export const READY_TIMEOUT_MS = 6000;
 export const NAV_GRACE_MS = 1500;
@@ -12,13 +14,10 @@ const VERSION = 1;
 // A cached preview token is dropped this long before the server's `expiresAt`.
 const TOKEN_MARGIN_MS = 60000;
 const MODES = new Set(['build', 'run']);
-// SECTION_ID_RE's source (src/core/design/ids.mjs): a browser module cannot reach src/core.
-const SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const TAG_RE = /^[a-z][a-z0-9-]{0,31}$/;
-// P3's caps (src/core/design/preview/bridge.js): RECT_MAX, MAX_SECTIONS (sectionNodes), MARKS_MAX, PICK_*_MAX,
-// ERR_MESSAGE_MAX. An error code is a short kebab word there; the code cap only bounds a forged one.
+// P3's caps (src/core/design/preview/bridge.js): RECT_MAX, MARKS_MAX, PICK_*_MAX, ERR_MESSAGE_MAX. An error code is a
+// short kebab word there; the code cap only bounds a forged one.
 const RECT_MAX = 2e5;
-const SECTIONS_MAX = 40;
 const MARKS_MAX = 24;
 const PATH_MAX = 512;
 const TEXT_MAX = 200;
@@ -60,7 +59,7 @@ function readReady(d) {
 function readRects(d) {
   if (![d.scrollX, d.scrollY, d.vw, d.vh, d.docH].every((v) => finite(v)) || !Array.isArray(d.sections)) return null;
   const sections = [];
-  for (const s of d.sections.slice(0, SECTIONS_MAX)) {
+  for (const s of d.sections.slice(0, MAX_SECTIONS)) {
     const rect = isObject(s) && isSectionId(s.id) ? rectOf(s.rect) : null;
     if (!rect) return null;
     sections.push({ id: s.id, rect });

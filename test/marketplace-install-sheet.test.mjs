@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { createInstallSheet } from '../ui/public/marketplace/install-sheet.mjs';
-import { createSheet } from '../ui/public/marketplace/layers.mjs';
+import { createSheet } from '../ui/public/design-system/layers.mjs';
 import { SLACK, ATLASSIAN, AZURE, SLACK_CONFIG, AZURE_CONFIG, GH_SOURCE, EMPTY_CONFIG, SHA, MKTS, F, INV, item, ok, fakeApi, fakePage, settle } from './helpers/marketplace-install-fixtures.mjs';
 
 const trackDom = useDomRelease(afterEach);

@@ -1,16 +1,15 @@
 // src/core/workflow-tests/judge-models.mjs — Part 4 (plans/workflow-tests-part4-plan.md D87, D105, P4-Q2): the models that can check
 // criteria (the Claude models of Worca's catalog) and the one Worca suggests: one the workflow's latest tries did not write with, so it
 // does not mark its own work (board 2's hint).
-import { listModels, listModelsNow, claudeAuthForRoles } from '../config.mjs';
+import { listModels, listModelsNow, claudeAuthForRoles, resolveModelEnv } from '../config.mjs';
 import { resolveJobModel, roleUnsetMessage, roleAuthState } from '../model-roles.mjs';
 import { runsOn, connectionLabel } from '../../shared/connections.mjs';
-import { resolveModelEnv } from '../config.mjs';
 import { PROVIDER_MODE_ENV_KEYS } from '../model-env.mjs';
 import { brokerEnabled } from '../broker-client.mjs';
 import { readUserSignIn } from '../engines/claude-sign-in.mjs';
 import { carryOverModelEnv } from '../engines/claude.mjs';
 import { manifestModels } from '../broker-routing.mjs';
-import { findPipelineRowById } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { testError } from './store.mjs';
 import { lastJudgeModel } from './criteria-store.mjs';

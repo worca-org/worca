@@ -186,17 +186,18 @@ function kindsOf(expr) {
 }
 
 /** Every call that records an artifact with no step: `recordArtifact(id, kind, path)` (a fourth argument names the step)
- *  and the harness's `this._artifact(kind, path)` (a third does). */
+ *  and the harness's `_artifact(kind, path)` (a third does), called on `this` or, in the modules it hands work to, on
+ *  `host`. */
 function steplessCalls() {
   const out = [];
   for (const file of [...sources(join(ROOT, 'src')), ...sources(join(ROOT, 'ui'))]) {
     const src = readFileSync(file, 'utf8');
-    const re = /(?<![\w$.])(?<!function\s)recordArtifact\(|\bthis\._artifact\(/g;
+    const re = /(?<![\w$.])(?<!function\s)recordArtifact\(|\b(?:this|host)\._artifact\(/g;
     for (let m = re.exec(src); m; m = re.exec(src)) {
       const lineStart = src.lastIndexOf('\n', m.index) + 1;
       if (/^\s*(\/\/|\*)/.test(src.slice(lineStart, m.index))) continue;     // a comment naming the call
       const args = argsAt(src, m.index + m[0].length - 1);
-      const viaHarness = m[0].startsWith('this.');
+      const viaHarness = !m[0].startsWith('recordArtifact');
       if (args.length >= (viaHarness ? 3 : 4)) continue;                       // names a step: a step's file
       const at = `${relative(ROOT, file)}:${src.slice(0, m.index).split('\n').length}`;
       out.push({ at, expr: args[viaHarness ? 0 : 1], kinds: kindsOf(args[viaHarness ? 0 : 1]) });
@@ -222,11 +223,11 @@ test('RUN_RECORD_KINDS: every kind Worca records with no step is a run record, a
   for (const k of [...RUN_RECORD_KINDS, ...START_KINDS, ...REST]) assert.ok(found.has(k), `no step-less call records ${k}`);
   // The resolved forms: the three constants, the extras ternary and the harness's work wrapper.
   const sites = (k) => calls.filter((c) => c.kinds.includes(k)).map((c) => c.at.split(':')[0]);
-  assert.ok(sites('directions').includes('ui/server.mjs') && sites('directions').includes('src/core/run-harness.mjs'));
+  assert.ok(sites('directions').includes('ui/server/run-control.mjs') && sites('directions').includes('src/core/run-harness.mjs'));
   assert.ok(sites('live-log').includes('src/core/run-harness.mjs'));
-  assert.deepEqual(sites('plan'), ['src/core/artifacts.mjs']);
-  assert.deepEqual(sites('extra'), ['src/core/artifacts.mjs']);
-  assert.deepEqual([...new Set(sites('work'))].sort(), ['src/core/artifacts.mjs', 'src/core/run-harness.mjs']);
+  assert.deepEqual(sites('plan'), ['src/core/runs/run-create.mjs']);
+  assert.deepEqual(sites('extra'), ['src/core/runs/run-create.mjs']);
+  assert.deepEqual([...new Set(sites('work'))].sort(), ['src/core/run-teardown.mjs', 'src/core/runs/run-lookup.mjs']);
   assert.deepEqual(sites('pipeline'), ['src/core/run-harness.mjs']);
   // A step's file of any kind is left out: the harness's variable-kind record names its step.
   assert.equal(calls.some((c) => c.expr === 'kind'), false);

@@ -1,19 +1,23 @@
 // Re-create a finished run's worktree from its branch on demand (issue #529).
-// DB-aware orchestration like pipeline-delete.mjs; worktree.mjs stays DB-free.
+// DB-aware orchestration like pipeline-delete.mjs; worktree.mjs reads no run itself (its registry asks runs/freed-branches.mjs).
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { dirname, basename, join, resolve } from 'node:path';
+import { mkdir, readdir } from 'node:fs/promises';
+import { dirname, basename, join, relative, resolve, sep } from 'node:path';
 import { getDb, tx } from './db.mjs';
-import { pathInside } from './fs-scope.mjs';
+import { asGitWrites, pathInside } from './fs-scope.mjs';
 import { worcaHome } from './projects.mjs';
-import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch, runGitCapture } from './worktree.mjs';
+import { checkoutNameIn, commitOf, createWorktree, removeWorktree, snapshotWorktreePatch, withUncommittedWork } from './worktree.mjs';
+import { forgetGoneWorktrees, holderText, removingWorktreesIn, worktreePathForBranch } from './worktree-registry.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
-import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
-  readStoreMeta, runRootSweepLookups, projectDirOfRow as projectDirOfSavedRow } from './artifacts.mjs';
+import { findPipelineRowById, readStoreMeta, projectDirOfRow as projectDirOfSavedRow } from './runs/run-rows.mjs';
+import { branchRecordsOf, retainedWorkFor, checkoutRecordsFor, folderApplyRetainFor } from './runs/run-state.mjs';
+import { isPersons } from './runs/freed-branches.mjs';
+import { retainedWorkPatchName } from './results.mjs';
+import { copyRegularFile } from './regular-file.mjs';
+import { openFolder } from './real-folder.mjs';
+import { readPrState, appendAuditById } from './runs/run-record.mjs';
 import { isNoProjectKey, NO_PROJECT_NAME } from '../shared/no-project.mjs';
 import { branchExists, branchPushedTo, restoreBranchFromRemote, prLifecycleState } from './git-info.mjs';
 import { actionsSettings } from './settings.mjs';
@@ -24,21 +28,26 @@ import { fastForwardTo } from './git-sync.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
 
-const execFileP = promisify(execFile);
 const runLocks = createKeyedQueue();
 /** One job per run at a time in this process: a double click is safe, and Update branch (#620) never races a Check out or
- *  a Discard of the run. */
-export const withRunLock = (id, fn) => runLocks.run(id, fn);
+ *  a Discard of the run. The name of a run's folder names the same run (findPipelineRowById). */
+export const withRunLock = (id, fn) => {
+  let row = null;
+  try { row = findPipelineRowById(id); } catch { /* no database: the name as it is */ }
+  return runLocks.run(row?.id ?? id, fn);
+};
 const cerr = (msg, code, extra = {}) => Object.assign(new Error(msg), { code, ...extra });
 const parse = (t) => { if (t && typeof t === 'object') return t; try { return JSON.parse(t); } catch { return null; } };
 /** D27: git prints realpaths; the Worca home or a temp dir may sit behind a symlink (/var → /private/var). */
 export const canon = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const compared = (p) => asGitWrites(canon(p));
+const samePlace = (a, b) => compared(a) === compared(b);
 
 /** Runs with a live action process or an open terminal (#573): the cap and until-pr never touch their checkout. */
 export const busyRunIds = (extra = []) => new Set([
   ...busyRunIdsFromPidFile(actionsPidFile(worcaHome())), ...busyRunIdsFromPidFile(terminalPidFile(worcaHome())), ...extra]);
 
-/** The project dir of a single-project row, exactly as rowToState derives it (artifacts.mjs). Workflow tests 3a
+/** The project dir of a single-project row, exactly as rowToState derives it (runs/run-state.mjs). Workflow tests 3a
  *  (final review C1): a test try ran in Worca's copy of the project, so its row resolves there (store.mjs runProjectDir),
  *  never to the person's folder. */
 const projectDirOfRow = (row) => projectDirOfSavedRow(row);
@@ -85,12 +94,6 @@ function assertEligible(row, isLive) {
   if (retainedWorkFor(row)) throw cerr('This run kept uncommitted work in its worktree. Recover or discard it first.', 'RETAINED');
 }
 
-/** Drop registrations whose folder is gone, so a hand-deleted checkout never reads as "checked out elsewhere". */
-async function pruneWorktrees(projectDir) {
-  if (!gitAvailable()) return;
-  await execFileP('git', ['worktree', 'prune'], { cwd: projectDir, windowsHide: true }).catch(() => {});
-}
-
 /**
  * Check out a finished run. Idempotent. `members` limits a workspace run to those keys.
  * Returns { members:[{projectKey, worktreeDir, branch, state, external?}], warnings }.
@@ -121,20 +124,21 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
       const feature = m.br?.feature;
       if (!feature || !m.projectDir) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
       const target = checkoutPathFor(row, m);
-      await pruneWorktrees(m.projectDir);
+      await forgetGoneWorktrees(m.projectDir, { dir: target, branch: feature });   // a hand-deleted one is not "checked out elsewhere"
       const holder = await worktreePathForBranch(m.projectDir, feature);
-      if (holder && existsSync(target) && canon(holder) === canon(target)) {   // already checked out here (D27)
+      if (holder && existsSync(target) && samePlace(holder, target)) {   // already checked out here (D27)
         kept.push({ m, target: canon(target), feature }); continue;
       }
       // Already linked to this folder (an earlier useExisting): the same link again, not a refusal.
-      const linked = m.br?.checkout?.external && m.br.checkout.dir && holder && canon(m.br.checkout.dir) === canon(holder);
-      if (holder && (useExisting || linked)) { kept.push({ m, target: canon(holder), feature, external: true }); continue; }
-      if (holder) throw cerr(`Can't check out: ${feature} is already checked out in ${holder}. Use that folder, or switch it to another branch and check out again.`, 'BRANCH_CHECKED_OUT', { holder, projectKey: m.projectKey });
+      const linked = m.br?.checkout?.external && m.br.checkout.dir && holder && samePlace(m.br.checkout.dir, holder);
+      if (holder && existsSync(holder) && (useExisting || linked)) { kept.push({ m, target: canon(holder), feature, external: true }); continue; }
+      if (holder) throw cerr(`Can't check out: ${feature} is already checked out in ${holderText(holder)}. Use that folder, or switch it to another branch and check out again.`, 'BRANCH_CHECKED_OUT', { holder, projectKey: m.projectKey });
       if (existsSync(target)) throw cerr(`${target} already exists and is not this run's checkout. Move or delete it, then try again.`, 'TARGET_EXISTS');
-      if (!(await branchExists(m.projectDir, feature))) {
+      const restored = !(await branchExists(m.projectDir, feature));
+      if (restored) {
         const pushed = await branchPushedTo(m.projectDir, feature);
         // A run on its source branch whose own branch is gone: its work landed on the source after a refused merge
-        // back (artifacts.mjs settleLandedMergeBack reads it as merged), so it has no branch, as membersOfRow says of
+        // back (runs/run-state.mjs settleLandedMergeBack reads it as merged), so it has no branch, as membersOfRow says of
         // a recorded merge back.
         if (!pushed && m.br.sameAsSource === true) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
         if (!pushed || !(await restoreBranchFromRemote(m.projectDir, feature, pushed.remote))) {
@@ -152,20 +156,29 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
       if (process.platform === 'win32' && dir.length > 120) {
         warnings.push(`The checkout path is ${dir.length} characters long; node_modules inside it may pass Windows' 260-character limit. Enable long paths or move the Worca home.`);
       }
-      kept.push({ m, target: dir, feature, fresh: true });
+      kept.push({ m, target: dir, feature, restored, fresh: true });
     }
     if (kept.length) {
       // D27: the stamped worktreeDir is the path on disk, so a path derived for an old row becomes the record.
       const dirOf = Object.fromEntries(kept.map((k) => [k.m.projectKey, k.target]));
-      stampCheckout(row, dirOf, { at: new Date().toISOString(), by, policy, fresh: kept.filter((k) => k.fresh).map((k) => k.m.projectKey),
-        external: kept.filter((k) => k.external).map((k) => k.m.projectKey) });
       const own = kept.filter((k) => !k.external);
-      if (own.some((k) => pathInside(canon(join(worcaHome(), 'runs', row.id)), canon(k.target)))) await writeCheckoutManifest(row, own, policy);
+      const ownBranch = [];
+      for (const k of own) if (k.restored || await isWhereArchiveSawIt(k)) ownBranch.push(k.m.projectKey);
+      stampCheckout(row, dirOf, { at: new Date().toISOString(), by, policy, fresh: kept.filter((k) => k.fresh).map((k) => k.m.projectKey),
+        external: kept.filter((k) => k.external).map((k) => k.m.projectKey), ownBranch });
+      if (own.some((k) => pathInside(compared(join(worcaHome(), 'runs', row.id)), compared(k.target)))) await writeCheckoutManifest(row, own, policy);
       if (own.length) appendAuditById(row.id, `Checked out ${own.map((k) => `\`${k.feature}\``).join(', ')} (${policy}).`, { actor: by });
       for (const k of kept.filter((x) => x.external)) appendAuditById(row.id, `Linked ${k.target} as the checkout of \`${k.feature}\` (the branch was already checked out there).`, { actor: by });
     }
     for (const k of kept) out.push({ projectKey: k.m.projectKey, worktreeDir: k.target, branch: k.feature, state: 'checked-out', ...(k.external ? { external: true } : {}) });
     return { members: out, warnings };
+}
+
+/** Whether the branch of a run that was archived and restored is still the one Archive looked at: nobody deleted it, and
+ *  nobody committed on it since. */
+async function isWhereArchiveSawIt({ m, feature }) {
+  const seen = m.br.archiveBranch;
+  return !!seen && !seen.gone && await commitOf(m.projectDir, `refs/heads/${feature}`) === seen.tip;
 }
 
 /** Targeted UPDATE (releaseRetainedTargets pattern, pipeline-delete.mjs): never writeState. mutate(br, projectKey). */
@@ -191,8 +204,10 @@ export function updateBranchRecords(rowId, keys, mutate) {
 /**
  * dirOf = { [projectKey]: worktreeDir actually on disk }. `fresh` = keys whose folder was just created:
  * a marker left over from a hand-deleted or half-discarded checkout must not carry `setup: ok` into it (D25).
+ * `ownBranch` = keys whose branch is sure to be the run's: Archive's note about it goes. With the note, a later Archive leaves
+ * the branch alone, for somebody else may have made it since.
  */
-function stampCheckout(row, dirOf, { at, by, policy, fresh = [], external = [] }) {
+function stampCheckout(row, dirOf, { at, by, policy, fresh = [], external = [], ownBranch = [] }) {
   updateBranchRecords(row.id, Object.keys(dirOf), (br, k) => {
     if (external.includes(k)) {
       // A linked folder: its own field, and br.worktreeDir / worktreeRemoved stay as they were. Setup does not
@@ -205,6 +220,7 @@ function stampCheckout(row, dirOf, { at, by, policy, fresh = [], external = [] }
     br.checkout = { at: prev.at || at, by: prev.by || by, policy: prev.policy && prev.policy !== 'on-demand' ? prev.policy : policy,
       setup: prev.setup || { status: 'pending' } };
     br.worktreeDir = dirOf[k];                   // D27: record the real path (derived paths included)
+    if (ownBranch.includes(k)) delete br.archiveBranch;   // pipeline-delete.mjs
     br.worktreeRemoved = false;
   });
 }
@@ -243,13 +259,37 @@ async function writeCheckoutManifest(row, kept, policy) {
   }
 }
 
-/** D14: the pipeline's artifact dir; never the run root, which discard removes. */
-async function patchDirFor(id) {
-  const dir = await runRootSweepLookups().pipelineDirOf(id).catch(() => null);
-  if (dir && existsSync(dir)) return dir;
-  const fallback = join(worcaHome(), 'actions', 'patches', id);
-  await mkdir(fallback, { recursive: true });
-  return fallback;
+/** The checkouts of a run that hold work nobody committed, where no record says that they are kept: a server that stopped
+ *  between the end of a run and the commit of its work left them, and so does a run that is paused or was interrupted. What
+ *  removes a run's folder asks first. */
+export const uncommittedCheckoutsOf = (row) => withUncommittedWork(new Set((row && !row.archived_at && !row.is_test ? branchRecordsOf(row) : [])
+  .filter(([, br]) => br?.worktreeDir && !isPersons(br)).map(([, br]) => br.worktreeDir)));
+
+/** D14: where the patch of uncommitted work goes that Worca removes: never the run root, which discard removes, nor the run's
+ *  own folder, which Archive removes. */
+export async function patchDirFor(id) {
+  const dir = join(worcaHome(), 'actions', 'patches', id);
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
+
+/** The patches in a run's folder that may be the only copy of what they hold: of a checkout or of kept work that was discarded,
+ *  and of what a sandbox run could not give back. */
+const SAVED_PATCH_RE = /^(checkout-discard-.+|retained-work.*|e2b-unapplied-.+)\.patch$/;
+/** Copies them out of `runDir`, the run's folder in the store, before something removes that folder. Not the patch of kept
+ *  work that is on the branch since. Throws when one cannot be copied. @returns {Promise<string|null>} where they are, or null when there is none */
+export async function keepSavedPatches(row, runDir) {
+  const store = join(worcaHome(), 'store');
+  const from = runDir ? await openFolder(store, relative(store, runDir).split(sep)) : null;
+  if (!from) return null;
+  try {
+    const applied = branchRecordsOf(row).filter(([, br]) => br?.retainedApplied).map(([k]) => retainedWorkPatchName(row.target === 'workspace' ? k : null));
+    const names = (await readdir(from.at())).filter((n) => SAVED_PATCH_RE.test(n) && !applied.includes(n));
+    if (!names.length) return null;
+    const dir = await patchDirFor(row.id);
+    for (const n of names) await copyRegularFile(from.at(n), join(dir, n));
+    return dir;
+  } finally { await from.close(); }
 }
 
 /** Stop services (callback), snapshot dirty work, remove the checkout, clear the marker. Branch kept. */
@@ -292,10 +332,13 @@ export function discardCheckout({ id, members = null, force = false, stopService
         const cur = await readRunManifest(runRoot);
         // P5: a pending Folder member of a mixed workspace keeps the root by its copyDir (it has no worktreeDir)
         const left = liveRetainMembers({ members: (cur?.retain?.members || []).filter((x) => !removed.includes(x.projectKey)) });
+        // Its copy keeps the root on the row's word too: an end that never tore the run down wrote no retain for it.
+        const copies = folderApplyRetainFor(findPipelineRowById(row.id));
         if (left.length) await updateRunManifest(runRoot, { retain: { ...cur.retain, members: left } });
-        else await rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id });
+        else if (copies) await updateRunManifest(runRoot, { retain: copies });
+        else if (!(await uncommittedCheckoutsOf(findPipelineRowById(row.id))).length) await removingWorktreesIn(runRoot, membersOfRow(row).map((m) => m.projectDir), () => rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id }));
       }
-      appendAuditById(row.id, `Discarded the checkout${patches.length ? ` (uncommitted changes saved as ${patches.map((p) => basename(p)).join(', ')})` : ''}.`, { actor: by });
+      appendAuditById(row.id, `Discarded the checkout${patches.length ? ` (uncommitted changes saved as ${patches.join(', ')})` : ''}.`, { actor: by });
     }
     if (failure) throw failure;
     return { removed, patches, unlinked };
@@ -330,12 +373,33 @@ function ownedCheckoutsAt({ projectDir, branch, holder }) {
     for (const member of membersOfRow(row)) {
       const held = rec.members.find((x) => x.projectKey === member.projectKey);
       if (!held || held.external === true || held.branch !== branch) continue;
-      if (!member.projectDir || canon(member.projectDir) !== canon(projectDir)) continue;
-      if (canon(held.worktreeDir) !== canon(holder)) continue;
+      if (!member.projectDir || !samePlace(member.projectDir, projectDir)) continue;
+      if (!samePlace(held.worktreeDir, holder)) continue;
       matches.push({ row, rec: held });
     }
   }
   return matches;
+}
+
+/** Git goes on counting a run's checkout as the holder of `branch` after a person deleted its folder by hand, and nothing is
+ *  left for Discard then: every use of the branch would be refused for good. This drops that registration. Only the folder
+ *  a finished run records as its own counts, whichever branch it was on: a gone worktree anywhere else is a person's, on a disk
+ *  that may come back. The person may have moved this one as well, with commits of theirs: dropping the registration takes
+ *  nothing from the branch it held, and that branch is noted first, so that Archive keeps it (runs/freed-branches.mjs).
+ *  Best effort, never throws: what stays registered is refused as before. */
+export async function forgetDeletedCheckouts({ projectDir, branch }) {
+  if (!projectDir || !branch) return;
+  try {
+    const gone = [];
+    const rows = getDb().prepare(`SELECT * FROM pipelines WHERE archived_at IS NULL
+      AND (branch LIKE '%"worktreeDir"%' OR workspace_meta LIKE '%"worktreeDir"%')`).all();
+    for (const row of rows.filter((r) => ENDED_SET.has(r.status))) {
+      for (const { projectDir: dir, br } of membersOfRow(row)) {
+        if (br?.worktreeDir && !existsSync(br.worktreeDir) && dir && samePlace(dir, projectDir)) gone.push(br.worktreeDir);
+      }
+    }
+    if (gone.length) await forgetGoneWorktrees(projectDir, { branch, among: gone });
+  } catch { /* nothing was dropped */ }
 }
 
 /**
@@ -347,6 +411,7 @@ function ownedCheckoutsAt({ projectDir, branch, holder }) {
  * fastForwardTo's, plus `holder` (that run's id) whenever the folder was Worca's checkout. Never throws.
  */
 export async function fastForwardSource({ projectDir, base, to, message = null, busy = null }) {
+  await forgetDeletedCheckouts({ projectDir, branch: base });
   const r = await fastForwardTo(projectDir, { base, to, message });
   if (r.ok || r.kind !== 'in-use' || !Array.isArray(r.paths) || r.paths.length !== 1) return r;
   const holder = r.paths[0];
@@ -367,6 +432,7 @@ export async function fastForwardSource({ projectDir, base, to, message = null, 
 export async function freeBranchCheckout({ projectDir, branch, busy = new Set(), stopServices = async () => {}, by = 'pr-watch' }) {
   if (!projectDir || !branch) throw cerr('projectDir and branch are required', 'BAD_REQUEST');
   if (branch === 'main' || branch === 'master') throw cerr('The default branch cannot be released.', 'MAIN_BRANCH');
+  await forgetDeletedCheckouts({ projectDir, branch });
   const holder = await worktreePathForBranch(projectDir, branch);
   if (!holder) return { released: false };
   const matches = ownedCheckoutsAt({ projectDir, branch, holder });
@@ -380,27 +446,20 @@ export async function freeBranchCheckout({ projectDir, branch, busy = new Set(),
 /**
  * Archive's one-click path: a checkout with nothing uncommitted is released first (services stopped, folder
  * removed, a linked folder only unlinked), so Archive never asks the person to Discard by hand. A checkout with
- * uncommitted edits is left as it was and refused (RETAINED_WORKTREE): archive deletes the run folder, so a
- * discard patch saved there would go with it. No checkout: a no-op. Call it OUTSIDE withRunLock (not re-entrant).
+ * uncommitted edits is left as it was and refused (RETAINED_WORKTREE): Archive never takes work of the person's.
+ * No checkout: a no-op. Call it OUTSIDE withRunLock (not re-entrant).
  */
 export async function releaseCheckoutForArchive({ id, stopServices = async () => {}, by = null }) {
   const row = findPipelineRowById(id);
-  // A live or test row is left to archivePipeline's own refusal; nothing is touched first.
-  if (!row || isTestRow(row) || retainedWorkFor(row) || !ENDED_SET.has(String(row.status || '').toLowerCase())) return { released: [] };
+  // A live, test or archived row is left to archivePipeline's own refusal; nothing is touched first.
+  if (!row || row.archived_at || isTestRow(row) || retainedWorkFor(row) || !ENDED_SET.has(String(row.status || '').toLowerCase())) return { released: [] };
   const recs = checkoutRecordsFor(row)?.members || [];
   if (!recs.length) return { released: [] };
-  for (const rec of recs) {
-    if (rec.external || !existsSync(rec.worktreeDir)) continue;
-    const st = await runGitCapture(rec.worktreeDir, ['status', '--porcelain']);
-    if (!st.ok || st.stdout.trim()) {
-      throw cerr(`cannot archive: the checkout at ${rec.worktreeDir} has uncommitted changes; commit or discard them first`, 'RETAINED_WORKTREE');
-    }
-  }
+  const [dirty] = await withUncommittedWork(recs.filter((rec) => !rec.external).map((rec) => rec.worktreeDir));
+  if (dirty) throw cerr(`cannot archive: the checkout at ${dirty} has uncommitted changes; commit or discard them first`, 'RETAINED_WORKTREE');
   const out = await discardCheckout({ id, force: false, stopServices, by });
-  // An edit landed between the check and the discard: its patch sits in the run folder archive would delete.
-  if (out.patches.length) {
-    throw cerr(`cannot archive: uncommitted changes were found and saved as ${out.patches.join(', ')}; copy them elsewhere before you archive again`, 'RETAINED_WORKTREE');
-  }
+  // An edit landed between the check and the discard.
+  if (out.patches.length) throw cerr(`cannot archive: uncommitted changes were found and saved as ${out.patches.join(', ')}; archive again to go on`, 'RETAINED_WORKTREE');
   return { released: [...out.removed, ...out.unlinked] };
 }
 
@@ -414,14 +473,14 @@ export function listCheckouts() {
 }
 
 export async function enforceCheckoutCap({ max, busy = busyRunIds(), stopServices = async () => {} }) {
-  if (!gitAvailable()) return { evicted: [] };   // force-discard: the patch that saves uncommitted edits needs git
+  if (!gitAvailable()) return { evicted: [] };   // the patch that saves uncommitted edits needs git
   const all = listCheckouts();
   const evicted = [];
   let over = all.length - max;
   for (const c of all) {
     if (over <= 0) break;
     if (busy.has(c.runId)) continue;
-    await discardCheckout({ id: c.runId, force: true, stopServices, by: 'checkout cap' })
+    await discardCheckout({ id: c.runId, stopServices, by: 'checkout cap' })   // edits that cannot be saved keep it
       .then(() => { evicted.push(c.runId); over--; }).catch(() => {});
   }
   return { evicted };
@@ -429,7 +488,7 @@ export async function enforceCheckoutCap({ max, busy = busyRunIds(), stopService
 
 /** until-pr (D11): release checkouts whose PR merged or closed. */
 export async function releaseKeptCheckouts({ busy = busyRunIds(), stopServices = async () => {}, prState = prLifecycleState } = {}) {
-  if (!gitAvailable()) return { released: [] };  // force-discard: the patch that saves uncommitted edits needs git
+  if (!gitAvailable()) return { released: [] };  // the patch that saves uncommitted edits needs git
   const released = [];
   for (const c of listCheckouts().filter((x) => x.policy === 'until-pr' && !busy.has(x.runId))) {
     const pr = readPrState(c.runId);                                     // { url, number, state } | null
@@ -439,8 +498,8 @@ export async function releaseKeptCheckouts({ busy = busyRunIds(), stopServices =
     if (!projectDir) continue;
     const state = await prState({ projectDir, prUrl: pr.url });
     if (state === 'MERGED' || state === 'CLOSED') {
-      await discardCheckout({ id: c.runId, force: true, stopServices, by: `keep policy (PR ${state.toLowerCase()})` });
-      released.push(c.runId);
+      await discardCheckout({ id: c.runId, stopServices, by: `keep policy (PR ${state.toLowerCase()})` })
+        .then(() => { released.push(c.runId); }).catch(() => {});   // edits that cannot be saved keep it; the next hour asks again
     }
   }
   return { released };

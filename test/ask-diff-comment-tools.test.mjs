@@ -7,7 +7,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { defaultCommentDeps } from '../src/core/ask/comment-deps.mjs';
 import { addDiffComment, addDiffCommentReply, getDiffComment, listDiffComments } from '../src/core/diff-comments.mjs';

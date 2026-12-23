@@ -18,15 +18,19 @@ import { clearBindingsForProfile } from '../../../src/core/source-bindings.mjs';
 import { registerTicketUpdatesRoutes } from '../../../src/core/ticket-updates-routes.mjs';
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
 import { randomBytes } from 'node:crypto';
-import { MARKETPLACE_ID_RE, MARKET_JOBS, PLUGIN_NAME_RE, badRequest, broadcast, channelHost, emitPluginsChanged, isTruthy, marketJobFailure, pruneMarketJobs, readInstalledManifest, resolveProjectDir } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { sendMapped } from '../http.mjs';
-export function register(app) {
+import { badRequest, sendMapped } from '../http.mjs';
+
+export function register(app, ctx) {
+
+// CONTRACT §1.7: every open Marketplace tab re-reads its lists after a plugin action (install, update, enable, remove,
+// purge, link, config; P2 adds the marketplace actions).
+function emitPluginsChanged(action) { ctx.emitChanged('plugins-changed', action); }
 
 /** Best-effort worker restart after any plugin mutation (enable/disable,
  *  config save, install, update, uninstall). Never blocks the route. */
 function reloadChatWorkers(name) {
-  channelHost.reloadPlugin(name).catch((err) => {
+  ctx.channelHost.reloadPlugin(name).catch((err) => {
     console.error(`[worca-ui] chat worker reload failed for ${name}: ${err && err.message ? err.message : err}`);
   });
   // The enabled plugins' models decide the broker's plugin slots (plugin-broker-slots.mjs).
@@ -36,7 +40,7 @@ function reloadChatWorkers(name) {
 }
 function requirePlugin(req, res) {
   const name = req.params.name;
-  if (!PLUGIN_NAME_RE.test(name) || !Object.hasOwn(readPluginsLock(), name)) {   // own keys: "constructor" is not installed
+  if (!ctx.PLUGIN_NAME_RE.test(name) || !Object.hasOwn(readPluginsLock(), name)) {   // own keys: "constructor" is not installed
     res.status(404).json({ error: 'plugin not found' });
     return null;
   }
@@ -44,7 +48,7 @@ function requirePlugin(req, res) {
 }
 function requireMarketplace(req, res) {
   const id = req.params.id;
-  if (!MARKETPLACE_ID_RE.test(id) || !Object.hasOwn(readMarketplaces().marketplaces, id)) {
+  if (!ctx.MARKETPLACE_ID_RE.test(id) || !Object.hasOwn(readMarketplaces().marketplaces, id)) {
     res.status(404).json({ error: 'marketplace not found' });
     return null;
   }
@@ -169,7 +173,7 @@ app.get('/api/marketplaces/publish-targets', (_req, res) => {
 // handed in turns out to be a single plugin folder (the natural thing to paste
 // after `Export… → Worca plugin`, issue #421).
 async function linkPluginDir(dir) {
-  const abs = resolveProjectDir(dir);
+  const abs = ctx.resolveProjectDir(dir);
   if (!abs) throw Object.assign(new Error('dir is required'), { code: 'BAD_REQUEST' });
   const v = validatePluginDir(abs);
   if (!v.ok || !v.manifest) {
@@ -194,14 +198,14 @@ const publicMarketJob = (j) => Object.fromEntries(MARKET_JOB_KEYS.map((k) => [k,
 // A typed url can be megabytes (express.json takes 8 MB): a job keeps, and sends to every tab, at most 2 000 characters of it.
 const jobUrlText = (s) => { const r = redactUserinfo(s); return r.length > 2000 ? `${r.slice(0, 1999)}…` : r; };
 function startMarketplaceAddJob(url, plan) {
-  for (const rec of MARKET_JOBS.values()) {
+  for (const rec of ctx.MARKET_JOBS.values()) {
     if (rec.marketId === plan.id && rec.job.state === 'running') return publicMarketJob(rec.job);   // a second click joins
   }
   const job = { id: `mkt_${randomBytes(4).toString('hex')}`, url: jobUrlText(url), state: 'running', phase: 'resolving',
     resolvedUrl: jobUrlText(plan.url), sha: null, done: 0, total: null, plugin: null, error: null, code: null,
     existing: null, marketplace: null, startedAt: new Date().toISOString(), endedAt: null };
-  MARKET_JOBS.set(job.id, { job, marketId: plan.id });
-  const send = () => broadcast({ type: 'marketplace-add-changed', job: publicMarketJob(job) });
+  ctx.MARKET_JOBS.set(job.id, { job, marketId: plan.id });
+  const send = () => ctx.broadcast({ type: 'marketplace-add-changed', job: publicMarketJob(job) });
   const onProgress = (p) => {
     job.phase = p.phase;
     if (p.resolvedUrl !== undefined) job.resolvedUrl = jobUrlText(p.resolvedUrl);
@@ -218,7 +222,7 @@ function startMarketplaceAddJob(url, plan) {
       Object.assign(job, { state: 'done', phase: 'saved', marketplace: withInstalled([entry])[0] });
       emitPluginsChanged('marketplace-add');
     } catch (err) {
-      Object.assign(job, { state: 'error', ...marketJobFailure(err) });
+      Object.assign(job, { state: 'error', ...ctx.marketJobFailure(err) });
     }
     job.endedAt = new Date().toISOString();
     send();
@@ -231,7 +235,7 @@ app.post('/api/marketplaces', async (req, res) => {
   if (!url) return badRequest(res, 'url is required');
   try {
     if (req.body.progress === true) {
-      pruneMarketJobs();
+      ctx.pruneMarketJobs();
       const job = startMarketplaceAddJob(url, checkMarketplaceAdd(url));   // a refusal throws here and is answered below, at once
       return res.status(202).json({ jobId: job.id, job });
     }
@@ -247,8 +251,8 @@ app.post('/api/marketplaces', async (req, res) => {
 });
 
 app.get('/api/marketplaces/jobs/:id', (req, res) => {
-  pruneMarketJobs();
-  const rec = MARKET_JOBS.get(String(req.params.id));
+  ctx.pruneMarketJobs();
+  const rec = ctx.MARKET_JOBS.get(String(req.params.id));
   if (!rec) return res.status(404).json({ error: 'marketplace add job not found' });
   res.json({ job: publicMarketJob(rec.job) });
 });
@@ -293,7 +297,7 @@ app.post('/api/plugins/install', async (req, res) => {
   if (subdir && !/^(?!-)[A-Za-z0-9._-]+(\/(?!-)[A-Za-z0-9._-]+)*$/.test(subdir)) {
     return badRequest(res, 'invalid subdir');
   }
-  const marketplace = typeof body.marketplace === 'string' && MARKETPLACE_ID_RE.test(body.marketplace)
+  const marketplace = typeof body.marketplace === 'string' && ctx.MARKETPLACE_ID_RE.test(body.marketplace)
     ? body.marketplace : undefined;
   try {
     const out = await installPlugin({
@@ -355,7 +359,7 @@ app.post('/api/plugins/:name/enable', (req, res) => {
 app.delete('/api/plugins/:name', async (req, res) => {
   const name = requirePlugin(req, res);
   if (!name) return;
-  const purge = isTruthy(req.query.purge) || !!(req.body && req.body.purge === true);
+  const purge = ctx.isTruthy(req.query.purge) || !!(req.body && req.body.purge === true);
   try {
     // uninstallPlugin also drops the plugin's source bindings (core-side, so
     // the CLI's `worca plugin remove` clears them identically).
@@ -374,7 +378,7 @@ app.delete('/api/plugins/:name', async (req, res) => {
 // when there is nothing to purge.
 app.delete('/api/plugins/:name/data', async (req, res) => {
   const name = req.params.name;
-  if (!PLUGIN_NAME_RE.test(name)) return res.status(404).json({ error: 'plugin not found' });
+  if (!ctx.PLUGIN_NAME_RE.test(name)) return res.status(404).json({ error: 'plugin not found' });
   try {
     const out = await purgePluginData(name);
     emitPluginsChanged('purge');
@@ -404,7 +408,7 @@ app.post('/api/plugins/:name/doctor', async (req, res) => {
 app.get('/api/plugins/:name/config', async (req, res) => {
   const name = requirePlugin(req, res);
   if (!name) return;
-  const manifest = readInstalledManifest(name);
+  const manifest = ctx.readInstalledManifest(name);
   if (!manifest) return res.status(409).json({ error: 'plugin manifest unreadable. Run doctor' });
   const wanted = typeof req.query.profile === 'string' && req.query.profile ? req.query.profile : null;
   if (wanted && !isValidProfileId(wanted)) return badRequest(res, 'invalid profile id');
@@ -467,7 +471,7 @@ app.post('/api/plugins/:name/profiles', (req, res) => {
   const name = requirePlugin(req, res);
   if (!name) return;
   const body = req.body || {};
-  const manifest = readInstalledManifest(name);
+  const manifest = ctx.readInstalledManifest(name);
   if (!manifest) return res.status(409).json({ error: 'plugin manifest unreadable. Run doctor' });
   const source = (manifest.taskSources || []).find((s) => s.id === body.sourceId);
   if (!source) return badRequest(res, 'sourceId does not match a task source of this plugin');
@@ -502,7 +506,7 @@ app.delete('/api/plugins/:name/profiles/:id', async (req, res) => {
   try {
     const name = requirePlugin(req, res);
     if (!name) return;
-    const manifest = readInstalledManifest(name);
+    const manifest = ctx.readInstalledManifest(name);
     if (!manifest) return res.status(409).json({ error: 'plugin manifest unreadable. Run doctor' });
     const sourceId = typeof req.query.sourceId === 'string' ? req.query.sourceId : '';
     const sources = manifest.taskSources || [];
@@ -545,7 +549,7 @@ app.put('/api/plugins/:name/config', async (req, res) => {
     if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) {
       return badRequest(res, 'values must be an object');
     }
-    const manifest = readInstalledManifest(name);
+    const manifest = ctx.readInstalledManifest(name);
     if (!manifest) return res.status(409).json({ error: 'plugin manifest unreadable. Run doctor' });
     // { target: 'modelSecrets', values } writes the plugin-level model secrets
     // (design §9.7) — same write-only semantics, routed by the synthesized schema.
@@ -601,7 +605,7 @@ app.put('/api/plugins/:name/config', async (req, res) => {
 
 // Ticket updates (plans/ticket-updates-design.md §5, D8): the projects you work on and the rules for a finished run, beside the
 // config routes, behind the `ticketUpdates` flag. Tracker ops run here through callSource, never from the browser.
-registerTicketUpdatesRoutes(app, { requirePlugin, readManifest: readInstalledManifest, onChanged: () => emitPluginsChanged('config') });
+registerTicketUpdatesRoutes(app, { requirePlugin, readManifest: ctx.readInstalledManifest, onChanged: () => emitPluginsChanged('config') });
 
 // GET /api/plugins/:name/model-env?id=<modelId> — the RAW manifest env of one
 // plugin model, for the Models view "Edit a copy" prefill (design §9.6).

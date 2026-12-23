@@ -16,7 +16,7 @@ import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 useTempHome(after);
 useSandboxHome(after);
 
-let homeDir, prevHome, srv, base, mod, runs, getDb, store, routes, writeProjectSettings;
+let homeDir, prevHome, srv, base, mod, runs, getDb, store, sequences, writeProjectSettings;
 let dir, gitKey, branch;
 const JSONH = { 'Content-Type': 'application/json' };
 const door = async (b) => {
@@ -41,7 +41,7 @@ before(async () => {
   ({ runs } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
-  routes = await import('../ui/routes/runs/run-sequences.mjs');
+  sequences = mod.runSequences;
   ({ writeProjectSettings } = await import('../src/core/settings-cascade.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
   srv = mod.server;
@@ -82,7 +82,7 @@ function sequenceCard(over = {}, block = {}) {
   store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', card, ...block }] });
   return { askThreadId: thread.id, askCardId: id };
 }
-const fromCard = (link, extra = {}) => routes.startSequenceFromCard({ threadId: link.askThreadId, cardId: link.askCardId, actor: 'pat', ...extra });
+const fromCard = (link, extra = {}) => sequences.startSequenceFromCard({ threadId: link.askThreadId, cardId: link.askCardId, actor: 'pat', ...extra });
 const cardOf = (link) => store.findCard(link.askThreadId, link.askCardId).block;
 const counts = () => ({
   sequences: getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n,

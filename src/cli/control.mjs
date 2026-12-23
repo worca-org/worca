@@ -19,7 +19,7 @@ import { sleep } from '../core/async-util.mjs';
 import { listProjects } from '../core/projects.mjs';
 import { projectKey } from '../core/store.mjs';
 import { getDb } from '../core/db.mjs';
-import { isDeadOwner } from '../core/artifacts.mjs';
+import { isDeadOwner } from '../core/runs/run-ownership.mjs';
 import { enqueuePipelineCommand, reapPipelineCommands, discardPendingPipelineCommands } from '../core/pipeline-commands.mjs';
 import { resolveRunRef } from './runs.mjs';
 

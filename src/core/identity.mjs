@@ -65,6 +65,12 @@ export function isSharedIdentity(source) {
   return source === 'access' || source === 'header';
 }
 
+/** The name of a caller (an answer of resolveIdentity) on a shared sign-in, else null: on a deployment of one person
+ *  nobody owns a chat, a preset or a key. */
+export function sharedNameOf(caller) {
+  return isSharedIdentity(caller.source) ? caller.name : null;
+}
+
 const PLATFORM_NAMES = { slack: 'Slack', telegram: 'Telegram', discord: 'Discord', teams: 'Teams', msteams: 'Teams' };
 
 /** The actor for a chat command: "ada via Slack" (sanitised like every other value), or
@@ -80,10 +86,14 @@ const SOURCES = Object.freeze(['access', 'header', 'operator', 'local']);
 
 /** Who started a run and the identity source that named them: { startedBy, startedBySource }. A fired ticket
  *  (`internal`, never from HTTP) credits whoever clicked "Run now", else the person stored with it; an in-process start
- *  brings its own name (req._startedBy); a request is its resolved identity. A source nobody named is null. */
-export function startOrigin(req, { internal = null, stored = {} } = {}, env = process.env) {
+ *  brings its own name (`startedBy`); else it is the caller, an answer of resolveIdentity. A source nobody named is null. */
+export function callerStartOrigin({ caller, startedBy, startedBySource }, { internal = null, stored = {} } = {}) {
   const named = (name, source) => (typeof name === 'string' && name ? { startedBy: name, startedBySource: SOURCES.includes(source) ? source : null } : null);
   if (internal) return named(internal.runNowBy, internal.runNowBySource) || named(stored.startedBy, stored.startedBySource) || { startedBy: null, startedBySource: null };
-  const who = resolveIdentity(req, env);
-  return named(req._startedBy, req._startedBySource) || { startedBy: who.name, startedBySource: who.source };
+  return named(startedBy, startedBySource) || { startedBy: caller.name, startedBySource: caller.source };
+}
+
+/** callerStartOrigin for a request; an in-process one names its starter in `req._startedBy`. */
+export function startOrigin(req, ticket = {}, env = process.env) {
+  return callerStartOrigin({ caller: resolveIdentity(req, env), startedBy: req._startedBy, startedBySource: req._startedBySource }, ticket);
 }

@@ -18,7 +18,7 @@ import { demoAskReply, demoChunks } from '../demo-scenario.mjs';
 import { runMockDesign } from './mock-design.mjs';
 import { abortError } from '../async-util.mjs';
 import { parseJsonOr } from '../json-file.mjs';
-import { validateDesignQuestions } from '../ask/design-payload.mjs';
+import { validateDesignQuestions } from '../design/chat/design-payload.mjs';
 
 export const MOCK_SPAWN_LOG_MAX = 500;
 export const mockSpawnLog = [];
@@ -199,7 +199,7 @@ const ASK_HANDOFF_BLOCK_RE = /^Conversation so far in this chat\.[^\n]*\n(`{4,})
 // Freeform chat context (ask/prompt.mjs renderChatContextPrompt): someone else's quoted messages after the user's words;
 // the mock answers the user's own words (forged delimiters inside are neutralised, so the first end is its own).
 const ASK_CHAT_CONTEXT_BLOCK_RE = /\s*\[chat context\][\s\S]*?\[\/chat context\]/;
-// Design chat (ask/design-payload.mjs renderDesignBlock): the open design's state and pins. A turn carrying it takes
+// Design chat (design/chat/design-payload.mjs renderDesignBlock): the open design's state and pins. A turn carrying it takes
 // the design arm; the mock answers the person's words, so the block is stripped from them (forged markers inside are
 // rewritten, so the first end is its own).
 const DESIGN_CHAT_BLOCK_RE = /\[design chat\][\s\S]*?\[\/design chat\]\s*/;

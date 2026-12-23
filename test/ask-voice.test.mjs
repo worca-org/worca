@@ -9,8 +9,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { fakeClock } from './helpers/design-clock.mjs';
-import { readFileSync } from 'node:fs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { createVoiceController, webAudioPlayer, MERGE_GRACE_MS, READ_ONLY_ASK_TOOLS, mergeSafeBlock } from '../ui/public/ask-voice.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { SPOKEN_FALLBACK_LINE } from '../src/shared/speech.mjs';
 
 function fakeVad() {
@@ -1218,11 +1219,13 @@ test('merge: a misfire, a filler or noise cancels nothing; a hold defers the rep
 });
 
 test('M15: READ_ONLY_ASK_TOOLS are real read-only Ask tools; mergeSafeBlock fails closed', async () => {
-  const src = readFileSync(new URL('../src/core/ask/tools.mjs', import.meta.url), 'utf8');
+  const parts = { limits: ASK_LIMITS, redact: (s) => s, listPresets: () => [], scripts: {}, composer: {}, models: {}, proxy: {}, actions: {},
+    web: { search() {} }, files: {}, commands: {}, chatActions: {} };
+  const askTools = new Set(['ask', 'composer'].flatMap((askMode) => createAskTools({ ...parts, askMode }).list().map((d) => d.name)));
   assert.ok(Object.isFrozen(READ_ONLY_ASK_TOOLS));
   assert.equal(MERGE_GRACE_MS, 10_000);
   for (const n of READ_ONLY_ASK_TOOLS) {
-    assert.ok(src.includes(`name: '${n}'`), `${n} is an Ask tool`);
+    assert.ok(askTools.has(n), `${n} is an Ask tool`);
     assert.doesNotMatch(n, /^(propose_|draft_)/);
   }
   await checkRows([

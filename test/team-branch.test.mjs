@@ -10,6 +10,7 @@ import { git, makeOrigin, cloneAs, installFailingClientHooks, useGitSandbox } fr
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
@@ -147,6 +148,10 @@ test('ensureBranchWorktree: a second try after a half-made folder, a broken chec
   rmSync(dir, { recursive: true });
   setUp({ adds: [fails, fails] });
   await assert.rejects(ensure(), { code: 'WORKTREE_FAILED', message: 'fatal: could not create the checkout', stderr: fails.stderr });
+  setUp({ adds: [{ ...fails, replaced: true }, ok] });
+  rmSync(dir, { recursive: true });
+  await assert.rejects(ensure(), { code: 'WORKTREE_FAILED' });
+  assert.deepEqual([tries, existsSync(dir)], [[false], true], 'what took its place meanwhile is somebody\'s: it stays, and there is no second try');
   rmSync(dir, { recursive: true });
   setUp({ fetch: failed('fatal: unable to access origin\nmore') });
   await assert.rejects(ensure(), { code: 'FETCH_FAILED', message: 'fatal: unable to access origin', stderr: 'fatal: unable to access origin\nmore' });
@@ -346,6 +351,22 @@ test('a workspace whose metrics and policy have different homes: each is asked a
   const asked = async (all) => { const paths = (await all()).map((r) => r.path); return [metricsHome, policyHome].filter((p) => paths.includes(p)); };
   assert.deepEqual(await asked(discoverAllMetrics), [metricsHome]);
   assert.deepEqual(await asked(discoverAllPolicies), [policyHome]);
+});
+
+test('a broken team checkout, or one whose folder is gone, is made again; the person\'s own worktree out of reach stays', { skip }, async () => {
+  const { bare, dir } = await project('own-worktree');
+  await enableTeamPolicy(cloneAs(root, 'mate', bare, 'own-worktree'), { mode: 'here' });
+  assert.equal((await fetchTeamBranch(dir, POLICY_BRANCH)).ok, true);
+  const own = worktreeOutOfReach(dir, 'theirs');
+  const wt = join(root, 'own-worktree-policy');
+  await ensureBranchWorktree(wt, dir, POLICY_BRANCH);
+  rmSync(join(wt, '.git'), { force: true });
+  await ensureBranchWorktree(wt, dir, POLICY_BRANCH);
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), git(bare, 'rev-parse', POLICY_BRANCH));
+  rmSync(wt, { recursive: true, force: true });
+  await ensureBranchWorktree(wt, dir, POLICY_BRANCH);
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), git(bare, 'rev-parse', POLICY_BRANCH));
+  own.assertKept('a team branch');
 });
 
 test('samePath: one project, however its folder is spelled', { skip }, async () => {

@@ -308,7 +308,7 @@ test('style.css: the well pans with a grab cursor and selects no text, its clust
   for (const rule of [
     '.gv-well{user-select:none;-webkit-user-select:none;}',
     '.gv-well .gv-stage,.gv-well .gv-world .node{cursor:grab;}',
-    '.gv-well .gv-stage.panning,.gv-well .gv-stage.panning *{cursor:grabbing !important;}',
+    '.gv-stage.panning,.gv-stage.panning *{cursor:grabbing !important;}',   // one rule for every graph
     '.gv-well > .gv-nav{right:12px;bottom:12px;}',
   ]) assert.ok(css.includes(rule), `missing: ${rule}`);
   assert.doesNotMatch(css, /\.chat-convo \.ask-msg \.gv-well\{/, 'no rule widens a chat graph well past its card');

@@ -92,3 +92,16 @@ export function gateRead(match) {
   });
   return { atGate, release: () => release(), restore };
 }
+
+/** Hold the FIRST fs.promises.open of a path matching `match` (readRegularText opens this way): it opens after release(). */
+export function gateOpen(match) {
+  let reached, release;
+  const atGate = new Promise((r) => { reached = r; });
+  const gate = new Promise((r) => { release = r; });
+  let armed = true;
+  const restore = patchFs('open', (orig) => async (p, ...a) => {
+    if (armed && match(String(p))) { armed = false; reached(); await gate; }
+    return orig(p, ...a);
+  });
+  return { atGate, release: () => release(), restore };
+}

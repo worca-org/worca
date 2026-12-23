@@ -2,20 +2,13 @@
 // The usage-limit pause notice's model (states A–D). Every case passes `now` explicitly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LIMIT_RESUME_MARGIN_MS as CORE_MARGIN } from '../src/core/recoverable-error.mjs';
-import {
-  LIMIT_RESUME_MARGIN_MS, limitNoun, resumeTicketOf, limitNotice, countdownText,
-} from '../ui/public/limit-notice.mjs';
+import { limitNoun, resumeTicketOf, limitNotice, countdownText } from '../ui/public/limit-notice.mjs';
 
 const t = (hhmm) => Date.parse(`2026-10-11T${hhmm}:00Z`);
 const NOW = t('13:46');
 const RESET = '2026-10-11T15:00:00Z';
 const WHOSE = "Claude's ";
 const DETAIL = 'Claude hit its session limit';
-
-test('the browser mirror of the resume margin equals the core constant', () => {
-  assert.equal(LIMIT_RESUME_MARGIN_MS, CORE_MARGIN);
-});
 
 test('limitNoun reads the noun from the pause detail', () => {
   assert.equal(limitNoun('You have hit your weekly limit'), 'weekly limit');

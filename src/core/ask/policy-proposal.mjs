@@ -351,7 +351,7 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
 }
 
 /** The chat's scope as the target of a change that names none, for the kinds that fit it.
- *  The tool (tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
+ *  The tool (policy-tools.mjs) and the turn that mints the card (turn.mjs) both fill it here, so the card is what the model was told. */
 export function pin(input, pinnedScope) {
   const inp = isObj(input) ? input : {};
   if (str(inp.projectKey) || str(inp.workspaceId)) return inp;

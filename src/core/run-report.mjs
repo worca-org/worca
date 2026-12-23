@@ -36,10 +36,11 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-import {
-  findPipelineRowById, readPipelineStateById, readPipelineExtras,
-  listSubAgents, runDirForRow, totalsFor,
-} from './artifacts.mjs';
+import { findPipelineRowById, runDirForRow } from './runs/run-rows.mjs';
+import { readPipelineStateById } from './runs/run-lookup.mjs';
+import { readPipelineExtras } from './runs/run-record.mjs';
+import { listSubAgents } from './runs/run-parts.mjs';
+import { totalsFor } from './runs/run-state.mjs';
 import { RESULTS_FILE, OVERVIEW_FILE } from './results.mjs';
 import { SEVERITIES, normalizeSeverity } from '../shared/graph/verdict.mjs';
 import { budgetStatus, readCostCapOverride } from './cost-budget.mjs';
@@ -226,7 +227,7 @@ function stepFacts(steps) {
   // No `key`: on v2 rows it is the executionId, which can embed a decomposed task
   // id. nodeId + cycle identifies a step just as well and carries nothing free-text.
   // stepRowToStep OMITS nodeId/agentKey/kind/endedAt when the column is NULL
-  // (artifacts.mjs), hence `?? null` on every one.
+  // (runs/run-state.mjs), hence `?? null` on every one.
   //
   // `agentKey ?? phase` is deliberate: agent_key is the strict field but is a later
   // column, so older v2 rows carry the key only in `phase`. Caveat for a reader — on a
@@ -416,7 +417,7 @@ function failureEvidence({ row, state, steps }) {
     terminal: TERMINAL_STATUSES.has(status),
     interrupted: status === 'interrupted',
     // rowToState sets endReached/warnings ONLY inside the outcome branch
-    // (artifacts.mjs), so probe with `in`, not for truthiness.
+    // (runs/run-state.mjs), so probe with `in`, not for truthiness.
     endReached: state && 'endReached' in state ? !!state.endReached : null,
     warningCount: Array.isArray(state?.warnings) ? state.warnings.length : null,
     failedSteps: failed.map((s) => ({ nodeId: s.nodeId, agentKey: s.agentKey,
@@ -473,7 +474,7 @@ const parseJson = (value) => (typeof value === 'object' ? value : parseJsonOr(va
  * @returns {Promise<object|null>} the payload, or null when the id is unknown
  */
 export async function buildRunReport(pipelineId, opts = {}) {
-  // findPipelineRowById is SYNC and returns the RAW snake_case row (artifacts.mjs).
+  // findPipelineRowById is SYNC and returns the RAW snake_case row (runs/run-rows.mjs).
   const row = findPipelineRowById(pipelineId);
   if (!row) return null;
 

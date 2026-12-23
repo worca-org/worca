@@ -9,11 +9,12 @@
 // a video's motion belongs to their kits, so they add none).
 
 import { join } from 'node:path';
-import { validateDesignPins, pinsPromptLines } from '../ask/design-payload.mjs';
+import { validateDesignPins, pinsPromptLines } from './chat/design-payload.mjs';
 import {
   boardPlanShape, boardShellRule, builderKindBlock, builderKindLines, docPlanShape, docShellRule, leadKindBlock, leadKindLines,
 } from './kind-prompts.mjs';
-import { isBoardKind, isDocKind, isFilmKind, kitFolder, usesSlots } from './kinds.mjs';
+import { MAX_SECTIONS } from './ids.mjs';
+import { isBoardKind, isDeckKind, isDocKind, isFilmKind, kitFolder, usesSlots } from './kinds.mjs';
 
 /** The `.asks/<agentId>.json` shape (C-2, C-5). */
 const ASKS_SHAPE = '{"questions":[{"id":"q1","text":"…","why":"…","options":[{"label":"…","value":"a"}]}]}';
@@ -171,7 +172,7 @@ const BUILDER_DOC_SYSTEM = builderSystem(null, DOC_CRAFT_RULES);
 /** The plan-shape bullets every kind's lead reads (C-2), shared by the web block and the board block. */
 const PLAN_SHAPE_HEAD = 'The plan shape (`kind` is the Kind line of your task):';
 const PLAN_JOB_RULE = '- `job` is one line of at most 24 characters: the label on that builder\'s cursor.';
-const PLAN_IDS_RULE = '- Section ids match /^[a-z][a-z0-9-]{0,31}$/ and are unique, never `tokens`, `global` or a Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9); at most 40 sections.';
+const PLAN_IDS_RULE = '- Section ids match /^[a-z][a-z0-9-]{0,31}$/ and are unique, never `tokens`, `global` or a Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9); at most ' + MAX_SECTIONS + ' sections.';
 const PLAN_PARTS_RULE = '- `parts` names the files a builder writes: `html` always, `css` and `js` when the section needs them.';
 const PLAN_NOTES_RULE = '- `notes` is the shared contract every builder reads, in two lines.';
 
@@ -364,8 +365,8 @@ export function builderSystemPrompt({ kind = 'web', readRoot } = {}) {
 /** M5's section target for one kind: decks one per slide, video one per scene, a web page and a document by Build
  *  fast. */
 export function leadTarget({ kind, fast } = {}) {
-  if (kind === 'presentation' || kind === 'pitch') return 'one section per slide, at most 40';
-  if (kind === 'video') return 'one section per scene, at most 40';
+  if (isDeckKind(kind)) return `one section per slide, at most ${MAX_SECTIONS}`;
+  if (kind === 'video') return `one section per scene, at most ${MAX_SECTIONS}`;
   if (isDocKind(kind)) return fast ? '6 to 20 sections, one per part' : '3 to 8 sections, one per part';
   return fast ? '16 to 32 sections' : '4 to 8 sections';
 }

@@ -71,7 +71,7 @@ test('event and notice text: create / add, applied / failed / declined; a chat s
 });
 
 test('tool: propose_project_change validates in the child and is absent without the bundle', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const t = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, projectChanges: { validateChange: async (inp) => { seen.push(inp); return { ok: true, card: { type: 'project' } }; } } });

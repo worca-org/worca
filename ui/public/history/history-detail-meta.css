@@ -102,7 +102,7 @@
 /* Slice 2: the ⋯'s hidden carriers (index.html .run-menu-carriers); same guard as its siblings
    (.hd-archive[hidden], .hd-report[hidden]). */
 .hd-restore[hidden]{display:none;}
-/* The header cost's breakdown (app.js paintCostBreakdown): the meta line's cost becomes a
+/* The header cost's breakdown (history/cost-popover.mjs paintCostBreakdown): the meta line's cost becomes a
    trigger, its panel hangs off the header card. While it is open the card lifts above the
    sticky tabs. Tokens only; the Away mode row is marked by a
    small amber swatch, never by an accent edge. */

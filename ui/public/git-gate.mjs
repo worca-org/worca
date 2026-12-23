@@ -8,8 +8,9 @@
 //   reactive  onGitChange(fn)                     fn(on) on a flip
 //   anything  document 'worca:git'                detail { available }
 // No data-git attribute (tests, an old shell) reads as on.
+import { GIT_MISSING } from '../../src/shared/git-missing.mjs';
 
-export const GIT_MISSING_TEXT = 'git is not installed on this machine';   // mirrors src/core/git-available.mjs GIT_MISSING.message
+export const GIT_MISSING_TEXT = GIT_MISSING.message;
 
 const docOf = (doc) => doc || globalThis.document;
 const listeners = new Set();   // (on:boolean) => void

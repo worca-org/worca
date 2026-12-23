@@ -336,11 +336,11 @@ test('§5.3 boot: the finished page owns its Resume for a resumable paused row, 
       const row = { ...hd.ROW, status: 'done', target: 'workspace', pr: gh(11),
         members: [gh(11), gh(12, { mergeable: 'CONFLICTING' }), gh(13, { isDraft: true })].map((pr, i) => ({ memberKey: `m${i}`, name: `p${i}`, projectDir: `/tmp/p${i}`, branch: `f${i}`, sourceBranch: 'main',
           survived: true, affected: true, added: 1, removed: 0, pr })) };
-      // A workspace record loads from /api/workspaces/…/runs/:id (app.js historyDetailUrl).
+      // A workspace record loads from /api/workspaces/…/runs/:id (history/history-detail.mjs historyDetailUrl).
       const { doc } = await finishedPage({ row, detail: hd.DETAIL, more: (url) => (url.endsWith(`/runs/${row.id}`) ? hd.ok(hd.DETAIL) : null) });
       const block = doc.querySelector('#hist-detail .hd-header > .run-state-line');
       const host = doc.createElement('div');
-      const run = { status: 'done', pr: row.pr, memberPrs: memberPrsOf(row) };   // as app.js histRun builds the row's run
+      const run = { status: 'done', pr: row.pr, memberPrs: memberPrsOf(row) };   // as runs/run-items.mjs histRun builds the row's run
       host.append(...renderRunsList(doc, buildRunsModel({ history: [{ ...row, run, memo: {}, mtime: NOW - 60000 }], now: NOW })));
       const a = host.querySelector(`a.runs-row[data-pipeline-id="${row.id}"]`);
       assert.equal(a.querySelector('.runs-pr-word').textContent, 'Conflicts · 3 PRs');

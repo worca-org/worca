@@ -21,7 +21,7 @@ export const SLIDES = Object.freeze([
   Object.freeze({ id: 's3', job: 'Ask', status: 'planned', agentId: null }),
 ]);
 
-// The model's OPEN_BUILD: a round with agents at work, or paused on a question.
+// OPEN_BUILD_STATUSES of src/shared/design-names.mjs: a round with agents at work, or paused on a question.
 const LIVE = Object.freeze(['planning', 'building', 'integrating', 'paused']);
 
 /**

@@ -70,7 +70,8 @@ const BANNED = [
   [/(_emit|\.on|\.once)\(\s*['"]phase['"]/, 'the phase event (emitter or listener)', []],
   [/EVENT_NAMES\s*=\s*\[[^\]]*['"]phase['"]/, 'phase in EVENT_NAMES', []],
   [/\bwriteWorkflow\b/, 'the v1 template writer outside workflows.mjs', ['src/core/workflows.mjs']],
-  [/\brunners\.mjs\b|\bchannels\.mjs\b|\bworkflow-validator\.mjs\b/, 'a deleted module', []],
+  // The whole file name: `chat-channels.mjs` is a module of its own.
+  [/(?<![\w-])(?:runners|channels|workflow-validator)\.mjs\b/, 'a deleted module', []],
 ];
 
 /** An allowlist entry is an exact POSIX path, or a directory prefix when it ends in '/'. */
@@ -109,10 +110,21 @@ const KEY_ALLOW = new Set([
   'src/core/auto/recipes.mjs',   // Auto recipes: prompt + mock data (D23 — the ONE Auto module that may name agents)
 ]);
 
+// The engine and the UI's graph code: by folder or by the start of a file name. The harness hands work to modules of its
+// own, named here one by one: a plain `run-` would take in files that name agents as data.
+const ENGINE_CODE = new RegExp(['^src/core/(graph|orchestrator|run-harness|auto)',
+  '^src/core/run-(engine-gate|git-setup|memory|teardown|folder-members|merge-bases|code-graph|text)\\.',
+  '^src/core/(night/harness-night|exec-env/harness-exec|workflow-tests/try-profile|ask-forms|node-pick)\\.',
+  '^src/shared/graph/(assemble|isomorphic|flow-layout)', '^src/shared/run-steps\\.', '^ui/public/(graph|auto-proposal)'].join('|'));
+
 test('no agent-key literal drives engine or UI control flow', () => {
+  const read = files();
+  for (const f of ['src/core/run-engine-gate.mjs', 'src/core/run-teardown.mjs', 'src/core/night/harness-night.mjs', 'src/shared/run-steps.mjs']) {
+    assert.ok(read.includes(f) && ENGINE_CODE.test(f), `${f} is read`);
+  }
   const hits = [];
-  for (const f of files()) {
-    if (KEY_ALLOW.has(f) || !/^src\/core\/(graph|orchestrator|run-harness|auto)|^src\/shared\/graph\/(assemble|isomorphic|flow-layout)|^ui\/public\/(graph|auto-proposal)/.test(f)) continue;
+  for (const f of read) {
+    if (KEY_ALLOW.has(f) || !ENGINE_CODE.test(f)) continue;
     const text = stripComments(readFileSync(f, 'utf8'));
     for (const k of AGENT_KEYS) {
       if (new RegExp(`['"\`]${k}['"\`]`).test(text)) hits.push(`${f}: hardcodes agent key "${k}"`);

@@ -1,5 +1,5 @@
 // src/core/run-resume.mjs
-// Where a saved run resumes, and the error a refused resume carries. The server's Resume (ui/server.mjs resumeRun,
+// Where a saved run resumes, and the error a refused resume carries. The server's Resume (ui/server/resume.mjs resumeRun,
 // the schedule and run-sequence routes) and `worca resume` both ask here, so the CLI refuses the runs the server
 // refuses: a workspace run whose workspace (or one of its members) is gone, a project run whose project is not
 // registered on this machine.

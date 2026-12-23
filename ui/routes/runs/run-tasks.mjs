@@ -4,10 +4,11 @@
 // `taskEntryOf` (src/shared/chat-widgets/facts.mjs): `node` taken out of the item's execution id, `status` the engine's
 // `pending | running | done | error`. No flag: a run's own fact, as `/artifacts` is. A deleted row (kept anonymised for
 // Statistics) and a workflow test try answer 404, as every by-id run read does.
-import { findPipelineRowById, listTasks } from '../../../src/core/artifacts.mjs';
+import { findPipelineRowById } from '../../../src/core/runs/run-rows.mjs';
+import { listTasks } from '../../../src/core/runs/run-parts.mjs';
 import { taskEntryOf } from '../../../src/shared/chat-widgets/facts.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 app.get('/api/runs/:id/tasks', (req, res) => {
   const row = findPipelineRowById(req.params.id);

@@ -6,7 +6,7 @@
 //
 // What a new kind brings itself, beside its row and its name in PATCHABLE_CARD_TYPES and chat-card-types.mjs: the tool
 // (tools.mjs, tool-deps.mjs, and run-events.mjs for a turn a run's end starts), its validator (turn.mjs's deps), what Apply does
-// (CARD_STEPS in ui/routes/chat/thread-cards.mjs), the words of its event (cardEventTexts in ui/server.mjs) and its body
+// (CARD_STEPS in ui/routes/chat/thread-cards.mjs), the words of its event (cardEventTexts in ui/server/ask-events.mjs) and its body
 // on the page (ui/public/chat/change-cards.mjs). Tests go over this table and fail for a kind that lacks one of them.
 //
 //   type         the card's type

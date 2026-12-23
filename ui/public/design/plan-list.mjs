@@ -8,6 +8,7 @@
 // `Could not retry` in its row or card, with the server's word as the title, until the next press. Every string reaches
 // the DOM through `textContent`; a dot's colour is only ever `var(<crew token>)`. Pure: DOM only through `doc`,
 // nothing at import time.
+import { failedTitle } from '../action-errors.mjs';
 import { button, h as make, setAttr } from '../dom.mjs';
 
 const TOKEN_RE = /^--[a-z0-9-]+$/i;
@@ -22,7 +23,7 @@ const STATE_CLASS = {
 };
 
 const RETRY_WAIT = 'Available once the others finish';
-const RETRY_REFUSED = 'Could not retry';
+const retryRefused = (why) => failedTitle(why, 'Could not retry', 'May not have retried');
 
 const tokenVar = (crew) => (typeof crew === 'string' && TOKEN_RE.test(crew) ? `var(${crew})` : '');
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
@@ -132,7 +133,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     e.button.disabled = pending.has(id);
     const ref = refused.has(id);
     e.state.className = ref ? 'dz-retry-err' : '';
-    e.state.textContent = ref ? RETRY_REFUSED : 'stopped';
+    e.state.textContent = ref ? retryRefused(refused.get(id)) : 'stopped';
     setAttr(e.state, 'title', refused.get(id) || null);
   }
 
@@ -149,7 +150,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
       el: make(doc, 'section', 'chat-rc-q chat-q dz-fail'),
       head: make(doc, 'h3', 'chat-rc-q-head'),
       intro: make(doc, 'p', 'gate-intro'),
-      note: make(doc, 'p', 'dz-retry-err', RETRY_REFUSED),
+      note: make(doc, 'p', 'dz-retry-err'),
       foot: make(doc, 'div', 'qpanel-foot gate-actions'),
       retry: button(doc, 'Retry', { size: 'sm', variant: 'primary' }),
       details: button(doc, 'Details', { size: 'sm', variant: 'quiet' }),
@@ -174,6 +175,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     e.retry.disabled = !canRetry || pending.has(id);
     setAttr(e.retry, 'title', canRetry ? null : RETRY_WAIT);
     e.note.hidden = !refused.has(id);
+    e.note.textContent = retryRefused(refused.get(id));
     setAttr(e.note, 'title', refused.get(id) || null);
   }
 

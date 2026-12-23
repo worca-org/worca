@@ -20,123 +20,93 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, basename, dirname, resolve, sep, relative } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { readFile, readdir, mkdir, realpath, stat, lstat, rm } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 
 import { generateTitle, capTitleWords } from './title.mjs';
 import { recordClaudeLimit } from './usage-limits.mjs';
+import { createPipeline, today } from './runs/run-create.mjs';
 import {
-  createPipeline, updatePipelineTitle, appendAudit, appendAuditById, writeState, artifactPaths, slugify, today,
-  recordArtifact, writeClarify, readPipelineExtras, claimPipelineOwnership, touchHeartbeat,
-  clearPipelineOwnership, HEARTBEAT_INTERVAL_MS, upsertSubAgent, newestPlanPath, pipelineRowStamp,
-  claimPausedForStop, claimForResume, findPipelineRowById, readPipelineForResume, isTestPipeline, resolveRerunOf, planRefState,
-} from './artifacts.mjs';
+  updatePipelineTitle, appendAudit, appendAuditById, writeState, writeClarify, readPipelineExtras, pipelineRowStamp,
+} from './runs/run-record.mjs';
+import { slugify } from '../shared/slug.mjs';
+import { recordArtifact } from './runs/artifact-index.mjs';
+import {
+  claimPipelineOwnership, touchHeartbeat, clearPipelineOwnership, HEARTBEAT_INTERVAL_MS, claimPausedForStop,
+  claimForResume, readPipelineForResume,
+} from './runs/run-ownership.mjs';
+import { upsertSubAgent } from './runs/run-parts.mjs';
+import { findPipelineRowById } from './runs/run-rows.mjs';
+import { resolveRerunOf, planRefState } from './runs/run-state.mjs';
 import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch } from './git-info.mjs';
 import { clearStaleGitLocks, staleGitLockNote } from './git-lock.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
-import { inRealFolder, openFolder, removeFolderTree } from './real-folder.mjs';
-import { entryId, gitPathOf, injectedRecordsOf, mountFolder, openCheckout, readMountLinks } from './mount-folder.mjs';
+import { openFolder, removeFolderTree } from './real-folder.mjs';
+import { entryId, gitPathOf, injectedRecordsOf, openCheckout } from './mount-folder.mjs';
 import { copyRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
 import { claimPipelineCommand, discardPendingPipelineCommands, controlCheckIntervalMs } from './pipeline-commands.mjs';
-import {
-  assembleResults, persistResults, persistDiffPatch, buildPerProject, rollupSummary,
-  retainedWorkPatchName,
-} from './results.mjs';
+import { assembleResults, persistResults, persistDiffPatch, buildPerProject, rollupSummary, joinMemberPatches, savedMemberParts } from './results.mjs';
 import { pluginTextLine, reportedAuditLine, reportRunEvent, resolveTaskInput, retryWriteback, sourcePlaceholderTitle, ticketRunTitle } from './sources.mjs';
 import { attachmentsNote, fetchTaskAttachments, taskAttachmentName } from './task-attachments.mjs';
 import { projectKey, projectStorePath, workspaceStorePath, noProjectWorkDir, isNoProjectWorkDir } from './store.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NO_PROJECT_ERRORS, WORK_DIR_NAME, isNoProjectKey } from '../shared/no-project.mjs';
 import { parsePlanRef } from '../shared/plan-input.mjs';
-import { harvestWork, ownWorkDir, WORK_ARTIFACT_KIND } from './no-project-work.mjs';
+import { ownWorkDir } from './no-project-work.mjs';
 import { appendDirection, readDirections, pendingDirections, DIRECTIONS_FILE, DIRECTIONS_KIND, DIRECTIONS_CLOSED } from './directions.mjs';
-import { worcaHome, getProjectByPath, enclosingRepoOf, nestedInRepoMessage, worcaNestedRepoOf, worcaNestedRepoHint } from './projects.mjs';
-import { normalizeWorkMode, workModeOfRow, folderFiles, CHANGES_FILE, CHANGES_PATCH_FILE } from './project-kind.mjs';
+import { worcaHome } from './projects.mjs';
+import { normalizeWorkMode, workModeOfRow, folderFiles } from './project-kind.mjs';
 import { folderMemberFiles } from './folder-members.mjs';
+import { readFolderManifest, folderCopyRoot } from './folder-copy.mjs';
 import {
-  copyFolder, writeFolderManifest, readFolderManifest, manifestHas, scanChanges, buildChangesPatch,
-  writeChangesFiles, writeChangesJson, readChangesFile, sizeLabel, folderCopyRoot,
-} from './folder-copy.mjs';
-import {
-  runRootMode, getProjectsRoot, projectsRootSource,
-  pipelineCostLimitUsd, totalCostLimitUsd, costLimitResetPeriod,
-  memoryCaps,
+  getProjectsRoot, projectsRootSource, pipelineCostLimitUsd, totalCostLimitUsd, costLimitResetPeriod,
+  readSettings as readRawSettings, userTagDimensions, runUserClaudeSettings, awayPerPerson, awayPersonKey,
+  effectiveNetworkWait, runLimits,
 } from './settings.mjs';
-import { hasProjectSetting, resolveSetting } from './settings-cascade.mjs';
-import { roleOf, roleAuthState, modelForJob, resolveJobModel } from './model-roles.mjs';
+import { hasProjectSetting } from './settings-cascade.mjs';
+import { roleOf, roleAuthState, modelForJob } from './model-roles.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
-import { secretPathsFor } from './secret-paths.mjs';
-import { mountDirs, mountMemory, refreshMount, syncBack, memoryTotals, validateMemoryScope, withStoreLock, memoryRulesPath, memoryWorkPath, MEMORY_RULES_REL, MEMORY_INJECTED_ENTRY, memoryLoadedPath, readFrozenSet, frozenManifest, writeFrozenCopies, renderRoleNotes, restoreRulesCopy } from './memory-sync.mjs';
-import { captureProposals } from './memory-proposals.mjs';
-import { createUsageTally, drainMemoryLoads, memoryLoadLogPath, noteOfMemoryRel, recordMemoryUsage, rulesHaveScopedNote } from './memory-usage.mjs';
-import { memoryRoot, listMemory, renderMemoryBlock, bumpScopeState, readScopeState, memoryScopeReport, renderDefragBrief, SANDBOX_SOURCE_PREFIX, isHeldSource } from './memory-store.mjs';
-import { isTeamMemoryOn, refreshTeamLayerWithin, mountTeamLayer, queueTeamChanges, teamChangesFromSync, teamClientText, memoryLoadPlans, loadFilteredDirs } from './memory-team.mjs';
+import { mountDirs, validateMemoryScope, memoryWorkPath, MEMORY_RULES_REL } from './memory-sync.mjs';
+import { memoryRoot } from './memory-store.mjs';
 import { readCostCapOverride, totalWindowSpendUsd, costWindowStart, recordCostDelta } from './cost-budget.mjs';
 import {
-  writeRunManifest, readRunManifest, updateRunManifest, appendRunManifestWarnings, rmGuarded,
-  rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, removeInjectedPaths, stripClaudeMdFence,
-  RETAIN_REASONS, removeRunMcpConfig,
+  readRunManifest, updateRunManifest, appendRunManifestWarnings, rescueModifiedMounts, removeInjectedPaths,
 } from './run-manifest.mjs';
-import { removeRunScratch } from './run-manifest.mjs';
 import { parseJsonOr } from './json-file.mjs';
-import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { manifestEngines, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
-import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow, tracksPath } from './run-context.mjs';
-import { unapprovedAgyMcpStatus, agyMcpRefusalText, agyUserMcpStatus } from './mcpjson-approval.mjs';
+import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, skillsRelFor, tracksPath } from './run-context.mjs';
 import { createRunLogWriter, RUN_LOG_FILE, RUN_LOG_KIND } from './run-log.mjs';
 import { createTelemetryRecorder, TELEMETRY_FILE } from './telemetry/recorder.mjs';
 import { dbPath } from './db.mjs';
-import {
-  detectTools, detectToolsPerProject, runGraphifyUpdate, worktreeGraphInstruction,
-  probeClaudeCapabilities, explainUnspawnableClaude,
-} from './preflight.mjs';
-import { fanoutCap, mapWithCap } from './fanout.mjs';
-import { modelLabelOf, resolveStepModels, observeModelCost, resolveModelCost, modelCostConfig, readTeamMetricsPrefs, modelHasBaseUrlRouting, bridgedModelInfo, catalogHasModel, engineOfModel, enginesOfModel, modelRunsOn, modelConnection, foreignRunModel, modelForEngine, listModels, liveCostRates, listCostRates, estimateCost, resolveModelEnv } from './config.mjs';
-import { getEngine, selectRunEngine, CAPABILITY_FALLBACKS, describeUnattachableMcp } from './engines/index.mjs';
+import { detectTools, probeClaudeCapabilities, explainUnspawnableClaude } from './preflight.mjs';
+import { modelLabelOf, resolveStepModels, observeModelCost, resolveModelCost, modelCostConfig, readTeamMetricsPrefs, modelHasBaseUrlRouting, catalogHasModel, engineOfModel, modelRunsOn, modelConnection, modelForEngine, liveCostRates, listCostRates, estimateCost } from './config.mjs';
+import { getEngine, selectRunEngine } from './engines/index.mjs';
 import { bridgeCallsFor, bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { readGuardrailSet, defaultGuardrailSetId } from './guardrail-store.mjs';
-import { unionGuardrails, guardrailsToPermissionRules, mergePermissionRules, gateRules } from './guardrails.mjs';
+import { unionGuardrails, guardrailsToPermissionRules, mergePermissionRules } from './guardrails.mjs';
 import { collectRequiredSkills, validateSkills, injectSkills, pluginSkillDirs, pluginAssetDirs } from './skills.mjs';
 import { isBrowsableKind, BULK_ARTIFACT_THRESHOLD } from '../shared/artifact-kinds.mjs';
-import { RUN_SWITCH_OPTIONS, awayAnswerCounts } from '../shared/away-mode/labels.mjs';
 import { collectRequiredAssets, stageAssets } from './run-assets.mjs';
 import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from './agent-registry.mjs';
-import {
-  createWorktree, removeWorktree, suggestBranchName, sanitizeBranchName, resolveDefaultBranch,
-  isValidSourceRef, snapshotWorktreePatch, listLocalBranches, worktreeHead, deleteBranchIfAt,
-  reusedBranchBase, isAncestor, withoutIgnored, commitOf, autoMergeBase, dropDiffBaseRefs,
-  newestBaseIn, diffLineCount, pinDiffBase, defaultBranchRef,
-} from './worktree.mjs';
-import { writeReadinessSnapshot } from './repo-readiness/snapshot.mjs';
-import { serialQueue } from './graph/human-evidence.mjs';
-import { deriveBranchName, uniqueBranch } from './naming.mjs';
+import { isAncestor, withoutIgnored } from './worktree.mjs';
 import { flagEnabled } from './flags.mjs';
-import { syncBaseForRun, ensureLocalBranch, fetchRemote, isSafeBranchName, runSyncOptions, INTERACTIVE_TIMEOUT_MS } from './git-sync.mjs';
+import { runSyncOptions } from './git-sync.mjs';
 import { cleanOutcome } from './run-rounds.mjs';
 import { SYNC_EXECUTION_ID } from '../shared/graph/constants.mjs';
 import { readPluginsLock, pluginCurrentDir } from './plugins-lock.mjs'; // §9.4 disabled-plugin hint
 import { classifyError, rateLimitHint, brokerHint, freeDailyHint, limitResetAt, limitScopeOf, untilText } from './recoverable-error.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
 import { preStepVerdict } from './model-guard.mjs';
-import { CODEX_DEFAULT_MODEL, CODEX_COMMAND_RULE_REACH, codexEffortFor } from './engines/codex.mjs';
-import { ENGINE_PROJECT_FILES, ALL_PROJECT_FILES, worcaOwnsProjectFile, excludeLine } from './engines/project-files.mjs';
-import { helperEngineFor, isMockEnv, OPENCODE_ZEN_RE } from './model-env.mjs';
-import { hasCodexEndpoint } from './engines/codex-endpoint.mjs';
-import { hostGuardEnabled } from './host-guard.mjs';
+import { codexEffortFor } from './engines/codex.mjs';
+import { helperEngineFor, isMockEnv } from './model-env.mjs';
 import { isNormalized } from './engines/events.mjs';
 import { createClaudeNormalizer } from './engines/claude-events.mjs';
 import { cachedFreeDailyCounts } from './openrouter-free.mjs';
 import { withBillTo, currentBillTo } from './billing.mjs';
-import { claimRunDir, claimRunExtras, shareFailureReason } from './agent-pool.mjs';
-import { brokerEnabled, brokerEngineRefusal, brokerInfo, personSlots } from './broker-client.mjs';
+import { claimRunExtras, shareFailureReason } from './agent-pool.mjs';
+import { brokerEnabled, brokerInfo, personSlots } from './broker-client.mjs';
 import { mockEnabled } from './claude-runner.mjs';
 import { DEFAULT_BIN as CLAUDE_DEFAULT_BIN } from './engines/claude.mjs';
-import { carryLine } from './workflow-tests/try-carry.mjs';
-import { selectExecEnv, getExecBackend, ExecEnvLostError, ExecEnvSyncError, LOST_HINT } from './exec-env/index.mjs';
-import { instanceTag, remotePreflight, remoteHarnessRefusal, withArticle } from './exec-env/policy.mjs';
-import { RemoteExecEnv, SCRIPT_SUPPORT_FILES } from './exec-env/remote-env.mjs';
-import { acquireSandboxSlot } from './exec-env/slots.mjs';
+import { selectExecEnv } from './exec-env/index.mjs';
 import { priceRelayUsage, relayUsageTotal } from './exec-env/relay-usage.mjs';
-import { resolveRunEnvironment } from './exec-env/project-env.mjs';
-import { execEnvLimit } from './settings.mjs';
 import { modelSlot, manifestModels, manifestNeedsModel, missingCredentials, describeMissing } from './broker-routing.mjs';
 import { syncPluginSlots } from './plugin-broker-slots.mjs';
 import { recoveryDelayMs, sleepAbortable } from './recovery-backoff.mjs';
@@ -150,26 +120,19 @@ import { recordRunMetrics } from './metrics/record.mjs';
 // per-run state, and the off-policy findings the run log names at start.
 import { resolveProjectPolicy, resolveWorkspacePolicy } from './policy/sync.mjs';
 import { teamRunDiscover } from './git-free/team-repo.mjs';
-import { fieldsForRun, effectiveCap, deviationsFor, mcpDeviations } from './policy/effective.mjs';
+import { fieldsForRun, effectiveCap, deviationsFor, mcpDeviations, skillDeviations } from './policy/effective.mjs';
 import { overlayStepModels } from './run-overlay.mjs';
 import { writePolicyState, hasPipelineOverride, readTotalAck } from './policy/state.mjs';
 import { installedPluginsMap, WORCA_VERSION as POLICY_WORCA_VERSION } from './policy/local.mjs';
-import { readSettings as readRawSettings, userTagDimensions, runUserClaudeSettings } from './settings.mjs';
 import { userClaudeSignIn } from './claude-user-settings.mjs';
 import { readRunTags } from './run-tags-store.mjs';
 import { missingRequired } from '../shared/tag-dimensions.mjs';
 import { byActor } from './identity.mjs';
-import { isWorkspaceScanWorkflow, WORKSPACE_RESYNTH_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, AUTO_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
-import { signInRefusalText, roleUnsetRefusalText } from './factory-models.mjs';
+import { capabilitiesOf, WORKSPACE_RESYNTH_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 import { agentIdentity } from './agent-user.mjs';
-import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText, cachedTeamFor } from './mcp/registry.mjs';
+import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText } from './mcp/registry.mjs';
 import { loadCatalog } from './mcp/catalog.mjs';
-import { pretendServers, pretendLayer, noteSeenServers, CONNECTOR_CALLS_FILE } from './workflow-tests/connectors.mjs';
-import { runShellStep, tryShellEnv, writeTrySetup, TRY_SETUP_STAGE } from './workflow-tests/shell-step.mjs';
-import { claudeReadsStructuredDeny, tryGitEnv, withSafeGitArgs } from './workflow-tests/try-guard-env.mjs';
-import { stripProjectClaudeSettings, stripMountedSkillHooks, stripSetSkillHooks, PLUGINS_OFF_STAGE } from './workflow-tests/project-claude-settings.mjs';
-import { setupFailedText } from '../shared/workflow-tests/project-text.mjs';
-import { writeTryExcludes, readTryExcludes } from './workflow-tests/try-excludes.mjs';
+import { tryProfileOf } from './workflow-tests/try-profile.mjs';
 import { MCP_STARTUP_MS } from './mcp/timeouts.mjs';
 import { keepListNames } from './mcp/keep-list.mjs';
 import { expandMcpDenyRules } from './mcp/deny.mjs';
@@ -178,11 +141,8 @@ import { materializeSkillMount } from './skills-registry/mount.mjs';
 import { skillHostFacts } from './skills-registry/host.mjs';
 import { SKILL_PROBLEM_REASONS, skillSkipMessage, skillSkipReasonText, skillLayerText, skillHooksIgnoredText } from './skills-registry/texts.mjs';
 import { skillMdFields } from './skills-registry/inspect.mjs';
-// Skills registry P5 adds `skillDeviations` (policy/effective.mjs); read through the namespace so this module loads
-// without it (no Team-skill deviations until P5 lands).
-import * as policyEffective from './policy/effective.mjs';
 import { createRedactor } from './redact.mjs';
-import { buildRunCommitMessage, readCommitSummary, readStagedChanges } from './commit-message.mjs';
+import { readCommitSummary } from './commit-message.mjs';
 import { finalizeWorkspaceScan, WORKSPACE_GRAPH_FILE } from './workspace-scan-run.mjs';
 import { readWorkspaceMap, resynthBlocker } from './workspaces.mjs';
 import { STORED_MAP_FILE } from './workspace-map/join.mjs';
@@ -190,29 +150,16 @@ import { redactSecrets } from '../shared/workspace-map/redact.mjs';
 import { proseHead, redactAskText, redactHead, redactTail } from './ask/redact.mjs';
 // Night mode (src/core/night/*): a decider answers the open question while the user is away.
 import { effectiveNightConfig } from './night/effective.mjs';
-import { nightState, decideDelayMs, nightAnchorMs, runAllowed } from './night/activation.mjs';
-import { decideAsk } from './night/decider.mjs';
-import { planRule } from './night/strategies.mjs';
 import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
-import { runNightAnalysis, readMemoryText } from './night/analysis.mjs';
-import { resolveDeciderPair } from './night/decider-model.mjs';
-import { writeNightDecision, countNightDecisions, nightCounts, nightGateCycles, nightSpendSinceUsd } from './night/store.mjs';
-import { NIGHT_ACTOR, NIGHT_TOGGLES, nightNeverDecides } from './night/config.mjs';
-import { nightModeToggleFor, nightModeHereSinceFor, personAwayStatus, awayPerPerson, awayPersonKey, effectiveNetworkWait, runLimits } from './settings.mjs';
+import { NIGHT_ACTOR, NIGHT_TOGGLES } from './night/config.mjs';
 import { acquireRunSlot } from './run-slots.mjs';
-import { seedNodeModules } from './dep-seed.mjs';
 import { probeTargetForModel, probeReachable, hostOf } from './upstream-probe.mjs';
 import { waitForNetwork, NETWORK_ACTOR } from './network-wait.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool-name.mjs';
-import { usageLimitSwitches, engineList, engineLabel, engineReportsCost, SESSION_SUBAGENTS_VERIFIED } from '../shared/engine-switch.mjs';
+import { usageLimitSwitches, engineList, engineReportsCost } from '../shared/engine-switch.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
-import { resolveSessions } from '../shared/graph/sessions.mjs';
-import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
-import { chooseSessionMode, CLAUDE_AGENTS_FILE_MIN } from './session-mode.mjs';
-import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from './engines/session-dispatch.mjs';
-import { HOST_MAIN_THREAD_GUARD, HOST_GUARD_CONTEXT_FIELD, SESSION_SHARED_RUNTIME } from './session-host.mjs';
-import { effortOn, runsOn, connectionLabel } from '../shared/connections.mjs';
+import { effortOn, connectionLabel } from '../shared/connections.mjs';
 import { readyEnginesCached } from './engines/ready-cache.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
 import { guardedGitEnv } from './git-guard.mjs';
@@ -246,22 +193,20 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
   return null;
 }
 
-/**
- * `attr` marking a log line whose text came from a subprocess's stderr.
- *
- * ONE convention for every subprocess worca spawns — the agent CLI (framed
- * line-by-line by claude-runner), git (`_git`), and graphify. It records the
- * origin CHANNEL, never the severity: each call site keeps the level it already
- * had, because these git/graphify lines are worca's own summaries of a failure,
- * not raw stderr echoes. Frozen and shared: `_log` only reads from `attr`.
- */
-const ERR_STREAM = Object.freeze({ stream: 'err' });
 // The setup stage while a git run makes its worktree: defined in a leaf module the workflow-test runner reads, re-exported here.
 import { WORKTREE_STAGE } from './setup-stages.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, autoChoice, autoAnswerPayload } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
-import { ENDED_SET } from '../shared/run-status.mjs';
-import { isObj } from '../shared/is.mjs';
-export { WORKTREE_STAGE };
+import { nightDeskOf } from './night/harness-night.mjs';
+import * as harnessExec from './exec-env/harness-exec.mjs';
+import * as engineGate from './run-engine-gate.mjs';
+import * as runMemory from './run-memory.mjs';
+import * as runFolders from './run-folder-members.mjs';
+import * as codeGraph from './run-code-graph.mjs';
+import * as mergeBases from './run-merge-bases.mjs';
+import * as gitSetup from './run-git-setup.mjs';
+import * as runTeardown from './run-teardown.mjs';
+export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, autoChoice, autoAnswerPayload };
 
 /** Consecutive failed state writes that pause a running run (3.6). */
 const PERSIST_FAILURE_PAUSE = 3;
@@ -274,48 +219,11 @@ function runningPoint(rp) {
   return kept;
 }
 
-/** The `: <stderr>` suffix for a failed subprocess result, or '' when it said
- *  nothing. runGraphifyUpdate already returns its child's stderr and the log
- *  line used to drop it — tagging a line as stderr-derived while discarding the
- *  stderr would make the tag a lie. Clipped: a build failure can be verbose. */
-function errDetail(res, max = 200) {
-  const text = (res?.stderr || '').trim().replace(/\s+/g, ' ');
-  return text ? `: ${clip(text, max)}` : '';
-}
-
-/** How a check names its harness: 'engine codex', and on a run whose steps use more than one harness the steps on it,
- *  'engine codex (Plan, Review Implementation)' (RunHarness#_harnessPlan's `steps`, empty on a one-harness run). */
-function enginePrefix(name, steps = []) {
-  return Array.isArray(steps) && steps.length ? `engine ${name} (${steps.join(', ')})` : `engine ${name}`;
-}
-
-/** The engine gate's refusal (RunHarness#_engineGate): a plain error, no recovery class.
- *  `engineRefused` lets engineStartRefusal tell a preflight refusal from any other error; `engine` names the harness. */
-function engineRefusal(name, why, steps = []) {
-  return Object.assign(new Error(`${enginePrefix(name, steps)}: ${why}`), { errorClass: null, engineRefused: true, engine: name });
-}
-
-/** A rule list for a log line: the first three rules, then how many more. */
-function ruleList(rules) {
-  const all = Object.values(rules || {}).flat().filter((r) => typeof r === 'string');
-  return all.slice(0, 3).join(', ') + (all.length > 3 ? ` (+${all.length - 3} more)` : '');
-}
-
-/** A list of rules for a log line: the first three, then how many more. */
-function ruleNames(list) {
-  return list.slice(0, 3).join(', ') + (list.length > 3 ? ` (+${list.length - 3} more)` : '');
-}
-
-/** Whether a permission-rules object carries any rule at all. */
-function hasPermissionRules(rules) {
-  return !!rules && Object.values(rules).some((a) => Array.isArray(a) && a.length);
-}
-
 /** #620: the `branch.resolves` marker of a Resolve-in-a-pipeline run, or null. */
 const validResolves = (r) => (r && typeof r === 'object' && typeof r.runId === 'string' && r.runId
   ? { runId: r.runId, member: typeof r.member === 'string' && r.member ? r.member : null } : null);
 
-/** A conflict run's `branch.mergeIn` (the ref its brief tells the agent to merge), or null. Server-only (req._mergeIn),
+/** A conflict run's `branch.mergeIn` (the ref its brief tells the agent to merge), or null. Server-only (the run start's origin.mergeIn),
  *  never from HTTP. The ref reaches git argv, so it is a plain ref name: no leading '-', no '..'. */
 const validMergeIn = (m) => {
   const ref = m && typeof m === 'object' ? m.ref : null;
@@ -324,7 +232,7 @@ const validMergeIn = (m) => {
   return { ref };
 };
 
-/** Shaper s5 (D4, D21): the `branch.roundOf` marker of a round, or null. Server-only (req._roundOf), never from HTTP.
+/** Shaper s5 (D4, D21): the `branch.roundOf` marker of a round, or null. Server-only (the run start's origin.roundOf), never from HTTP.
  *  A Watch PR fix round also keeps `by: 'watch'`, its trigger `kinds` and its `outcome`, so a resume keeps them. */
 const ROUND_KINDS = new Set(['checks', 'comments', 'changes', 'conflict', 'behind']);
 const validRoundOf = (r) => {
@@ -336,24 +244,6 @@ const validRoundOf = (r) => {
   if (o) out.outcome = o;
   return out;
 };
-
-/** The parenthetical of a workspace member's teardown audit line. Scan + kept wording is
- *  unchanged; an unchanged member's dropped branch says why. */
-function memberBranchNote(branch, { readOnly, dropped, merged = false }) {
-  if (merged) return `deleted branch \`${branch}\`; merged back into its source`;
-  if (readOnly) return `deleted branch \`${branch}\``;
-  if (dropped) return `deleted branch \`${branch}\`; no changes`;
-  return `kept branch \`${branch}\``;
-}
-
-/** attr for a log line whose text embeds subprocess output: ERR_STREAM only
- *  when the subprocess actually said something on stderr. A `|| 'exit N'`
- *  fallback carries no stderr bytes — tagging it would make the tag a lie
- *  (the same rule errDetail documents for the text itself). */
-export function errStreamAttr(stderrText, extra = null) {
-  if (!(stderrText && String(stderrText).trim())) return extra;
-  return extra ? { ...extra, ...ERR_STREAM } : ERR_STREAM;
-}
 
 /** Round a USD amount to 4 decimals (tenth-of-a-cent) to avoid float drift. */
 export function roundUsd(n) {
@@ -434,15 +324,6 @@ export function isPause(err) {
   return !!err && err.name === 'PauseError';
 }
 
-export function firstLine(text) {
-  if (!text) return '';
-  for (const line of String(text).split(/\r?\n/)) {
-    const t = line.replace(/^#+\s*/, '').trim();
-    if (t) return t;
-  }
-  return '';
-}
-
 export function rel(base, p) {
   if (!p) return '';
   const b = resolve(base);
@@ -450,13 +331,6 @@ export function rel(base, p) {
   // Native separator: resolve() yields backslashes on Windows, where a '/'
   // comparison never matched and every tool-call log line carried the full path.
   return full.startsWith(b + sep) ? full.slice(b.length + 1) : full;
-}
-
-/** Collapse whitespace and truncate to n chars with an ellipsis. What is cut is masked first: later no reader could. */
-export function clip(text, n) {
-  if (!text) return '';
-  const s = String(text).replace(/\s+/g, ' ').trim();
-  return s.length > n ? redactHead(s, n - 1) + '…' : s;
 }
 
 // ── shared pure helpers (agent-event/telemetry block) ─────────────────────────
@@ -553,21 +427,6 @@ function describeApiRetry(e) {
   return `API call failed: ${reason}; retry ${e.attempt ?? '?'}${of}${wait}`;
 }
 
-/** The tools whose `file_path` can be a memory write. */
-const MEMORY_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
-// Memory usage (memory-usage.mjs): a Read of a note file is a `read`. Cursor and Copilot reads normalise to `Read` too.
-const MEMORY_READ_TOOLS = new Set(['Read']);
-/** C9: the failed-write reason of a note an agent changed, added or deleted in the read-only rules copy. */
-const RULES_COPY_PUT_BACK = 'changed in the read-only copy and put back; write into the memory directories instead';
-
-/** The human text of a tool result: a string, or the FIRST text block; `<tool_use_error>`
- *  tags stripped (the CLI wraps some errors in them). '' when there is none. */
-function toolResultText(result) {
-  const c = result?.content;
-  const raw = typeof c === 'string' ? c
-    : Array.isArray(c) ? (c.find((x) => x?.type === 'text' && typeof x.text === 'string')?.text || '') : '';
-  return raw.replace(/<\/?tool_use_error>/g, '').trim();
-}
 
 /** A short, human-readable target for a tool call (file, command, pattern…). */
 function toolTarget(name, input, projectDir) {
@@ -828,36 +687,10 @@ export function normalizeClarifyAnswer(payload, questions) {
   }));
 }
 
-/** The --yes pick: the agent's recommendation when it is a real option, else the first non-blank option. */
-export function autoChoice(q) {
-  const opts = (q && Array.isArray(q.options) ? q.options : []).filter((o) => typeof o === 'string' && o.trim());
-  if (typeof q?.recommended === 'string' && opts.includes(q.recommended)) return q.recommended;
-  return opts[0] || 'auto';
-}
-
-/**
- * The answer `--yes` would give an ask, as an `answer()`-valid payload. Night mode uses it
- * as the last-resort fallback in a night-owned `--yes` run, which must never hang. Mirrors
- * the `_ask` auto branch except `workflow`, which uses the shape `sanitizeProposalAnswer`
- * accepts through `answer()`.
- */
-export function autoAnswerPayload(q) {
-  switch (q?.kind) {
-    case 'clarify': case 'questions': return { answers: (q.questions || []).map((x) => ({ id: x.id, choice: autoChoice(x) })) };
-    case 'form': return { form: q.form, version: q.version, values: q.autoValues || {} };
-    case 'recovery': return { decision: 'pause' };
-    case 'workflow': return { decision: 'accept', name: q.workflow?.name, nodes: {} };
-    default: return { decision: 'continue' };
-  }
-}
-
 // Upper bound for one RunHarness._git call. Matches worktree.mjs's slow-git
 // budget (SLOW_GIT_TIMEOUT_MS): `diff --cached` on a large agent change is the
 // slowest command issued here, and it legitimately takes seconds, never minutes.
 const HARNESS_GIT_TIMEOUT_MS = 120_000;
-// Stamped by a finished background graph build (_startGraphBuild), inside graphify-out/ whose own `*`
-// .gitignore hides it; a killed build leaves none, so a resume never reuses half a graph.
-const GRAPH_DONE = join('graphify-out', '.worca-built');
 
 // MCP registry §10: a result error the first-party API gives a tool name over the limit, and the
 // run warning it maps to (put back after a resume re-assembly, like the mcpStatus lines). Bounded
@@ -887,16 +720,8 @@ const PAUSED_STATE_SKIP = new Set([
   'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes', 'reviewStop',
 ]);
 
-/** `{ mountLinks }` of a fresh checkout for its branch record; `{}` when the project links none of the mount folders. */
-async function mountLinksOf(dir, projectDir) {
-  const links = await readMountLinks(dir, { home: worcaHome(), projectDir });
-  return Object.keys(links).length ? { mountLinks: links } : {};
-}
-
-/** P1a's A/M/D mapping of a folder scan's files into git name-status rows (assembleResults input). */
-function folderNameStatus(files) {
-  return files.map((f) => ({ path: f.path, status: f.change === 'added' ? 'A' : f.change === 'deleted' ? 'D' : 'M' }));
-}
+/** The code of a resume's refusal when a checkout it needs is gone (_reattachCheckouts). */
+const CHECKOUT_GONE = 'CHECKOUT_GONE';
 
 /** Whose answer a text or result belongs to: the step execution, or the role on the legacy path that has no attr. */
 const answerKey = (role, attr) => attr?.executionId ?? role;
@@ -1068,7 +893,7 @@ export class RunHarness extends EventEmitter {
     this.workflowId = this.opts.workflowId || 'wf_default';
     // The Workspace scan reads, compares and saves a WORKSPACE: refuse it on any other target
     // (the CLI's --workflow, an Ask card) before a pipeline exists.
-    if (isWorkspaceScanWorkflow(this.workflowId) && !this.isWorkspace) {
+    if (capabilitiesOf(this.workflowId).needsWorkspace && !this.isWorkspace) {
       throw new Error('a Workspace scan workflow runs over a workspace only; start it from Workspaces › Create workspace');
     }
     // Which guardrail set governs this run (guardrails are selected PER RUN;
@@ -1148,8 +973,6 @@ export class RunHarness extends EventEmitter {
     this.pauseRequested = false;
     this.pauseAbort = new AbortController(); // aborts ONLY node children on pause
     this._signalPause = null;                // a signal (SIGTERM) that came while a resume set up: pause once running
-    this.pauseReason = null;                 // WHY the run paused: 'cost_pipeline'|'cost_total'|'error'|<usage-limit line>|null
-    this.pauseDetail = null;                 // the human detail behind pauseReason ('error': the clipped message)
     this.pauseClass = null;                  // the class behind a 'recoverable' pause (resume point `pauseClass`)
     // The current network outage: { since, origin, reachable, waiting } or null. `since` is the
     // FIRST network failure; the max wait counts from it, across resumes (resume point `network`).
@@ -1159,14 +982,7 @@ export class RunHarness extends EventEmitter {
     // unless a probe is injected.
     this._netProbe = this.opts.networkProbe || null;
     this._netClock = this.opts.networkClock || { now: () => Date.now(), sleep: sleepAbortable };
-    this.limitEngine = null;                 // 'usage_limit' only: the engine whose own limit it is (_pauseFor)
-    this.limitResetAt = null;                // ISO: when the usage limit behind this pause resets (D3)
-    // #1450: the model a 'model_confirm' pause waits on ({ nodeId, stepKey, model, requested, at }), the model a usage
-    // limit was spent on and the limit's scope ('model' | 'connection'), and the premium models this run confirmed.
-    this.modelConfirm = null;
-    this.limitModel = null;
-    this.limitScope = null;
-    this._confirmedModels = [];
+    this._confirmedModels = [];              // #1450: the premium models this run confirmed
     this._autoLimitResumes = 0;              // D7: automatic limit resumes in a row (reset by a manual resume or a finished step)
     // Team metrics (§4.4 interventions). Resume runs on a NEW instance, so the counters are
     // stamped into the persisted resume point at every pause and re-seeded in resume().
@@ -1276,13 +1092,15 @@ export class RunHarness extends EventEmitter {
       memoryMount: null, // <pipeline.dir>/memory after _mountMemory — the WRITABLE copy agents edit (--add-dir on every spawn)
       memory: null,      // memorySummary() after every change of memoryChanges: a live run's Memory tab reads it from its state frames (C7)
       memoryRules: null, // <runCwd>/.claude/rules/worca — the read-only copy the CLI loads natively
-      pauseReason: null,   // mirrors this.pauseReason so getState() (a deep clone of state) carries it live
-      pauseDetail: null,   // mirrors this.pauseDetail
-      limitEngine: null,   // mirrors this.limitEngine: the engine whose usage limit paused the run
-      limitResetAt: null,  // mirrors this.limitResetAt: when that usage limit resets (ISO)
-      modelConfirm: null,  // mirrors this.modelConfirm (#1450)
-      limitModel: null,    // mirrors this.limitModel
-      limitScope: null,    // mirrors this.limitScope
+      // Why the run paused. These seven live here only, so every state frame carries them; the class reads and writes
+      // them as `this.pauseReason` and so on.
+      pauseReason: null,   // 'cost_pipeline'|'cost_total'|'error'|<usage-limit line>|null
+      pauseDetail: null,   // the human detail behind pauseReason ('error': the clipped message)
+      limitEngine: null,   // 'usage_limit' only: the engine whose own limit it is (_pauseFor)
+      limitResetAt: null,  // ISO: when the usage limit behind this pause resets
+      modelConfirm: null,  // #1450: the model a 'model_confirm' pause waits on ({ nodeId, stepKey, model, requested, at })
+      limitModel: null,    // the model a usage limit was spent on
+      limitScope: null,    // that limit's scope: 'model' | 'connection'
       // Sub-agent lifecycle records (rides the existing `state` snapshot; mirrored to
       // the sub_agents table). Each: { id, label, nodeId, stepIndex, cycle, stepKey,
       // status, startedAt, finishedAt, durationMs?, tokens?, costUsd? };
@@ -1488,11 +1306,28 @@ export class RunHarness extends EventEmitter {
     if (this.pauseRequested) throw pauseErr();
   }
 
+  // Why the run paused, kept once: on `state`, which every frame and getState() copy. `pauseClass` is a plain field of
+  // the instance on purpose: it goes into the resume point only, never into a frame.
+  get pauseReason() { return this.state.pauseReason; }
+  set pauseReason(v) { this.state.pauseReason = v; }
+  get pauseDetail() { return this.state.pauseDetail; }
+  set pauseDetail(v) { this.state.pauseDetail = v; }
+  get limitEngine() { return this.state.limitEngine; }
+  set limitEngine(v) { this.state.limitEngine = v; }
+  get limitResetAt() { return this.state.limitResetAt; }
+  set limitResetAt(v) { this.state.limitResetAt = v; }
+  get modelConfirm() { return this.state.modelConfirm; }
+  set modelConfirm(v) { this.state.modelConfirm = v; }
+  get limitModel() { return this.state.limitModel; }
+  set limitModel(v) { this.state.limitModel = v; }
+  get limitScope() { return this.state.limitScope; }
+  set limitScope(v) { this.state.limitScope = v; }
+
   /**
    * Record WHY the run is pausing: a machine-readable reason (the cost codes, 'error',
    * or the usage-limit first line) plus an optional human detail. FIRST WRITER WINS —
    * a pause kills its siblings and their unwinds must not overwrite the cause (the
-   * rule every _pauseFor site follows). Mirrored onto state so every
+   * rule every _pauseFor site follows). It lives on state, so every
    * `state` event and getState() carry it. @returns {boolean} true when recorded
    */
   _setPauseReason(reason, detail = null, limitEngine = null, limitResetAt = null) {
@@ -1501,10 +1336,6 @@ export class RunHarness extends EventEmitter {
     this.pauseDetail = detail == null || detail === '' ? null : String(detail);
     this.limitEngine = limitEngine || null;
     this.limitResetAt = limitResetAt || null;
-    this.state.pauseReason = this.pauseReason;
-    this.state.pauseDetail = this.pauseDetail;
-    this.state.limitEngine = this.limitEngine;
-    this.state.limitResetAt = this.limitResetAt;
     return true;
   }
 
@@ -1514,12 +1345,7 @@ export class RunHarness extends EventEmitter {
     this.pauseClass = null;
     this.limitEngine = null;
     this.limitResetAt = null;
-    this.state.pauseReason = null;
-    this.state.pauseDetail = null;
-    this.state.limitEngine = null;
-    this.state.limitResetAt = null;
     this.modelConfirm = null; this.limitModel = null; this.limitScope = null;
-    this.state.modelConfirm = null; this.state.limitModel = null; this.state.limitScope = null;
   }
 
   /**
@@ -1623,7 +1449,6 @@ export class RunHarness extends EventEmitter {
     if (reason === REASON.MODEL_CONFIRM) {
       const mc = modelConfirm || err?.modelConfirm || null;
       this.modelConfirm = mc ? { nodeId: mc.nodeId ?? null, stepKey: mc.stepKey ?? null, model: mc.model, requested: mc.requested ?? null, at: mc.at === 'init' ? 'init' : 'pre' } : null;
-      this.state.modelConfirm = this.modelConfirm;
       if (this.modelConfirm?.at === 'init') {
         const step = this.state.steps.find((s) => s.key === this.modelConfirm.stepKey);
         if (step) delete step.sessionId;
@@ -1633,8 +1458,6 @@ export class RunHarness extends EventEmitter {
       const step = key ? this.state.steps.find((s) => s.key === key) : null;
       this.limitModel = step?.modelUsed || ctx?.claudeOpts?.model || null;
       this.limitScope = limitScopeOf(err?.message || this.pauseDetail);
-      this.state.limitModel = this.limitModel;
-      this.state.limitScope = this.limitScope;
     }
   }
 
@@ -2009,98 +1832,14 @@ export class RunHarness extends EventEmitter {
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
 
       // 9) Done.
-      this._setStatus('done');
-      this.state.resumePoint = null; // finished rows are not resumable (clears the boundary trail)
-      this._bookend('done', 'done');
-      await this._finalizeDirections();
-      await this._persist();
-      await appendAudit(this.pipeline.dir, `Pipeline finished with status **done**.`);
-      await this._buildResults();          // refs + worktree still live here
-      await this._stampDefrag();           // AFTER the final sync inside _buildResults counted the defragmenter's writes
-      await this._reportToSource();        // task-source write-back (never throws, spec §7.5)
-      await this._recordRunMetrics('done');
-      this._emit('done', { status: 'done', pipelineDir: this.pipeline.dir });
-      return { status: 'done', pipelineDir: this.pipeline.dir };
+      return await this._finishDone();
     } catch (err) {
-      if ((isPause(err) || this.state.status === 'pausing') && this.state.status !== 'stopped') {
-        // A plain error that landed while a user pause was unwinding (a setup step that
-        // failed under the pause): the user's pause keeps the reason, the run log keeps
-        // the failure. _completePaused stamps setupIncomplete when setup never finished.
-        if (!isPause(err) && !isAbort(err)) {
-          this._log('orchestrator', 'error', `failed while pausing: ${clipMiddle(err?.message || err, 500)}`, err?.stream ? ERR_STREAM : null);
-        }
-        if (this.pipeline) {
-          if (!this.state.resumePoint) {
-            // Paused before the engine started (preflight/worktree): the engine
-            // decides what a pre-dispatch resume point looks like.
-            this.state.resumePoint = this._enginePrePausePoint();
-          }
-          return await this._completePaused();
-        }
-        // No pipeline yet: nothing to resume; treat as stopped.
-        this._setStatus('stopped');
-        await this._finalizeDirections();   // report an unread inbox on every terminal outcome
-        this._emit('done', { status: 'stopped', pipelineDir: null });
-        return { status: 'stopped', pipelineDir: null };
-      }
-      if (isAbort(err) || this.state.status === 'stopped') return await this._settleStopped();
-      if (this.pipeline) {
-        // The SETUP / SHELL site (failure-policy.mjs): a failure once the row exists.
-        try {
-          const paused = await this._pauseForFailure(err);
-          if (paused) return paused;
-        } catch (err2) {
-          // Last resort: the pause bookkeeping itself failed. Fall through to today's
-          // error shape (persist/audit/results/write-back) rather than reject run().
-          // The finally tears the checkout down on 'error' — never leave a
-          // point that names it (today's error branch does not clear it; the stop branch does).
-          this._log('orchestrator', 'error', `pause bookkeeping failed: ${err2?.message || err2}; ending the run as a launch error`);
-          this.state.resumePoint = null;
-        }
-      }
-      // No row yet (topology, preflight, tool detection): the LAUNCH site. Its only
-      // enactable verdict is a terminal error — there is nothing to resume into.
-      else this._launchVerdict(err);
-      this._setStatus('error');
-      await this._finalizeDirections();   // report an unread inbox on every terminal outcome
-      const message = err?.message || String(err);
-      this._emit('error', { message, ...(err?.clash ? { clash: err.clash } : {}) });   // a setup clash carries its clash (A3)
-      if (this.pipeline) {
-        await this._persist();
-        await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`);
-        // The diff artifact must survive a non-done terminal path too: the work done
-        // up to this point IS committed onto the kept feature branch by the teardown
-        // in the finally below, so History has to be able to show it. Safe HERE and
-        // only here — the checkpoint refs and the worktree are still live until that
-        // teardown runs. Best-effort by construction (its own try/catch logs a warn
-        // and never rethrows), and a no-op when the run stopped before any checkpoint
-        // existed. The terminal `done` event is emitted AFTER it so the History row never
-        // paints as "no diff captured" for the tick before the artifact lands.
-        await this._buildResults({ stage: true });
-        await this._reportToSource(); // eventForStatus('error') -> 'failed' (design PR12: no longer success-only)
-      }
-      await this._recordRunMetrics('error', err);
-      this._emit('done', {
-        status: 'error',
-        pipelineDir: this.pipeline?.dir || null,
-      });
-      return { status: 'error', pipelineDir: this.pipeline?.dir || null, error: message };
+      return await this._endOnError(err, { launch: true });
     } finally {
-      this._stopHeartbeat(); // clear timer + NULL owner columns (done/stopped/launch-error/paused)
-      this._runSlot?.release(); this._runSlot = null;   // a paused run waits for a slot again on resume
-      await this._stopGraphBuild();   // before teardown removes the checkout it writes into (a resume rebuilds or reuses it)
-      // C1: tear the run root + worktree(s) down on done/stopped/launch-error — the branch is
-      // kept (except a workspace member's branch this run never changed, and every branch of
-      // a read-only scan), only the disposable checkout is removed. But NEVER on a pause: the checkout (with any uncommitted agent
-      // work) and the run root are the things we resume into (§8.13).
-      if (this.state.status !== 'paused' && this.state.status !== 'pausing') {
-        await this._finishExecEnv();   // remote: the last sync, then the sandbox goes (before the teardown commit)
-        await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
-        await this._keepCheckoutByPolicy().catch((e) => this._log('worktree', 'warn', `keep policy: ${e?.message || e}`));
-        await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));
-      }
-      await this._closeTelemetry();
-      await this.logWriter.close().catch(() => {}); // flush + stop timer (last, to capture teardown logs)
+      // NEVER torn down on a pause: the checkout (with any uncommitted agent work) and the run root are the things we
+      // resume into (§8.13).
+      const ended = this.state.status !== 'paused' && this.state.status !== 'pausing';
+      await this._closeOut({ teardown: ended, execEnv: ended ? 'finish' : null, keepPolicy: ended });
     }
   }
 
@@ -2147,11 +1886,12 @@ export class RunHarness extends EventEmitter {
     const engineGateNodes = await this._engineResumeGate(rp);
     // The remote preflight, likewise before the claim: a refused resume keeps the row paused.
     { const r = this.execEnvStartRefusal(); if (r) throw markTerminal(new Error(r)); }
-    // The snapshot can be stale: a stop (claimPausedForStop, in this process or another) may have
+    // The snapshot can be stale: a stop or an archive (claimPausedForStop, claimForArchive, in this process or another) may have
     // claimed the row since it was read. Take the row over ATOMICALLY, here: after the engine hooks,
     // so a rejected point or gate leaves the row alone, and before the rehydration awaits anything.
     if (!claimForResume(row.id)) {
-      const now = findPipelineRowById(row.id)?.status ?? 'gone';
+      const left = findPipelineRowById(row.id);
+      const now = left?.archived_at ? 'archived' : left?.status ?? 'gone';
       throw Object.assign(new Error(`resume(): pipeline is "${now}", not resumable`), { code: 'RESUME_CLAIM_LOST', rowStatus: now });
     }
     // D7: the point tells us whether run() ever finished its setup. Until the replay
@@ -2161,6 +1901,11 @@ export class RunHarness extends EventEmitter {
     // identity, worktrees, guardrails, prompts — a failure cannot be parked again
     // (the point on disk is all there is) and ends the run.
     this._rehydrated = false;
+    // Set once every checkout still there is registered: only then does the teardown know each checkout it removes. A
+    // run-root teardown on a half re-attached run would remove the run root with uncommitted work inside it.
+    let attached = false;
+    // Set once this resume takes over the memory copy the paused step left: an end before that must do it itself.
+    let mounted = false;
     try {
       // ── rehydrate identity + state ──
       this.state.id = row.id;
@@ -2172,6 +1917,7 @@ export class RunHarness extends EventEmitter {
       this.state.stepper = parseJsonOr(row.stepper, null);
       this.state.tools = parseJsonOr(row.tools, null);
       this.state.branch = parseJsonOr(row.branch, null);
+      this._restoreRecordedShape(row);
       // Parked time (autonomy = active ÷ (wall − paused)). A paused row is measured from the
       // stamp _completePaused wrote into the point; an interrupted row from the last heartbeat
       // (the last time the dead process was seen alive — reconcileStaleRunning keeps it for
@@ -2279,7 +2025,14 @@ export class RunHarness extends EventEmitter {
       this.toolInstruction = typeof rp.toolInstruction === 'string' ? rp.toolInstruction : (this.state.tools?.instruction || '');
 
       /** The persisted manifest, read once on a detached resume (re-assembly below). */
-      let resumeManifest = await this._reattachCheckouts(row, rehydrated);
+      let resumeManifest = null;
+      try {
+        resumeManifest = await this._reattachCheckouts(row, rehydrated);
+      } catch (err) {
+        if (err?.code === CHECKOUT_GONE) attached = true;   // the run ends here, with the checkouts still there registered
+        throw err;
+      }
+      attached = true;
       // wf_workspace_resynth paused BEFORE its start-time freeze (a user pause during setup keeps even a
       // terminal setup error as a pause — run()'s catch): freeze now, or end the run (terminal). A no-op
       // once stored-map.json exists, so an ordinary resume reuses the frozen copy.
@@ -2379,6 +2132,7 @@ export class RunHarness extends EventEmitter {
 
       // Agent memory on resume (§5): capture what the interrupted execution wrote, then mount
       // again from the frozen set (an ordinary local run keeps its writable copy: I4).
+      mounted = true;
       await this._mountMemory({ resume: true });
       await this._registerEngineConfig();
       await this._resumeExecEnv();   // remote only: reconnect to the parked sandbox (or create it)
@@ -2389,105 +2143,150 @@ export class RunHarness extends EventEmitter {
       if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
 
-      this._setStatus('done');
-      this.state.resumePoint = null; // finished rows are not resumable (clears the boundary trail)
-      this._bookend('done', 'done');
-      await this._finalizeDirections();
-      await this._persist();
-      await appendAudit(this.pipeline.dir, `Pipeline finished with status **done**.`);
-      await this._buildResults();          // refs + worktree still live here
-      await this._stampDefrag();           // AFTER the final sync inside _buildResults counted the defragmenter's writes
-      await this._reportToSource();        // task-source write-back (never throws, spec §7.5)
-      await this._recordRunMetrics('done');
-      this._emit('done', { status: 'done', pipelineDir: this.pipeline.dir });
-      return { status: 'done', pipelineDir: this.pipeline.dir };
+      return await this._finishDone();
     } catch (err) {
-      if ((isPause(err) || this.state.status === 'pausing') && this.state.status !== 'stopped') {
-        // A plain error that landed while a user pause was unwinding (a replayed setup
-        // step that failed under the pause): the user's pause keeps the reason, the run
-        // log keeps the failure. _completePaused re-stamps setupIncomplete from _setupDone.
-        if (!isPause(err) && !isAbort(err)) {
-          this._log('orchestrator', 'error', `failed while pausing: ${clipMiddle(err?.message || err, 500)}`, err?.stream ? ERR_STREAM : null);
-        }
-        if (this.pipeline) {
-          if (!this.state.resumePoint) this.state.resumePoint = rp; // re-arm the consumed point: a paused row must stay resumable
-          return await this._completePaused();
-        }
-      }
-      if (isAbort(err) || this.state.status === 'stopped') return await this._settleStopped();
-      if (this.pipeline) {
-        // The SETUP / SHELL site (failure-policy.mjs). `rp` is the point this resume
-        // consumed — the fallback when the engine holds none.
-        try {
-          const paused = await this._pauseForFailure(err, rp);
-          if (paused) return paused;
-        } catch (err2) {
-          // Last resort: the pause bookkeeping itself failed. Fall through to today's
-          // error shape (persist/audit/results/write-back) rather than reject resume().
-          // The finally tears the checkout down on 'error' — never leave a
-          // point that names it (today's error branch does not clear it; the stop branch does).
-          this._log('orchestrator', 'error', `pause bookkeeping failed: ${err2?.message || err2}; ending the run as a launch error`);
-          this.state.resumePoint = null;
-        }
-      }
-      this._setStatus('error');
-      await this._finalizeDirections();   // report an unread inbox on every terminal outcome
-      const message = err?.message || String(err);
-      this._emit('error', { message });
-      if (this.pipeline) {
-        await this._persist();
-        await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`);
-        // The diff artifact must survive a non-done terminal path too: the work done
-        // up to this point IS committed onto the kept feature branch by the teardown
-        // in the finally below, so History has to be able to show it. Safe HERE and
-        // only here — the checkpoint refs and the worktree are still live until that
-        // teardown runs. Best-effort by construction (its own try/catch logs a warn
-        // and never rethrows), and a no-op when the run stopped before any checkpoint
-        // existed. The terminal `done` event is emitted AFTER it so the History row never
-        // paints as "no diff captured" for the tick before the artifact lands.
-        await this._buildResults({ stage: true });
-        await this._reportToSource(); // eventForStatus('error') -> 'failed' (design PR12: no longer success-only)
-      }
-      await this._recordRunMetrics('error', err);
-      this._emit('done', { status: 'error', pipelineDir: this.pipeline?.dir || null });
-      return { status: 'error', pipelineDir: this.pipeline?.dir || null, error: message };
+      return await this._endOnError(err, { fallbackPoint: rp, leftMounts: attached && !mounted });
     } finally {
-      this._stopHeartbeat(); // clear timer + NULL owner columns (done/stopped/launch-error/paused)
-      this._runSlot?.release(); this._runSlot = null;   // a paused run waits for a slot again on resume
-      await this._stopGraphBuild();   // before teardown removes the checkout it writes into (a resume rebuilds or reuses it)
-      // Same teardown as run()'s finally — wiring only run()'s would keep legacy
-      // teardown on every detached run that finishes after a resume (including every
-      // crash-interrupted run, §8.12's primary scenario): run root leaked until the
-      // next boot, no stray scan, no injected-path cleanup.
-      if (this.state.status !== 'paused' && this.state.status !== 'pausing') {
-        await this._finishExecEnv();
-        await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
-        await this._keepCheckoutByPolicy().catch((e) => this._log('worktree', 'warn', `keep policy: ${e?.message || e}`));
-        await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));
-      }
-      await this._closeTelemetry();
-      await this.logWriter.close().catch(() => {}); // flush + stop timer (last, to capture teardown logs)
+      const ended = this.state.status !== 'paused' && this.state.status !== 'pausing';
+      await this._closeOut({ teardown: ended && attached, execEnv: ended ? 'finish' : null, keepPolicy: ended });
     }
   }
 
+  /** The good end of a run, fresh or resumed. Callers write `return await`, or a failure in here skips their `catch`.
+   *  @returns {Promise<{status:'done', pipelineDir:string}>} */
+  async _finishDone() {
+    this._setStatus('done');
+    this.state.resumePoint = null; // finished rows are not resumable (clears the boundary trail)
+    this._bookend('done', 'done');
+    await this._finalizeDirections();
+    await this._persist();
+    await appendAudit(this.pipeline.dir, `Pipeline finished with status **done**.`);
+    await this._buildResults();          // refs + worktree still live here
+    await this._stampDefrag();           // AFTER the final sync inside _buildResults counted the defragmenter's writes
+    await this._reportToSource();        // task-source write-back (never throws, spec §7.5)
+    await this._recordRunMetrics('done');
+    this._emit('done', { status: 'done', pipelineDir: this.pipeline.dir });
+    return { status: 'done', pipelineDir: this.pipeline.dir };
+  }
+
   /**
-   * Re-attach a parked run's checkouts from its saved row — the run-root mode it RECORDED,
-   * the single-project worktree and every workspace member's — so the teardown (and, on a
-   * resume, the agents) read the same shapes a fresh run builds. Shared by resume() and
-   * stopPaused(). `strict` (resume): a missing worktree throws — the run cannot continue
-   * without it. Not strict (a stop): it is logged and skipped — there is nothing to commit
-   * from a checkout that is gone, and the stop must still land.
-   * @param {object} row the pipelines row
-   * @param {{checkpointRef:string|null, memberWorktrees:Array}} rehydrated _engineRehydrate's result
-   * @param {{strict?:boolean}} [opts]
-   * @returns {Promise<object|null>} the run manifest read on a detached run (resume re-assembles from it)
+   * Every other end of run() and resume(), from their `catch`: a pause that unwound as a throw, a stop, a failure the
+   * policy turns into a pause, else the error end. Callers write `return await`: their `finally` closes the run by the
+   * status this leaves.
+   * @param {any} err
+   * @param {{fallbackPoint?:object|null, launch?:boolean}} [o]
+   *   fallbackPoint: the point a resume consumed: a run paused again before its engine made a new one stays resumable;
+   *     without one the engine decides what a pre-dispatch point looks like.
+   *   launch: a fresh run, which can fail before its row exists.
+   *   leftMounts: a resume that has not taken over what the paused step left in its checkout (_registerLeftMounts).
    */
-  async _reattachCheckouts(row, rehydrated, { strict = true } = {}) {
-    await this._loadTryExcludes();   // a test try's kept-out paths, before anything diffs or commits
+  async _endOnError(err, { fallbackPoint = null, launch = false, leftMounts = false } = {}) {
+    if ((isPause(err) || this.state.status === 'pausing') && this.state.status !== 'stopped') {
+      // A plain error that landed while a user pause was unwinding (a setup step that
+      // failed under the pause): the user's pause keeps the reason, the run log keeps
+      // the failure. _completePaused stamps setupIncomplete when setup never finished.
+      if (!isPause(err) && !isAbort(err)) {
+        this._log('orchestrator', 'error', `failed while pausing: ${clipMiddle(err?.message || err, 500)}`, err?.stream ? ERR_STREAM : null);
+      }
+      if (this.pipeline) {
+        if (!this.state.resumePoint) this.state.resumePoint = fallbackPoint ?? this._enginePrePausePoint();
+        return await this._completePaused();
+      }
+      if (launch) {
+        // No pipeline yet: nothing to resume; treat as stopped.
+        this._setStatus('stopped');
+        await this._finalizeDirections();   // report an unread inbox on every terminal outcome
+        this._emit('done', { status: 'stopped', pipelineDir: null });
+        return { status: 'stopped', pipelineDir: null };
+      }
+    }
+    if (leftMounts) await this._registerLeftMounts();
+    if (isAbort(err) || this.state.status === 'stopped') return await this._settleStopped();
+    if (this.pipeline) {
+      // The SETUP / SHELL site (failure-policy.mjs): a failure once the row exists.
+      try {
+        const paused = await this._pauseForFailure(err, fallbackPoint);
+        if (paused) return paused;
+      } catch (err2) {
+        // Last resort: the pause bookkeeping itself failed. Fall through to the
+        // error shape (persist/audit/results/write-back) rather than reject the run.
+        // The caller's finally tears the checkout down on 'error' — never leave a
+        // point that names it (the stop branch clears it too).
+        this._log('orchestrator', 'error', `pause bookkeeping failed: ${err2?.message || err2}; ending the run as a launch error`);
+        this.state.resumePoint = null;
+      }
+    }
+    // No row yet (topology, preflight, tool detection): the LAUNCH site. Its only
+    // enactable verdict is a terminal error — there is nothing to resume into.
+    else if (launch) this._launchVerdict(err);
+    this._setStatus('error');
+    await this._finalizeDirections();   // report an unread inbox on every terminal outcome
+    const message = err?.message || String(err);
+    this._emit('error', { message, ...(launch && err?.clash ? { clash: err.clash } : {}) });   // a setup clash carries its clash (A3)
+    if (this.pipeline) {
+      await this._persist();
+      await appendAudit(this.pipeline.dir, `Pipeline **error**: ${message}`);
+      // The diff artifact must survive a non-done terminal path too: the work done
+      // up to this point IS committed onto the kept feature branch by the teardown
+      // in the caller's finally, so History has to be able to show it. Safe HERE and
+      // only here — the checkpoint refs and the worktree are still live until that
+      // teardown runs. Best-effort by construction (its own try/catch logs a warn
+      // and never rethrows), and a no-op when the run stopped before any checkpoint
+      // existed. The terminal `done` event is emitted AFTER it so the History row never
+      // paints as "no diff captured" for the tick before the artifact lands.
+      await this._buildResults({ stage: true });
+      await this._reportToSource(); // eventForStatus('error') -> 'failed' (design PR12: no longer success-only)
+    }
+    await this._recordRunMetrics('error', err);
+    this._emit('done', {
+      status: 'error',
+      pipelineDir: this.pipeline?.dir || null,
+    });
+    return { status: 'error', pipelineDir: this.pipeline?.dir || null, error: message };
+  }
+
+  /**
+   * What run(), resume() and stopPaused() do last, whatever happened: one list, so no end can forget a step. Callers
+   * work the arguments out inside their `finally`, where the status is the one the run ended with.
+   * @param {object} o
+   * @param {boolean} o.teardown  commit the work onto the kept branch and remove the run root and its checkouts: the
+   *   branch is kept, except a workspace member's this run never changed and every branch of a read-only scan. The base
+   *   check reads what the teardown committed, so it runs only with it. False on a pause, and on an end that never got
+   *   its checkouts back: the next sweep (sweepRunRoots) removes the run root once no checkout in it holds uncommitted work
+   *   and no Folder copy waits. A Folder copy whose changes were never listed stays until the run is archived.
+   * @param {'finish'|'drop'|null} o.execEnv  the sandbox of a remote run. It does not follow `teardown`: 'finish' on every
+   *   end that is no pause, 'drop' for a paused run that is stopped, or a sandbox keeps running.
+   * @param {boolean} o.keepPolicy  apply the project's keep-the-checkout policy
+   */
+  async _closeOut({ teardown, execEnv = null, keepPolicy }) {
+    this._stopHeartbeat(); // clear timer + NULL owner columns
+    this._runSlot?.release(); this._runSlot = null;   // a paused run waits for a slot again on resume
+    await this._stopGraphBuild();   // before teardown removes the checkout it writes into (a resume rebuilds or reuses it)
+    if (execEnv === 'finish') await this._finishExecEnv();   // the last sync, then the sandbox goes (before the teardown commit)
+    else if (execEnv === 'drop') await this._dropSavedSandbox();   // the parked one: its changes were synced at park time
+    if (teardown) await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
+    else if (execEnv) {   // ended, but the run root stays: not with its secrets
+      await this._closeMcp();
+      await runFolders.warnUnlistedCopies(this).catch(() => {});
+    }
+    if (keepPolicy) await this._keepCheckoutByPolicy().catch((e) => this._log('worktree', 'warn', `keep policy: ${e?.message || e}`));
+    if (teardown) await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));   // #620
+    await this._closeTelemetry();
+    await this.logWriter.close().catch(() => {}); // flush + stop timer (last, to capture the teardown's log lines)
+  }
+
+  /**
+   * What the saved row says about the shape of the run, back on this harness: its run-root mode and, for a workspace, the
+   * fields the row keeps in workspace_meta. A resume does this first, before a step that can fail: the error end writes
+   * the row from this state, and a field that is not back yet would be gone from the row. Safe to do twice.
+   * @param {object} row the pipelines row
+   * @returns {object|null} the parsed workspace_meta
+   */
+  _restoreRecordedShape(row) {
     // ── run-root mode: read the RECORDED value, never the live flag (§10) ──
     // Single-project rides state.branch.runRootMode (the pipelines.branch JSON
     // column); workspace rides workspace_meta.runRootMode (real only because of the
-    // artifacts.mjs whitelist fold). Absent ⇒ 'legacy', correct for every
+    // whitelist fold of runs/run-state.mjs). Absent ⇒ 'legacy', correct for every
     // pre-change row. A run can therefore never be resumed into a mode it was not
     // started in, no matter when the default flips or rolls back.
     const meta = parseJsonOr(row.workspace_meta, null);
@@ -2496,13 +2295,50 @@ export class RunHarness extends EventEmitter {
     // (A setup paused in createWorktree now persists a pending member record in `branch`,
     // so its replay pins the first attempt's mode too — the more correct behaviour.)
     const recordedMode = recordedRaw || 'legacy';
-    this.runRootMode = recordedMode === 'detached' ? 'detached' : 'legacy';
+    // A run without a project is always detached: its work/ folder lives in the run root.
+    this.runRootMode = recordedMode === 'detached' || this.workMode === 'none' ? 'detached' : 'legacy';
     // Re-stamp BEFORE the first persist so a resumed workspace run re-persists the
     // pin rather than dropping it (toPipelineRow reads it off state every persist).
     this.state.runRootMode = this.runRootMode;
+    if (this.runRootMode === 'detached') this.runRoot = join(worcaHome(), 'runs', row.id);
+    if (this.isWorkspace && meta) {
+      this.workspaceDescription = meta.workspaceDescription || '';
+      this.checkpointRefs = meta.checkpointRefs || {};
+      Object.assign(this.state, {
+        target: 'workspace', workspaceId: meta.workspaceId, workspaceKey: this.workspaceKey,
+        workspaceName: meta.workspaceName, workspaceDescription: this.workspaceDescription,
+        projectKeys: meta.projectKeys || [], projects: meta.projects || [],
+        checkpointRefs: this.checkpointRefs, branches: meta.branches || {},
+      });
+    }
+    return meta;
+  }
+
+  /**
+   * Re-attach a parked run's checkouts from its saved row — the run-root mode it RECORDED,
+   * the single-project worktree and every workspace member's — so the teardown (and, on a
+   * resume, the agents) read the same shapes a fresh run builds. Shared by resume() and
+   * stopPaused(). `strict` (resume): a missing worktree throws (code CHECKOUT_GONE, the first
+   * one names it) — the run cannot continue without it — but only once every checkout still there
+   * is registered, so that the end of the run commits the work in them.
+   * Not strict (a stop): it is logged and skipped — there is nothing to commit
+   * from a checkout that is gone, and the stop must still land.
+   * @param {object} row the pipelines row
+   * @param {{checkpointRef:string|null, memberWorktrees:Array}} rehydrated _engineRehydrate's result
+   * @param {{strict?:boolean}} [opts]
+   * @returns {Promise<object|null>} the run manifest read on a detached run (resume re-assembles from it)
+   */
+  async _reattachCheckouts(row, rehydrated, { strict = true } = {}) {
+    await this._loadTryExcludes();   // a test try's kept-out paths, before anything diffs or commits
+    const meta = this._restoreRecordedShape(row);
     let resumeManifest = null;
+    let refusal = null;
+    const gone = (what, left) => {
+      if (!strict) this._log('worktree', 'warn', `${what}; ${left}`);
+      else refusal ??= Object.assign(new Error(`${what}; cannot resume`), { code: CHECKOUT_GONE });
+    };
+    const attached = () => { if (refusal) throw refusal; return resumeManifest; };
     if (this.runRootMode === 'detached') {
-      this.runRoot = join(worcaHome(), 'runs', row.id);
       // Rehydrate the §8.8 injected set from the manifest FIRST, so teardown still
       // excludes/rescues/cleans even if re-assembly is skipped or degrades; the
       // re-assembly result then overwrites it.
@@ -2515,49 +2351,39 @@ export class RunHarness extends EventEmitter {
       let copy = this.state.branch?.copyDir || null;
       // a copy that is not the run's own folder (a link the agent swapped in) is no copy: mounts and scans never follow it
       if (copy && !(await folderCopyRoot(copy, { pipelineId: row.id, key }))) {
-        if (strict) throw new Error(`copy missing: ${copy}; cannot resume`);
-        this._log('worktree', 'warn', `copy missing: ${copy}; nothing to keep`);
+        gone(`copy missing: ${copy}`, 'nothing to keep');
         copy = null;
       }
       if (copy && key) { this.workDirs.set(key, copy); this.workDir = copy; this._setFolderRecord(key, {}); }
       this.checkpointRef = null;
       this.runCwd = copy;
-      return resumeManifest;
+      return attached();
     }
 
     if (this.workMode === 'none') {
       // P3: a run without a project re-attaches its own work/ folder — always detached, no worktree, no checkpoint, no git.
-      if (this.runRootMode !== 'detached') {
-        this.runRootMode = 'detached'; this.state.runRootMode = 'detached';
-        this.runRoot = join(worcaHome(), 'runs', row.id);
-        resumeManifest = await readRunManifest(this.runRoot);
-        if (resumeManifest?.injectedPaths) this.injectedPaths = injectedRecordsOf(resumeManifest);
-      }
       let work = join(this.runRoot, WORK_DIR_NAME);
       if (!existsSync(work)) {
         // A run paused before its setup made work/ (setupIncomplete: _setupDone is false) — the setup replay creates it.
-        if (strict && this._setupDone) throw new Error(`work folder missing: ${work}; cannot resume`);
-        if (!strict) this._log('worktree', 'warn', `work folder missing: ${work}; nothing to keep`);
+        if (!strict || this._setupDone) gone(`work folder missing: ${work}`, 'nothing to keep');
         work = null;
       }
       if (work && !(await ownWorkDir(work))) {
         // P3-D19: work/ was the agents' cwd — one swapped for a link is never worked in, mounted into or harvested.
-        if (strict) throw new Error(`work folder is not the run's own: ${work}; cannot resume`);
-        this._log('worktree', 'warn', `work folder is not the run's own: ${work}; nothing to keep`);
+        gone(`work folder is not the run's own: ${work}`, 'nothing to keep');
         work = null;
       }
       if (work) { this.workDirs.set(NO_PROJECT_KEY, work); this.workDir = work; }
       this.checkpointRef = null;
       this.runCwd = work;
-      return resumeManifest;
+      return attached();
     }
 
     // ── worktree re-attach (single-project; workspace below) ──
     let wt = this.state.branch?.worktreeDir;
     if (wt && !existsSync(wt)) {
-      if (strict) throw new Error(`worktree missing: ${wt}; cannot resume`);
       // A workspace's `branch` mirrors a member, and the member loop below warns for it.
-      if (!this.isWorkspace) this._log('worktree', 'warn', `worktree missing: ${wt}; nothing to commit or remove`);
+      if (strict || !this.isWorkspace) gone(`worktree missing: ${wt}`, 'nothing to commit or remove');
       wt = null;
     }
     if (wt) {
@@ -2578,7 +2404,7 @@ export class RunHarness extends EventEmitter {
           this.branchInfos.set(onlyKey, this.branchInfo);
           this.checkpointRefs[onlyKey] = rehydrated.checkpointRef;
           this.state.branches = { ...(this.state.branches || {}), [onlyKey]: { ...this.state.branch } };
-          this.state.checkpointRefs = { ...this.checkpointRefs };
+          this._mirrorPrimaryCheckpoint();
         }
       }
     }
@@ -2592,17 +2418,14 @@ export class RunHarness extends EventEmitter {
 
     // ── workspace rehydration (no-op on single-project) ──
     if (this.isWorkspace && meta) {
-      this.workspaceDescription = meta.workspaceDescription || '';
       this.workspaceOverrides = await this._scanOverrides();
-      this.checkpointRefs = meta.checkpointRefs || {};
       // P5: a Folder member re-attaches its copy from its record (the recorded mode: members come from
       // workspace_meta.projects) — never branchInfos, never a diff base.
       for (const m of this.members) {
         if (this._memberWorkMode(m.projectKey) !== 'folder') continue;
         let copy = meta.branches?.[m.projectKey]?.copyDir || null;
         if (copy && !(await folderCopyRoot(copy, { pipelineId: row.id, key: m.projectKey }))) {
-          if (strict) throw new Error(`copy missing: ${copy}; cannot resume`);
-          this._log('worktree', 'warn', `copy missing: ${copy}; nothing to keep`);
+          gone(`copy missing: ${copy}`, 'nothing to keep');
           copy = null;
         }
         if (copy) this.workDirs.set(m.projectKey, copy);
@@ -2610,8 +2433,7 @@ export class RunHarness extends EventEmitter {
       for (const p of rehydrated.memberWorktrees) {
         if (p.projectKey && p.worktreeDir) {
           if (!existsSync(p.worktreeDir)) {
-            if (strict) throw new Error(`worktree missing: ${p.worktreeDir}; cannot resume`);
-            this._log('worktree', 'warn', `worktree missing: ${p.worktreeDir}; nothing to commit or remove`);
+            gone(`worktree missing: ${p.worktreeDir}`, 'nothing to commit or remove');
             continue;
           }
           this.workDirs.set(p.projectKey, p.worktreeDir);
@@ -2629,17 +2451,11 @@ export class RunHarness extends EventEmitter {
           });
         }
       }
-      Object.assign(this.state, {
-        target: 'workspace', workspaceId: meta.workspaceId, workspaceKey: this.workspaceKey,
-        workspaceName: meta.workspaceName, workspaceDescription: this.workspaceDescription,
-        projectKeys: meta.projectKeys || [], projects: meta.projects || [],
-        checkpointRefs: this.checkpointRefs, branches: meta.branches || {},
-      });
     }
     // A run paused before the diff-base fix persisted the project checkout's HEAD as its base.
     // Correct it from the recorded worktree start before anything diffs, persists or renders it.
     await this._reconcileDiffBases();
-    return resumeManifest;
+    return attached();
   }
 
   /**
@@ -2676,10 +2492,7 @@ export class RunHarness extends EventEmitter {
         }
       }
       if (!changed) return;                               // nothing corrected: state stays exactly as re-attached
-      const primaryKey = this.members?.[0]?.projectKey;
-      if (primaryKey && this.checkpointRefs[primaryKey]) this.checkpointRef = this.checkpointRefs[primaryKey];
-      this.state.checkpointRef = this.checkpointRef;
-      this.state.checkpointRefs = { ...this.checkpointRefs };
+      this._mirrorPrimaryCheckpoint();
     } catch (err) {
       this._log('worktree', 'warn', `diff base check on resume failed: ${err?.message || err}`);
     }
@@ -2724,6 +2537,8 @@ export class RunHarness extends EventEmitter {
         // written back too. The claim dropped the resume point: the snapshot's stays.
         this._rehydratePausedState({ ...saved, state: readPipelineForResume(row.id)?.state || saved.state });
         this._recordAction('stop', by);
+        // Before a step that can fail: the end takes the run folder's secrets away, and must know where that folder is.
+        this._restoreRecordedShape(row);
         const rehydrated = await this._engineRehydrate(rp);
         await this._reattachCheckouts(row, rehydrated, { strict: false });
         reattached = true;
@@ -2737,7 +2552,7 @@ export class RunHarness extends EventEmitter {
         // The stop stands — the row is already claimed. Settle with what is known (identity and
         // the pipeline dir at least), so the stopped path still persists, audits and emits done.
         // Only what failed is lost: e.g. a checkout that was not re-attached stays where it is
-        // (Archive reclaims it).
+        // while it holds work (_closeOut).
         this.state.id = row.id;
         if (!this.pipeline) this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '', planRef: parsePlanRef(row.plan_ref) };
         if (this.state.lastAction?.kind !== 'stop') this._recordAction('stop', by);
@@ -2745,16 +2560,7 @@ export class RunHarness extends EventEmitter {
       }
       return await this._settleStopped();
     } finally {
-      this._stopHeartbeat();
-      // remote: the parked sandbox goes whatever else failed (its changes were synced at park time).
-      await this._dropSavedSandbox();
-      // resume()'s teardown on a stop: commit the work onto the kept branch, remove the checkout.
-      if (reattached) {
-        await this._teardownRunRoot().catch((e) => this._log('worktree', 'warn', `teardown: ${firstLine(e?.message || e)}`));
-        await this._checkBaseAfterRun().catch((e) => this._log('git', 'warn', `base check: ${e?.message || e}`));   // #620
-      }
-      await this._closeTelemetry();
-      await this.logWriter.close().catch(() => {}); // last, to capture the teardown's log lines
+      await this._closeOut({ teardown: reattached, execEnv: 'drop', keepPolicy: false });
     }
   }
 
@@ -2792,6 +2598,15 @@ export class RunHarness extends EventEmitter {
     };
   }
 
+  /** A resume that ends before it mounted anything: the memory copy and the engine's config files are still where the
+   *  paused step left them. Before the end is settled (it stages, the teardown commits) they join the paths a commit
+   *  leaves out, and the notes in the copy are stored, as at a stop. Neither changes how the run ends. */
+  async _registerLeftMounts() {
+    const warn = (what) => (e) => this._log('orchestrator', 'warn', `resume: the ${what} was not registered for removal (${e?.message || e})`);
+    if (!this.memory) await this._reattachMemoryForStop().catch(warn('memory copy'));
+    await this._registerEngineConfig().catch(warn("engine's checkout config"));
+  }
+
   /** The interrupted execution's memory writes, back to the store. A pause does not sync the
    *  execution it killed — resume()'s _mountMemory does, first thing. A stop never remounts:
    *  it adopts the ledger's mount as this run's memory instead, so _settleStopped's
@@ -2813,434 +2628,25 @@ export class RunHarness extends EventEmitter {
     this.memory = { root: memoryRoot(), mount: ledger.mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
   }
 
-  /** Single-project branch resolution — VERBATIM _setupWorktree semantics.
-   *  Deliberately NOT _resolveMemberBranches, which would (a) suffix an explicit
-   *  feature with `-<projectName slug>` (breaking test/orchestrator-worktree.test.mjs,
-   *  'explicit featureBranch is honored verbatim'), (b) derive suggested names from
-   *  `opts.title + projectName` (suggestBranchName is title-first, so derived names
-   *  would come from the project name instead of the prompt), and (c) silently swap
-   *  an invalid --source for the default branch, where createWorktree's M1 gate must
-   *  keep failing loudly. */
-  async _resolveSingleBranches({ replay = false } = {}) {
-    const source = this.branchOpts.source || (await resolveDefaultBranch(this.projectDir));
-    // P35: a workflow-test try always gets the plain worca-cc/ name (it lives only in Worca's copy, which the boot sweep
-    // cleans by that prefix), so Smart run naming never applies to it.
-    const legacy = this.branchOpts.legacy === true || this.opts.workflowTest === true;
-    const derived = !this.branchOpts.feature || this.branchOpts.suggested === true;
-    const args = { prompt: this.pipeline.promptText, title: this.opts.title || null, pipelineId: this.pipeline.id };
-    let featureRaw = legacy ? suggestBranchName(args)
-      : this.branchOpts.feature
-        ? sanitizeBranchName(this.branchOpts.feature)
-        : deriveBranchName({ ...args, ticket: this.opts.source?.taskId || '', projectDir: this.projectDir });
-    // replay: the branch already exists because WE made it; re-checking would rename it.
-    if (derived && !legacy && !replay && flagEnabled('smartRunNaming')) {
-      featureRaw = await uniqueBranch(this.projectDir, featureRaw, this.pipeline.id);
-    }
-    return { source, featureRaw };
-  }
+  // ── The run root, the branches and the checkpoints (run-git-setup.mjs) ──
+  _earlyBranch() { return gitSetup.earlyBranch(this); }
+  _resolveSingleBranches(opts) { return gitSetup.resolveSingleBranches(this, opts); }
+  _setupRunRoot(opts) { return gitSetup.setupRunRoot(this, opts); }
+  _resolveMemberBranches(m, opts) { return gitSetup.resolveMemberBranches(this, m, opts); }
+  _ensureGitCheckpointFor(dir) { return gitSetup.ensureGitCheckpointFor(this, dir); }
+  _mirrorPrimaryCheckpoint() { return gitSetup.mirrorPrimaryCheckpoint(this); }
+  _ensureGitCheckpoint() { return gitSetup.ensureGitCheckpoint(this); }
+  _ensureGitCheckpointAll() { return gitSetup.ensureGitCheckpointAll(this); }
+  _pendingStart(key) { return gitSetup.pendingStart(this, key); }
+  _reusedBranchBase(m, source, featureRaw, pending, syncRecord) { return gitSetup.reuseBaseOfMember(this, m, source, featureRaw, pending, syncRecord); }
+  _ensureLocalSource(m, name, opts) { return gitSetup.ensureLocalSource(this, m, name, opts); }
+  _syncMemberBase(m, source, opts) { return gitSetup.syncMemberBase(this, m, source, opts); }
 
-  /**
-   * Set up the run root + every member worktree (§5.2 step 5). Replaces
-   * _setupWorktree / _setupWorktreeAll with ONE path for both targets.
-   *
-   * Detached-only in this step: run-root/`repos/` creation, the baseDir/checkoutName
-   * inputs to createWorktree, and the manifest write. EVERYTHING else — branch
-   * resolution, workDirs/branchInfos/state.branches registration, the scalar
-   * mirrors, the mode stamp, the persist + emit — runs identically in both modes.
-   */
-  async _setupRunRoot({ replay = false } = {}) {
-    if (this.workMode === 'folder') return this._setupFolderRunRoot({ replay });
-    if (this.workMode === 'none') return this._setupNoProjectRoot();
-    this.state.branches = this.state.branches || {};      // belt-and-braces for resumed/legacy shapes
-    // ONE flag per run. A resume passes no opts.branch: a replay reads it back from any persisted
-    // member record (pending or final), so every member — and the resolvers below — agree.
-    if (!this.branchOpts.sameAsSource
-        && [this.state.branch, ...Object.values(this.state.branches)].some((b) => b && b.sameAsSource === true)) {
-      this.branchOpts = { ...this.branchOpts, feature: null, sameAsSource: true };
-    }
-    // Never for a read-only Workspace scan or a memory defragment: neither lands work anywhere.
-    const sameAsSource = this.branchOpts.sameAsSource === true && !this._isWorkspaceScan() && !this.memoryScope;
-    // A resume REPLAY keeps the mode the row recorded — never the live flag — unless
-    // the paused run never got far enough to record one (then this IS run()'s read).
-    if (!replay || !this._modeRecorded) this.runRootMode = runRootMode(); // §10 flag, read ONCE, here, per pipeline
-    // P5: a Folder member's copy lives in the run root — never inside the folder it copies.
-    if (this.members.some((m) => this._memberWorkMode(m.projectKey) === 'folder') && this.runRootMode !== 'detached') {
-      this._log('worktree', 'info', 'folder run: the copy lives in the run root (run-root mode legacy ignored)');
-      this.runRootMode = 'detached';
-    }
-    // Workflow tests 3a (D43): a try's checkout lives in its run root, and only the detached teardown keeps it for the checks.
-    if (this.opts.workflowTest === true && this.runRootMode !== 'detached') {
-      this._log('worktree', 'info', 'test try: the checkout lives in the run root (run-root mode legacy ignored)');
-      this.runRootMode = 'detached';
-    }
-    this.state.runRootMode = this.runRootMode;            // top-level pin → workspace_meta (artifacts.mjs)
-    const detached = this.runRootMode === 'detached';
-    this.runRoot = detached ? join(worcaHome(), 'runs', this.pipeline.id) : null;
-    const reposBase = detached ? join(this.runRoot, 'repos') : null;
-    if (detached) {
-      await mkdir(this.runRoot, { recursive: true });
-      claimRunDir(this.runRoot);                          // G19: this run's owner's agent only
-      await mkdir(reposBase, { recursive: true });
-    }
-
-    this._log('worktree', 'info', `Resolving source/feature branches for ${this.members.length} member(s)…`);
-    // Settle EVERY member before propagating any failure — carried VERBATIM from
-    // _setupWorktreeAll. mapWithCap is Promise.all: it rejects the instant one
-    // member throws and would abandon an in-flight sibling whose worktree
-    // materializes AFTER run()'s finally has snapshotted branchInfos — an orphaned
-    // checkout on disk. Under legacy that orphan sits INSIDE the user's repo with
-    // the legacy sweep disabled, i.e. permanent. The partial-setup test
-    // (test/orchestrator-workspace.test.mjs) guards exactly this.
-    const setupFailures = [];
-    const folderWarns = [];
-    try {
-      await mapWithCap(this.members, fanoutCap(), async (m) => {
-        // Replay: a member whose checkout survived the pause is already re-attached by
-        // resume() (workDirs/branchInfos/state.branches); `git worktree add` onto the
-        // live dir would fail. (This skips the per-member "Worktree `<key>`" audit line
-        // for kept members — say so in the run log instead.)
-        const kept = replay ? this.workDirs.get(m.projectKey) : null;
-        if (kept && existsSync(kept)) {
-          this._log('orchestrator', 'info', `setup replay: ${m.projectKey} keeps its checkout ${kept}`);
-          return;
-        }
-        if (this._memberWorkMode(m.projectKey) === 'folder') {
-          // P5: a Folder member of a mixed workspace — its own copy; never a branch, sync, worktree or any git.
-          try {
-            const rec = await this._setupFolderMember(m, { copyDir: join(reposBase, m.projectKey), files: this._folderFilesFor(m.projectKey), replay, onWarn: (w) => folderWarns.push(w) });
-            this.workDirs.set(m.projectKey, rec.copyDir);
-            this._setFolderRecord(m.projectKey, rec);
-          } catch (err) {
-            setupFailures.push(err);
-          }
-          return;
-        }
-        try {
-          // The project checkout's HEAD (_ensureGitCheckpointFor), or a replay's persisted base. Only
-          // used to say in the audit whether the diff base differs from it — never as the base itself.
-          const checkoutHead = this.checkpointRefs[m.projectKey] || null;
-          // Replay (resume after a pausable setup failure): the first attempt persisted its planned
-          // start below. Resume passes no `branch`, so without it a replay would re-resolve
-          // resolveDefaultBranch and could start from — and record — another branch.
-          const pending = replay ? this._pendingStart(m.projectKey) : null;
-          const resolved = this.isWorkspace
-            ? await this._resolveMemberBranches(m, { replay })   // member-suffixed names; creates a remote-only source itself
-            : await this._resolveSingleBranches({ replay });   // single: today's exact semantics
-          const source = (pending && pending.source) || resolved.source;
-          // Resume also passes no `title`, so a replay re-derives ANOTHER feature name. Take the
-          // first attempt's planned name, so `pending.reuse` below describes the branch this
-          // replay really uses.
-          const featureRaw = (pending && pending.plannedFeature) || resolved.featureRaw;
-          const { fellBack = false } = resolved;
-          // Single mode never validated the source (workspace mode does it in _resolveMemberBranches):
-          // only a name that resolves to nothing may be created from the remote. A tag or SHA source
-          // resolves already and must not trigger a fetch or a same-named local branch.
-          if (!this.isWorkspace && !(await isValidSourceRef(resolve(m.projectDir), source))) {
-            await this._ensureLocalSource(m, source, { replay });
-          }
-          // Refuse feature == source BEFORE the sync, so a doomed start never fast-forwards the shared
-          // base first. Only when this member syncs: with sync off, createWorktree's own check
-          // keeps today's outcome.
-          if (this.syncOpts.memberFor(m.projectKey).enabled && !replay
-              && sanitizeBranchName(featureRaw) === sanitizeBranchName(source)) {
-            throw markTerminal(new Error(`featureBranch and sourceBranch both resolve to "${sanitizeBranchName(source)}"; they must differ`));
-          }
-          const synced = await this._syncMemberBase(m, source, { replay, fellBack, sameAsSource });
-          // Run on the source branch: the work is fast-forwarded into `source` at teardown, so it must
-          // be a real local branch — never a workspace member's silent fallback, a tag or a SHA.
-          // isSafeBranchName: the merge back's syncStatus refuses any other name (bad-base), after all the work.
-          if (sameAsSource && (fellBack || !isSafeBranchName(source)
-              || !(await listLocalBranches(resolve(m.projectDir))).includes(source))) {
-            throw markTerminal(new Error(fellBack
-              ? `Run on the source branch: ${m.projectName || m.projectKey} has no branch "${(m.branch && m.branch.source) || this.branchOpts.source}" to commit onto`
-              : `Run on the source branch needs a local branch to commit onto; "${source}" is not one (a tag, a commit, a missing branch, or a name with characters worca will not fast-forward)`));
-          }
-          const startRef = synced.startRef || (pending && pending.startRef) || null;
-          // createWorktree's feature == source guard compares NAMES; a startRef SHA slips past it,
-          // and feature `dev` off source `dev` would reuse the shared `dev` itself.
-          if (startRef && sanitizeBranchName(featureRaw) === sanitizeBranchName(source)) {
-            // Terminal, not a pause (setup failures pause by default): resuming cannot change
-            // the names, so every resume would replay into the same pause.
-            throw markTerminal(new Error(`featureBranch and sourceBranch both resolve to "${sanitizeBranchName(source)}"; they must differ`));
-          }
-          // Will createWorktree REUSE an existing feature branch? A reused branch ignores
-          // sourceBranch and sits on its old tip, so diffing it against a freshly synced base would
-          // count every upstream commit as a deletion by this run. Decide it BEFORE moving the diff
-          // base, so a paused setup can never persist a moved base for a reused branch. On a replay
-          // the first attempt's answer wins: its own `worktree add -b` usually created the branch
-          // (at the start point) before failing, which is not a reuse. The recorded answer is
-          // trusted only for the SAME planned name; anything else is decided again.
-          const willReuse = pending && typeof pending.reuse === 'boolean'
-              && pending.plannedFeature === sanitizeBranchName(featureRaw)
-            ? pending.reuse
-            : (await listLocalBranches(resolve(m.projectDir))).includes(sanitizeBranchName(featureRaw));
-          // D17 / C3: when this run moved its start (fast-forward, remote start, a source created from
-          // the remote), move the member's diff base NOW — before createWorktree — so a paused setup
-          // persists it. The final base is set after createWorktree from the worktree itself (below).
-          const moved = synced.record && ['fast-forwarded', 'remote-start', 'created'].includes(synced.record.result)
-            ? synced.record.to : (this._createdSources.get(m.projectKey) || null);
-          const baseMoved = !willReuse && (!!moved || !!(pending && pending.baseMoved));
-          if (baseMoved && moved && this.checkpointRefs[m.projectKey] !== moved) this.checkpointRefs[m.projectKey] = moved;
-          const syncRecord = synced.record || (pending && pending.sync) || null;
-          // A REUSED branch ignores sourceBranch and sits on its old tip: its diff is every change on it
-          // that <remote>/<source> has not merged (plus uncommitted work). Decided before createWorktree,
-          // like the move above, so a paused setup persists it. NEVER stored as baseSha: that field is
-          // the "this run created the branch" proof _dropUnchangedMemberBranch deletes by.
-          const reuseBase = willReuse ? await this._reusedBranchBase(m, source, featureRaw, pending, syncRecord) : null;
-          if (reuseBase && this.checkpointRefs[m.projectKey] !== reuseBase.sha) this.checkpointRefs[m.projectKey] = reuseBase.sha;
-          // D1: a conflict run on a REUSED branch records the ref it was told to merge and where it pointed now. A fresh
-          // branch starts from the source, so merging it is a no-op. A replay reads the pending record (no opts.branch).
-          const mergeInRef = willReuse ? (pending?.mergeIn?.ref || this.branchOpts.mergeIn?.ref || null) : null;
-          const mergeIn = mergeInRef
-            ? { ref: mergeInRef, at: pending?.mergeIn?.at ?? await commitOf(resolve(m.projectDir), mergeInRef) }
-            : null;
-          // Pending record, persisted with the checkpoint if createWorktree fails pausably (mirrored
-          // into state.branch before the throw, below). It has no worktreeDir: that marks it pending.
-          // `plannedFeature`, not `feature`: readers treat `feature` as "a branch this run owns".
-          this.state.branches[m.projectKey] = { source, plannedFeature: sanitizeBranchName(featureRaw), reuse: willReuse,
-            ...(startRef ? { startRef } : {}),
-            ...(baseMoved ? { baseMoved: true } : {}),
-            ...(reuseBase ? { diffBase: reuseBase.sha, diffBaseFrom: reuseBase.against } : {}),
-            ...(syncRecord ? { sync: syncRecord } : {}),
-            ...(mergeIn ? { mergeIn } : {}),
-            ...(sameAsSource ? { sameAsSource: true } : {}) };
-          const tryGitEnv_ = this._tryGitEnv();
-          const info = await createWorktree({
-            projectDir: resolve(m.projectDir),              // the REAL dir: git runs here
-            pipelineId: this.pipeline.id,
-            ...(tryGitEnv_ ? { gitEnv: tryGitEnv_ } : {}),   // final review I2: a try's checkout runs no hook of the copy
-            // detached ⇒ <runRoot>/repos/<projectKey>, uniqueness from the run root.
-            // legacy   ⇒ both omitted, so worktree.mjs falls back to its retained
-            //            default <projectDir>/.worca-cc/worktrees/<pipelineId> (§10).
-            ...(detached ? { baseDir: reposBase, checkoutName: m.projectKey } : {}),
-            // startRef (a SHA) only when the shared base must not move (diverged/dirty/in-use):
-            // a SHA never auto-tracks, unlike `origin/<base>` (branch.autoSetupMerge).
-            sourceBranch: startRef || source,
-            featureBranch: featureRaw,
-            signal: this.abort.signal,
-          });
-          // Register EAGERLY (Map.set is synchronous) so teardown always sees it.
-          this.workDirs.set(m.projectKey, info.worktreeDir);
-          this.branchInfos.set(m.projectKey, info);
-          // `source` stays the LOCAL branch name (PR base, chains, metrics read it — C4);
-          // info.sourceBranch would echo the startRef SHA on a remote start, so don't use it.
-          // A fresh start: a new branch, or (replay) the branch the first attempt created at the
-          // start point, which createWorktree now reports as reusedExisting. Only a branch that
-          // existed BEFORE this run (willReuse) ignored sourceBranch.
-          const freshStart = !willReuse;
-          const baseSha = freshStart ? await worktreeHead(info.worktreeDir) : null;
-          // A replayed reuse whose branch vanished while paused: createWorktree just re-created it
-          // from the source, so its real start is the worktree HEAD, not the recorded fork point.
-          const recreated = !freshStart && !info.reusedExisting;
-          // THE diff base: where this worktree started — never the project checkout's HEAD, which can
-          // sit on any other branch (sync off, up-to-date, no-upstream, a tag/SHA source, a workspace
-          // fallback). A reused branch diffs from its fork point (above); with no common history, from
-          // its tip, so upstream commits can never read as this run's changes.
-          const diffBase = freshStart ? baseSha
-            : recreated ? await worktreeHead(info.worktreeDir)
-            : (reuseBase?.sha || await worktreeHead(info.worktreeDir));
-          if (diffBase && this.checkpointRefs[m.projectKey] !== diffBase) this.checkpointRefs[m.projectKey] = diffBase;
-          const keptStart = startRef && freshStart ? startRef : null;   // a reused branch ignored it
-          // Where the checkout starts and where its base refs point now: _refreshMergeBases measures a later merge of,
-          // or rebase onto, a base ref from these, so base-branch commits picked up during the run never count.
-          const startHead = baseSha || await worktreeHead(info.worktreeDir);
-          const baseRefs = await this._baseRefsNow(m.projectKey, resolve(m.projectDir), { source, sync: syncRecord, mergeIn });
-          this.state.branches[m.projectKey] = { source, feature: info.branch,
-                                                worktreeDir: info.worktreeDir,
-                                                reusedExisting: info.reusedExisting,
-                                                ...(baseSha ? { baseSha } : {}),
-                                                ...(startHead ? { startHead } : {}),
-                                                ...(Object.keys(baseRefs).length ? { baseRefs } : {}),
-                                                ...(!freshStart && diffBase ? { diffBase, diffBaseFrom: recreated ? null : (reuseBase?.against || null) } : {}),
-                                                ...(keptStart ? { startRef: keptStart } : {}),
-                                                ...(syncRecord ? { sync: syncRecord } : {}),
-                                                ...(this.branchOpts.resolves ? { resolves: this.branchOpts.resolves } : {}),
-                                                ...(this.branchOpts.roundOf ? { roundOf: this.branchOpts.roundOf } : {}),
-                                                ...(mergeIn ? { mergeIn } : {}),
-                                                ...(sameAsSource ? { sameAsSource: true } : {}),
-                                                ...await mountLinksOf(info.worktreeDir, resolve(m.projectDir)) };
-          const short = (s) => String(s).slice(0, 10);
-          if ((freshStart || recreated) && diffBase && (baseMoved || (checkoutHead && diffBase !== checkoutHead))) {
-            const startAt = this.state.branches[m.projectKey]?.diffBase || diffBase;   // after the combine and base merge
-            await appendAudit(this.pipeline.dir, `Diff base for \`${m.projectKey}\` moved to the run's start \`${short(startAt)}\`.`);
-          } else if (!freshStart && !recreated && diffBase) {
-            await appendAudit(this.pipeline.dir, reuseBase
-              ? `Diff base for \`${m.projectKey}\` is \`${short(diffBase)}\`, where \`${info.branch}\` forks from \`${reuseBase.against}\` (reused branch).`
-              : `Diff base for \`${m.projectKey}\` is the reused branch's tip \`${short(diffBase)}\` (no common commit with \`${source}\`).`);
-          }
-          const reuseNote = info.reusedExisting ? ' (resumed existing branch)' : '';
-          await appendAudit(this.pipeline.dir,
-            `Worktree \`${m.projectKey}\`: \`${info.branch}\` (off \`${keptStart ? `${source} @ ${keptStart.slice(0, 10)}` : source}\`)${reuseNote} at \`${info.worktreeDir}\`.`,
-          );                                // per-member audit
-          // Dependencies (dep-seed.mjs): clone the project's node_modules so agents need not install. Mock runs skip it.
-          if (!this.claude.mock) {
-            const seed = await seedNodeModules({ projectDir: resolve(m.projectDir), worktreeDir: info.worktreeDir });
-            if (seed.seeded) await appendAudit(this.pipeline.dir, `Dependencies \`${m.projectKey}\`: cloned the project's node_modules into the checkout (${(seed.ms / 1000).toFixed(1)} s).`);
-            else this._log('worktree', 'debug', `node_modules not cloned for ${m.projectKey}: ${seed.reason}`);
-          }
-        } catch (err) {
-          setupFailures.push(err);
-        }
-      });
-    } finally {
-      this._closeSyncStage();                              // workspace, or a single member that threw
-    }
-    // Mirror the (possibly moved) diff bases BEFORE the failure throw: a paused setup writes its
-    // resume point (single: rp.checkpointRef) / workspace_meta.checkpointRefs from these.
-    const primaryKey = this.members[0]?.projectKey;
-    if (primaryKey && this.checkpointRefs[primaryKey]) this.checkpointRef = this.checkpointRefs[primaryKey];
-    this.state.checkpointRef = this.checkpointRef;
-    this.state.checkpointRefs = { ...this.checkpointRefs };
-    // Single project: the pending member record rides the persisted `branch` column, so a replay
-    // can read it (_pendingStart). The success path below overwrites it with the same object plus
-    // the pin, exactly as today. Workspace members persist through workspace_meta.branches.
-    if (!this.isWorkspace && primaryKey && this.state.branches[primaryKey]) {
-      this.state.branch = { ...this.state.branches[primaryKey], runRootMode: this.runRootMode };
-    }
-    if (setupFailures.length) {
-      for (const w of folderWarns) await this._recordRunWarning(w);
-      // A terminal failure (a diverged member under onDiverged 'fail', the feature == source guard)
-      // must win over another member's pausable one: pausing would let a resume — which never
-      // syncs — start that member from its local diverged base and bypass 'fail'.
-      const first = setupFailures.find((e) => isTerminal(e)) || setupFailures[0];
-      throw first instanceof Error ? first : new Error(String(first));
-    }
-
-    const primary = this.members[0];                      // members sorted by projectKey; single: the only one
-    this.workDir = this.workDirs.get(primary.projectKey); // back-compat scalar (display, PR route)
-    this.branchInfo = this.branchInfos.get(primary.projectKey);
-    this.runCwd = (detached && this.isWorkspace)
-      ? this.runRoot                                      // neutral cwd (§5.8)
-      : this.workDirs.get(primary.projectKey);            // single-project detached, or either mode under legacy
-    if (!this.isWorkspace) {
-      // Single: the mode pin rides state.branch (pipelines.branch column).
-      this.state.branch = { ...this.state.branches[primary.projectKey], runRootMode: this.runRootMode };
-    } else {
-      // Workspace: the scalar mirror is KEPT for display/back-compat readers. NOTE
-      // the precise consumer set: workspace pipeline-delete iterates state.branches
-      // per member; it is the SINGLE-project delete path that reads state.branch.
-      // The pin rides workspace_meta.runRootMode via this.state.runRootMode + the
-      // artifacts.mjs whitelist delta.
-      this.state.branch = this._primaryMirror(this.state.branches[primary.projectKey]);
-    }
-    // Minimal manifest, written HERE: the boot sweep and pipeline-delete need member
-    // real dirs + worktree paths from the very first detached run, before any context
-    // field exists. Legacy runs have no run root and therefore no manifest — the
-    // sweeps fall back to the DB columns.
-    if (detached) await writeRunManifest(this.runRoot, {
-      pipelineId: this.pipeline.id,
-      runRootMode: this.runRootMode,
-      isWorkspace: this.isWorkspace,
-      members: this.members.map((m) => (this._memberWorkMode(m.projectKey) === 'folder'
-        ? { projectKey: m.projectKey, projectName: m.projectName, projectDir: resolve(m.projectDir), copyDir: this.workDirs.get(m.projectKey), workMode: 'folder' }
-        : {
-          projectKey: m.projectKey, projectName: m.projectName,
-          projectDir: resolve(m.projectDir),               // the REAL repo — what `git worktree remove` needs
-          worktreeDir: this.workDirs.get(m.projectKey),
-        })),
-    });
-    // Agent-readiness snapshot of the primary project's REAL dir, for the run's own engine.
-    // Merged right after the Phase-1 write so every later updateRunManifest keeps the key.
-    // Best-effort and cache-free: a failure records nothing, and the Projects chip is untouched. Capped (SNAPSHOT_TIMEOUT_MS),
-    // so a slow git never holds the run start.
-    if (detached) await writeReadinessSnapshot({
-      runRoot: this.runRoot, projectDir: primary.projectDir,
-      projectKey: primary.projectKey, engine: this.claude.engine,
-      folder: this._memberWorkMode(primary.projectKey) === 'folder',   // a Folder member: no git in it
-    });
-    // P5: a Folder member's copy warnings land AFTER the minimal manifest, which replaces run.json (P1's order).
-    for (const w of folderWarns) await this._recordRunWarning(w);
-    await this._persist();
-    this._emit('state', this.getState());
-  }
-
-  /** Workflow tests 3a (D55): "Before each try, run", in the try's checkout, before any step. A failure ends the run as an
-   *  error the runner reads as a setup failure (try-setup.json), never as the workflow's. */
-  async _runTrySetup() {
-    const { cmd, timeoutMs } = this.opts.trySetup;
-    // Only ever in the try's own checkout (final review): never a fallback to the copy's main folder.
-    const cwd = this.workDirs.get(this.members[0].projectKey) || null;
-    if (!cwd) {
-      throw markTerminal(Object.assign(new Error('The setup step did not run: the try\'s checkout is not known.'), { code: 'TRY_SETUP_NO_CHECKOUT' }));
-    }
-    this._setupStage(TRY_SETUP_STAGE);
-    // The setup keeps the package-registry tokens (the person's own command, before the agent changed anything); never
-    // a forge token. The checks and the agents get the full strip (D56).
-    const env = tryShellEnv({ logFile: join(this.pipeline.dir, CONNECTOR_CALLS_FILE), keepRegistryAuth: true });
-    const r = await runShellStep({ command: cmd, cwd, env, timeoutMs, signal: this.abort.signal });
-    // A stop during the setup is a stop, not a setup failure: it throws here, before any setup record is written.
-    if (!r.ok) this._checkAbort();
-    if (r.ok) {
-      this._trySetupPaths = await this._untrackedDirs(cwd);
-      await writeTryExcludes(this.pipeline.dir, { setup: this._trySetupPaths, plugins: this._tryPluginPaths ?? null });
-    }
-    await writeTrySetup(this.pipeline.dir, { cmd, ok: r.ok, exitCode: r.exitCode, timedOut: r.timedOut, ms: r.ms, tail: r.tail });
-    await appendAudit(this.pipeline.dir, `Setup \`${cmd}\` ${r.ok ? 'finished' : 'failed'} in ${Math.round(r.ms / 1000)} s.`);
-    if (r.ok) return;
-    throw markTerminal(Object.assign(new Error(setupFailedText(cmd)), { code: 'TRY_SETUP_FAILED' }));
-  }
-
-  /** Workflow tests (e2e finding 1): a try's kept-out paths (_excludePathspecs), saved in its pipeline folder when they are set
-   *  (try-excludes.mjs), read back by a harness rebuilt from its row (a paused try stopped or resumed): without them that
-   *  harness's diff, results and commit would carry Worca's own edits as the try's changes. */
-  async _loadTryExcludes() {
-    if (!this._isTestTry()) return;
-    const saved = await readTryExcludes(this.pipeline?.dir);
-    if (saved?.setup) this._trySetupPaths = saved.setup;
-    if (saved?.plugins) this._tryPluginPaths = saved.plugins;
-  }
-
-  /** What a try's setup made that git would track (untracked, not ignored), folders collapsed, at most 200 paths. */
-  async _untrackedDirs(cwd) {
-    const r = await this._git(['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--directory', '-z'], { cwd });
-    if (!r.ok) {
-      this._log('worktree', 'warn', `setup output not listed (git ls-files failed: ${(r.stderr || '').trim() || 'unknown error'}); it may show in the try's changes`);
-      return [];
-    }
-    const all = r.stdout.split('\0').filter(Boolean).map((p) => p.replace(/\/$/, ''));
-    if (all.length > 200) this._log('worktree', 'warn', `the setup made ${all.length} new paths; only the first 200 are kept out of the try's changes`);
-    return all.slice(0, 200);
-  }
-
-  /** Workflow tests 3b (D72): in a Pretend try's checkout, the project's Claude Code settings lose their hooks and enabled
-   *  plugins; links are removed, never followed. The tracked files Worca changed or removed stay out of the try's commit and
-   *  diff (_excludePathspecs). Only tracked ones are named: an ignored path in an exclude pathspec fails `git add`. A failure
-   *  to write ends the try before any step: the promise of Pretend would not hold. It is Worca's own setup failing (U-T2):
-   *  under PLUGINS_OFF_STAGE, never the person's setup stage, and not marked terminal, so the setup site pauses it as an
-   *  error and the test runner sets the try aside as Worca's ('copy') instead of judging the workflow by it. */
-  async _pluginsOffInCheckout() {
-    const cwd = this.workDirs.get(this.members[0].projectKey) || null;
-    if (!cwd) return;
-    this._setupStage(PLUGINS_OFF_STAGE);
-    let r;
-    // Re-review 2 (n4): the harness's git (under the try's guard) lists the gitignored folders the nested search skips.
-    try { r = await stripProjectClaudeSettings(cwd, { git: (args) => this._git(args, { cwd }) }); } catch (e) {
-      throw Object.assign(new Error(`Worca could not switch off the project's Claude Code hooks and plugins for this try: ${e && e.message ? e.message : e}`),
-        { code: 'TRY_PLUGINS_OFF_FAILED' });
-    }
-    // Re-review 2 (n5): the settings env keys left out (they could undo Worca's guards) are named, never their values: a build
-    // that then misses its NODE_OPTIONS or LD_LIBRARY_PATH can be traced to this.
-    if (r.envKeys && r.envKeys.length) {
-      this._log('worktree', 'warn', `Left the project's own settings env keys out of this try (they could undo Worca's guards): ${
-        r.envKeys.map((e) => `${e.file}: ${e.keys.join(', ')}`).join('; ')}.`);
-    }
-    if (r.walkCapped) {   // re-review 3 (m3): a run warning, as a folder too deep to walk is (the effect is the same)
-      await this._recordRunWarning(`Worca stopped looking for the project's nested .claude folders after ${r.walkCapped} folders; a skill, agent or command deeper in the checkout may keep its hooks in this try.`);
-    }
-    // D72a (Task 5, I2): a skill, agent or command Worca is not sure it fully stripped is named, once each (re-review 2 N-I1:
-    // it was still written, as far as Worca could strip it).
-    for (const p of r.unparsed || []) {
-      await this._recordRunWarning(`Worca could not be sure it removed every hook from the project's ${p}, so a hook in it may still run in this try.`);
-    }
-    const touched = [...r.changed, ...r.links];
-    if (!touched.length) return;
-    const ls = await this._git(['-c', 'core.quotePath=false', 'ls-files', '-z', '--', ...touched.map((p) => `:(literal)${p}`)], { cwd });
-    const tracked = new Set(ls.ok ? ls.stdout.split('\0').filter(Boolean) : []);
-    this._tryPluginPaths = touched.filter((p) => tracked.has(p));
-    await writeTryExcludes(this.pipeline?.dir, { setup: this._trySetupPaths ?? null, plugins: this._tryPluginPaths });
-    for (const p of r.links) await this._recordRunWarning(`The project's ${p} is a link, so Worca left it out of this try.`);
-    await appendAudit(this.pipeline.dir, `Switched off the project's Claude Code hooks and plugins for this try (${touched.join(', ')}).`);
-  }
+  // ── Workflow tests: a try's own steps (workflow-tests/try-profile.mjs) ──
+  async _runTrySetup() { return tryProfileOf(this).setupStage(); }
+  async _loadTryExcludes() { return tryProfileOf(this).excludes(); }
+  async _untrackedDirs(cwd) { return tryProfileOf(this).untrackedDirs(cwd); }
+  async _pluginsOffInCheckout() { return tryProfileOf(this).pluginsOff(); }
 
   // ── Folder runs (P1, CONTRACT §2), keyed by member (S23). Single project: the member record is state.branch. ──
   _memberWorkMode(key) {
@@ -3320,22 +2726,19 @@ export class RunHarness extends EventEmitter {
     if (failed.length) await this._recordRunWarning(`${failed.map((f) => `\`${f.path}\` (${f.reason})`).join(', ')} could not be removed from the checkout at the end of the run.`);
     if (left.length) await this._recordRunWarning(`${left.map((p) => `\`${p}\``).join(', ')} left alone at the end of the run: the way there leaves the checkout through a link worca does not use (only one the project's own folder has too, to a place outside that folder).`);
   }
-  /** A Folder run's cwd is still the run's own copy (folderCopyRoot): never a link the agent swapped in at its path. */
-  async _folderCopyIntact() {
-    if (this.isWorkspace) {
-      // P5: a workspace works at the run root; each Folder member's copy must still be the run's own folder. The first
-      // copy that is not is kept on `_badFolderCopy`, so the pause names it (the run root names no member).
-      this._badFolderCopy = null;
-      for (const m of this.members) {
-        if (this._memberWorkMode(m.projectKey) !== 'folder') continue;
-        const dir = this.workDirs.get(m.projectKey);
-        if (dir && !(await folderCopyRoot(dir, { pipelineId: this.pipeline?.id, key: m.projectKey }))) { this._badFolderCopy = dir; return false; }
-      }
-      return true;
-    }
-    const key = this.members[0]?.projectKey;
-    return !!(this.runCwd && key && (await folderCopyRoot(this.runCwd, { pipelineId: this.pipeline?.id, key })));
-  }
+
+  // The copies of Folder members, and the working folder of a run without a project (run-folder-members.mjs).
+  _folderCopyIntact() { return runFolders.folderCopyIntact(this); }
+  _setupNoProjectRoot() { return runFolders.setupNoProjectRoot(this); }
+  _setupFolderRunRoot(opts) { return runFolders.setupFolderRunRoot(this, opts); }
+  _setupFolderMember(m, opts) { return runFolders.setupFolderMember(this, m, opts); }
+  _refreshFolderChanges(key, files) { return runFolders.refreshFolderChanges(this, key, files); }
+  _finalizeFolderMember(key, files, opts) { return runFolders.finalizeFolderMember(this, key, files, opts); }
+  _settleFolderState(key, files, state) { return runFolders.settleFolderState(this, key, files, state); }
+  _buildFolderResults(opts) { return runFolders.buildFolderResults(this, opts); }
+  _folderMemberResults(opts) { return runFolders.folderMemberResults(this, opts); }
+  _buildFolderWorkspaceResults(opts) { return runFolders.buildFolderWorkspaceResults(this, opts); }
+  _teardownFolderMember(key) { return runFolders.teardownFolderMember(this, key); }
   /** P5: the workspace scalar mirror of the primary's record. On a git run (any Git member) a Folder primary's mirror
    *  drops `workMode`: readers that fall back to `state.branch.workMode` (run-kind.mjs workModeOf) must read the RUN's
    *  mode, never the primary member's. An all-Folder workspace keeps it (state.workMode says folder too). */
@@ -3352,211 +2755,6 @@ export class RunHarness extends EventEmitter {
     }
     this.state.branch = { ...(this.state.branch || {}), ...patch };
     this.state.branches = { ...(this.state.branches || {}), [key]: this.state.branch };
-  }
-
-  /** P3: the 'none' arm of _setupRunRoot — the run works in <runRoot>/work; no git, no copy. */
-  async _setupNoProjectRoot() {
-    this.runRootMode = 'detached';
-    this.state.runRootMode = 'detached';
-    this.runRoot = join(worcaHome(), 'runs', this.pipeline.id);
-    const work = join(this.runRoot, WORK_DIR_NAME);
-    await mkdir(this.runRoot, { recursive: true });
-    claimRunDir(this.runRoot);                            // G19: this run's owner's agent only
-    await mkdir(work, { recursive: true });
-    this.workDirs.set(NO_PROJECT_KEY, work);
-    this.workDir = work;
-    this.runCwd = work;
-    this.branchInfo = null;
-    this.state.branch = { workMode: 'none', runRootMode: 'detached' };
-    await writeRunManifest(this.runRoot, { pipelineId: this.pipeline.id, runRootMode: 'detached', isWorkspace: false, workMode: 'none', members: [] });
-    await appendAudit(this.pipeline.dir, `Working folder: \`${work}\` (no project).`);
-    await this._persist();
-    this._emit('state', this.getState());
-  }
-
-  /** The folder arm of _setupRunRoot: copy each folder member into <runRoot>/repos/<key>. */
-  async _setupFolderRunRoot({ replay = false } = {}) {
-    this._setupStage('Copying the folder');
-    const warns = [];
-    this.state.branches = this.state.branches || {};
-    if (runRootMode() === 'legacy') this._log('worktree', 'info', 'folder run: the copy lives in the run root (run-root mode legacy ignored)');
-    this.runRootMode = 'detached';
-    this.state.runRootMode = 'detached';
-    this.runRoot = join(worcaHome(), 'runs', this.pipeline.id);
-    await mkdir(this.runRoot, { recursive: true });
-    claimRunDir(this.runRoot);                            // G19: this run's owner's agent only
-    for (const m of this.members) {
-      if (this._memberWorkMode(m.projectKey) !== 'folder') continue;
-      const copyDir = join(this.runRoot, 'repos', m.projectKey);
-      const record = await this._setupFolderMember(m, { copyDir, files: this._folderFilesFor(m.projectKey), replay, onWarn: (w) => warns.push(w) });
-      this.workDirs.set(m.projectKey, copyDir);
-      this._setFolderRecord(m.projectKey, record);
-    }
-    const primary = this.members[0];
-    const copyDir = this.workDirs.get(primary.projectKey);
-    this.workDir = copyDir;
-    this.runCwd = this.isWorkspace ? this.runRoot : copyDir;   // P5: a workspace works at the neutral run root
-    this.branchInfo = null;
-    await writeRunManifest(this.runRoot, {
-      pipelineId: this.pipeline.id,
-      runRootMode: 'detached',
-      workMode: 'folder',
-      isWorkspace: this.isWorkspace,
-      members: this.members.map((m) => ({ projectKey: m.projectKey, projectName: m.projectName, projectDir: resolve(m.projectDir), copyDir: this.workDirs.get(m.projectKey), workMode: 'folder' })),
-    });
-    for (const w of warns) await this._recordRunWarning(w);
-    await this._persist();
-    this._emit('state', this.getState());
-  }
-
-  /** Copy one folder member (or keep a replayed copy). A throw is a setup failure (pauses like createWorktree). */
-  async _setupFolderMember(m, { copyDir, files, replay = false, onWarn = () => {} } = {}) {
-    const realDir = resolve(m.projectDir);
-    if (replay && existsSync(copyDir) && existsSync(files.manifest)) {
-      this._log('orchestrator', 'info', `setup replay: ${m.projectKey} keeps its copy ${copyDir}`);
-      const prev = this._folderRecord(m.projectKey) || {};
-      return { workMode: 'folder', runRootMode: 'detached', copyDir, realDir, ...(prev.copied ? { copied: prev.copied } : {}), ...(prev.mountLinks ? { mountLinks: prev.mountLinks } : {}) };
-    }
-    await removeFolderTree(join(worcaHome(), 'runs'), copyDir);
-    const { manifest, files: n, bytes } = await copyFolder(realDir, copyDir, { signal: this.abort.signal, onWarn });
-    await writeFolderManifest(files, manifest);
-    await appendAudit(this.pipeline.dir, `Folder copied: \`${realDir}\` → \`${copyDir}\` (${n} files, ${sizeLabel(bytes)}).`);
-    return { workMode: 'folder', runRootMode: 'detached', copyDir, realDir, copied: { files: n, bytes }, ...await mountLinksOf(copyDir, realDir) };
-  }
-
-  /** Scan the copy, write changes.json + changes.patch, index them. Serialized; never throws. */
-  _refreshFolderChanges(key, files) {
-    if (this._isWorkspaceScan()) return Promise.resolve(null);   // P5 (S51): a read-only scan writes no Changes
-    const run = async () => {
-      try {
-        const copyDir = this.workDirs.get(key) || null;            // only an attached copy (setup / _reattachCheckouts)
-        const manifest = await readFolderManifest(files.manifest);
-        // The real folder comes from the member record (DB-backed), never from the manifest's `root`: the pipeline dir is
-        // agent-writable under hosted isolation, and later agents read changes.patch.
-        const realDir = this._folderRealDir(key);
-        if (!manifest || !copyDir || !realDir || !existsSync(copyDir)) return null;
-        // The copy root from trusted parts (worca home + run id + key), never its own realpath: an agent that swapped its
-        // cwd for a link would otherwise make the link's target the root, and its files would land in changes.patch.
-        const copyRoot = await folderCopyRoot(copyDir, { pipelineId: this.pipeline.id, key });
-        if (!copyRoot) throw new Error(`the copy is not the run's own folder: ${copyDir}`);
-        // An absent engineConfig path counts as worca's (cursorOwns), so it is excluded only when the folder never shipped
-        // it: an agent's delete of the folder's own .cursor file stays a change.
-        const exclude = this._injectedFor(key, copyDir)
-          .filter((e) => e?.kind !== 'engineConfig' || existsSync(join(copyDir, e.path)) || !manifestHas(manifest, String(e.path).split(sep).join('/')))
-          .map((e) => String(gitPathOf(copyDir, e.path) ?? e.path).split(sep).join('/'));
-        const scan = await scanChanges(copyDir, manifest, { realRoot: realDir, exclude, copyRoot });
-        const { patch, numstat, truncated } = await buildChangesPatch({ realRoot: realDir, copyDir, manifest, files: scan.files, copyRoot });
-        await writeChangesFiles(files, { version: 1, root: realDir, state: 'pending', files: scan.files, counts: scan.counts, patchTruncated: truncated, exclude }, patch);
-        this._folderIndexed ??= new Set();
-        if (!this._folderIndexed.has(files.changes)) {
-          recordArtifact(this.pipeline.id, 'changes', relative(this.pipeline.dir, files.changes).split(sep).join('/'));
-          recordArtifact(this.pipeline.id, 'changes-patch', relative(this.pipeline.dir, files.patch).split(sep).join('/'));
-          this._folderIndexed.add(files.changes);
-        }
-        this._setFolderRecord(key, { changes: { state: 'pending', counts: scan.counts } });
-        return { files: scan.files, counts: scan.counts, numstat };
-      } catch (err) {
-        this._log('worktree', 'warn', `changes scan failed: ${err?.message || err}`);
-        return null;
-      }
-    };
-    const p = (this._folderTail || Promise.resolve()).then(run, run);
-    this._folderTail = p.catch(() => {});
-    return p;
-  }
-
-  /** The refresh, then the settle rule (P1b S7): a settled run that changed nothing releases its copy. */
-  async _finalizeFolderMember(key, files, { stage = false } = {}) {
-    if (this._isWorkspaceScan()) return null;                    // P5 (S51): a read-only scan writes no Changes
-    void stage;
-    const r = await this._refreshFolderChanges(key, files);
-    if (!r) return null;
-    const settled = ENDED_SET.has(this.state.status);
-    const state = !settled || r.files.length ? 'pending' : 'discarded';
-    if (state !== 'pending') await this._settleFolderState(key, files, state);
-    return r;
-  }
-
-  /** Write a settled state into the member record and changes.json. */
-  async _settleFolderState(key, files, state) {
-    const rec = this._folderRecord(key) || {};
-    this._setFolderRecord(key, { changes: { ...(rec.changes || {}), state } });
-    const cur = await readChangesFile(files.changes);
-    if (cur) await writeChangesJson(files, { ...cur, state });
-  }
-
-  /** The folder arm of _buildResults (single project): results.json from the copy's changes. */
-  async _buildFolderResults({ stage = false } = {}) {
-    if (this.isWorkspace) return this._buildFolderWorkspaceResults({ stage });
-    const key = this.members[0].projectKey;
-    const files = this._folderFilesFor(key);
-    const reviews = readPipelineExtras(this.pipeline.id).reviews || [];
-    const r = await this._finalizeFolderMember(key, files, { stage });
-    if (!r) return;
-    if (r.files.length || !stage) {
-      const results = assembleResults({ nameStatus: folderNameStatus(r.files), numstat: r.numstat, reviews });
-      const memory = this.memorySummary();
-      if (memory) results.memory = memory;
-      await persistResults(this.pipeline.dir, results);
-    }
-    await this._persist();
-  }
-
-  /** P5: every Folder member's finalized changes as results entries ({ projectKey, results }), in member order. */
-  async _folderMemberResults({ stage = false, reviews = [] } = {}) {
-    const out = [];
-    for (const m of this.members) {
-      if (this._memberWorkMode(m.projectKey) !== 'folder') continue;
-      const r = await this._finalizeFolderMember(m.projectKey, this._folderFilesFor(m.projectKey), { stage });
-      if (!r) continue;
-      out.push({ projectKey: m.projectKey, listed: r.files.length > 0, results: assembleResults({ nameStatus: folderNameStatus(r.files), numstat: r.numstat, reviews }) });
-    }
-    return out;
-  }
-
-  /** P5: the all-Folder workspace arm of _buildFolderResults — the workspace results shape (perProject + rollup). */
-  async _buildFolderWorkspaceResults({ stage = false } = {}) {
-    const reviews = readPipelineExtras(this.pipeline.id).reviews || [];
-    const members = await this._folderMemberResults({ stage, reviews });
-    if (!members.length) return;
-    if (members.some((x) => x.listed) || !stage) {
-      const perProject = buildPerProject(members.map(({ projectKey: k, results }) => ({ projectKey: k, results })));
-      const memory = this.memorySummary();
-      const results = { summary: rollupSummary(perProject), perProject, ...(memory ? { memory } : {}) };
-      await persistResults(this.pipeline.dir, results);
-    }
-    await this._persist();
-  }
-
-  /** The folder arm of _teardownRunRoot: rescue + remove worca's mounts, keep a pending copy. */
-  async _teardownFolderMember(key) {
-    const files = this._folderFilesFor(key);
-    const rec = this._folderRecord(key) || {};
-    const copyDir = rec.copyDir || this.workDirs.get(key) || null;
-    const pipelineDir = this.pipeline?.dir || null;
-    // Only the run's own folder counts as the copy: a link swapped in at its path (or above) is never rescued from,
-    // cleaned, scanned or kept — the run ends as if the copy were gone.
-    const exists = !!copyDir && !!(await folderCopyRoot(copyDir, { pipelineId: this.pipeline?.id, key }));
-    if (!exists && copyDir && existsSync(copyDir)) await this._recordRunWarning(`the copy at ${copyDir} is not the run's own folder; its changes were not kept`);
-    if (exists) {
-      await this._rescueMounts(key, copyDir);
-      await this._removeMounts(key, copyDir);
-      if (!this._folderRecord(key)?.changes) await this._finalizeFolderMember(key, files, { stage: true });
-    }
-    const now = this._folderRecord(key) || {};
-    // Kept unless settled: a copy whose changes were never listed (every scan failed, or a teardown before the copy
-    // was re-attached) stays under folder-apply; only discarded / applied, or no manifest (setup never finished), lets go.
-    // P5 (S51): a read-only scan writes no Changes and keeps no copy — never pending, so the run root goes with rmGuarded.
-    const pending = !this._isWorkspaceScan() && exists && existsSync(files.manifest) && now.changes?.state !== 'discarded' && now.changes?.state !== 'applied';
-    if (pending && !now.changes) await this._recordRunWarning(`changes could not be listed; the copy is kept at ${copyDir}`);
-    if (!exists && now.changes?.state === 'pending') await this._settleFolderState(key, files, 'discarded');
-    if (pending && now.changes && pipelineDir) {
-      const c = now.changes.counts || {};
-      const n = (c.added | 0) + (c.modified | 0) + (c.deleted | 0);
-      await appendAudit(pipelineDir, `${n} changed file(s) kept on the copy until Apply to folder or Discard.`);
-    }
-    this.workDirs.delete(key);
-    return { pending, copyDir };
   }
 
   /**
@@ -3658,412 +2856,35 @@ export class RunHarness extends EventEmitter {
     try { writePolicyState(this.pipeline.id, { ...base, ...patch }); } catch (err) { this._log('policy', 'warn', `could not record policy state: ${err?.message || err}`); }
   }
 
-  /**
-   * Engine gate. A non-Claude engine runs
-   * only what it can govern, and says what it cannot. Refused before any spawn
-   * (_engineRefusal): guardrail permission rules it cannot enforce (unless this run
-   * passed allowUnguardedEngine), a node that needs MCP tools, and a model routed to
-   * a custom endpoint or through the model bridge (both speak the Anthropic API to
-   * Claude Code). Every capability the engine lacks becomes one warn log line, and so
-   * does every Claude model the run names (the engine runs its own default model
-   * instead, see _engineModel); the returned lines are the audit trail's copy.
-   * Runs once per non-Claude harness the run's steps use (_harnessPlan), each judged on the steps on it; on a run that
-   * uses more than one harness every line names the harness and its steps.
-   * @param {object[]} [nodes] the run's node ctxs; a resume passes the ones
-   *   _engineResumeGate read off its point, since its graph is not restored yet
-   * @returns {string[]}
-   */
-  _engineGate(nodes = this._checkNodes()) {
-    const dflt = this.claude.engine || 'claude';
-    const plan = this._harnessPlan(nodes);
-    if (dflt === 'claude') {
-      // The run's own model (--model / the start body) naming another engine's model: refused, never dropped —
-      // dropping it would run every node on the CLI default model, often the most expensive one.
-      const why = foreignRunModel(this.claude.model, dflt, this.projectDir);
-      if (why) throw engineRefusal(dflt, why, plan.steps[dflt]);
-    }
-    // A model a person set that needs the Claude Code sign-in while it is signed out (resolveGraph signInBlocked):
-    // refused naming the setting and the model, before any spawn, whenever a step runs on Claude Code. Unset on
-    // resume, which never resolves.
-    if (plan.engines.includes('claude') && this._signInBlocked?.length) {
-      throw engineRefusal('claude', signInRefusalText(this._signInBlocked, this._signInLabels), plan.steps.claude);
-    }
-    // A Claude step with no model at all (its role empty, Claude Code signed out): the job refusal's rule and words.
-    if (plan.engines.includes('claude') && this._roleUnset?.length) {
-      throw engineRefusal('claude', roleUnsetRefusalText(this._roleUnset), plan.steps.claude);
-    }
-    const lines = [];
-    for (const name of plan.engines) {
-      if (name === 'claude') continue;
-      lines.push(...this._engineGateOn(name, nodes, plan.steps[name]));
-    }
-    for (const l of lines) this._log('orchestrator', 'warn', l);
-    return lines;
-  }
-
-  /** _engineGate for one non-Claude harness of the run: its refusals (judged on the steps on it) and its lines. */
-  _engineGateOn(name, nodes, steps = []) {
-    const P = enginePrefix(name, steps);
-    const projectRules = this._engineProjectRules ?? null;
-    const on = nodes.filter((nc) => this._stepEngine(nc) === name);
-    // The gate weighs the guardrail rules without the secret-file floor (gateRules); the spawn still carries it.
-    const gRules = gateRules(this.guardrailPermissionRules);
-    const why = this._engineRefusal({ rules: gRules, guardrailsId: this.guardrailsId, projectRules, nodes: on, name, allNodes: nodes });
-    if (why) throw engineRefusal(name, why, steps);
-    const caps = getEngine(name).capabilities;
-    const lines = Object.entries(caps).filter(([, v]) => v === false)
-      .map(([k]) => `${P}: no ${k}: ${CAPABILITY_FALLBACKS[k] || 'not available'}`);
-    if (caps.cost === false) {
-      // The caps _checkCostLimits enforces, read the same way: neither can see this engine's spend.
-      const teamFields = this.policyRun?.fields || {};
-      const pipe = effectiveCap({ local: pipelineCostLimitUsd(this._settingsScope()), team: teamFields['cost.pipelineLimitUsd'] || null });
-      if (pipe.cap != null) lines.push(`${P}: the pipeline cost limit cannot count ${name}'s spend (cost unknown)`);
-      const tot = effectiveCap({ local: totalCostLimitUsd(), team: teamFields['cost.totalLimitUsd'] || null });
-      if (tot.cap != null) lines.push(`${P}: the total cost limit cannot count ${name}'s spend (cost unknown)`);
-    }
-    if (caps.permissionRules === false && hasPermissionRules(gRules)) {
-      lines.push(`${P}: guardrail set "${this.guardrailsId}": permission rules NOT enforced on ${name} (--allow-unguarded-engine)`);
-    }
-    if (caps.permissionRules === false && hasPermissionRules(projectRules)) {
-      lines.push(`${P}: the project's .claude/settings.json deny rules NOT enforced on ${name} (--allow-unguarded-engine): ${ruleList(projectRules)}`);
-    }
-    if (caps.permissionRules !== false) {
-      // An engine that holds part of the rules: say which it holds, which it holds only in part and which it does
-      // not (those two passed the gate only with --allow-unguarded-engine).
-      const both = (f) => [...new Set([...f(gRules), ...f(projectRules)])];
-      const partial = both((r) => this._enginePartial(r, name));
-      const enforced = both((r) => (Array.isArray(r?.deny) ? r.deny : []).filter((x) => !this._engineUnenforced(r, name).includes(x) && !this._enginePartial(r, name).includes(x)));
-      if (enforced.length) lines.push(`${P}: deny rules enforced on ${name}: ${ruleNames(enforced)}`);
-      if (partial.length) lines.push(`${P}: deny rules held on ${name} only in part, as ${this._enginePartialKind(name)}: ${this._engineRuleReach(name)} (--allow-unguarded-engine): ${ruleNames(partial)}`);
-      const gSkip = this._engineUnenforced(gRules, name);
-      if (gSkip.length) lines.push(`${P}: guardrail set "${this.guardrailsId}": rules NOT enforced on ${name} (--allow-unguarded-engine): ${ruleNames(gSkip)}`);
-      const pSkip = this._engineUnenforced(projectRules, name);
-      if (pSkip.length) lines.push(`${P}: the project's .claude/settings.json deny rules NOT enforced on ${name} (--allow-unguarded-engine): ${ruleNames(pSkip)}`);
-      if (hostGuardEnabled()) lines.push(`${P}: the host-guard hook does not run on ${name} (its preamble still does)`);
-    }
-    // A node model this harness cannot run (its connection reaches other harnesses only) is dropped, and said so.
-    for (const m of this._engineGateModels(nodes, name)) {
-      const harnesses = enginesOfModel(m, { projectDir: this.projectDir });
-      if (!harnesses || harnesses.includes(name)) continue;
-      if (this._engineModel(m, name)) continue;   // copilot runs a Claude id the catalog does not hold (its own naming) as named
-      const what = `model "${m}" runs on ${harnesses.map(engineLabel).join(' or ')}`;
-      lines.push(name === 'codex'
-        ? `${P}: ${what}; the nodes that name it run on ${name}'s default model, ${CODEX_DEFAULT_MODEL}`
-        : harnesses.includes('claude')
-          ? `${P}: ${what}; the nodes that name it run on ${name}'s default model, so their cost stays unknown`
-          : `${P}: ${what}; the nodes that name it run on ${name}'s default model`);
-    }
-    if (name === 'gemini') {
-      const userMcpWarn = this._agyUserMcpWarning(P);
-      if (userMcpWarn) lines.push(userMcpWarn);
-    }
-    return lines;
-  }
-
-  /** The agent nodes the start checks judge: `this._gateNodes` (a resume's frozen nodes, set by _engineResumeGate and
-   *  engineResumeRefusal; the early resolve's, set by _earlyHarnesses), else the resolved graph's.
-   *  _adoptResolvedGraph clears `_gateNodes`, so a run judges its own resolved graph once it has one. With neither: [],
-   *  so `_harnessPlan()` is the default harness alone and never throws. */
-  _checkNodes() {
-    if (Array.isArray(this._gateNodes)) return this._gateNodes;
-    return Object.values(this.resolved?.nodeCtx || {}).filter((nc) => nc && typeof nc === 'object' && (!nc.kind || nc.kind === 'agent'));
-  }
-
-  /** U and the steps on each harness. Every harness is `_stepEngine(nc, role)`: after a switch or under Model for all, U
-   *  is the default harness alone. `steps[engine]` lists 'Plan' (meta.displayName, else key) or 'Plan Review · Security'
-   *  (a role whose harness is not its node's; label from roleReviewOf(nc.config), else the key), in node order, and only
-   *  when U has more than one harness.
-   *  @returns {{engines: string[], steps: Record<string, string[]>}} */
-  _harnessPlan(nodes = this._checkNodes()) {
-    const set = new Set([this.claude.engine || 'claude']);
-    const steps = new Map();
-    const add = (engine, label) => {
-      set.add(engine);
-      if (!steps.has(engine)) steps.set(engine, []);
-      if (!steps.get(engine).includes(label)) steps.get(engine).push(label);
-    };
-    for (const nc of Array.isArray(nodes) ? nodes : []) {
-      if (!nc || typeof nc !== 'object' || (nc.kind && nc.kind !== 'agent')) continue;
-      const label = nc.meta?.displayName || nc.key || nc.nodeId;
-      const own = this._stepEngine(nc);
-      add(own, label);
-      const keys = nc.roles && typeof nc.roles === 'object' ? Object.keys(nc.roles) : [];
-      if (!keys.length) continue;
-      let spec = null;
-      try { spec = roleReviewOf(nc.config); } catch { spec = null; }
-      for (const key of keys) {
-        const engine = this._stepEngine(nc, key);
-        if (engine === own) continue;
-        add(engine, `${label} · ${spec?.roles?.find((r) => r.key === key)?.label || key}`);
-      }
-    }
-    const engines = [...set].sort();
-    return { engines, steps: engines.length > 1 ? Object.fromEntries(steps) : {} };
-  }
-
-  /**
-   * Session gate (session groups, Task 44; spec §5.1; C13, C19, C26, C34, C36, C40): resolves the run's sessions ONCE,
-   * from the resolved template, and decides how each one runs (chooseSessionMode). A fresh run calls it beside the
-   * engine gate; a resume calls it from _engineRun right after the graph is restored (the resume site's engine gate
-   * runs before that). Stores `_sessionSpecs`, `_sessionDecisions` (sid → { mode, requested, reason, firstMemberModel })
-   * and `_sessionsDisabled`, which _engineRun consumes (Task 45). Probes the CLI only on a real Claude run with a
-   * session. `_sessionVerifiedForTest` (tests only) stands in for the verified map, and `_sessionConstsForTest` (tests only:
-   * `{ toolsMode, mainThreadGuard, guardField, inherits }`) for the spike-gated constants Task 53 sets, so both sides of
-   * each line are testable today.
-   * @returns {Promise<string[]>} the run-log lines, which are also the audit trail's copy
-   */
-  async _sessionGate() {
-    this._sessionSpecs = [];
-    this._sessionDecisions = new Map();
-    this._sessionsDisabled = false;
-    const r = this.resolved;
-    const specs = r?.template ? resolveSessions(r.template, r.ports, { loops: r.loops }) : [];
-    this._sessionSpecs = specs;
-    if (!specs.length) return [];
-    const lines = [];
-    if (process.env.WORCA_SESSIONS_DISABLE === '1') {        // C36: a hard bypass: no decision, no host, no trace
-      this._sessionsDisabled = true;
-      lines.push('Sessions disabled by WORCA_SESSIONS_DISABLE=1: every session runs as separate sessions.');
-    } else {
-      const runEngine = this.claude.engine || 'claude';
-      const mock = mockEnabled(this.claude);                 // an env-only WORCA_MOCK run counts (critique minor 8)
-      // A session's harness is its members' (_stepEngine), not the run's: its caps, the Claude probe and the lines read it.
-      let claudeProbe;
-      const harnessFacts = async (engine) => {
-        const caps = { ...getEngine(engine).capabilities };
-        let cliVersion = null;
-        if (engine === 'claude') {
-          if (mock) cliVersion = CLAUDE_AGENTS_FILE_MIN;
-          else {
-            if (claudeProbe === undefined) { try { claudeProbe = await this._claudeCaps(); } catch { claudeProbe = null; } }
-            cliVersion = claudeProbe?.version ?? null;
-            caps.forwardSubagentText = claudeProbe?.forwardSubagentText === true;   // M-11: no flag in --help, no session
-          }
-        }
-        return { caps, cliVersion };
-      };
-      const k = { toolsMode: HOST_TOOLS_MODE, mainThreadGuard: HOST_MAIN_THREAD_GUARD, guardField: HOST_GUARD_CONTEXT_FIELD,
-        inherits: CHILD_INHERITS_PARENT, sharedRuntime: SESSION_SHARED_RUNTIME, ...this._sessionConstsForTest };
-      const flagOn = flagEnabled('sessionGroups');
-      const nodeOf = (id) => r.nodeCtx?.[id] || null;
-      const labelOf = (id) => nodeOf(id)?.meta?.displayName || id;
-      const pairOf = (id) => { try { return nodeOf(id) ? this._nodeModelPair(nodeOf(id)) : {}; } catch { return {}; } };
-      // C34: endpoints compare by the UNTAGGED env (resolveModelEnv's `tag` would make every member differ).
-      const envOf = (model) => { try { return JSON.stringify(resolveModelEnv(model) ?? null); } catch { return 'null'; } };
-      for (const spec of specs) {
-        const { sid, members } = spec;
-        const settings = spec.settings || {};
-        const firstMemberModel = pairOf(members[0]).model || null;
-        const hostModel = settings.hostModel || null;
-        const modelEnvs = [...members.map((id) => envOf(pairOf(id).model)), envOf(hostModel || firstMemberModel)];
-        const engines = members.map((id) => this._stepEngine(nodeOf(id)));
-        const engine = engines[0] || runEngine;
-        const { caps, cliVersion } = await harnessFacts(engine);
-        const verified = this._sessionVerifiedForTest || (mock ? { [engine]: true } : SESSION_SUBAGENTS_VERIFIED);   // C13
-        let d = chooseSessionMode({ spec, engine, caps, flagOn, env: process.env, cliVersion, verified, modelEnvs, engines });
-        // `shared` skips the sub-agent gate (it needs none), but its runtime is Task 65's: until then it runs separate, never
-        // as hosted sub-agents behind the closed gate (C18; the validator lets the mode in through the API, imports and chat ops).
-        if (d.mode === 'shared' && !k.sharedRuntime) d = { mode: 'separate', requested: 'shared', reason: 'one conversation is not available yet' };
-        // The decision names its harness only when it is not the run's (a one-harness run's decision keeps its shape).
-        this._sessionDecisions.set(sid, { mode: d.mode, requested: d.requested ?? null, reason: d.reason ?? null, firstMemberModel,
-          ...(engine !== runEngine ? { engine } : {}) });
-        const Engine = engineLabel(engine);
-        const steps = `${members.length} steps: ${members.map(labelOf).join(', ')}`;
-        if (d.mode === 'shared') { lines.push(`session ${sid}: one conversation on ${Engine} (${steps})`); continue; }
-        if (d.mode !== 'subagents') { lines.push(`session ${sid}: separate sessions: ${d.reason}`); continue; }
-        lines.push(`session ${sid}: sub-agents on ${Engine} (${steps}; main agent ${hostModel || 'the first step\'s model'})`);
-        if (k.toolsMode === 'union') {
-          lines.push(`session ${sid}: the main agent holds the union of its steps' tool grants`);
-          // C40: refused only when the host-only guard is on AND has a proven context field (session-host.mjs _mainThreadGuard).
-          if (!(k.mainThreadGuard && k.guardField)) lines.push(`session ${sid}: the main agent's own tool calls are stopped after the fact, not refused`);
-        }
-        // C26: only an explicit host model / effort reaches a member that has none (without one, the CLI default, as ungrouped).
-        for (const id of members) {
-          const own = pairOf(id);
-          if (hostModel && !own.model && k.inherits.model) lines.push(`session ${sid}: ${labelOf(id)} has no model of its own, so it runs on the main agent's model (${hostModel})`);
-          if (settings.hostEffort && !own.effort && k.inherits.effort) lines.push(`session ${sid}: ${labelOf(id)} has no effort of its own, so it runs at the main agent's effort (${settings.hostEffort})`);
-        }
-      }
-    }
-    for (const l of lines) this._log('orchestrator', 'info', l);
-    return lines;
-  }
-
-  /**
-   * Why this run's engine refuses the run, or null. PURE over its arguments and the
-   * run's options. `rules` are the guardrail set's permission rules; `projectRules` the
-   * deny rules of the members' own `.claude/settings.json` (Claude Code reads that file
-   * itself, another engine does not), from _engineChecks.
-   */
-  _engineRefusal({ rules: allRules, guardrailsId, projectRules = null, nodes, allowed = this._allowUnguardedEngine, name = this.claude.engine || 'claude', allNodes = nodes }) {
-    const rules = gateRules(allRules);   // the secret-file floor never refuses a run (guardrails.mjs gateRules)
-    const caps = getEngine(name).capabilities;
-    // The credential broker's promise is that worca holds no model credential; this engine
-    // signs in with its own, which the broker can neither bill nor revoke.
-    const brokerRefusal = brokerEngineRefusal(name);
-    if (brokerRefusal) return brokerRefusal;
-    // The CLI's wording, like "pass --allow-unguarded-engine" (engineRefusalFor rewords both for the UI and chat). A resume
-    // keeps the set its run pinned, so `worca resume` has no --guardrails to name.
-    const permissive = this.resumeOpts ? 'run it with the Permissive set' : 'run it with --guardrails permissive';
-    if (caps.permissionRules === false && hasPermissionRules(rules) && !allowed) {
-      return `guardrail set "${guardrailsId}" has permission rules this engine cannot enforce: ${permissive}, or pass --allow-unguarded-engine to run it without them`;
-    }
-    if (caps.permissionRules === false && hasPermissionRules(projectRules) && !allowed) {
-      return `the project's .claude/settings.json denies ${ruleList(projectRules)}, which this engine cannot enforce; pass --allow-unguarded-engine to run it without them`;
-    }
-    const gSkip = caps.permissionRules === false ? [] : this._engineUnenforced(rules, name);
-    if (gSkip.length && !allowed) {
-      return `guardrail set "${guardrailsId}" has permission rules this engine cannot enforce (${ruleNames(gSkip)}): ${permissive}, or pass --allow-unguarded-engine to run it without them`;
-    }
-    const pSkip = caps.permissionRules === false ? [] : this._engineUnenforced(projectRules, name);
-    if (pSkip.length && !allowed) {
-      return `the project's .claude/settings.json denies ${ruleNames(pSkip)}, which this engine cannot enforce; pass --allow-unguarded-engine to run it without them`;
-    }
-    // Some rules hold only in part (the adapter's ruleKind/ruleReach; codex: CODEX_COMMAND_RULE_REACH): running on them is
-    // a choice, like running without a rule.
-    const gPart = caps.permissionRules === false ? [] : this._enginePartial(rules, name);
-    if (gPart.length && !allowed) {
-      return `guardrail set "${guardrailsId}" has ${this._enginePartialKind(name)} this engine holds only in part (${ruleNames(gPart)}): ${this._engineRuleReach(name)}; ${permissive}, or pass --allow-unguarded-engine to run it with them as a partial guard`;
-    }
-    const pPart = caps.permissionRules === false ? [] : this._enginePartial(projectRules, name);
-    if (pPart.length && !allowed) {
-      return `the project's .claude/settings.json denies ${ruleNames(pPart)}, which this engine holds only in part: ${this._engineRuleReach(name)}; pass --allow-unguarded-engine to run it with them as a partial guard`;
-    }
-    if (caps.mcpTools === false) {
-      const n = nodes.find((nc) => Array.isArray(nc?.tools) && nc.tools.some((t) => String(t).startsWith('mcp__')));
-      if (n) return `node "${n.key || n.nodeId}" needs MCP tools, which this engine cannot attach`;
-    }
-    // A model routed to a custom endpoint or through the model bridge speaks the Anthropic API for Claude Code.
-    // A Claude model never runs on another engine anyway (_engineModel drops it, and the audit says so), so
-    // only a routed model this engine itself owns is refused — except a Codex model on its own
-    // OpenAI-compatible endpoint, which codex connects to itself (engines/codex-endpoint.mjs).
-    for (const m of this._engineGateModels(allNodes, name)) {
-      if (modelRunsOn(m, name, { projectDir: this.projectDir }) !== false) continue;   // its connection reaches this harness
-      if ((modelHasBaseUrlRouting(m) || bridgedModelInfo(m)) && engineOfModel(m, { projectDir: this.projectDir }) === name) {
-        return `model "${m}" is routed to a custom endpoint for Claude Code and cannot run on ${name}`;
-      }
-    }
-    return null;
-  }
-
-  /** The deny rules of `rules` a harness (`name`, the run's by default) cannot hold: all of them on an engine without
-   *  permission rules, the adapter's answer on one that holds part (codex: command prefixes), none on Claude. */
-  _engineUnenforced(rules, name = this.claude.engine || 'claude') {
-    if (name === 'claude' || !hasPermissionRules(rules)) return [];
-    const adapter = getEngine(name);
-    if (adapter.capabilities.permissionRules === false) return Object.values(rules).flat().filter((r) => typeof r === 'string');
-    return typeof adapter.unenforcedRules === 'function' ? adapter.unenforcedRules(rules) : [];
-  }
-
-  /** The deny rules of `rules` a harness holds only in part (codex: command rules, CODEX_COMMAND_RULE_REACH). */
-  _enginePartial(rules, name = this.claude.engine || 'claude') {
-    if (name === 'claude' || !hasPermissionRules(rules)) return [];
-    const adapter = getEngine(name);
-    return adapter.capabilities.permissionRules !== false && typeof adapter.partialRules === 'function' ? adapter.partialRules(rules) : [];
-  }
-
-  /** In words, how far this run's engine holds the rules it holds only in part (the adapter's `ruleReach`). */
-  _engineRuleReach(name = this.claude.engine || 'claude') {
-    return getEngine(name).ruleReach || CODEX_COMMAND_RULE_REACH;
-  }
-
-  /** What this run's engine turns partly-held deny rules into (the adapter's `ruleKind`): codex's are command rules;
-   *  copilot also holds Edit/Write path rules in part (its write rules skip the shell); cursor's are permission-file rules. */
-  _enginePartialKind(name = this.claude.engine || 'claude') {
-    return getEngine(name).ruleKind || 'command rules';
-  }
-
-  /** The distinct models a harness (`name`, the run's by default) runs: the run's own on the default harness only, then
-   *  each node's whose step runs on `name`, and each pinned role's on `name`. */
-  _engineGateModels(nodes, name = this.claude.engine || 'claude') {
-    const out = name === (this.claude.engine || 'claude') ? [this.claude.model] : [];
-    for (const nc of Array.isArray(nodes) ? nodes : []) {
-      if (!nc) continue;
-      if (this._stepEngine(nc) === name) out.push(nc.model);
-      for (const [key, rec] of Object.entries(nc.roles && typeof nc.roles === 'object' ? nc.roles : {})) {
-        if (rec?.engine && rec.model && this._stepEngine(nc, key) === name) out.push(rec.model);
-      }
-    }
-    return [...new Set(out.filter(Boolean))];
-  }
-
-  /**
-   * The engine gate's refusals for a resume, checked BEFORE resume()'s try (like
-   * _engineRehydrate): a refusal rejects resume() and leaves the paused row, its
-   * resume point and its checkout as they were, so the user can resume again with
-   * the missing flag. Reads the guardrail set the point names without logging, and
-   * the nodes through _engineGateNodes. Returns those nodes for the gate's audit lines.
-   * @returns {Promise<object[]>}
-   */
-  async _engineResumeGate(rp) {
-    // The frozen nodes first: the checks run for the harnesses they will run on (_harnessPlan reads _stepEngine).
-    const nodes = await this._engineGateNodes(rp);
-    this._gateNodes = nodes;
-    const plan = this._harnessPlan(nodes);
-    const others = plan.engines.filter((e) => e !== 'claude');
-    if (!others.length) return nodes;
-    const { id, rules, projectRules } = await this._engineSetRules(rp.guardrailsId || 'permissive', { plan });
-    for (const name of others) {
-      const why = this._engineRefusal({ rules, guardrailsId: id, projectRules, nodes: nodes.filter((nc) => this._stepEngine(nc) === name), name, allNodes: nodes });
-      if (why) throw engineRefusal(name, why, plan.steps[name]);
-    }
-    this.mcpOptOut = Array.isArray(rp.mcpOptOut) ? rp.mcpOptOut : [];
-    await this._engineMcpGate(plan);
-    return nodes;
-  }
-
-  /**
-   * The rules the gate weighs, read the way _resolveGuardrails reads them (the set, else
-   * Permissive; one honorProjectSettings for every member) but without logging the
-   * fallback: the set's permission rules, and through _engineChecks the engine's
-   * preflight and the deny rules of each honoring member's own .claude/settings.json.
-   */
-  async _engineSetRules(guardrailsId, { quiet = false, plan } = {}) {
-    const id = guardrailsId || 'permissive';
-    const set = (await readGuardrailSet(id)) || (await readGuardrailSet('permissive'));
-    const rules = guardrailsToPermissionRules(unionGuardrails([set.settings]));
-    const honor = set.settings.honorProjectSettings !== false;
-    this._engineProjectRules = await this._engineChecks(() => honor, { quiet, guardrails: unionGuardrails([set.settings]), ...(plan ? { plan } : {}) });
-    return { id, rules, projectRules: this._engineProjectRules };
-  }
-
-  /**
-   * The engine gate's run-start refusals that need no resolved graph — the credential
-   * broker, the engine's own preflight (codex missing or signed out), the guardrail set's
-   * and the project's rules, the MCP registry layer — checked before the run exists, so
-   * the UI server can answer at once instead of through the run's error event. run()
-   * checks them all again, with the node-level ones and the team policy's MCP copies.
-   * Null when the gate lets the run through, or when the check itself failed for another
-   * reason (run() then reports that on the run); else the refusal, whether
-   * allowUnguardedEngine would lift it, and the harnesses it is about. Runs on every default harness: a step pinned
-   * to another one is checked here too, on the steps resolved for the start body (_earlyHarnesses).
-   * @returns {Promise<{error:string, overridable:boolean, engines:string[]}|null>}
-   */
-  async engineStartRefusal() {
-    const early = await this._earlyHarnesses();
-    // Before any engine check: while a remote backend is set, a preflight refusal is only a warning.
-    this._execEnvDefaultFallback();
-    return this._engineEarlyRefusal(this.guardrailsId, async () => early);
-  }
-
-  /**
-   * engineStartRefusal for a resume: the same refusals _engineResumeGate makes, read off
-   * the resume point (its guardrail set, its frozen agent nodes, its MCP opt-outs), so the
-   * UI server can answer a refused resume — a switch to another engine, say — before it
-   * replies, instead of through the run's error event. Null when no step runs on a non-Claude harness, or when the
-   * gate lets the resume through.
-   * @returns {Promise<{error:string, overridable:boolean, engines:string[]}|null>}
-   */
-  async engineResumeRefusal() {
-    const rp = this.resumeOpts?.resumePoint;
-    if (!rp) return null;
-    this.mcpOptOut = Array.isArray(rp.mcpOptOut) ? rp.mcpOptOut : [];
-    return this._engineEarlyRefusal(rp.guardrailsId || 'permissive', async () => {
-      const nodes = await this._engineGateNodes(rp);
-      this._gateNodes = nodes;
-      return { ...this._harnessPlan(nodes), signInBlocked: null, nodes };
-    });
-  }
+  // ── Engine gate (run-engine-gate.mjs): which harness each step uses, and what that harness may run ──
+  _engineGate(nodes) { return engineGate.engineGate(this, nodes); }
+  _engineGateOn(name, nodes, steps) { return engineGate.engineGateOn(this, name, nodes, steps); }
+  _checkNodes() { return engineGate.checkNodes(this); }
+  _harnessPlan(nodes) { return engineGate.harnessPlan(this, nodes); }
+  _sessionGate() { return engineGate.sessionGate(this); }
+  _engineRefusal(opts) { return engineGate.engineRefusalText(this, opts); }
+  _engineUnenforced(rules, name) { return engineGate.engineUnenforced(this, rules, name); }
+  _enginePartial(rules, name) { return engineGate.enginePartial(this, rules, name); }
+  _engineRuleReach(name) { return engineGate.engineRuleReach(this, name); }
+  _enginePartialKind(name) { return engineGate.enginePartialKind(this, name); }
+  _engineGateModels(nodes, name) { return engineGate.engineGateModels(this, nodes, name); }
+  _engineResumeGate(rp) { return engineGate.engineResumeGate(this, rp); }
+  _engineSetRules(guardrailsId, opts) { return engineGate.engineSetRules(this, guardrailsId, opts); }
+  engineStartRefusal() { return engineGate.engineStartRefusal(this); }
+  engineResumeRefusal() { return engineGate.engineResumeRefusal(this); }
+  _cachedTeam() { return engineGate.cachedTeam(this); }
+  _engineEarlyRefusal(guardrailsId, gate) { return engineGate.engineEarlyRefusal(this, guardrailsId, gate); }
+  _engineMcpGate(plan) { return engineGate.engineMcpGate(this, plan); }
+  _engineAgyMcpRefusal() { return engineGate.engineAgyMcpRefusal(this); }
+  _agyUserMcpWarning(P) { return engineGate.agyUserMcpWarning(this, P); }
+  _engineMcpWarnings(rc) { return engineGate.engineMcpWarnings(this, rc); }
+  _engineMcpRefusal(layer, name) { return engineGate.engineMcpRefusal(this, layer, name); }
+  _codexNeedsSignIn() { return engineGate.codexNeedsSignIn(this); }
+  _opencodeOnDefaultModel() { return engineGate.opencodeOnDefaultModel(this); }
+  _ensureOpencodeDefaultModel() { return engineGate.ensureOpencodeDefaultModel(this); }
+  _engineSpawnModels(engine, fallback) { return engineGate.engineSpawnModels(this, engine, fallback); }
+  _engineChecks(honors, opts) { return engineGate.engineChecks(this, honors, opts); }
+  _engineModel(model, engine) { return engineGate.engineModel(this, model, engine); }
 
   /** U before the run exists. Base: the default harness alone (GraphOrchestrator resolves the start body's graph).
    *  @returns {Promise<{engines:string[], steps:Record<string,string[]>, signInBlocked:object[]|null}>} */
@@ -4071,321 +2892,12 @@ export class RunHarness extends EventEmitter {
     return { engines: [this.claude.engine || 'claude'], steps: {}, signInBlocked: null };
   }
 
-  /** This run target's Team set input from the policy cache (mcp/registry.mjs cachedTeamFor); null when none or unreadable. */
-  async _cachedTeam() {
-    try {
-      const t = await cachedTeamFor(this.isWorkspace ? { workspaceId: this.workspace?.id } : { projectKey: this.members[0]?.projectKey });
-      return t?.required?.length ? { home: t.home, required: t.required } : null;
-    } catch { return null; }
-  }
-
-  /** The shared body of engineStartRefusal / engineResumeRefusal. `gate()` answers U and the steps on each harness
-   *  (`{ engines, steps, signInBlocked, signInLabels?, nodes? }`; a resume adds its frozen nodes for the node-level
-   *  checks, a start leaves them to run()). Every harness refusal names its harness in `engines`. */
-  async _engineEarlyRefusal(guardrailsId, gate) {
-    const dflt = this.claude.engine || 'claude';
-    let plan;
-    try { plan = await gate(); } catch { return null; }
-    if (!plan || !Array.isArray(plan.engines)) return null;
-    // A step pinned to Claude Code on another default harness while Claude Code is signed out: refused, naming it.
-    if (dflt !== 'claude' && plan.signInBlocked?.length) {
-      return { error: `${enginePrefix('claude', plan.steps?.claude)}: ${signInRefusalText(plan.signInBlocked, plan.signInLabels || null)}`, overridable: false, engines: ['claude'] };
-    }
-    const others = plan.engines.filter((e) => e !== 'claude');
-    if (!others.length) return null;
-    // An OpenCode run with no model auto-names worca's default before the refusal reads whether a spawn
-    // names no model, so this gate no longer refuses it (and the same orchestrator runs with the model
-    // _run()'s own call would name; _ensureOpencodeDefaultModel is a no-op when the model is already set).
-    await this._ensureOpencodeDefaultModel();
-    let base, layer;
-    try {
-      const { id, rules, projectRules } = await this._engineSetRules(guardrailsId, { quiet: true, plan });
-      base = { rules, guardrailsId: id, projectRules };
-      // The run's team policy is resolved only once it runs: before that, the copies its Team set
-      // attaches come from the policy cache, as the previews read them.
-      const team = this.policyRun ? undefined : await this._cachedTeam();
-      layer = await this._mcpLayerToJudge((await this._resolveMcp(new Set(), { team }))?.result);
-    } catch (err) {
-      // The preflight's refusal (codex missing or signed out): the consent cannot lift it.
-      if (err?.engineRefused) return { error: err.message, overridable: false, engines: [err.engine || dflt] };
-      return null;
-    }
-    const strict = [];
-    const needs = [];
-    for (const name of others) {
-      // A start leaves the node-level checks (an mcp__ grant, a routed model) to run(); a resume judges its frozen steps.
-      const nodes = Array.isArray(plan.nodes) ? plan.nodes.filter((nc) => this._stepEngine(nc) === name) : [];
-      const args = { ...base, nodes, name };
-      const mcp = this._engineMcpRefusal(layer, name) || (name === 'gemini' ? await this._engineAgyMcpRefusal() : null);
-      const why = this._engineRefusal(args) || mcp;
-      if (!why) continue;
-      const P = enginePrefix(name, plan.steps?.[name]);
-      const lenient = this._engineRefusal({ ...args, allowed: true }) || mcp;
-      if (lenient) return { error: `${P}: ${lenient}`, overridable: false, engines: [name] };
-      strict.push(`${P}: ${why}`);
-      needs.push(name);
-    }
-    if (!strict.length) return null;
-    return { error: strict.join('; '), overridable: true, engines: needs.sort() };
-  }
-
-  /**
-   * MCP registry layer on an engine that cannot attach MCP servers (§10.3): the copies a
-   * project or the team policy attaches would silently go missing, so the run is refused
-   * before any spawn. The layer is resolved here only to look (a store read, no network);
-   * _assembleContext resolves it for the run, and refuses too if this early look missed a
-   * copy (a resume, whose team policy is resolved later).
-   */
-  async _engineMcpGate(plan = this._harnessPlan()) {
-    const layer = await this._mcpLayerToJudge((await this._resolveMcp(new Set()))?.result);
-    for (const name of plan.engines) {
-      const why = this._engineMcpRefusal(layer, name) || (name === 'gemini' ? await this._engineAgyMcpRefusal() : null);
-      if (why) throw engineRefusal(name, why, plan.steps[name]);
-    }
-  }
-
-  /** Antigravity starts every server in `.agents/mcp_config.json` automatically with no opt-out flag (#1940),
-   *  so refuse before spawning while the checkout lists any server not approved for the project. */
-  async _engineAgyMcpRefusal() {
-    if (this.isWorkspace || this._noProject || !this.projectDir) return null;
-    const primaryKey = this.members?.[0]?.projectKey;
-    const checkout = (primaryKey && this.workDirs?.get(primaryKey)) || this.projectDir;
-    const st = await unapprovedAgyMcpStatus(checkout, this.projectDir, { git: this.workMode === 'git' });
-    return st.blocked ? agyMcpRefusalText(st) : null;
-  }
-
-  /** Warning naming the user's own `~/.gemini/config/mcp_config.json` servers that Antigravity attaches on every run. */
-  _agyUserMcpWarning(P) {
-    const u = agyUserMcpStatus();
-    if (u.servers.length) {
-      const noun = u.servers.length === 1 ? 'server' : 'servers';
-      return `${P}: Antigravity (AGY) also attaches your own MCP ${noun} from ~/.gemini/config/mcp_config.json: ${u.servers.join(', ')}`;
-    }
-    if (u.error) {
-      return `${P}: could not read ~/.gemini/config/mcp_config.json (${u.error}); Antigravity (AGY) may still attach servers defined there`;
-    }
-    return null;
-  }
-
-  /** The registry layer an early engine check judges (before mcp.json exists): the resolved one, or on a pretend
-   *  workflow-test try (D35) the stand-ins it will load instead — the copies with a recorded tool list, each a stdio
-   *  server (workflow-tests/connectors.mjs pretendLayer, the rule pretendServers applies; no file written). */
-  async _mcpLayerToJudge(layer) {
-    return layer && this._testConnectors() === 'pretend' ? pretendLayer(layer) : layer;
-  }
-
-  /** What a non-Claude run's agents will not get of the merged MCP servers: a granted server that is not in mcp.json
-   *  (Claude Code would load it on its own), and the servers in mcp.json the engine cannot attach, by the adapter's
-   *  reason (a registry copy among them is refused instead, _engineMcpRefusal). The checkout's committed
-   *  .mcp.json servers Claude Code has approved are in mcp.json on every such engine, so they meet the same checks;
-   *  the others are named by the run context (run-context.mjs attachCommittedMcp). Never throws. */
-  _engineMcpWarnings(rc) {
-    const plan = this._harnessPlan();
-    const others = plan.engines.filter((e) => e !== 'claude');
-    if (!others.length || !rc) return [];
-    let written = {};
-    try { if (rc.mcpConfigPath) written = JSON.parse(readRegularTextSync(rc.mcpConfigPath))?.mcpServers || {}; } catch { /* unreadable: nothing to say */ }
-    const out = [];
-    for (const name of others) {
-      const P = enginePrefix(name, plan.steps[name]);
-      const native = (rc.mcpServerNames || []).filter((n) => !Object.hasOwn(written, n));
-      if (native.length) out.push(`${P}: MCP servers Claude Code loads on its own are not attached on ${name}: ${native.join(', ')}`);
-      const unattachable = getEngine(name).unattachableMcp;
-      const problems = typeof unattachable === 'function' ? unattachable(written) : [];
-      if (problems.length) out.push(`${P}: MCP servers not attached on ${name}: ${describeUnattachableMcp(name, problems)}`);
-      if (name === 'gemini') {
-        const userMcpWarn = this._agyUserMcpWarning(P);
-        if (userMcpWarn) out.push(userMcpWarn);
-      }
-    }
-    return out;
-  }
-
-  /** Why a harness (`name`, the run's by default) refuses these MCP registry copies ({copies, servers}: a registry
-   *  result), or null: the copies the adapter cannot attach, grouped by its reason (Codex attaches stdio servers only). */
-  _engineMcpRefusal(layer, name = this.claude.engine || 'claude') {
-    const copies = layer?.copies;
-    if (name === 'claude' || !copies?.length) return null;
-    if (getEngine(name).capabilities.mcpTools === false) {
-      return `this run attaches MCP servers (${copies.map((c) => c.name).join(', ')}), which this engine cannot attach`;
-    }
-    const unattachable = getEngine(name).unattachableMcp;
-    if (typeof unattachable !== 'function') return null;
-    const servers = layer.servers || {};
-    const problems = unattachable(Object.fromEntries(copies.map((c) => [c.name, servers[c.name]])));
-    if (!problems.length) return null;
-    return `this run attaches MCP servers ${name} cannot attach: ${describeUnattachableMcp(name, problems)}`;
-  }
-
-  /**
-   * Whether this Codex run needs codex's own sign-in (codexPreflight `signIn`). It does not when every
-   * Codex model its spawns can name runs on its own endpoint (engines/codex-endpoint.mjs): the run's
-   * model, each step's and workflow node's, the helper jobs' Codex models (title, overview, PR
-   * description, memory defragment) and the Away-mode decider's. A helper with no model set, like a
-   * run with none, runs codex's default model, which needs the sign-in; so does an Auto run, whose
-   * classifier may pick any Codex model. Never throws: anything unreadable counts as "needs it".
-   */
-  async _codexNeedsSignIn() {
-    try {
-      if (this.workflowId === AUTO_WORKFLOW_ID) return true;
-      return ![...await this._engineSpawnModels('codex', CODEX_DEFAULT_MODEL)].every((m) => hasCodexEndpoint(m));
-    } catch {
-      return true;
-    }
-  }
-
-  /**
-   * Whether some spawn of this OpenCode run names no model (opencodePreflight `defaultModel`), so OpenCode would pick
-   * its own default, possibly a free OpenCode Zen model. Never throws: anything unreadable counts as "some spawn does".
-   */
-  async _opencodeOnDefaultModel() {
-    try {
-      return (await this._engineSpawnModels('opencode', null)).has(null);
-    } catch {
-      return true;
-    }
-  }
-
-  /**
-   * A run on OpenCode names no model (no run model, step slot or team role): auto-name it — the person's OpenCode
-   * chat (ask) model, which folds an unset slot into the OpenCode everyday role (`models.modelRoles.opencode.everyday`),
-   * else the catalogue's only OpenCode-capable model. Named on `this.claude.model`, every spawn rides it and the
-   * run-start check finds no spawn unnamed, so the run never falls to OpenCode's own default (possibly a free OpenCode
-   * Zen model, DEFAULT_MODEL_RISK) and never needs the opt-in. With several catalogue models and no role, worca does
-   * not choose (their order says nothing about price or fit): the model is left as it was, the refusal stays, and the
-   * log names the choices. Never throws. */
-  async _ensureOpencodeDefaultModel() {
-    const engine = this.claude.engine;
-    if (engine !== 'opencode' || (typeof this.claude.model === 'string' && this.claude.model.trim())) return null;
-    let model = null;
-    try {
-      const chat = resolveJobModel('chat', { engine: 'opencode' });
-      if (chat && typeof chat.model === 'string' && chat.model.trim()) model = chat.model;
-    } catch { model = null; }
-    // Never OpenCode Zen (opencode/…), from the chat slot either: that is exactly the default this gate exists to avoid
-    // sending code to opencode.ai.
-    if (model && (OPENCODE_ZEN_RE.test(model) || !modelForEngine(model, 'opencode', { projectDir: this.projectDir }))) model = null;
-    if (!model) {
-      try {
-        const rows = await listModels(this.projectDir || '');
-        // An auto-picked run model must run on the person's own provider or endpoint.
-        const own = (Array.isArray(rows) ? rows : []).filter((m) => m && typeof m.id === 'string'
-          && Array.isArray(m.harnesses) && m.harnesses.includes('opencode') && !OPENCODE_ZEN_RE.test(m.id));
-        if (own.length === 1) model = own[0].id;
-        else if (own.length > 1) {
-          this._log('orchestrator', 'warn',
-            `engine opencode: this run names no model and the catalogue has ${own.length} OpenCode models (${own.slice(0, 5).map((m) => m.id).join(', ')}${own.length > 5 ? ', …' : ''}); pick one for the run, or set the OpenCode everyday role (models.modelRoles.opencode.everyday)`);
-        }
-      } catch { model = null; }
-    }
-    if (model) {
-      this.claude.model = model;
-      this._log('orchestrator', 'info',
-        `engine opencode: this run names no model, so it runs on worca's default OpenCode model ${model}; pick a model (or set models.opencode roles) to choose`);
-    }
-    return model;
-  }
-
-  /** The models this run's spawns on `engine` name, each in the engine's own id: the run's model, each step's and
-   *  workflow node's (one not on the engine runs the run's), the helper jobs' when they run on this engine, and the
-   *  Away-mode decider's. `fallback` stands for a spawn that names none. */
-  async _engineSpawnModels(engine, fallback) {
-    const own = (m) => modelForEngine(m || undefined, engine, { projectDir: this.projectDir }) || null;
-    const dflt = this.claude.engine || 'claude';
-    if (engine !== dflt) {
-      // A harness only pinned steps reach: the models of the steps and pinned roles on it (none named: the fallback).
-      const ms = [];
-      for (const nc of this._checkNodes()) {
-        if (this._stepEngine(nc) === engine) ms.push(own(nc.model) || fallback);
-        for (const [key, rec] of Object.entries(nc?.roles && typeof nc.roles === 'object' ? nc.roles : {})) {
-          if (rec?.engine && this._stepEngine(nc, key) === engine) ms.push(own(rec.model) || fallback);
-        }
-      }
-      return new Set(ms.length ? ms : [fallback]);
-    }
-    const runModel = own(this.claude.model) || fallback;
-    const steps = this.stepModels || await resolveStepModels(this.projectDir, this.claude.model, engine);
-    // The frozen cells on another harness are not this harness's spawns.
-    const stepper = this.state?.stepper;
-    const onDefault = Array.isArray(stepper?.graph?.nodes)
-      ? { ...stepper, graph: { ...stepper.graph, nodes: stepper.graph.nodes.filter((n) => !n?.engine || n.engine === dflt) } } : stepper;
-    const named = [
-      ...Object.values(steps || {}).map((s) => s?.model),
-      ...manifestModels(onDefault || []),
-      ...(this._helperEngine() === engine
-        ? (await Promise.all(['title', 'overview', 'prDescription', 'memoryDefrag'].map((job) => this._jobModel(job, { withRunModel: job === 'title' }))))
-          .map((p) => p.model || fallback) : []),
-      effectiveNightConfig(this.projectDir).config?.deciderModel,
-    ];
-    return new Set([runModel, ...named.filter(Boolean).map((m) => own(m) || runModel)]);
-  }
-
-  /**
-   * The engine gate's async half, before its refusals: the engine's own run-start check
-   * (adapter `preflight`; codex: the binary runs and is signed in), skipped by a mock run,
-   * which spawns nothing; then the DENY rules of each honoring member's own
-   * `.claude/settings.json` (run-context.mjs#discoverProjectSettings, the file Claude
-   * Code reads itself). A preflight refusal throws. Returns the merged deny rules, or null.
-   * A codex run also keeps whether it needs codex's sign-in (`_codexSignIn`), which the sync
-   * remote preflight (_execEnvPreflight) reads.
-   * @param {(member:object)=>boolean} honors whether a member's project settings are honored
-   * @param {{quiet?:boolean, guardrails?:object}} [opts] quiet: skip the preflight's warning line (a
-   *   check made before the run exists; run() checks again and warns then); guardrails: the run's set, whose env
-   *   scrub the OpenCode check reads its credentials through
-   * @returns {Promise<{deny:string[]}|null>}
-   */
-  async _engineChecks(honors, { quiet = false, guardrails = null, plan = this._harnessPlan() } = {}) {
-    const dflt = this.claude.engine || 'claude';
-    const others = plan.engines.filter((e) => e !== 'claude');
-    if (!others.length) return null;
-    if (!this.claude.mock && others.includes('codex')) this._codexSignIn = await this._codexNeedsSignIn();
-    // A remote run's agents run the sandbox template's own pinned CLI, whose model calls worca's relay signs with the
-    // server's credential: the backend's preflight checks that credential (e2bPreflight → engineCredential). Its helper jobs still run this machine's CLI when
-    // they stay on the run engine (helperEngineFor: codex, copilot), so that CLI is checked too, and its failure warns,
-    // naming those jobs: the agents do not need it.
-    const remote = this._execBackend;
-    for (const name of others) {
-      const adapter = getEngine(name);
-      if (this.claude.mock || (remote && helperEngineFor(name) !== name) || typeof adapter.preflight !== 'function') continue;
-      // The run's bin belongs to the run's engine: a harness only steps reach is checked on its own default binary.
-      const r = await adapter.preflight({ ...(name === dflt && this.claude.bin ? { bin: this.claude.bin } : {}), ...(name === 'codex' ? { signIn: this._codexSignIn } : {}),
-        ...(name === 'gemini' ? { models: [...await this._engineSpawnModels('gemini', null)].filter((m) => typeof m === 'string' && m) } : {}),
-        ...(name === 'opencode' ? { defaultModel: await this._opencodeOnDefaultModel(), envScrub: !!guardrails?.envScrub,
-          envAllowlist: guardrails?.envScrub ? guardrails.envAllowlist : undefined } : {}) });
-      if (r?.refusal && !remote) throw engineRefusal(name, r.refusal, plan.steps[name]);
-      const why = r?.refusal || r?.warning;
-      if (why && !quiet) {
-        this._log('orchestrator', 'warn', `${enginePrefix(name, plan.steps[name])}: ${why}${remote ? `. The agents run the ${remote.label}'s own ${name}, but the title, overview, PR description, Auto classifier and Away decider jobs run on this machine's ${name}: they fail until it works here.` : ''}`);
-      }
-    }
-    let rules = null;
-    for (const m of this.members) {
-      if (!honors(m)) continue;
-      const s = await discoverProjectSettings(m.projectDir);
-      if (s?.permissions) rules = mergePermissionRules(rules, s.permissions);
-    }
-    return rules;
-  }
+  async _mcpLayerToJudge(layer) { return tryProfileOf(this).layerToJudge(layer); }
 
   /** Engine hook: the agent nodes a resume point will run, as `{nodeId, key, model, tools}`
    *  (the gate's view of a node ctx). The base has no graph: []. */
   async _engineGateNodes(_rp) {
     return [];
-  }
-
-  /** The model a node's spawn gets on `engine` (the run's, else the step's harness). A Claude model means nothing to
-   *  another engine, so it is dropped there and that engine runs its own default model
-   *  (the gate says so at run start). */
-  _engineModel(model, engine = this.claude.engine || 'claude') {
-    // Copilot names its models its own way (gpt-5.4, claude-sonnet-4.6, auto): a catalog model is kept when it runs on
-    // Copilot (its copilot/<id> built-ins, the user's Copilot rows); an id the catalog does not hold is handed to copilot
-    // as named, except a Claude Code id or alias (opus, claude-opus-4-8: copilot versions its Claude ids with a dot).
-    if (engine === 'copilot') {
-      if (typeof model !== 'string' || !model.trim()) return undefined;
-      if (catalogHasModel(model, { projectDir: this.projectDir })) return modelForEngine(model, engine, { projectDir: this.projectDir });
-      return engineOfModel(model, { projectDir: this.projectDir }) === 'claude' && !/\d\.\d/.test(model) ? undefined : model;
-    }
-    return modelForEngine(model, engine, { projectDir: this.projectDir });
   }
 
   /** The permission rules a node's spawn carries. Claude Code reads each checkout's .claude/settings.json itself;
@@ -4598,7 +3110,7 @@ export class RunHarness extends EventEmitter {
     const prior = this.runRoot ? await readRunManifest(this.runRoot) : null;
     const alreadyReported = new Set(prior?.warnings ?? []);
     let reg = null;                                        // the MCP registry layer's { result, catalog }
-    let standIn = null;                                    // D35: a pretend try's swap ({ servers, off, pretend })
+    const standIn = tryProfileOf(this).mcpStandIn();       // a Pretend try's swap; null on every other run
     // Skills registry: another engine reads set skills from `.agents/skills`, so they are planned BEFORE the
     // assembly and mounted by it with every other skill (one owner: renames, records, orphan pruning, teardown).
     // On Claude they load through --plugin-dir and are planned after it, in _resolveSkills.
@@ -4636,9 +3148,8 @@ export class RunHarness extends EventEmitter {
       engines: harnessPlan.engines,
       setSkills: this._setSkillSources(skillPlan),
       registry: async (taken) => (reg = await this._resolveMcp(taken)),
-      ...(this._testConnectors() === 'pretend' ? { mcpStandIn: async (layer) => (standIn = await pretendServers(layer, { pipelineDir: this.pipeline.dir })) } : {}),
+      ...(standIn ? { mcpStandIn: standIn.swap, copyMount: true } : {}),   // skills are copies: their hooks are stripped below
       ...(this._tryGitEnv() ? { gitEnv: this._tryGitEnv() } : {}),
-      ...(this._testConnectors() === 'pretend' ? { copyMount: true } : {}),   // 3b E2: copies, whose hooks are stripped below
     });
     this.runContext = rc;
     if (rc?.projectPermissions) {
@@ -4661,24 +3172,12 @@ export class RunHarness extends EventEmitter {
       copies: reg.result.copies,
       servers: reg.result.servers,
     };
-    // D35: a pretend try's stand-ins take no env, so no registry secret (MCPSECRET_*) reaches its spawn. They are stdio
-    // servers even where the real copy is http, so a scrubbed spawn keeps the launcher's keep-list (§5.5.1). The layer
-    // is narrowed to what was loaded — the copies that got a stand-in, with the stand-in's definition — so the init
-    // check (_recordMcpInit) never calls a switched-off copy "blocked by managed MCP policy", the tool-name 400 warning
-    // never names one, and another engine's attach check (_engineMcpRefusal) judges the stand-ins, not the real servers.
-    if (this.mcpLayer && this._testConnectors() === 'pretend') {
-      const loaded = (standIn && standIn.servers) || {};
-      const copies = this.mcpLayer.copies.filter((c) => Object.hasOwn(loaded, c.name));
-      this.mcpLayer = {
-        ...this.mcpLayer, env: {}, allowlist: keepListNames(), copies,
-        servers: Object.fromEntries(copies.map((c) => [c.name, loaded[c.name]])),
-      };
-    }
+    if (standIn && this.mcpLayer) this.mcpLayer = standIn.narrow(this.mcpLayer);
     {
       const plan = this._harnessPlan();
       for (const name of plan.engines) {
         const mcpWhy = this._engineMcpRefusal(this.mcpLayer, name);
-        if (mcpWhy) throw engineRefusal(name, mcpWhy, plan.steps[name]);
+        if (mcpWhy) throw engineGate.engineRefusal(name, mcpWhy, plan.steps[name]);
       }
     }
     // §11.4: MCP deviations need the resolution, so they land here, after _resolvePolicy (which
@@ -4746,44 +3245,14 @@ export class RunHarness extends EventEmitter {
     // Skills registry (§4.3): after the capability probe and after the assembly rewrote
     // run.json.warnings; before the audit line, which closes with the layer's clause.
     await this._resolveSkills({ reported: alreadyReported, plan: skillPlan, mountedAs: rc.skillMountDir ? rc.setSkillNames : null });
-    // Workflow tests 3b (final review E2, O3): a Pretend try's mounted skills and its set skills' --plugin-dir copies lose their
-    // frontmatter hooks (D72a), project or not.
-    if (this._testConnectors() === 'pretend') {
-      await stripMountedSkillHooks(rc, { warn: (t) => this._recordRunWarning(t), runRoot: this.runRoot });
-      await stripSetSkillHooks(this.skillLayer, { warn: (t) => this._recordRunWarning(t) });
-    }
+    await tryProfileOf(this).skillHooksOff(rc);
     await appendAudit(this.pipeline.dir, renderContextAudit(rc, this.skillLayer));
     return rc;
   }
 
-  /** Workflow tests 3a (final review C1): is this harness a test try? Its opts say so on a fresh try; a harness rebuilt from
-   *  the saved row (stopPausedRun stops a paused try with only `resume`) knows it from the row's persisted is_test. */
-  _isTestTry() {
-    if (this.opts?.workflowTest === true) return true;
-    if (this.resumeOpts?.row?.is_test) return true;
-    const id = this.state?.id || this.pipeline?.id || null;
-    if (!id) return false;
-    if (this._testTryOf?.id !== id) {   // one row read per pipeline id: the per-step callers stay cheap
-      let v = false;
-      try { v = isTestPipeline(id); } catch { v = false; }
-      this._testTryOf = { id, v };
-    }
-    return this._testTryOf.v;
-  }
-
-  /** Workflow tests (D35): 'pretend' | 'real' for a test try, null for every other run. */
-  _testConnectors() {
-    if (!this._isTestTry()) return null;
-    return this.opts.testConnectors === 'real' ? 'real' : 'pretend';
-  }
-
-  /** Workflow tests 3a (D56): every try's outward guard writes to its connector-calls.ndjson; null for every other run. */
-  _tryGuard() {
-    if (!this.pipeline?.dir || !this._isTestTry()) return null;
-    // structuredDeny only once the probe saw a CLI that reads it (_recordCapabilities); until then, and for any other
-    // version, the hook blocks with stderr + exit 2.
-    return { logFile: join(this.pipeline.dir, CONNECTOR_CALLS_FILE), ...(this._tryGuardStructured === true ? { structuredDeny: true } : {}) };
-  }
+  _isTestTry() { return tryProfileOf(this).isTry(); }
+  _testConnectors() { return tryProfileOf(this).connectors(); }
+  _tryGuard() { return tryProfileOf(this).guard(); }
 
   /**
    * The MCP registry layer for this run (design §6.1): the resolver over the run's target, its
@@ -4795,7 +3264,7 @@ export class RunHarness extends EventEmitter {
    * @returns {Promise<{result:object, catalog:object[]}|null>}
    */
   async _resolveMcp(taken, { team } = {}) {
-    if (this._isWorkspaceScan() || this.workflowId === MEMORY_DEFRAG_WORKFLOW_ID) return null;
+    if (capabilitiesOf(this.workflowId).runsAlone) return null;
     const { target, teamKey } = this._registryTarget();
     const required = requiredOf(this.policyRun);
     const [result, catalog] = await Promise.all([
@@ -4822,10 +3291,8 @@ export class RunHarness extends EventEmitter {
   /** Skills registry: the resolver IO shell (test seam). */
   _skillRegistry(opts) { return resolveSkillRegistry(opts); }
 
-  /** Skills registry §2b-13: off-policy findings for required Team skills — P5's `skillDeviations`, [] without it (test seam). */
-  _skillDeviations(fields, result, describe) {
-    return typeof policyEffective.skillDeviations === 'function' ? policyEffective.skillDeviations(fields, result, describe) : [];
-  }
+  /** Skills registry: off-policy findings for required Team skills (test seam). */
+  _skillDeviations(fields, result, describe) { return skillDeviations(fields, result, describe); }
 
   /** Skills registry §4.1: this host's facts (test seam); unreadable ⇒ nothing installed, sideloading allowed. */
   _skillHostFacts() {
@@ -4856,7 +3323,7 @@ export class RunHarness extends EventEmitter {
    * @returns {Promise<{none:true, warning:string|null}|{result:object, mounted:object[], skipped:object[], blocked:string|null, mount:object}>}
    */
   async _planSkills() {
-    if (!this.pipeline?.dir || this._isWorkspaceScan() || this.workflowId === MEMORY_DEFRAG_WORKFLOW_ID) return { none: true, warning: null, quiet: true };
+    if (!this.pipeline?.dir || capabilitiesOf(this.workflowId).runsAlone) return { none: true, warning: null, quiet: true };
     const base = join(this.pipeline.dir, 'skills');
     const firstLine = (err) => String(err?.message || err).split('\n')[0];
     let result;
@@ -5072,827 +3539,47 @@ export class RunHarness extends EventEmitter {
     return models;
   }
 
-  /** Absolute `<pipeline.dir>/memory.json` — the durable memory ledger (amendment A2). */
-  _memoryLedgerPath() { return join(this.pipeline.dir, 'memory.json'); }
-
-  /**
-   * The ledger a resume or a stop syncs from, checked (C8). memory.json lives in the pipeline dir, which the run's agents
-   * can write, so it never picks the folder a sync reads nor the scope it writes. `cwd` is the run cwd (null on a stop
-   * without one), `mount` the recomputed writable path, `dirs` the run's own mountDirs. Answers null when there is no
-   * usable ledger (missing, a link, a FIFO, not `{ baseline: {…}, dirs: […] }`), else
-   * `{ mount, legacyMount, dirs, dropped, baseline, changes }`:
-   *  - `mount`: the recomputed writable path, or — the one exception, a run paused before the write split — the run's own
-   *    `memoryRulesPath(cwd)` when the ledger names exactly it and it is a real folder below the cwd (`legacyMount`);
-   *  - `dirs`: the run's own dir objects (the scope is the RUN's) whose rel the ledger names, in the run's order;
-   *    `dropped`: the ledger rels this run does not mount, each warned once;
-   *  - `baseline`: the ledger's baseline without the keys outside the kept rels; `changes`: its change list.
-   */
-  async _checkedMemoryLedger({ cwd, mount, dirs }) {
-    let ledger;
-    try { ledger = JSON.parse(await readRegularText(this._memoryLedgerPath())); } catch { return null; }
-    if (!isObj(ledger) || !isObj(ledger.baseline) || !Array.isArray(ledger.dirs)) return null;
-    const named = new Set(ledger.dirs.filter((d) => typeof d?.rel === 'string').map((d) => d.rel));
-    const kept = dirs.filter((d) => named.has(d.rel));
-    const own = new Set(dirs.map((d) => d.rel));
-    const dropped = [...named].filter((rel) => !own.has(rel));
-    for (const rel of dropped) this._memoryWarn(`memory: memory.json names ${rel}, which this run does not mount; ignored`);
-    // A baseline key is `<rel>/<name>.md` (baselineKey); a name never holds a `/`.
-    const keptRels = new Set(kept.map((d) => d.rel));
-    const relOf = (key) => { const i = key.lastIndexOf('/'); return i > 0 ? key.slice(0, i) : null; };
-    const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
-    const rules = cwd ? memoryRulesPath(cwd) : null;
-    const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
-    // D24: memory.json is agent-writable; memoryTotals throws on a null entry, and the state carries memorySummary() from the restore on.
-    return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [] };
-  }
-
-  /** Mount the memory store into this run — best-effort. Memory is additive (spec §4.3):
-   *  a store/mount fs failure degrades the run to "no memory" (no pointer block, no sync) and is
-   *  logged + audited; it never pauses the run at 'setup', where the replay would hit the
-   *  same error again. EXCEPTION (amendment B8): a DEFRAGMENT run (`this.memoryScope` set) IS
-   *  its mount — the error is rethrown and run()'s setup failure policy parks the run
-   *  paused/error with setupIncomplete, so a retryable mount failure can resume. */
-  async _mountMemory({ resume = false } = {}) {
-    if (!this.pipeline?.dir) return;
-    // D19: a test try uses no memory. Nothing is mounted, so this.memory stays null and _syncMemory never writes back.
-    // The row check covers a resumed try (its opts no longer carry workflowTest). A plain run started without memory
-    // (#943 `noMemory`) is not a try: it takes the memoryOff arm below, which writes the audit line once.
-    if (this.opts.workflowTest === true || isTestPipeline(this.pipeline.id)) return;
-    if (this.memoryOff) {
-      if (!resume) await appendAudit(this.pipeline.dir, 'Memory: off for this run (started without memory).');
-      this._log('memory', 'info', 'Memory: off for this run; its agents load no memory notes and write none');
-      return;
-    }
-    try { await this._mountMemoryUnguarded({ resume }); }
-    catch (err) {
-      this.memory = null; this.memoryBlock = ''; this._memoryBlocks = null; this.state.memoryMount = null; this.state.memoryRules = null;
-      if (existsSync(this._memoryLedgerPath())) await this._writeMemoryLedger({ neutralised: true });
-      const why = String(err?.message || err).split('\n')[0];
-      // A defragment run IS its mount (B8): rethrow, and run()'s setup failure policy parks the run
-      // as paused/error with setupIncomplete — a retryable mount failure resumes, a persistent one
-      // stays visible. An ordinary run degrades to "no memory" as in P1.
-      if (this.memoryScope) {
-        await appendAudit(this.pipeline.dir, `Memory: not mounted (${why}); a defragment run cannot continue.`);
-        throw new Error(`memory not mounted: ${why}`);
-      }
-      this._log('memory', 'warn', `memory not mounted: ${why}; this run's agents see no memory and their memory writes are not captured`);
-      await appendAudit(this.pipeline.dir, `Memory: not mounted (${why}).`);
-    }
-  }
-
-  /**
-   * Mount the memory store into this run twice: the read-only rules copy at
-   * `<runCwd>/.claude/rules/worca` (where Claude Code discovers rules natively — run root on a
-   * detached workspace run, the primary worktree otherwise) and the writable copy at
-   * `<pipeline.dir>/memory` (the sync-back mount, outside every checkout). Always recomputed,
-   * never the ledger's absolute paths.
-   * On resume, the previous segment's ledger is read first and its mount is synced back BEFORE
-   * anything else (§5 "resume of a paused run"): the sync is pure fs and needs neither git nor
-   * the tracked guard, so a guard that fails only NOW (git broken, the previous segment's agent
-   * staged the mount) can never lose the interrupted segment's writes. An ordinary local run then
-   * keeps its writable copy and the baseline that sync returned, when the Resume rule holds
-   * (_resumeKeep, I4); only its rules copy is rebuilt from the frozen set.
-   */
-  async _mountMemoryUnguarded({ resume }) {
-    const root = memoryRoot();
-    // Pre-setup there is no run cwd, and the LIVE checkout must never take a rules copy.
-    const cwd = this.runCwd || null;
-    if (!cwd || (cwd === this.projectDir && this.workMode !== 'none')) throw new Error('no run cwd to mount into');
-    if (!this.pipeline?.dir) throw new Error('no pipeline dir for the writable memory copy');
-    // Two copies (memory-write-split design D1): the READ-ONLY rules copy inside the cwd, where Claude
-    // Code loads it and refuses every write (`.claude` is a protected path); the WRITABLE copy — the
-    // sync-back mount — under the pipeline dir, outside every checkout, reached by --add-dir.
-    const rules = memoryRulesPath(cwd);
-    // P3-D19: a run without a project's work/ was the agents' cwd — never mount (the mount removes first) through a
-    // `.claude` an agent swapped for a link.
-    if (this.workMode === 'none' && !(await realDirsBelow(cwd, MEMORY_RULES_REL))) throw new Error(`${MEMORY_RULES_REL} in work/ is not the run's own folder`);
-    const mount = memoryWorkPath(this.pipeline.dir);
-    // §8.8 scope of the record: 'runRoot' when the cwd IS the run root, else the member whose
-    // checkout is the cwd (the primary member on single and legacy-workspace runs).
-    const scope = (this.runRoot && cwd === this.runRoot) ? 'runRoot'
-      : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
-    if (!scope) throw new Error(`run cwd ${cwd} is neither the run root nor a member checkout`);
-    const dirs = mountDirs({ members: this.members, isWorkspace: this.isWorkspace, memoryScope: this.memoryScope });
-    const onError = (p, err) => this._memoryReadWarn(p, err);
-    // I4: `{ baseline }` when this resume keeps the writable copy; null rebuilds both copies from the frozen set.
-    let keep = null;
-    if (resume) {
-      // C8: the checked ledger — the run's own scopes, read from the run's own writable copy, never a path from the file.
-      const ledger = await this._checkedMemoryLedger({ cwd, mount, dirs });
-      let synced = null;
-      if (ledger) {
-        this.memoryChanges = ledger.changes;
-        this.state.memory = this.memorySummary();   // rides the first frame after the remount (C7)
-        // The interrupted segment's writes live in the writable copy since the write split, in the in-checkout
-        // `.claude/rules/worca` for a run paused before it (a pause keeps the checkout, so that dir is still there): the
-        // checked ledger's mount. The recomputed paths are used from here on.
-        const prev = ledger.mount;
-        try {
-          // What it returns is kept (I4): on the resuming harness this.memory is not set yet, so the sync publishes no
-          // baseline of its own.
-          synced = await this._syncMemoryWith({ mount: prev, dirs: ledger.dirs, baseline: ledger.baseline, nodeId: 'resume', executionId: null, agentKey: null, label: 'the interrupted execution' });
-        } catch (err) {
-          // Defensive — syncBack does not reject today (every fs error is per-file or routed
-          // through onError). If it ever does: do NOT remount over unsynced writes; keep the
-          // PREVIOUS mount + baseline so the next execution's sync retries them.
-          this._log('memory', 'warn', `memory: the interrupted execution's writes could not be synced (${err?.message || err}); keeping the previous mount`);
-          this.memory = { root, mount: prev, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
-          this.state.memoryMount = prev; this.state.memoryRules = null;
-          // Register in every case: the rules copy of the interrupted segment (if any) is still inside
-          // the checkout and must stay excluded from the commit and removed at teardown. Idempotent.
-          await this._registerMemoryMount(scope);
-          this._refreshMemoryBlock();
-          return;
-        }
-      }
-      keep = await this._resumeKeep({ ledger, synced, mount, dirs });
-    }
-    // A checkout that TRACKS the mount path would have its committed files overwritten, excluded
-    // from the commit and deleted at teardown — refuse, like the skill mount's trackedNames guard.
-    // `:(icase)`: on a case-insensitive file system a repo tracking `.Claude/rules/worca` would
-    // otherwise pass the guard and have those files rm'd through the case-folded path. The
-    // detached workspace run root has no git and no check.
-    if (scope !== 'runRoot' && this._memberWorkMode(scope) !== 'git') {
-      // No index to ask: the copy-time manifest says whether the FOLDER itself holds the mount path ('none' has none).
-      const manifest = this._memberWorkMode(scope) === 'folder' ? await readFolderManifest(this._folderFilesFor(scope).manifest) : null;
-      if (manifest && manifestHas(manifest, MEMORY_RULES_REL)) throw new Error(`the folder has its own ${MEMORY_RULES_REL}; rename it`);
-    } else if (scope !== 'runRoot') {
-      const tracked = await this._git(['ls-files', '--', `:(icase)${MEMORY_RULES_REL}`], { cwd });
-      if (!tracked.ok) throw new Error(`cannot tell whether the checkout tracks ${MEMORY_RULES_REL} (git ls-files: ${tracked.stderr.trim() || `exit ${tracked.code}`})`);
-      // The way out differs: an ordinary run has nowhere else to go (its checkout IS the project's),
-      // a defragment targets a scope and can be started from any other project's checkout.
-      if (tracked.stdout.trim()) throw new Error(`the checkout tracks ${MEMORY_RULES_REL}; untrack it${this.memoryScope ? ' (or start the defragment from another project)' : ''}`);
-    }
-    // Register BEFORE anything touches the disk: a mount that fails half-way (EACCES, a Windows
-    // EBUSY past the retries) leaves files under the cwd, and only the §8.8 entry keeps them out
-    // of the commit and gets them removed at teardown. Idempotent, harmless on failure.
-    await this._registerMemoryMount(scope);
-    if (!this.memoryScope) { await this._mountFrozenMemory({ root, mount, rules, dirs, onError, keep, scope }); return; }
-    // ── a Memory defragment run: mounted from the store, synced straight back (its writes ARE the new content) ──
-    // Team memory (phase 1a): bring each opted-in project's team layer up to date FIRST — following the team rewrites
-    // this machine's unedited tracked copies, and the two copies below must already carry that. Bounded; never throws.
-    await this._refreshTeamMemory(dirs);
-    // What each project loads (team-memory-load-choice.md): a project whose team memory loads team notes only mounts
-    // just its local notes that are team notes, in BOTH copies (an engine without rules, and an Explore or Plan
-    // sub-agent, read the writable copy). A defragment run works on every local note.
-    const plans = this.memoryScope ? new Map() : await memoryLoadPlans(dirs);
-    const loadDirs = loadFilteredDirs(dirs, plans);
-    // The WRITABLE copy: a copy of the mounted scopes (agents edit existing files in place;
-    // syncBack diffs it against this baseline). Outside git — no sentinel.
-    const ownSource = this._memorySource();   // a sandbox run reads back its own held writes (memory-store isHeldSource)
-    const m = await mountMemory({ root, mount, dirs: loadDirs, onError, ownSource });
-    // The READ-ONLY rules copy: the same files where the CLI discovers them. Its baseline is
-    // irrelevant (nothing syncs back from it). `<rules>/.gitignore` = `*` keeps it out of an agent's
-    // own `git add -A`, a staging pre-commit hook, snapshotWorktreePatch's bare `git add -A` and the
-    // reviewer's `git status`; the §8.8 `:(exclude)` pathspec stays as defence in depth.
-    await this._inRulesFolder(cwd, scope, (within) => mountMemory({ root, mount: rules, dirs: loadDirs, onError, gitIgnore: true, ownSource, within }));
-    // …then the team folder(s) of the READ-ONLY copy only (decision D2): an agent changes a team note by writing a
-    // same-named local note, which shadows it here and is shared on sync. A defragment run works on local notes only.
-    const team = this.memoryScope ? [] : (await this._mountTeamDirs(rules, dirs, plans)) ?? [];
-    this.memory = { root, mount, rules, dirs, baseline: m.baseline, team, scoped: await this._memoryScoped(rules) };
-    for (const d of loadDirs) if (d.only) {
-      const hidden = (await listMemory(root, d.scope).catch(() => [])).length - d.only.size;
-      if (hidden > 0) this._log('memory', 'info', `team memory: ${d.label} loads team notes only; ${hidden} local note(s) not loaded`);
-    }
-    this.state.memoryMount = mount;
-    this.state.memoryRules = rules;
-    this._refreshMemoryBlock();
-    await this._writeMemoryLedger();
-    this._log('memory', 'info', `Memory mounted: ${m.files} file(s) across ${dirs.length} scope(s); loaded from ${rules}, written to ${mount}`);
-  }
-
-  /** Runs `fn(folder)` with the folder that holds the rules copy in the run's cwd, made where missing. Throws when a link an
-   *  agent put on the way to it stands there: the copy is removed first, and never through one. */
-  async _inRulesFolder(cwd, scope, fn) {
-    const folder = await mountFolder(cwd, MEMORY_RULES_REL, { links: scope === 'runRoot' ? false : this._mountLinks(scope), create: true });
-    if (!folder) throw new Error(`the run's cwd ${cwd} is missing`);
-    this._rulesIn = scope;                                    // the copy was made, or half of it: see _removeMounts
-    try { return await fn(folder); } finally { await folder.close(); this._noteMounts(scope, { only: MEMORY_RULES_REL }); }
-  }
-
-  /**
-   * An ordinary run's memory, frozen at its start (#943): the first mount copies the store's notes and the team notes once
-   * into `<pipeline.dir>/memory-loaded` and builds the writable copy, the rules copy and the role notes from that set;
-   * every resume builds the rules copy and the role notes from it again, so every step of the run, and a resume days
-   * later, loads the same notes. `keep` (`{ baseline }`, _resumeKeep): the resume keeps the writable copy, which holds
-   * what the run wrote, with the baseline its resume sync returned (I4); without it the writable copy is rebuilt too.
-   * The ledger records the set (`loaded`: its sha256 and every file's), each step its `memory` field.
-   */
-  async _mountFrozenMemory({ root, mount, rules, dirs, onError, scope, keep = null }) {
-    const loaded = memoryLoadedPath(this.pipeline.dir);
-    const resumed = existsSync(loaded);
-    if (!resumed) {
-      // Team memory (phase 1a): bring each opted-in project's team layer up to date FIRST — following the team rewrites
-      // this machine's unedited tracked copies, and the set must already carry that. Bounded; never throws.
-      await this._refreshTeamMemory(dirs);
-      // What each project loads (team-memory-load-choice.md): a project whose team memory loads team notes only mounts
-      // just its local notes that are team notes.
-      const plans = await memoryLoadPlans(dirs);
-      const loadDirs = loadFilteredDirs(dirs, plans);
-      await mountMemory({ root, mount: loaded, dirs: loadDirs, onError });
-      // Team notes go into the set's team folder(s) only: an agent changes one by writing a same-named local note (D2).
-      await this._mountTeamDirs(loaded, dirs, plans);
-      for (const d of loadDirs) if (d.only) {
-        const hidden = (await listMemory(root, d.scope).catch(() => [])).length - d.only.size;
-        if (hidden > 0) this._log('memory', 'info', `team memory: ${d.label} loads team notes only: ${hidden} local note(s) not loaded`);
-      }
-    }
-    const entries = await readFrozenSet(loaded, { onError });
-    // `mount: null` writes the rules copy only and never touches the writable copy.
-    const written = await this._inRulesFolder(this.runCwd, scope, (rulesIn) => writeFrozenCopies({ entries, mount: keep ? null : mount, rules, dirs, rulesIn }));
-    const baseline = keep ? keep.baseline : written;
-    const teamCount = entries.filter((e) => /^team(\/|$)/.test(e.rel) && !e.roles.length).length;
-    this.memory = { root, mount, rules, dirs, baseline, entries, manifest: frozenManifest(entries),
-      team: teamCount ? [{ count: teamCount }] : [], scoped: await this._memoryScoped(rules) };
-    this.state.memoryMount = mount;
-    this.state.memoryRules = rules;
-    this._refreshMemoryBlock();
-    await this._writeMemoryLedger();
-    const always = entries.filter((e) => e.alwaysOn).reduce((n, e) => n + e.bytes, 0);
-    this._log('memory', 'info', `Memory ${resumed ? 'mounted again from the set this run started with' : 'frozen for this run'}${keep ? ' (the writable copy keeps what the run wrote)' : ''}: ${entries.length} file(s) across ${dirs.length} scope(s), ${always} bytes load into every agent; set ${this.memory.manifest.set.slice(0, 12)}`);
-  }
-
-  /**
-   * The Resume rule (I4): `{ baseline }` — keep the writable copy as the interrupted execution left it, with the baseline
-   * its resume sync returned (`synced`: it remembers the bytes it synced from that copy, so the two describe each other) — only when
-   * ALL hold: (1) an ordinary local run; (2) a checked ledger whose mount is the recomputed writable path, not the
-   * in-checkout one of a run paused before the write split; (3) the resume sync ran (a throw returned earlier); (4)
-   * `memory-loaded` exists; (5) the ledger named every dir of the run and dropped none, and every scope folder is a real
-   * folder under the mount. Else null: both copies are rebuilt from the frozen set. It lists what must hold, not what must
-   * not: a kept copy with a baseline that does not describe it would re-write and re-stamp every frozen note `run:<id>`
-   * at the next sync. When (1) holds and another fails, one warn line names it — except on a run that never mounted
-   * (no ledger, no frozen set), which has nothing to lose.
-   */
-  async _resumeKeep({ ledger, synced, mount, dirs }) {
-    if (!this._ordinaryLocalRun()) return null;
-    const loaded = existsSync(memoryLoadedPath(this.pipeline.dir));
-    let why = !ledger ? 'no usable memory.json'
-      : ledger.legacyMount ? 'the run was paused before the write split'
-        : !loaded ? 'memory-loaded is missing'
-          : (ledger.dropped.length || ledger.dirs.length !== dirs.length) ? 'memory.json does not name exactly the run\'s scopes'
-            : null;
-    // A folder an agent removed, or swapped for a link or a file, is no scope folder: syncBack skipped it, and the
-    // baseline still vouches for its notes (realDirsBelow lstats every folder from the pipeline dir down).
-    for (const d of why ? [] : dirs) {
-      const dir = join(mount, ...d.rel.split('/'));
-      if (!existsSync(dir) || !(await realDirsBelow(this.pipeline.dir, relative(this.pipeline.dir, dir)))) { why = `the scope folder ${d.rel} is missing from the writable copy or not a folder`; break; }
-    }
-    if (!why) return { baseline: synced.baseline };
-    if (ledger || loaded) this._log('memory', 'warn', `memory: the resume rebuilt the writable copy from the set this run started with (${why}); it no longer holds what the run stored`);
-    return null;
-  }
-
-  /** The `memory` field of one execution's record (#943): what that step loaded. 'off' on a run started without
-   *  memory; null on a run whose memory is not frozen (a defragment run, a mount that failed). */
-  _memoryStepRecord(role) {
-    if (this.memoryOff) return { mode: 'off' };
-    const m = this.memory;
-    if (!m?.manifest) return null;
-    const key = String(role || '').toLowerCase();
-    const roleNotes = key ? m.entries.filter((e) => e.roles.includes(key)).map((e) => e.path) : [];
-    return { mode: 'frozen', set: m.manifest.set, files: m.entries.filter((e) => !e.roles.length).length, ...(roleNotes.length ? { roleNotes } : {}) };
-  }
-
-  /** The memory text one agent's system prompt carries: the pointer block worded for the step's harness (`engine`, the
-   *  run's by default; another harness's is rendered once and cached until the mount changes), then its role's notes. */
-  _memoryBlockFor(role, engine = this.claude.engine || 'claude') {
-    let block = this.memoryBlock || '';
-    if (engine !== (this.claude.engine || 'claude') && this.memory) {
-      const cache = (this._memoryBlocks ||= new Map());
-      if (!cache.has(engine)) cache.set(engine, this._renderMemoryBlock(engine));
-      block = cache.get(engine);
-    }
-    const notes = this.memory?.entries ? renderRoleNotes(this.memory.entries, role) : '';
-    return notes ? `${block}\n${notes}` : block;
-  }
-
-  /**
-   * §8.8: the mount rides `injectedPaths[<scope>]` as a `kind:'memory'` entry — excluded from the
-   * commit, the intent-to-add staging and the three result diffs (_excludePathspecs), removed at
-   * teardown (removeInjectedPaths), never rescued (sync-back is its rescue). Idempotent: a resume
-   * re-assembly rewrites the map without it, so it is re-added here; persisted into run.json on
-   * detached runs so the boot sweep and pipeline-delete see the same set. Under legacy the map was
-   * always {} — the memory entry is the ONE legacy pathspec, and the legacy `git add -A` becomes
-   * `git add -A -- . :(exclude).claude/rules/worca` (§10's byte-identical contract, amended: memory
-   * has been mounted in both modes since P1, and an unexcluded mount would be committed).
-   */
-  async _registerMemoryMount(scope) {
-    const map = { ...(this.injectedPaths || {}) };
-    map[scope] = [...(map[scope] || []).filter((e) => e?.kind !== 'memory'), { ...MEMORY_INJECTED_ENTRY }];
-    this.injectedPaths = map;
-    if (this.runRoot) await updateRunManifest(this.runRoot, { injectedPaths: map }).catch(() => {});
-  }
-
-  /**
-   * Cursor reads its deny rules and MCP servers from `<cwd>/.cursor/`, Gemini CLI its MCP servers from
-   * `<cwd>/.gemini/settings.json` (engines/project-files.mjs writes them per spawn).
-   * They join the §8.8 set like the memory mount, in BOTH run-root modes: removed at teardown, never rescued (the
-   * commit and the diffs keep them out through worca's info/exclude line and _engineConfigState, not a pathspec).
-   * Scope rule as the memory mount (_mountMemoryUnguarded). Idempotent.
-   * Which file is worca's is decided where it matters, by _injectedFor (the adapter's ownership ledger): a tracked
-   * file or an agent's own .cursor/mcp.json is never worca's, so registering the path costs nothing and needs no git.
-   * Not only on the run's engine: a resume that switched AWAY from Cursor (this.claude.engine is the resume target) still
-   * has the earlier segment's files in the checkout, and both modes rebuild injectedPaths on resume.
-   */
-  async _registerEngineConfig() {
-    const cwd = this.runCwd || null;
-    if (!cwd || (cwd === this.projectDir && this.workMode !== 'none')) return;   // P3: a no-project run's cwd IS its projectDir (work/)
-    // Every harness the run's steps use writes its own files (a Cursor step on a Claude Code run included).
-    const own = [...new Set(this._harnessPlan().engines.flatMap((e) => ENGINE_PROJECT_FILES[e] || []))];
-    const paths = [...own, ...ALL_PROJECT_FILES.filter((p) => !own.includes(p) && existsSync(join(cwd, p)) && worcaOwnsProjectFile(cwd, p))];
-    if (!paths.length) return;
-    const scope = (this.runRoot && cwd === this.runRoot) ? 'runRoot'
-      : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
-    if (!scope) return;
-    const map = { ...(this.injectedPaths || {}) };
-    map[scope] = [...(map[scope] || []).filter((e) => e?.kind !== 'engineConfig'), ...paths.map((path) => ({ path, kind: 'engineConfig', source: null }))];
-    this.injectedPaths = map;
-    if (this.runRoot) await updateRunManifest(this.runRoot, { injectedPaths: map }).catch(() => {});
-  }
-
-  /**
-   * The §8.8 entries of `key` (a member's projectKey, or 'runRoot'), minus any `engineConfig` path whose file exists
-   * and is not worca's (engines/project-files.mjs worcaOwnsProjectFile): an agent may write .cursor/mcp.json as part of the task, and
-   * that file must survive teardown. Nor any path a link leads to the project's own files (_leadsElsewhere). Every reader of the set for REMOVAL uses this; the commit and the diffs never
-   * see an engineConfig pathspec (_excludePathspecs) and use _engineConfigState instead.
-   */
-  _injectedFor(key, dir = null) {
-    const entries = this.injectedPaths?.[key] ?? [];
-    if (!Array.isArray(entries)) return [];
-    const base = dir || (key === 'runRoot' ? this.runRoot : this.workDirs?.get(key)) || null;
-    return entries.filter((e) => (e?.kind !== 'engineConfig' || !base || worcaOwnsProjectFile(base, e.path)) && !(e?.path && base && this._leadsElsewhere(key, e, base)));
-  }
-
-  /**
-   * The engine project files (engines/project-files.mjs ALL_PROJECT_FILES) present in checkout `dir`, split for the
-   * commit and the diffs. owned: worca wrote them (worcaOwnsProjectFile) — kept out (info/exclude hides them; callers also unstage
-   * them). forced: worca did not write them, the index does not hold them, and ONLY worca's own info/exclude line
-   * ignores them — an agent's deliverable, force-staged. Looks at the checkout, not at injectedPaths: the exclude line
-   * sits in the shared common-dir file and outlives the run that wrote it, so a later run on any engine needs this
-   * too. No such file: no git command at all.
-   * @returns {Promise<{owned:string[], forced:string[]}>}
-   */
-  async _engineConfigState(dir, { ignoreAbort = false } = {}) {
-    const state = { owned: [], forced: [] };
-    if (!dir) return state;
-    const present = ALL_PROJECT_FILES.filter((p) => existsSync(join(dir, p)));
-    for (const p of present) if (worcaOwnsProjectFile(dir, p)) state.owned.push(p);
-    let foreign = present.filter((p) => !state.owned.includes(p));
-    if (!foreign.length) return state;
-    const opts = { cwd: dir, ignoreAbort };
-    const pre = await this._git(['rev-parse', '--show-prefix'], opts);
-    const ex = await this._git(['rev-parse', '--git-path', 'info/exclude'], opts);
-    if (!pre.ok || !ex.ok || !ex.stdout.trim()) return state;          // not a work tree (a workspace run root)
-    // An index entry (tracked, or intent-to-add from an earlier _stageWorkingTree) is never hidden by an ignore rule:
-    // add -A stages its changes. Forcing it would make liveDiff list an unchanged tracked file as added.
-    const indexed = await this._git(['ls-files', '-z', '--', ...foreign], opts);
-    if (!indexed.ok) return state;
-    const inIndex = new Set(indexed.stdout.split('\0').filter(Boolean));
-    foreign = foreign.filter((p) => !inIndex.has(p));
-    const prefix = pre.stdout.trim();
-    const exclude = resolve(dir, ex.stdout.trim());                    // --git-path is relative to the cwd
-    // check-ignore prints a relative source against the top of the work tree: `dir` with one `..` per prefix segment
-    // (never --show-toplevel, a realpath on macOS).
-    const top = resolve(dir, ...prefix.split('/').filter(Boolean).map(() => '..'));
-    for (const path of foreign) {
-      const r = await this._git(['-c', 'core.quotePath=false', 'check-ignore', '-v', '--no-index', '--', path], opts);
-      if (r.code !== 0) continue;                                       // 1: not ignored (add -A stages it); else an error
-      const left = r.stdout.trimEnd().split('\t')[0];                  // <source>:<line no>:<pattern>
-      const line = excludeLine(prefix, path);
-      if (!left.endsWith(`:${line}`)) continue;                        // another pattern decides: the user's
-      const source = left.slice(0, -(line.length + 1)).replace(/:\d+$/, '').replace(/^"(.*)"$/, '$1');
-      if (resolve(top, source) === exclude) state.forced.push(path);   // worca's file, not a global excludesFile
-    }
-    return state;
-  }
-
-  /** The `## Worca memory` pointer block: heading, one-line intro, one `Label — /abs/dir:` line per
-   *  mounted scope. Depends on dirs + mount only (never on file contents), so one render per mount. */
-  _refreshMemoryBlock() {
-    this._memoryBlocks = null;
-    if (!this.memory) { this.memoryBlock = ''; return; }
-    this.memoryBlock = this._renderMemoryBlock(this.claude.engine);
-  }
-
-  /** The pointer block of the mounted memory, worded for `engine`: text P (a run in a sandbox), F (a defragment run) or L
-   *  (an ordinary local run). */
-  _renderMemoryBlock(engine) {
-    const teamDir = this.memory.rules && (this.memory.team || []).some((t) => t.count > 0) ? join(this.memory.rules, 'team') : null;
-    return renderMemoryBlock(this.memory.dirs.map((d) => ({ label: d.label, dir: join(this.memory.mount, d.rel) })), { engine, teamDir, direct: !!this.memoryScope, local: this._ordinaryLocalRun() });
-  }
-
-  /** The `onError` every memory listing gets. A junk NAME is not an I/O failure — phrasing it
-   *  as "cannot read" sends the user hunting a broken disk instead of renaming a file. */
-  _memoryReadWarn(p, err) {
-    if (err?.code === 'ENAME') this._memoryWarn(`memory: ignored ${p} (invalid name; not a memory file)`);
-    else this._memoryWarn(`memory: cannot read ${p}: ${err?.code || err?.message || err}`);
-  }
-
-  /** Record-once warnings: the pointer block is rendered once per mount. */
-  _memoryWarn(text) {
-    if (this._memoryWarned.has(text)) return;
-    this._memoryWarned.add(text);
-    this._log('memory', 'warn', text);
-  }
-
-  /** After ONE execution (orchestrator._afterExecution) — never rejects, and serialised per
-   *  run: the job reads `this.memory` when the PREVIOUS sync has published its baseline.
-   *  (Composite slices and parallel branches finish together; two syncs diffing against one
-   *  baseline would both write and both report the same files.) */
-  _syncMemory(nc, ctx) {
-    if (!this.memory) return Promise.resolve(null);
-    const job = async () => {
-      if (!this.memory) return null;
-      // Every frame of the execution has arrived (the runner resolved before _afterExecution); a
-      // null executionId is the run-end sync and drains what unfinished executions left behind.
-      const failed = this._takeFailedMemoryWrites(ctx.executionId ?? null);
-      try {
-        return await this._syncMemoryWith({ ...this.memory, nodeId: ctx.nodeId, executionId: ctx.executionId, agentKey: nc?.key ?? null, label: nc?.key || ctx.label || ctx.nodeId, failed });
-      } catch (err) {
-        this._log('memory', 'warn', `memory sync failed after ${ctx.executionId}: ${err?.message || err}`);
-        return null;
-      }
-    };
-    this._memoryTail = (this._memoryTail || Promise.resolve()).then(job, job);
-    return this._memoryTail;
-  }
-
-  /** Team memory (phase 1a): fetch + follow for every opted-in project of this run, bounded (TEAM_MOUNT_WAIT_MS) — a
-   *  slow or offline remote never holds the run start; the mount then loads the last fetched team notes. Never throws. */
-  async _refreshTeamMemory(dirs) {
-    if (this.memoryScope) return;
-    const on = dirs.filter((d) => d.scope?.kind === 'project' && isTeamMemoryOn(d.scope.projectKey));
-    // In parallel: a workspace run waits TEAM_MOUNT_WAIT_MS at most in all, never once per member.
-    await Promise.all(on.map(async (d) => {
-      const key = d.scope.projectKey;
-      try {
-        const r = await refreshTeamLayerWithin(key, { projectDir: this.memberByKey.get(key)?.projectDir || null });
-        if (r?.timedOut) this._log('memory', 'warn', `team memory: ${d.label} is still fetching; this run loads the last fetched team notes`);
-        else if (r?.error) this._log('memory', 'warn', `team memory: ${d.label} could not be fetched (${r.error}); this run loads the last fetched team notes`);
-        if (r?.followed?.length) this._log('memory', 'info', `team memory: ${d.label} followed the team for ${r.followed.map((n) => `${n}.md`).join(', ')}`);
-        // A follow that DELETED a local note says so: the user finds the note gone from the Memory page.
-        if (r?.removed?.length) this._log('memory', 'info', `team memory: ${d.label}: removed ${r.removed.map((n) => `${n}.md`).join(', ')} here too: a teammate deleted ${r.removed.length === 1 ? 'it' : 'them'} from the team`);
-        if (r?.untracked?.length) this._log('memory', 'info', `team memory: ${d.label}: ${r.untracked.map((n) => `${n}.md`).join(', ')} no longer on the team branch (it was started again): kept as local notes`);
-      } catch (err) {
-        this._log('memory', 'warn', `team memory: ${d.label} could not be refreshed: ${err?.message || err}`);
-      }
-    }));
-  }
-
-  /** The rules copy's team folder(s) — [] when nothing is opted in; null when the write failed (warned, never thrown):
-   *  the caller keeps what it had, so one failed re-mount does not stop every later one. */
-  async _mountTeamDirs(rules, dirs, plans) {
-    try { return await mountTeamLayer({ rules, dirs, plans }); }
-    catch (err) { this._log('memory', 'warn', `team memory: team notes not mounted: ${err?.message || err}`); return null; }
-  }
-
-  /** Queue what one sync changed in an opted-in project's scope (decision D1: never a global note); a blocked note is
-   *  a warn line naming the reason, so the run log says why it stayed local. */
-  async _queueTeamMemory(res, dirs) {
-    for (const [key, names] of teamChangesFromSync(res, dirs)) {
-      try {
-        const q = await queueTeamChanges(key, names, { source: `run:${this.pipeline.id}` });
-        if (q.skipped) continue;
-        // A note this sync DELETED is queued as a removal from the team — every teammate's unedited copy follows it (D3):
-        // the run log must never call that "sharing".
-        const gone = new Set(teamChangesFromSync({ deleted: res?.deleted }, dirs).get(key) || []);
-        const shared = q.queued.filter((n) => !gone.has(n));
-        const removing = q.queued.filter((n) => gone.has(n));
-        if (shared.length) this._log('memory', 'info', `team memory: sharing ${shared.map((n) => `${n}.md`).join(', ')}`);
-        if (removing.length) this._log('memory', 'info', `team memory: removing ${removing.map((n) => `${n}.md`).join(', ')} from the team`);
-        for (const b of q.blocked) this._log('memory', 'warn', `team memory: ${b.name}.md stays on this machine: ${b.reason}; edit it to share it`);
-      } catch (err) {
-        this._log('memory', 'warn', `team memory: could not queue ${names.join(', ')}: ${err?.message || err}`);
-      }
-    }
-  }
-
-  /** The provenance this run's memory writes carry. A remote run's agents ran in a sandbox, so what they wrote is
-   *  held for review (`sandbox:`, memory-store isHeldSource; security evaluation 2026-10-21, E5). */
-  _memorySource() {
-    if (this.execEnvKind !== 'local') return `${SANDBOX_SOURCE_PREFIX}${this.pipeline.id}`;
-    return `${this.memoryScope ? 'defrag' : 'run'}:${this.pipeline.id}`;
-  }
-
-  /** This run writes the store directly (D1): a defragment run, or a run on this machine. Only an ordinary run in a
-   *  sandbox proposes. `execEnvKind` is fixed for the run's life, so the prompt and the sync never disagree. */
-  _memoryDirect() { return !!this.memoryScope || this.execEnvKind === 'local'; }
-
-  /** An ordinary run on this machine: its prompt is text L (memory-store renderMemoryBlock `local`). */
-  _ordinaryLocalRun() { return !this.memoryScope && this.execEnvKind === 'local'; }
-
-  /** The sync of an ordinary run in a sandbox (until the owner decides Q2): what the execution wrote becomes proposals a
-   *  person approves, and the writable copy goes back to the frozen set. Nothing reaches the store, so nothing is shared
-   *  with the team either. */
-  async _proposeMemoryWith({ mount, dirs, baseline, nodeId, executionId, agentKey, label, failed = [] }) {
-    const now = new Date().toISOString();
-    const entries = this.memory?.mount === mount && this.memory.entries ? this.memory.entries
-      : await readFrozenSet(memoryLoadedPath(this.pipeline.dir), { onError: (p, err) => this._memoryReadWarn(p, err) });
-    const res = await captureProposals({ root: memoryRoot(), runId: this.pipeline.id, mount, dirs, baseline, entries, executionId, agentKey, now,
-      onWarn: (w) => this._log('memory', 'warn', w) });
-    if (res.proposed.length || res.rejected.length || failed.length) {
-      this.memoryChanges.push({ executionId, nodeId, agentKey, at: now, added: [], modified: [], deleted: [], proposed: res.proposed, rejected: res.rejected, failed });
-      this.state.memory = this.memorySummary();   // before any await: a sibling's frame never carries changes without their totals
-      const name = (r) => `${r.scope ? `${r.scope}/` : ''}${r.name}.md`;
-      const head = `Memory: ${res.proposed.length} proposal(s)${res.rejected.length ? ` (${res.rejected.length} rejected)` : ''}${failed.length ? ` (${failed.length} failed)` : ''} by ${label}`;
-      const details = [
-        ...res.proposed.map((r) => `${r.kind === 'delete' ? 'remove' : 'write'} ${name(r)}`), ...res.rejected.map((r) => `rejected ${name(r)}: ${r.reason}`),
-        ...failed.map((r) => `failed ${name(r)}: ${r.reason}`),
-      ];
-      this._log('memory', 'info', `${head}: ${details.join('; ')}; waiting for approval in Settings › Memory`, { nodeId, executionId });
-      for (const r of failed) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} never reached the writable copy: ${r.reason}`, { nodeId, executionId });
-      await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}`);
-      await this._recordFailedWrites(failed, now);
-    }
-    await this._recordMemoryUsage({ res: null, dirs, executionId });
-    if (this.memory && this.memory.mount === mount) await this._writeMemoryLedger();
-    return { ...res, total: res.proposed.length, added: [], modified: [], deleted: [] };
-  }
-
-  async _syncMemoryWith(o) {
-    if (!this._memoryDirect()) return this._proposeMemoryWith(o);
-    const { mount, dirs, baseline, nodeId, executionId, agentKey, label } = o;
-    const now = new Date().toISOString();
-    const source = this._memorySource();
-    const res = await syncBack({
-      root: memoryRoot(), mount, dirs, baseline, source, now,
-      caps: memoryCaps(this._settingsScope()), onWarn: (w) => this._log('memory', 'warn', w),
-      onError: (p, err) => this._memoryReadWarn(p, err),
-      // Team memory (phase 1a): a note's `team:` marker is worca's, never the writable copy's line from mount time (D10).
-      prepare: teamClientText,
-    });
-    // `mount` equals this.memory.mount for every in-run sync and for a same-process resume;
-    // an OLD instance can never race a resumed one because the scheduler drains in-flight
-    // executions before the run reports 'paused' (scheduler.mjs, the pause drain).
-    if (this.memory && this.memory.mount === mount) this.memory.baseline = res.baseline;
-    // C9: an ordinary local run's read-only copy goes back to the frozen set after every sync (I2); what an agent changed
-    // there is a failed write of this execution. The stop re-attach and the resume sync have no `rules` / `entries`.
-    const putBack = this._ordinaryLocalRun() && this.memory && this.memory.mount === mount && this.memory.rules && this.memory.entries
-      ? await this._putBackRulesCopy() : [];
-    const failed = [...(o.failed || []), ...putBack];
-    // C6a: a note the store refused (full scope, size cap, name, case twin, store error) is reported and counted against
-    // its scope, so the health card reads "Writes failing". syncBack reports a refusal once per text: counted once.
-    const refused = this._ordinaryLocalRun() ? res.rejected : [];
-    if (res.total || res.rejected.length || failed.length) {
-      this.memoryChanges.push({
-        executionId, nodeId, agentKey, at: now,
-        added: res.added, modified: res.modified, deleted: res.deleted, rejected: res.rejected, failed,
-      });
-      this.state.memory = this.memorySummary();   // before any await: a sibling's frame never carries changes without their totals
-      const head = `Memory: +${res.added.length} ~${res.modified.length} -${res.deleted.length}` +
-        `${res.rejected.length ? ` (${res.rejected.length} rejected)` : ''}${failed.length ? ` (${failed.length} failed)` : ''} by ${label}`;
-      const held = isHeldSource(source) && (res.added.length || res.modified.length)
-        ? '; held for review: written in a sandbox, so no other run or chat loads it until you approve it in Memory' : '';
-      const name = (r) => `${r.scope ? `${r.scope}/` : ''}${r.name}.md`;
-      const details = [
-        ...res.added.map((r) => `added ${name(r)}`), ...res.modified.map((r) => `updated ${name(r)}`),
-        ...res.deleted.map((r) => `deleted ${name(r)}`), ...res.rejected.map((r) => `rejected ${name(r)}: ${r.reason}`),
-        ...failed.map((r) => `failed ${name(r)}: ${r.reason}`),
-      ];
-      this._log('memory', 'info', `${head}: ${details.join('; ')}${held}`, { nodeId, executionId });
-      // A failed write is the one memory outcome nobody asked for: warn, per file, so it is visible in
-      // the run log without opening the 300 KB transcript.
-      for (const r of failed) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} never reached the store: ${r.reason}`, { nodeId, executionId });
-      for (const r of refused) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} was refused by the store: ${r.reason}`, { nodeId, executionId });
-      await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}${held}`);
-      // The sync's own dirs: the resume sync runs before this.memory is set.
-      await this._recordFailedWrites([...failed, ...refused], now, dirs);
-    }
-    // Never a defragment run's result (D15). A project note this sync stored is queued for the team, one it emptied as a
-    // removal (D2): the push needs no person.
-    if (res.total && !this.memoryScope) await this._queueTeamMemory(res, dirs);
-    // A defragment run's rules copy carries what this sync stored, for its next execution (I6). Non-destructive and
-    // per-file atomic, so a Task sub-agent spawning right now never reads a torn file; never touches the sentinel. An
-    // ordinary run's rules copy keeps the frozen set (I2): a refresh would load the run's own notes, every role note and
-    // a mid-run Chat write into each later agent. The writable copy keeps what the run wrote — its baseline stays valid.
-    if (res.total && this.memoryScope && this.memory && this.memory.mount === mount && this.memory.rules) {
-      try {
-        // the rules copy lives in the cwd: a Folder copy swapped for a link is never written through
-        if (this.workMode === 'folder' && !(await this._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${this.runCwd}`);
-        const { failed: stale } = await withStoreLock(memoryRoot(), () => refreshMount({ root: memoryRoot(), base: this.runCwd, mount: this.memory.rules, dirs, ownSource: source, onError: (p, err) => this._memoryReadWarn(p, err) }));
-        if (stale.length) this._log('memory', 'warn', `memory: the rules copy could not be refreshed for ${stale.join(', ')}; the next agent loads the previous text`);
-      } catch (err) {
-        this._log('memory', 'warn', `memory: the rules copy could not be refreshed: ${err?.message || err}`);
-      }
-    }
-    await this._recordMemoryUsage({ res, dirs, executionId });
-    if (this.memory && this.memory.mount === mount) await this._writeMemoryLedger();
-    return res;
-  }
-
-  /** Whether this run's spawns carry the InstructionsLoaded counting hook (U3): a rules copy with a note that has
-   *  `paths:`, never on a defragment run. Read at mount and after a sync that changed notes — never per spawn. */
-  async _memoryScoped(rules) {
-    if (this.memoryScope || !rules) return false;
-    try { return await rulesHaveScopedNote(rules); } catch { return false; }
-  }
-
-  /** The InstructionsLoaded hook file of one execution, or null (no scoped note mounted, or a defragment run). */
-  _memoryLoadLogFor(executionId) {
-    return this.memory?.scoped && !this.memoryScope && executionId && this.pipeline?.dir ? memoryLoadLogPath(this.pipeline.dir, executionId) : null;
-  }
-
-  /** Memory usage (memory-usage.mjs, U6): ONE merge per sync-back of what this execution did — its hook file's
-   *  `path_glob_match` loads (hit), the note Reads seen in its tool events (read) and the notes this sync stored (edit),
-   *  each at most once per note. `executionId` null drains every execution (the run-end and resume syncs). A defragment
-   *  run records nothing, and its bookkeeping is dropped. Best-effort: a failure is one debug line, the tally is lost. */
-  async _recordMemoryUsage({ res, dirs, executionId }) {
-    const pending = executionId == null ? [...this._memoryUsage.values()] : [this._memoryUsage.get(executionId)].filter(Boolean);
-    if (executionId == null) this._memoryUsage.clear(); else this._memoryUsage.delete(executionId);
-    const tally = createUsageTally();
-    try {
-      await drainMemoryLoads(this.pipeline?.dir, executionId, dirs, tally);   // always: the file goes either way
-      if (this.memoryScope) return;
-      for (const t of pending) for (const e of t.events()) tally.add(e, e.signal);
-      for (const r of [...(res?.added || []), ...(res?.modified || [])]) tally.add(noteOfMemoryRel(`${r.scope}/${r.name}.md`, dirs), 'edit');
-      if (tally.size) await recordMemoryUsage(tally.events());
-    } catch (err) {
-      this._log('memory', 'debug', `memory usage not recorded: ${err?.message || err}`);
-    }
-  }
-
-  /** C9: put the read-only rules copy back to the frozen set (memory-sync restoreRulesCopy) and answer what was put back
-   *  as failed writes `[{ scope, name, reason }]` (`scope` = the folder's rel). The copy lives in the cwd, so it is never
-   *  written through a Folder copy swapped for a link, nor in any work mode through a `.claude` or `.claude/rules` an agent
-   *  swapped for a link or a file, before or during the put-back (restoreRulesCopy reaches every folder from the cwd down
-   *  without following a link): a refusal, like a throw, is one warn line and nothing is put back. A copy that is gone is
-   *  made again; an entry that cannot be put back is one warn line, and the rest is still put back. Never touches the
-   *  store. */
-  async _putBackRulesCopy() {
-    try {
-      if (this.workMode === 'folder' && !(await this._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${this.runCwd}`);
-      if (!this.runCwd) throw new Error('no run cwd');
-      const back = await restoreRulesCopy({ entries: this.memory.entries, cwd: this.runCwd,
-        onError: (p, err) => this._log('memory', 'warn', `memory: the read-only copy could not be put back at ${p}: ${err?.code || err?.message || err}`) })
-        .catch((err) => {
-          if (err?.code !== 'ENOTDIR') throw err;
-          throw new Error(`${MEMORY_RULES_REL} in ${this.workMode === 'none' ? 'work/' : 'the run\'s folder'} is not the run's own folder`);
-        });
-      return back.map((r) => ({ scope: r.rel, name: r.name, reason: RULES_COPY_PUT_BACK }));
-    } catch (err) {
-      this._log('memory', 'warn', `memory: the read-only copy was not checked or put back: ${err?.message || err}`);
-      return [];
-    }
-  }
-
-  /** Bump the `.state` counters of every scope a failed write named (memory-write-split design D9).
-   *  A write beside the scope dirs (`scope: ''`, or a rel that is not mounted) is reported but counted
-   *  against no scope. `dirs`: the sync's own (the resume sync runs before this.memory is set). Best-effort: a counter
-   *  that cannot be written is a warn line, never a throw. */
-  async _recordFailedWrites(failed, now, dirs = this.memory?.dirs) {
-    if (!failed.length || !dirs) return;
-    const byRel = new Map();
-    for (const f of failed) if (f.scope) byRel.set(f.scope, (byRel.get(f.scope) || 0) + 1);
-    for (const [rel, n] of byRel) {
-      const d = dirs.find((x) => x.rel === rel);
-      if (!d) continue;
-      try {
-        await withStoreLock(memoryRoot(), async () => {
-          const st = await readScopeState(memoryRoot(), d.scope);
-          await bumpScopeState(memoryRoot(), d.scope, { failedWrites: (Number(st.failedWrites) || 0) + n, lastFailedAt: now, lastFailedRunId: this.pipeline.id });
-        });
-      } catch (err) {
-        this._log('memory', 'warn', `memory: failed-write counter not updated for ${rel}: ${err?.message || err}`);
-      }
-    }
-  }
-
-  /** Classify a tool call's target: `{ id, where, scope, name }` when it sits under the writable copy
-   *  (`where: 'memory'`) or the read-only rules copy (`where: 'rules'`), else null. `scope` is the
-   *  mounted rel the path starts with, else its dirname inside the copy ('' at the copy's root) — a
-   *  write beside the scope dirs is still reported. Relative paths resolve against the run cwd, which
-   *  is every spawn's cwd. */
-  _memoryWriteKey(p) {
-    if (typeof p !== 'string' || !p || !this.memory) return null;
-    const abs = resolve(this.runCwd || this.workDir || this.projectDir, p);
-    for (const [where, base] of [['memory', this.memory.mount], ['rules', this.memory.rules]]) {
-      if (!base || !(abs === base || abs.startsWith(base + sep))) continue;
-      const rel = relative(base, abs).split(sep).join('/');
-      const d = this.memory.dirs.find((x) => rel === x.rel || rel.startsWith(`${x.rel}/`));
-      const dn = dirname(rel);
-      return { id: `${where}:${rel}`, where, rel, scope: d ? d.rel : (dn === '.' ? '' : dn), name: basename(rel).replace(/\.md$/i, '') };
-    }
-    return null;
-  }
-
-  _trackMemoryCalls(calls, attr) {
-    if (!this.memory) return;
-    const exec = attr?.executionId ?? '(no execution)';
-    for (const c of calls) {
-      if (MEMORY_READ_TOOLS.has(c.name) && !this.memoryScope) {
-        const key = this._memoryWriteKey(c.input?.file_path || c.input?.path);
-        const ref = key && noteOfMemoryRel(key.rel, this.memory.dirs);
-        if (ref) {
-          if (!this._memoryUsage.has(exec)) this._memoryUsage.set(exec, createUsageTally());
-          this._memoryUsage.get(exec).add(ref, 'read');
-        }
-        continue;
-      }
-      if (!MEMORY_WRITE_TOOLS.has(c.name) || typeof c.toolUseId !== 'string') continue;
-      const key = this._memoryWriteKey(c.input?.file_path || c.input?.path || c.input?.notebook_path);
-      if (!key) continue;
-      const rec = this._memoryWrites.get(exec) || { calls: new Map(), last: new Map() };
-      rec.calls.set(c.toolUseId, key);
-      this._memoryWrites.set(exec, rec);
-    }
-  }
-
-  _trackMemoryResults(results, attr) {
-    if (!this.memory) return;
-    const exec = attr?.executionId ?? '(no execution)';
-    for (const r of results) {
-      if (typeof r.toolUseId !== 'string') continue;
-      const rec = this._memoryWrites.get(exec);
-      const key = rec?.calls.get(r.toolUseId);
-      if (!key) continue;
-      // 400: the CLI's refusal quotes the absolute path and ends with the cause ("… which is a
-      // sensitive file.") — a deep run-root path must not clip the cause away.
-      rec.last.set(key.id, { ...key, ok: !r.isError, reason: r.isError ? clip(toolResultText(r), 400) : '' });
-    }
-  }
-
-  /** The keys whose LAST write outcome in `executionId` was an error, as `[{ scope, name, reason }]`
-   *  (a retry that succeeded clears the failure); that execution's bookkeeping is dropped. `null`
-   *  drains EVERY pending execution — the run-end sync, so an execution the run never finished
-   *  (stop, error) still reports (design D13). A rules-copy write names its own cause first. */
-  _takeFailedMemoryWrites(executionId) {
-    const recs = executionId == null ? [...this._memoryWrites.values()] : [this._memoryWrites.get(executionId)].filter(Boolean);
-    if (executionId == null) this._memoryWrites.clear(); else this._memoryWrites.delete(executionId);
-    const out = [];
-    for (const rec of recs) for (const v of rec.last.values()) {
-      if (v.ok) continue;
-      out.push({ scope: v.scope, name: v.name, reason: v.where === 'rules' ? `written into the read-only rules copy: ${v.reason}` : v.reason });
-    }
-    return out;
-  }
-
-  /** `{ mount, rules, dirs, baseline, changes }` — best-effort, atomic (fs-atomic.mjs). */
-  async _writeMemoryLedger({ neutralised = false } = {}) {
-    if (!this.pipeline?.dir || (!this.memory && !neutralised)) return;
-    const file = this._memoryLedgerPath();
-    // `neutralised` (after a mount failure) keeps the change history but writes no dirs and
-    // no baseline, so a later resume has nothing stale to diff against (a missing mount dir
-    // must never read as "the run deleted every file").
-    const payload = neutralised
-      ? { mount: null, rules: null, dirs: [], baseline: {}, changes: this.memoryChanges }
-      : { mount: this.memory.mount, rules: this.memory.rules, dirs: this.memory.dirs, baseline: this.memory.baseline, changes: this.memoryChanges,
-        ...(this.memory.manifest ? { loaded: this.memory.manifest } : {}) };
-    try { await writeFileAtomic(file, `${JSON.stringify(payload, null, 2)}\n`); }
-    catch (err) { this._log('memory', 'warn', `memory ledger not written: ${err?.message || err}`); }
-  }
-
-  /** The `## Memory health` section a defragment run appends to its task document: the reasons the
-   *  scope is flagged and the budgets a finished defragment must meet — read from the STORE (what
-   *  Settings → Memory shows), which the mount mirrors at this point. '' on every other run.
-   *  Best-effort: a store read failure costs the agent its brief, never the run. */
-  async _defragBrief() {
-    if (!this.memoryScope || !this.memory?.dirs?.length) return '';
-    try {
-      const caps = memoryCaps(this._settingsScope());
-      const { health } = await memoryScopeReport(memoryRoot(), this.memory.dirs[0].scope, caps, { onError: (p, err) => this._memoryReadWarn(p, err) });
-      return renderDefragBrief(health, caps);
-    } catch (err) {
-      this._log('memory', 'warn', `memory: the defragment brief could not be built: ${err?.message || err}`);
-      return '';
-    }
-  }
-
-  /** A finished defragment run resets the scope's counters (spec §5, §7): called on the `done`
-   *  arms only, after _buildResults' final sync. `this.memory.dirs[0]` is the one mounted scope.
-   *  Amendment B31: a run whose ledger holds ANY rejected write did not produce the scope the
-   *  agent intended — leave the counters alone (health stays `due`) and say so, loudly.
-   *  `withStoreLock` is a per-process promise chain: it serialises this stamp against this
-   *  process's own syncs only, not against another worca process. */
-  async _stampDefrag() {
-    if (!this.memoryScope || !this.memory?.dirs?.length) return;
-    const d = this.memory.dirs[0];
-    const { rejected } = memoryTotals(this.memoryChanges);
-    if (rejected) {
-      this._log('memory', 'warn', `Memory: ${d.label}: ${rejected} write(s) were rejected during this defragment; counters NOT reset (see the rejections above)`);
-      await appendAudit(this.pipeline.dir, `Memory: ${d.label} defragment finished with ${rejected} rejected write(s); counters not reset.`);
-      return;
-    }
-    const now = new Date().toISOString();
-    try {
-      await withStoreLock(memoryRoot(), () => bumpScopeState(memoryRoot(), d.scope, { lastDefragAt: now, lastDefragRunId: this.pipeline.id, writesSinceDefrag: 0, failedWrites: 0, lastFailedAt: null, lastFailedRunId: null }));
-      this._log('memory', 'info', `Memory: ${d.label} defragmented; write counter reset`);
-      await appendAudit(this.pipeline.dir, `Memory: ${d.label} defragmented by this run.`);
-    } catch (err) {
-      this._log('memory', 'warn', `memory: defrag stamp failed: ${err?.message || err}`);
-    }
-  }
-
-  /** The run-summary shape (§6). null when nothing changed, so results.json is unchanged for such runs. */
-  memorySummary() {
-    if (!this.memoryChanges.length) return null;
-    return { changes: this.memoryChanges, totals: memoryTotals(this.memoryChanges) };
-  }
-
-  /** C7: a sync with no state frame after it (the run end, an error pause) sends one, but only when it grew the ledger
-   *  (`before` is its length before that sync): a run that changed nothing at its end sends no second terminal frame. */
-  _memoryFrame(before) {
-    if (this.memoryChanges.length > before) this._emit('state', this.getState());
-  }
+  // ── Memory notes and Worca's own files in the checkout (run-memory.mjs) ──
+  _memoryLedgerPath() { return runMemory.memoryLedgerPath(this); }
+  _checkedMemoryLedger(opts) { return runMemory.checkedMemoryLedger(this, opts); }
+  _mountMemory(opts) { return runMemory.mountRunMemory(this, opts); }
+  _mountMemoryUnguarded(opts) { return runMemory.mountRunMemoryUnguarded(this, opts); }
+  _inRulesFolder(cwd, scope, fn) { return runMemory.inRulesFolder(this, cwd, scope, fn); }
+  _mountFrozenMemory(opts) { return runMemory.mountFrozenMemory(this, opts); }
+  _resumeKeep(opts) { return runMemory.resumeKeep(this, opts); }
+  _memoryStepRecord(role) { return runMemory.memoryStepRecord(this, role); }
+  _memoryBlockFor(role, engine) { return runMemory.memoryBlockFor(this, role, engine); }
+  _registerMemoryMount(scope) { return runMemory.registerMemoryMount(this, scope); }
+  _registerEngineConfig() { return runMemory.registerEngineConfig(this); }
+  _injectedFor(key, dir) { return runMemory.injectedFor(this, key, dir); }
+  _engineConfigState(dir, opts) { return runMemory.engineConfigState(this, dir, opts); }
+  _refreshMemoryBlock() { return runMemory.refreshMemoryBlock(this); }
+  _renderMemoryBlock(engine) { return runMemory.renderBlock(this, engine); }
+  _memoryReadWarn(p, err) { return runMemory.memoryReadWarn(this, p, err); }
+  _memoryWarn(text) { return runMemory.memoryWarn(this, text); }
+  _syncMemory(nc, ctx) { return runMemory.syncMemory(this, nc, ctx); }
+  _refreshTeamMemory(dirs) { return runMemory.refreshTeamMemory(this, dirs); }
+  _mountTeamDirs(rules, dirs, plans) { return runMemory.mountTeamDirs(this, rules, dirs, plans); }
+  _queueTeamMemory(res, dirs) { return runMemory.queueTeamMemory(this, res, dirs); }
+  _memorySource() { return runMemory.memorySource(this); }
+  _memoryDirect() { return runMemory.memoryDirect(this); }
+  _ordinaryLocalRun() { return runMemory.ordinaryLocalRun(this); }
+  _proposeMemoryWith(opts) { return runMemory.proposeMemoryWith(this, opts); }
+  _syncMemoryWith(o) { return runMemory.syncMemoryWith(this, o); }
+  _memoryScoped(rules) { return runMemory.memoryScoped(this, rules); }
+  _memoryLoadLogFor(executionId) { return runMemory.memoryLoadLogFor(this, executionId); }
+  _recordMemoryUsage(opts) { return runMemory.recordUsageOfSync(this, opts); }
+  _putBackRulesCopy() { return runMemory.putBackRulesCopy(this); }
+  _recordFailedWrites(failed, now, dirs) { return runMemory.recordFailedWrites(this, failed, now, dirs); }
+  _memoryWriteKey(p) { return runMemory.memoryWriteKey(this, p); }
+  _trackMemoryCalls(calls, attr) { return runMemory.trackMemoryCalls(this, calls, attr); }
+  _trackMemoryResults(results, attr) { return runMemory.trackMemoryResults(this, results, attr); }
+  _takeFailedMemoryWrites(executionId) { return runMemory.takeFailedMemoryWrites(this, executionId); }
+  _writeMemoryLedger(opts) { return runMemory.writeMemoryLedger(this, opts); }
+  _defragBrief() { return runMemory.defragBrief(this); }
+  _stampDefrag() { return runMemory.stampDefrag(this); }
+  memorySummary() { return runMemory.memorySummary(this); }
+  _memoryFrame(before) { return runMemory.memoryFrame(this, before); }
 
   /**
    * §8.18 / gate V5: parse `claude --help` ONCE per run and assert `--mcp-config`.
@@ -5924,7 +3611,7 @@ export class RunHarness extends EventEmitter {
     }
     const caps = await this._claudeCaps();
     // Workflow tests 3a (D56): a try's hook answers with a structured deny only on a CLI known to read it.
-    if (this.opts.workflowTest === true) this._tryGuardStructured = claudeReadsStructuredDeny(caps.version);
+    if (this.opts.workflowTest === true) this._tryGuardStructured = tryProfileOf(this).readsStructuredDeny(caps.version);
     // The run log's Thinking rows: a pipeline spawn asks for the reasoning's text, on a CLI that takes the flag.
     this._thinkingDisplay = caps.thinkingDisplay === true ? 'summarized' : null;
     if (caps.version === null) {
@@ -5950,733 +3637,37 @@ export class RunHarness extends EventEmitter {
     });
   }
 
-  /**
-   * Resolve the worktree source/feature branch pair for ONE member (D2). The named
-   * source (run-level or per-member) is used only when it resolves to a real commit
-   * IN THAT member's repo; otherwise the member's own default branch. The feature is
-   * the run-level featureBranch suffixed with the project slug (so members never
-   * collide on one branch name), or a suggested name when none was given.
-   * @param {{projectDir,projectKey,projectName,branch?:{source?,feature?}}} m
-   * @returns {Promise<{source:string, featureRaw:string, fellBack:boolean}>}
-   */
-  async _resolveMemberBranches(m, { replay = false } = {}) {
-    const dir = resolve(m.projectDir);
-    const named = (m.branch && m.branch.source) || this.branchOpts.source || null;
-    // A remote-only source becomes a local tracking branch first (C14), so the silent
-    // fallback below applies only when the branch exists nowhere.
-    if (named && !(await isValidSourceRef(dir, named))) await this._ensureLocalSource(m, named, { replay });
-    const namedOk = !!named && (await isValidSourceRef(dir, named));
-    const source = namedOk ? named : await resolveDefaultBranch(dir);
-    const fellBack = !!named && !namedOk;          // _syncMemberBase never syncs a fallback (D9)
-    const feature = this.branchOpts.sameAsSource ? null
-      : ((m.branch && m.branch.feature) || this.branchOpts.feature || null);
-    const nameArgs = {
-      prompt: this.pipeline.promptText,
-      title: `${this.opts.title || ''} ${m.projectName}`.trim() || null,
-      pipelineId: this.pipeline.id,
-    };
-    const legacy = this.branchOpts.legacy === true;
-    let featureRaw = feature
-      ? sanitizeBranchName(`${feature}-${slugify(m.projectName)}`)
-      : legacy ? suggestBranchName(nameArgs)
-        : deriveBranchName({ ...nameArgs, ticket: this.opts.source?.taskId || '', projectDir: m.projectDir });
-    if (!feature && !legacy && !replay && flagEnabled('smartRunNaming')) {
-      featureRaw = await uniqueBranch(dir, featureRaw, this.pipeline.id);
-    }
-    return { source, featureRaw, fellBack };
-  }
+  // ── The code graph of the checkouts (run-code-graph.mjs) ──
+  _buildWorktreeGraph() { return codeGraph.buildWorktreeGraph(this); }
+  _buildSandboxGraph() { return codeGraph.buildSandboxGraph(this); }
+  _skipCodeGraph() { return codeGraph.skipCodeGraph(this); }
+  _buildWorktreeGraphAll() { return codeGraph.buildWorktreeGraphAll(this); }
+  _startGraphBuild(builds) { return codeGraph.startGraphBuild(this, builds); }
+  _stopGraphBuild() { return codeGraph.stopGraphBuild(this); }
 
-  /**
-   * Build a graphify AST graph INSIDE the worktree so agents (which run with
-   * cwd=workDir) can query it. graphify-out/ ignores itself (runGraphifyUpdate's
-   * .gitignore sentinel), so it never reaches the reviewer diff or the kept-branch
-   * commit, and it does not survive teardown.
-   *
-   * The build runs in the BACKGROUND (process audit §8a: a cold build of a large repo
-   * takes minutes): this returns at once, and the graph instruction reaches only the
-   * agents spawned after the build finished (_execCtx reads this.toolInstruction per
-   * spawn). Teardown stops a build still running (_stopGraphBuild). A resumed run whose
-   * checkout already holds a finished graph (GRAPH_DONE) reuses it without a rebuild.
-   *
-   * Fail-safe — never throws. Skipped when: mock mode (keeps `npm run smoke`
-   * offline); the workflow opts out (codeGraph: false); no worktree was created; or
-   * the graphify binary is not on PATH. On build failure/timeout the run carries on
-   * with no graph instruction.
-   */
-  async _buildWorktreeGraph() {
-    if (this.workMode !== 'git') { this.toolInstruction = ''; return; }
-    if (this.claude.mock) return; // mock runs never use the graph (intentionally silent)
-    if (this._skipCodeGraph()) { this.toolInstruction = ''; return; }
-    if (this.workDir === this.projectDir) {
-      this._log('graph', 'debug', 'No worktree (workDir===projectDir); skipping in-worktree graph build.');
-      return; // building "in the worktree" would write into main
-    }
-    if (this._execBackend) {
-      // A remote run's agents work in the sandbox's clone: _buildSandboxGraph builds the graph there, once it starts.
-      this.toolInstruction = '';
-      this._log('graph', 'info', 'the graphify graph is built in the sandbox once it starts');
-      return;
-    }
-    if (this.state.tools?.kind !== 'cli') {
-      this.toolInstruction = '';
-      this._log('graph', 'info', 'graphify not found on PATH; skipping in-worktree graph build');
-      return;
-    }
-    if (existsSync(join(this.workDir, GRAPH_DONE))) {
-      this.toolInstruction = worktreeGraphInstruction();
-      this._log('graph', 'info', 'graphify graph already built in this worktree; reusing it.');
-      return;
-    }
-    this.toolInstruction = '';   // until the build finishes: the detect-time text promises a graph that is not there yet
-    this._log('graph', 'info', 'Building graphify graph in worktree in the background (AST-only, no LLM); agents started after it finishes get it.');
-    this._startGraphBuild([{ key: null, dir: this.workDir }]);
-  }
-
-  /**
-   * A remote run's graph (docs/e2b.md "How a run works"): built in its sandbox after the code is in, so the host
-   * builds nothing and uploads no graphify-out/. Same guards and fail-safe as _buildWorktreeGraph; a reconnected
-   * sandbox keeps its graph and the resume point's instruction, so only a fresh sandbox calls this.
-   */
-  async _buildSandboxGraph() {
-    if (this.claude.mock || !this.execEnv?.buildCodeGraph) return;
-    if (this._skipCodeGraph()) { this.toolInstruction = ''; return; }
-    if (this.workDir === this.projectDir) return;
-    const res = await this.execEnv.buildCodeGraph({ timeoutMs: this.graphBuildTimeoutMs });
-    if (res.ok) {
-      this.toolInstruction = worktreeGraphInstruction();
-      this._log('graph', 'info', `graphify graph built in the sandbox in ${(res.ms / 1000).toFixed(1)} s.`);
-      await appendAudit(this.pipeline.dir, 'Preflight: built graphify graph in the sandbox worktree (AST-only).');
-    } else {
-      this.toolInstruction = '';
-      this._log('graph', 'warn', `graphify build in the sandbox failed (${res.error}); proceeding without graph grounding`);
-    }
-  }
-
-  /** The run's workflow opted out of the code graph (`codeGraph: false` on the template, frozen
-   *  into the manifest, so a resume decides the same). Logs once per build site. */
-  _skipCodeGraph() {
-    if (this.state.stepper?.codeGraph !== false) return false;
-    this._log('graph', 'info', 'The workflow does not use a code graph; skipping the graphify build.');
-    return true;
-  }
-
-  /**
-   * Workspace graph builds (D4): build a graphify graph inside EACH member worktree
-   * in the background (cap 4), storing this.toolInstructions[projectKey] as each one
-   * finishes. Fail-safe per §5.8: a member whose detectTools.kind !== 'cli' or whose
-   * build fails/times out degrades to '' (source-reading) WITHOUT affecting the others.
-   * Skipped wholesale in mock mode (keeps `npm run smoke` offline + deterministic),
-   * matching the single-project _buildWorktreeGraph mock guard.
-   */
-  async _buildWorktreeGraphAll() {
-    if (this.claude.mock) return; // mock runs never use the graph (intentionally silent)
-    if (this._skipCodeGraph()) { for (const m of this.members) this.toolInstructions.set(m.projectKey, ''); return; }
-    const dirs = this.members.map((m) => resolve(m.projectDir));
-    const toolsByDir = await detectToolsPerProject(dirs); // never throws
-    const builds = [];
-    for (const m of this.members) {
-      this.toolInstructions.set(m.projectKey, '');
-      if (this._memberWorkMode(m.projectKey) !== 'git') {
-        this._log('graph', 'info', `graphify skipped for ${m.projectKey} (Folder project).`);
-        continue;
-      }
-      const workDir = this.workDirs.get(m.projectKey);
-      if (!workDir || workDir === resolve(m.projectDir)) continue;
-      if (toolsByDir.get(resolve(m.projectDir))?.kind !== 'cli') {
-        this._log('graph', 'info', `graphify not found on PATH for ${m.projectKey}; skipping graph build`);
-        continue;
-      }
-      if (existsSync(join(workDir, GRAPH_DONE))) {
-        this.toolInstructions.set(m.projectKey, worktreeGraphInstruction());
-        continue;
-      }
-      builds.push({ key: m.projectKey, dir: workDir });
-    }
-    if (builds.length) {
-      this._log('graph', 'info', `Building graphify graphs in the background for ${builds.map((b) => b.key).join(', ')}; agents started after each one finishes get it.`);
-      this._startGraphBuild(builds);
-    }
-  }
-
-  /**
-   * Start the background graph builds (cap 4). Each finished build publishes its
-   * instruction (this.toolInstruction for key null, else toolInstructions[key]) and
-   * stamps GRAPH_DONE in the checkout so a resume reuses it. A build stopped by
-   * _stopGraphBuild publishes nothing.
-   * @param {Array<{key:string|null, dir:string}>} builds
-   */
-  _startGraphBuild(builds) {
-    const abort = new AbortController();
-    const started = Date.now();
-    const one = async ({ key, dir }) => {
-      const res = await runGraphifyUpdate({ dir, cwd: dir, timeoutMs: this.graphBuildTimeoutMs, signal: abort.signal });
-      if (abort.signal.aborted) return;
-      const who = key ? ` for ${key}` : '';
-      if (res.ok) {
-        // Only beside runGraphifyUpdate's self-ignoring sentinel: a repo that tracks graphify-out/ would commit it.
-        if (existsSync(join(dir, 'graphify-out', '.gitignore'))) {
-          await inRealFolder(dir, join(dir, dirname(GRAPH_DONE)), (out) => writeFileAtomic(out.at(basename(GRAPH_DONE)), ''), { create: false }).catch(() => {});
-        }
-        if (key) this.toolInstructions.set(key, worktreeGraphInstruction()); else this.toolInstruction = worktreeGraphInstruction();
-        const secs = Math.round((Date.now() - started) / 1000);
-        this._log('graph', 'info', `graphify graph built${who} in worktree after ${secs} s; agents started from now on get it.`);
-        await appendAudit(this.pipeline.dir, `Preflight: built graphify graph${who} in worktree (AST-only, ${secs} s, in the background).`);
-      } else {
-        this._log('graph', 'warn',
-          `graphify build${who} ${res.timedOut ? 'timed out' : 'failed'}; proceeding without graph grounding` + errDetail(res),
-          errStreamAttr(res?.stderr));
-      }
-    };
-    const done = mapWithCap(builds, 4, (b) => one(b).catch(() => {})).catch(() => {});
-    this._graphBuild = { abort, done };
-  }
-
-  /** Stop a background graph build still running and wait for its process to go (before teardown removes
-   *  the checkout it writes into). A no-op when none runs. */
-  async _stopGraphBuild() {
-    const b = this._graphBuild;
-    if (!b) return;
-    this._graphBuild = null;
-    b.abort.abort();
-    await b.done;
-  }
-
-  /**
-   * Tear down the per-pipeline worktree (C1). Retention policy:
-   *   - Remove the checkout and keep the feature branch after a successful (or
-   *     unnecessary) commit. If git status/add/commit fails, retain the checkout
-   *     so its uncommitted work remains recoverable.
-   * Always force:true — agents have edited files, so the non-force path would
-   * refuse and leak. Idempotent; safe to call when setup never ran.
-   */
-  async _teardownWorktree() {
-    const info = this.branchInfo;
-    if (!info || !info.worktreeDir) return;
-    this.branchInfo = null; // guard against a double teardown
-    // Commit the agent's work onto the feature branch BEFORE removal. Without
-    // this, removeWorktree(force:true) discards the working tree and the kept
-    // branch carries no changes (the staging in _stageWorkingTree is intent-to-add
-    // for the reviewer's diff only — it never creates a commit). On error/stop this
-    // is what captures the partial work made up to that point.
-    const key = this.members[0]?.projectKey ?? null;
-    const ec = await this._engineConfigState(info.worktreeDir, { ignoreAbort: true });
-    const commit = await this._commitWork(info, this.state.branch,
-      { excludePathspecs: this._excludePathspecs(key), forcePaths: ec.forced, unstagePaths: ec.owned });
-    if (key) await this._dropMergeBaseRef(key);
-    // The memory mount (the one legacy injected path) was synced at _buildResults; remove it now
-    // so it rides neither the retained-work snapshot nor an outlived checkout.
-    if (key) await this._removeMounts(key, info.worktreeDir);
-    const retained = await this._recordCommitFailure(commit, { info, branchRecord: this.state.branch });
-    const merged = await this._mergeBack(key, info, this.state.branch, { retained });
-    if (retained) {
-      await this._snapshotRetained(info);
-      this.workDir = this.projectDir;
-      await this._persist();
-      return;
-    }
-    // branch:null — the branch is kept (done/error/stopped alike), except after a merge back:
-    // the source then holds the same commit and the hidden branch is redundant. A branch this run
-    // created and never moved is dropped below (C14).
-    const res = await removeWorktree({
-      projectDir: this.projectDir,
-      worktreeDir: info.worktreeDir,
-      branch: merged ? info.branch : null,
-      force: true,
-      ...(this._tryGitEnv() ? { gitEnv: this._tryGitEnv() } : {}),
-    });
-    for (const s of res.steps.filter((x) => !x.ok)) {
-      this._log('worktree', 'warn', `teardown ${s.step} failed: ${s.stderr || 'unknown error'}`, errStreamAttr(s.stderr));
-    }
-    // C14: a branch this run created and never moved carries no change: dropped, as the detached teardown does.
-    const dropped = !merged && await this._dropUnchangedMemberBranch(key, info, this.state.branch);
-    if (this.pipeline) {
-      await appendAudit(
-        this.pipeline.dir,
-        `Worktree removed at \`${info.worktreeDir}\` (${dropped ? `deleted branch \`${info.branch}\`; no changes` : `${merged ? 'deleted' : 'kept'} branch \`${info.branch}\``}).`,
-      );
-    }
-    // Reflect the post-teardown reality in state for any late observer.
-    if (this.state.branch) {
-      this.state.branch.worktreeRemoved = true;
-      this.state.branch.branchKept = !merged && !dropped;
-    }
-    this.workDir = this.projectDir;
-    await this._persist();
-  }
-
-  /**
-   * Workspace teardown (C1, N times): per member, commit its work onto its feature
-   * branch (in its own repo), remove its checkout, and KEEP the branch — except a member
-   * this run never changed (its branch is dropped) and a read-only Workspace scan (deletes
-   * every branch, D5) — done, error, or stopped alike. Each member's SHA + survival flags are recorded on
-   * state.branches[projectKey]. Idempotent (guards against a double teardown by
-   * clearing branchInfos); best-effort (never throws). Iterated serially so the
-   * teardown commits don't contend on interleaved git index locks across repos.
-   */
-  async _teardownWorktreeAll() {
-    if (this.branchInfos.size === 0) return;
-    const entries = [...this.branchInfos.entries()]; // [projectKey, info]
-    this.branchInfos = new Map(); // guard against a double teardown
-    let anyRetained = false;
-    for (const [projectKey_, info] of entries) {
-      if (!info || !info.worktreeDir) continue;
-      const branchRecord = (this.state.branches && this.state.branches[projectKey_]) || null;
-      const ec = await this._engineConfigState(info.worktreeDir, { ignoreAbort: true });
-      const commit = await this._commitWork(info, branchRecord,
-        { excludePathspecs: this._excludePathspecs(projectKey_), forcePaths: ec.forced, unstagePaths: ec.owned });
-      await this._dropMergeBaseRef(projectKey_);
-      await this._removeMounts(projectKey_, info.worktreeDir);
-      const retained = await this._recordCommitFailure(commit, { key: projectKey_, info, branchRecord });
-      const merged = await this._mergeBack(projectKey_, info, branchRecord, { retained });
-      if (retained) {
-        anyRetained = true;
-        await this._snapshotRetained(info, projectKey_);
-        this.workDirs.delete(projectKey_);
-        continue;
-      }
-      const readOnly = this._isWorkspaceScan();   // D5: a scan leaves no branch behind
-      const dropBranch = readOnly || merged;
-      const res = await removeWorktree({
-        projectDir: resolve(this.memberByKey.get(projectKey_)?.projectDir || this.projectDir),
-        worktreeDir: info.worktreeDir,
-        branch: dropBranch ? info.branch : null,
-        force: true,
-        ...(this._tryGitEnv() ? { gitEnv: this._tryGitEnv() } : {}),
-      });
-      for (const s of res.steps.filter((x) => !x.ok)) {
-        this._log('worktree', 'warn', `teardown ${projectKey_} ${s.step} failed: ${s.stderr || 'unknown error'}`, errStreamAttr(s.stderr));
-      }
-      const dropped = !dropBranch && await this._dropUnchangedMemberBranch(projectKey_, info, branchRecord);
-      if (this.pipeline) {
-        await appendAudit(
-          this.pipeline.dir,
-          `Worktree \`${projectKey_}\` removed at \`${info.worktreeDir}\` (${memberBranchNote(info.branch, { readOnly, dropped, merged })}).`,
-        );
-      }
-      if (branchRecord) {
-        branchRecord.worktreeRemoved = true;
-        branchRecord.branchKept = !dropBranch && !dropped;
-      }
-      this.workDirs.delete(projectKey_);
-    }
-    // Keep the scalar mirror coherent for late observers — but never claim a
-    // retained checkout was removed (the detached twin guards the same way,
-    // via !retainedMembers.length).
-    if (!anyRetained) this._mirrorPrimaryBranchTeardown();
-    this.branchInfo = null;
-    this.workDir = this.projectDir;
-    await this._persist();
-  }
-
-  /**
-   * Run on the source branch (branch.sameAsSource): fast-forward the member's source to the hidden
-   * branch this run committed on — only for a `done` run whose work committed (D4). Records
-   * branchRecord.mergeBack ({ merged:true, sha, commits, at } | { merged:false, kind, reason, at }) and
-   * returns true when the source now holds the work (the caller then deletes the hidden branch).
-   * false, recording nothing, for every other run. Never throws: a throw in the teardown loop would
-   * skip its final _persist.
-   */
-  async _mergeBack(key, info, branchRecord, { retained = false } = {}) {
-    // A test try never merges back (it never starts on its source branch; this keeps it so): no fast-forward, no post-merge hook.
-    if (!branchRecord || branchRecord.sameAsSource !== true || this._isWorkspaceScan() || this._isTestTry()) return false;
-    const source = branchRecord.source;
-    const at = new Date().toISOString();
-    const notMerged = async (kind, reason, paths = null, holder = null) => {
-      // paths: the worktree(s) holding the source checked out (kind in-use): the banner's commands run there.
-      // holder: the run whose Worca checkout that worktree is (checkout.mjs fastForwardSource), so the page can name it.
-      branchRecord.mergeBack = { merged: false, kind, reason, at, ...(Array.isArray(paths) && paths.length ? { paths } : {}),
-        ...(holder ? { holder } : {}) };
-      this._log('worktree', 'warn', `${key}: not merged back into ${source} (${kind}): ${reason}`);
-      if (this.pipeline) {
-        await appendAudit(this.pipeline.dir, `Not merged back into \`${source}\` (\`${key}\`): ${reason}. The work stays on \`${info.branch}\`.`);
-      }
-      return false;
-    };
-    try {
-      if (retained) return await notMerged('commit-failed', 'the run\'s last changes could not be committed');
-      // The PROJECT dir (the user's checkout), never the run worktree: syncStatus's "checked out here"
-      // is that dir's own HEAD.
-      const dir = resolve(this.memberByKey.get(key)?.projectDir || this.projectDir);
-      const tip = await this._git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}^{commit}`], { cwd: dir, ignoreAbort: true });
-      const to = tip.ok ? tip.stdout.trim() : '';
-      if (this.state.status !== 'done') {
-        // A run that ended before committing anything left nothing behind: the source already holds all of it
-        // (merged, 0 commits), so no "not merged back" warning and the caller drops the empty hidden branch.
-        const ahead = to ? await this._git(['rev-list', '--count', `refs/heads/${source}..${to}`], { cwd: dir, ignoreAbort: true }) : null;
-        if (ahead && ahead.ok && ahead.stdout.trim() === '0') {
-          branchRecord.mergeBack = { merged: true, sha: to, commits: 0, at };
-          this._log('worktree', 'info', `${key}: nothing to merge back into ${source} (the run ended ${this.state.status || 'early'} with no commits)`);
-          if (this.pipeline) {
-            await appendAudit(this.pipeline.dir, `Nothing to merge back into \`${source}\` (\`${key}\`): the run made no commits.`);
-          }
-          return true;
-        }
-        return await notMerged('not-done', `the run ended ${this.state.status || 'early'}`);
-      }
-      if (!to) return await notMerged('failed', `could not read ${info.branch}`);
-      // Lazy: checkout.mjs reads the DB (which run's checkout holds the source); no import cycle, no cost when unused.
-      const { fastForwardSource } = await import('./checkout.mjs');
-      const r = await fastForwardSource({ projectDir: dir, base: source, to, message: `worca: fast-forward ${source} to run ${this.pipeline?.id || ''}` });
-      if (!r.ok) return await notMerged(r.kind, r.error, r.paths, r.holder);
-      branchRecord.mergeBack = { merged: true, sha: r.to, commits: r.commits, at, ...(r.holder ? { holder: r.holder } : {}) };
-      const where = r.holder ? ` in the local copy of run ${r.holder}` : '';
-      this._log('worktree', 'info', `${key}: merged back into ${source}${where} (${r.commits} commit(s), now ${r.to.slice(0, 10)})`);
-      if (this.pipeline) {
-        await appendAudit(this.pipeline.dir, `Merged back: \`${source}\` fast-forwarded to \`${r.to.slice(0, 10)}\`${where} (${r.commits} commit(s), \`${key}\`).`);
-      }
-      return true;
-    } catch (err) {
-      return notMerged('failed', (err && err.message) || String(err));
-    }
-  }
-
-  /**
-   * The ONLY owner of normal-path teardown, wired into BOTH terminal `finally`
-   * blocks (run()'s and resume()'s — the latter is an identical bare per-member
-   * teardown today, so wiring only run()'s would keep legacy teardown on every
-   * detached run finishing after a resume, i.e. every crash-interrupted run).
-   * Still skipped entirely when the run paused (§8.13) — the caller guards.
-   *
-   * Under `legacy` this delegates to today's _teardownWorktree / _teardownWorktreeAll
-   * verbatim, except that both now commit with the §8.8 exclusion set (the memory mount)
-   * and remove the mount after the commit attempt. Under `detached`, per member, in NORMATIVE order:
-   *   1. modified-mount rescue (§8.20) — read-only, so it survives any later failure
-   *   2. strip every claudeMdSection fenced block (must precede the commit — that
-   *      file is deliberately NOT in the exclusion pathspecs)
-   *   3. _commitWork with the §8.8 exclusion set (+ status recheck, hook retry)
-   *   4. remove this worktree's remaining injected paths
-   *   5. removeWorktree(force:true) — the branch is kept, except on a read-only Workspace scan
-   *      (deleted, D5) and a workspace member this run never changed (dropped)
-   * then, at the run-root level: (6) the same rescue for run-root mounts, (7) the
-   * §8.11 stray scan, (8) the run.json durability copy, (9) guarded rm -rf (§8.13).
-   */
-  async _teardownRunRoot() {
-    // §10: run.json writes still queued on the MCP chain land before the manifest is copied and
-    // the run root removed, and the chain closes: an agent event that arrives later (a sibling
-    // still streaming after a failure) must not recreate the removed root.
-    this._mcpClosed = true;
-    await this._mcpTail;
-    // G22: first, so no later step that fails or keeps the run root leaves the MCP config's secrets behind.
-    if (this.runRoot) await removeRunMcpConfig(this.runRoot).catch(() => {});
-    if (this.runRootMode !== 'detached') {
-      if (this.isWorkspace) await this._teardownWorktreeAll();
-      else await this._teardownWorktree();
-      return;
-    }
-    const pipelineDir = this.pipeline?.dir || null;
-    const entries = [...this.branchInfos.entries()];   // [projectKey, info]
-    this.branchInfos = new Map();                      // guard against a double teardown
-    const retainedMembers = [];
-    const at = new Date().toISOString();
-    let keptForChecks = false;   // 3a D43
-    for (const m of this.members) {                              // the folder arm, per member (S23)
-      if (this._memberWorkMode(m.projectKey) !== 'folder') continue;
-      const t = await this._teardownFolderMember(m.projectKey);
-      if (t.pending) retainedMembers.push({ projectKey: m.projectKey, copyDir: t.copyDir, reason: RETAIN_REASONS.FOLDER_APPLY, at });
-    }
-    for (const [key, info] of entries) {
-      if (!info || !info.worktreeDir) continue;
-      const wt = info.worktreeDir;
-      const injected = this.injectedPaths?.[key] ?? [];
-      // (1) rescue FIRST — read-only, so a later step failing cannot lose the edit.
-      await this._rescueMounts(key, wt);
-      // (2) strip the worca-cc-managed CLAUDE.md fence BEFORE the commit.
-      for (const e of injected) {
-        if (e?.kind !== 'claudeMdSection' || !e.path) continue;
-        try {
-          // A project may link its CLAUDE.md inside the checkout; one that leads out of it is not worca's to rewrite.
-          const [root, file] = await Promise.all([realpath(wt), realpath(join(wt, e.path))]);
-          await inRealFolder(root, dirname(file), async (d) => {
-            const at = d.at(basename(file));
-            const before = await readRegularText(at);
-            const after = stripClaudeMdFence(before, this.pipeline?.id);
-            if (after !== before) await writeFileAtomic(at, after, { mode: (await lstat(at)).mode & 0o777 });
-          }, { create: false });
-        } catch { /* best-effort: a missing file needs no strip */ }
-      }
-      // (3) commit onto the kept branch, excluding every injected path.
-      // Single-project rows persist state.branch; workspace rows persist the
-      // per-member map inside workspace_meta. Updating state.branches for a
-      // single run would be in-memory-only on the DB round trip.
-      const branchRecord = this.isWorkspace
-        ? ((this.state.branches && this.state.branches[key]) || null)
-        : this.state.branch;
-      const ec = await this._engineConfigState(wt, { ignoreAbort: true });
-      const commit = await this._commitWork(
-        info, branchRecord, { excludePathspecs: this._excludePathspecs(key), forcePaths: ec.forced, unstagePaths: ec.owned },
-      );
-      await this._dropMergeBaseRef(key);
-      const retained = await this._recordCommitFailure(commit, { key, info, branchRecord });
-      // (4) remove what worca-cc injected, so nothing can be committed dangling or
-      // outlive the run root. An engine config file worca did not write stays (_injectedFor).
-      await this._removeMounts(key, wt);
-      const merged = await this._mergeBack(key, info, branchRecord, { retained });
-      if (retained) {
-        await this._snapshotRetained(info, key);
-        retainedMembers.push({
-          projectKey: key,
-          worktreeDir: wt,
-          branch: info.branch,
-          step: commit.step,
-          message: commit.message,
-          at: branchRecord?.commitFailed?.at || new Date().toISOString(),
-        });
-        this.workDirs.delete(key);
-        continue;
-      }
-      // Workflow tests 3a (D43): a project try keeps its checkout, and so its run root, until its checks have run; the runner
-      // removes both (project-copy.mjs removeTryCheckout). The commit above is on the try's branch in Worca's copy.
-      if (this.opts.keepCheckout === true) {
-        if (branchRecord) branchRecord.worktreeKept = true;
-        keptForChecks = true;
-        continue;
-      }
-      // (5) remove the checkout. The branch is kept — except on a read-only Workspace scan
-      // (D5), a workspace member this run never changed ("affected only"), and after a merge
-      // back (the source now holds the same commit).
-      const readOnly = this._isWorkspaceScan();   // D5: a scan leaves no branch behind
-      const dropBranch = readOnly || merged;
-      const res = await removeWorktree({
-        projectDir: resolve(this.memberByKey.get(key)?.projectDir || this.projectDir),
-        worktreeDir: wt,
-        branch: dropBranch ? info.branch : null,
-        force: true,
-        ...(this._tryGitEnv() ? { gitEnv: this._tryGitEnv() } : {}),
-      });
-      for (const s of res.steps.filter((x) => !x.ok)) {
-        this._log('worktree', 'warn', `teardown ${key} ${s.step} failed: ${s.stderr || 'unknown error'}`, errStreamAttr(s.stderr));
-      }
-      const dropped = !dropBranch && await this._dropUnchangedMemberBranch(key, info, branchRecord);
-      if (this.pipeline) {
-        await appendAudit(
-          this.pipeline.dir,
-          `Worktree \`${key}\` removed at \`${wt}\` (${memberBranchNote(info.branch, { readOnly, dropped, merged })}).`,
-        );
-      }
-      if (branchRecord) {
-        branchRecord.worktreeRemoved = true;
-        branchRecord.branchKept = !dropBranch && !dropped;
-      }
-      this.workDirs.delete(key);
-    }
-    // Keep the scalar mirror coherent for late observers (never on a retained member).
-    // P5: a pending Folder member (folder-apply) is no reason to leave a Git primary's mirror unstamped; a Folder primary has none.
-    const commitRetained = retainedMembers.some((r) => (r.reason ?? RETAIN_REASONS.COMMIT_FAILED) === RETAIN_REASONS.COMMIT_FAILED);
-    if (!commitRetained && !keptForChecks && this.workMode === 'git' && this._memberWorkMode(this.members[0]?.projectKey) === 'git') this._mirrorPrimaryBranchTeardown();
-    this.branchInfo = null;
-    this.workDir = this.projectDir;
-
-    if (this.runRoot && this.workMode === 'none') {
-      const work = join(this.runRoot, WORK_DIR_NAME);
-      // P3-D19: rescue and remove only inside the run's own work/ — never through one an agent swapped for a link (the
-      // harvest below refuses that one and keeps the root)
-      const own = await this._openCheckout(work);
-      if (own) {
-        // rescue FIRST (read-only), as the git and folder arms do: an agent's edit to a mounted skill is never lost
-        const rescued = await rescueModifiedMounts({
-          baseDir: own, entries: this.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: this.pipeline?.id,
-        });
-        for (const w of rescued) await this._recordRunWarning(w);
-        await removeInjectedPaths(own, this._injectedFor(NO_PROJECT_KEY, work)).finally(() => own.close());
-      }
-      const h = await harvestWork({ workDir: work, pipelineDir });
-      if (h.ok) {
-        for (const f of h.files) this._artifact(WORK_ARTIFACT_KIND, join(pipelineDir, ...f.split('/')));
-        if (h.files.length) await appendAudit(pipelineDir, `Kept ${h.files.length} file${h.files.length === 1 ? '' : 's'} from work/ as artifacts.`);
-        await updateRunManifest(this.runRoot, { workHarvested: { files: h.files.length, bytes: h.bytes, unindexed: h.unindexed, at } });
-      } else {
-        retainedMembers.push({ projectKey: NO_PROJECT_KEY, copyDir: work, workMode: 'none', reason: RETAIN_REASONS.WORK_COPY_FAILED, at });
-        this._log('worktree', 'warn', `work/ could not be copied (${h.error}); the run root is kept at ${this.runRoot}.`);
-      }
-      this.workDirs.delete(NO_PROJECT_KEY);
-    }
-    if (this.runRoot) {
-      // (6) run-root mounts (the workspace skill mount) — `.claude/` is whitelisted
-      // by the §8.11 known set, so only this rescue can catch edits inside it.
-      const rootRescued = await rescueModifiedMounts({
-        baseDir: this.runRoot, entries: this.injectedPaths?.runRoot ?? [], pipelineDir,
-        scope: 'runRoot', pipelineId: this.pipeline?.id, links: false,
-      });
-      for (const w of rootRescued) await this._recordRunWarning(w);
-      // A retained root keeps its checkouts for the person; the scratch folder is only the agents' throwaways.
-      await removeRunScratch(this.runRoot);
-      // (7) §8.11 stray scan — nothing outside the known set is silently lost.
-      const strays = await scanStrayEntries({ runRoot: this.runRoot, pipelineDir });
-      for (const w of strays) await this._recordRunWarning(w);
-      // Persist the retention decision before copying the manifest. The copy is
-      // the durable explanation after a normal teardown removes the run root.
-      await updateRunManifest(this.runRoot, {
-        retain: retainedMembers.length ? { reason: retainedMembers.some((r) => (r.reason ?? RETAIN_REASONS.COMMIT_FAILED) === RETAIN_REASONS.COMMIT_FAILED) ? RETAIN_REASONS.COMMIT_FAILED : retainedMembers[0].reason, at: retainedMembers[0].at, members: retainedMembers } : null,
-      });
-      // (8) §5.2 durable ledger: the run root is about to disappear.
-      await copyRunManifestTo(this.runRoot, pipelineDir);
-      // (9) guarded removal (§8.13).
-      if (retainedMembers.length && retainedMembers.some((r) => (r.reason ?? RETAIN_REASONS.COMMIT_FAILED) === RETAIN_REASONS.COMMIT_FAILED)) {
-        this._log('worktree', 'warn',
-          `Run root retained at ${this.runRoot} because ${retainedMembers.length} worktree commit(s) failed.`);
-      } else if (retainedMembers.length && retainedMembers.every((r) => r.reason === RETAIN_REASONS.WORK_COPY_FAILED)) {
-        // P3: a no-project run whose work/ could not be copied — logged at the harvest, the root stays
-      } else if (retainedMembers.length) {
-        this._log('worktree', 'info',
-          `Run root retained at ${this.runRoot} until ${retainedMembers.length} Folder project(s) are applied or discarded.`);
-      } else if (keptForChecks) {
-        this._log('worktree', 'info', `Run root kept at ${this.runRoot} until the test's checks have run.`);
-      } else {
-        const removal = await rmGuarded(this.runRoot, {
-          worcaHome: worcaHome(), pipelineId: this.pipeline?.id,
-        });
-        if (removal.removed) {
-          this._log('worktree', 'info', `Run root removed at ${this.runRoot}.`);
-        } else {
-          this._log('worktree', 'warn', `run root NOT removed: ${removal.reason}`);
-        }
-      }
-    }
-    await this._persist();
-  }
-
-  /**
-   * Append a warning to BOTH durable sinks (§5.2's ledger rules): the run log (which
-   * survives teardown inside the pipeline artifact dir) and `run.json.warnings` (the
-   * live manifest, copied out before removal). Never throws.
-   */
-  async _recordRunWarning(text, attr = null) {
-    if (this.mcpLayer?.redact.length) text = createRedactor(this.mcpLayer.redact).text(text);   // MCP registry §5.5.3
-    this._log('worktree', 'warn', text, attr);
-    await appendRunManifestWarnings(this.runRoot, [text]);
-  }
-
-  /**
-   * Best-effort durable copy of the retained work, written the moment retention
-   * is decided — a crash or manual deletion before an explicit discard must not
-   * leave the checkout as the only copy. Failure (or a clean tree) keeps the
-   * worktree as the source of truth (same failure class as the commit itself).
-   */
-  async _snapshotRetained(info, key = null) {
-    const pipelineDir = this.pipeline?.dir;
-    if (!pipelineDir || !info?.worktreeDir) return;
-    const name = retainedWorkPatchName(this.isWorkspace ? key : null);
-    const tryEnv = this._tryGitEnv();   // final review round 2: a try's snapshot runs the copy's programs only under the guard
-    const snap = await snapshotWorktreePatch(info.worktreeDir, join(pipelineDir, name), tryEnv ? { gitEnv: tryEnv } : {});
-    for (const lock of snap.clearedLocks || []) await this._recordRunWarning(staleGitLockNote(lock));
-    if (snap.ok && snap.file) {
-      recordArtifact(this.pipeline.id, 'retained-work-patch', name);
-      this._log('git', 'info', `Retained-work recovery patch saved: ${name}`);
-    } else if (snap.ok) {
-      this._log('git', 'info', 'Retained-work snapshot skipped: nothing uncommitted to save.');
-    } else {
-      this._log('git', 'warn',
-        `retained-work patch not saved (git ${snap.step}: ${snap.message}); the worktree is the only copy`,
-        snap.fromStderr ? ERR_STREAM : null);
-    }
-  }
-
-  /**
-   * Stamp a failed teardown commit on its persisted branch record and emit both
-   * human-readable durable traces. Returns true when the caller must keep the
-   * checkout containing the uncommitted work.
-   */
-  async _recordCommitFailure(result, { key = null, info, branchRecord } = {}) {
-    if (result?.ok !== false) return false;
-    const message = result.message || `git ${result.step || 'commit'} failed`;
-    const notWritten = result.code === RETAIN_REASONS.NOT_WRITTEN;   // 07-3 C18.8: nothing failed, the run kept its files
-    const record = {
-      code: result.code || RETAIN_REASONS.COMMIT_FAILED,
-      step: result.step,
-      message,
-      at: new Date().toISOString(),
-    };
-    let target = branchRecord;
-    if (!target) {
-      // Synthesize the record: retention must ALWAYS be visible to
-      // retainedWorkFor/archive/discard, not only to a human reading warnings.
-      // branchRecord came FROM state.branches[key] / state.branch, so a null one
-      // means that slot is empty — this never overwrites a non-null record.
-      target = { feature: info?.branch || null, worktreeDir: info?.worktreeDir || null };
-      if (this.isWorkspace && key != null) {
-        this.state.branches[key] = target;
-      } else {
-        this.state.branch = target;
-      }
-      await this._recordRunWarning(
-        `${key ? `${key}: ` : ''}commit failed at git ${result.step} (${message}) with no branch record; ` +
-        `synthesized one for the retained worktree at ${info?.worktreeDir || '(unknown)'}`,
-        result.fromStderr ? ERR_STREAM : null,
-      );
-    }
-    target.commitFailed = record;
-    target.worktreeRemoved = false;
-    target.branchKept = true;
-    const prefix = key ? `${key}: ` : '';
-    this._log('git', 'warn', notWritten
-      ? `${prefix}${message}; keeping the checkout at ${info?.worktreeDir}`
-      : `${prefix}commit failed at git ${result.step} (${message}); KEEPING the worktree at ${info?.worktreeDir}`,
-      result.fromStderr ? ERR_STREAM : null);
-    if (this.pipeline) {
-      await appendAudit(this.pipeline.dir, notWritten ? message
-        : `Commit FAILED for \`${info?.branch || '(unknown)'}\` at git ${result.step}: ${message}. ` +
-        `Worktree RETAINED at \`${info?.worktreeDir || '(unknown)'}\`.`);
-    }
-    // Persist NOW. The callers' later _persist() is best-effort/swallowed; the
-    // retention stamp must not ride on it (F2's crash window). _persist() also
-    // swallows internally, so write past it to observe a real failure.
-    try {
-      await this._timedWrite(this.pipeline?.dir ?? null, this.state);
-    } catch (e) {
-      this._log('git', 'error',
-        `retention stamp could not be persisted (${e?.message || e}); ` +
-        'the run.json retain record is the only durable copy');
-    }
-    return true;
-  }
-
-  /** Keep policy (issue #529, D10): re-create the checkout the teardown just removed. */
-  async _keepCheckoutByPolicy() {
-    // 3a: a try's checkout belongs to its test, and a try never fetches. The persisted fact, not only opts: a stopped paused
-    // try's harness carries no opts.workflowTest (final review C1).
-    if (this._isTestTry()) return;
-    if (this.workMode !== 'git') return;
-    if (this._isWorkspaceScan() || this.state.status !== 'done' || !this.state.id) return;
-    const { keepAfterRun } = await import('./checkout.mjs');   // lazy: no import cycle, no cost when unused
-    const kept = await keepAfterRun({ pipelineId: this.state.id, log: (m) => this._log('worktree', 'info', m) });
-    if (!kept) return;
-    // _teardownRunRoot already _persist()ed the pre-checkout branch record. keepAfterRun stamped the
-    // checkout with a targeted UPDATE, so mirror it into memory: a later _persist() must not erase it.
-    await this._mirrorBranchRecords();
-  }
-
-  /** A targeted UPDATE (checkout.mjs updateBranchRecords) wrote branch records: copy them into memory so a later
-   *  _persist() (writeState re-serializes branch / workspace_meta) never erases them. */
-  async _mirrorBranchRecords() {
-    const { findPipelineRowById } = await import('./artifacts.mjs');
-    const row = findPipelineRowById(this.state.id);
-    const parse = (t) => { try { return typeof t === 'string' ? JSON.parse(t) : t; } catch { return null; } };
-    if (row?.target === 'workspace') {
-      const branches = parse(row.workspace_meta)?.branches || {};
-      for (const [k, v] of Object.entries(branches)) if (this.state.branches?.[k]) this.state.branches[k] = v;
-    } else if (row?.branch) {
-      const br = parse(row.branch);
-      if (br) this.state.branch = br;
-    }
-  }
-
-  /** #620 (D9): after teardown the branch holds the run's final commit; check it against its fetched base. */
-  async _checkBaseAfterRun() {
-    // 3a: a try's branch lives in Worca's copy, and a try never fetches. The persisted fact, not only opts: a stopped paused
-    // try's harness carries no opts.workflowTest (final review C1).
-    if (this._isTestTry()) return;
-    if (this.workMode !== 'git') return;
-    if (this._isWorkspaceScan() || !this.state.id || !ENDED_SET.has(this.state.status)) return;
-    const { afterRunBaseCheck } = await import('./base-conflicts.mjs');   // lazy, like checkout.mjs
-    await afterRunBaseCheck(this.state.id, { log: (m) => this._log('git', 'info', m) });
-    await this._mirrorBranchRecords();
-  }
+  // ── The end of the run: commit, checkouts, run root (run-teardown.mjs) ──
+  _teardownWorktree() { return runTeardown.teardownWorktree(this); }
+  _teardownMember(key, info, branchRecord, opts) { return runTeardown.teardownMember(this, key, info, branchRecord, opts); }
+  _stripClaudeMdSections(key, wt) { return runTeardown.stripClaudeMdSections(this, key, wt); }
+  _teardownWorktreeAll() { return runTeardown.teardownWorktreeAll(this); }
+  _mergeBack(key, info, branchRecord, opts) { return runTeardown.mergeBack(this, key, info, branchRecord, opts); }
+  _closeMcp() { return runTeardown.closeMcp(this); }
+  _teardownRunRoot() { return runTeardown.teardownRunRoot(this); }
+  _recordRunWarning(text, attr) { return runTeardown.recordRunWarning(this, text, attr); }
+  _snapshotRetained(info, key) { return runTeardown.snapshotRetained(this, info, key); }
+  _recordCommitFailure(result, opts) { return runTeardown.recordCommitFailure(this, result, opts); }
+  _keepCheckoutByPolicy() { return runTeardown.keepCheckoutByPolicy(this); }
+  _mirrorBranchRecords() { return runTeardown.mirrorBranchRecords(this); }
+  _checkBaseAfterRun() { return runTeardown.checkBaseAfterRun(this); }
+  _dropUnchangedMemberBranch(key, info, branchRecord) { return runTeardown.dropUnchangedMemberBranch(this, key, info, branchRecord); }
+  _mirrorPrimaryBranchTeardown() { return runTeardown.mirrorPrimaryBranchTeardown(this); }
+  _commitWork(info, branchRecord, opts) { return runTeardown.commitWork(this, info, branchRecord, opts); }
 
   /** A Workspace scan run (wf_workspace_scan on a workspace target) is READ-ONLY: nothing is
    *  committed and every member's run branch is deleted at teardown. Read live, never cached:
    *  resume() restores this.workflowId from the resume point AFTER construction. */
   _isWorkspaceScan() {
-    return this.isWorkspace && isWorkspaceScanWorkflow(this.workflowId);
+    return this.isWorkspace && capabilitiesOf(this.workflowId).readOnlyBranches;
   }
 
   /** wf_workspace_resynth (a partial re-scan after a member removal): freeze the stored, already
@@ -6687,7 +3678,7 @@ export class RunHarness extends EventEmitter {
    *  freezes on resume. Once the frozen copy exists every later call is a no-op.
    *  No stored map, or one of another member set: TERMINAL, not a pause (setup failures pause by
    *  default) — a resume would read the same map and replay into the same pause, and a paused
-   *  re-synthesis owns the workspace (server ownsWorkspaceTarget), which would refuse Re-scan. The
+   *  re-synthesis owns the workspace (workspace-map/start.mjs), which would refuse Re-scan. The
    *  server checks the same before launching (afterMembersChanged); this is the race-proof re-check. */
   async _freezeStoredMap() {
     if (!this.isWorkspace || this.workflowId !== WORKSPACE_RESYNTH_WORKFLOW_ID || !this.pipeline?.dir) return;
@@ -6703,56 +3694,6 @@ export class RunHarness extends EventEmitter {
       map = { ...map, graph: copied ? { ...map.graph, file: WORKSPACE_GRAPH_FILE } : { mode: 'none', file: null, nodes: 0, bridges: 0 } };
     }
     await writeFileAtomic(dest, JSON.stringify({ map }));
-  }
-
-  /**
-   * At TERMINAL teardown — after the commit step, on the non-retained path, once the checkout
-   * is gone — a branch this run CREATED and never moved carries no change, so it is deleted
-   * instead of left behind: a workspace member ("affected projects only") and a single-project
-   * run alike (07-3 C14), done, stopped or failed.
-   * `baseSha` is the "this run created it" proof: it is stamped only on a fresh start
-   * (_setupRunRoot), never on a pre-existing/reused branch, and survives resume via
-   * workspace_meta. (`reusedExisting` is NOT usable: a setup replay re-attaches the
-   * branch its own first attempt created and reports true.) The primary is treated like
-   * any other member. A scan run keeps its own unconditional delete. Returns true when the
-   * branch was deleted; any doubt keeps it. Never throws.
-   */
-  async _dropUnchangedMemberBranch(key, info, branchRecord) {
-    if (this._isWorkspaceScan()) return false;
-    const sha = branchRecord?.baseSha;
-    if (!sha || !info?.branch) return false;
-    const projectDir = resolve(this.memberByKey.get(key)?.projectDir || this.projectDir);
-    let res;
-    try {
-      res = await deleteBranchIfAt({ projectDir, branch: info.branch, sha });
-    } catch (e) {
-      res = { deleted: false, reason: e?.message || String(e) };
-    }
-    if (!res.deleted) {
-      // 'moved' is the ordinary "this project changed" outcome — nothing to say.
-      if (res.reason !== 'moved') {
-        this._log('worktree', 'info', `${key}: kept branch ${info.branch} (${res.reason}${res.stderr ? `: ${res.stderr}` : ''})`);
-      }
-      return false;
-    }
-    branchRecord.branchDeleted = { reason: 'unchanged', at: new Date().toISOString() };
-    this._log('worktree', 'info', `${key}: no changes; deleted branch ${info.branch}`);
-    return true;
-  }
-
-  /** Keep the scalar `state.branch` (the `pipelines.branch` column) coherent after a
-   *  non-retaining teardown. On a workspace run it mirrors the PRIMARY member's real
-   *  outcome — kept, or dropped as unchanged; a single-project run is kept unless merged back or dropped as
-   *  unchanged (C14: its own record already carries branchDeleted). */
-  _mirrorPrimaryBranchTeardown() {
-    if (!this.state.branch) return;
-    this.state.branch.worktreeRemoved = true;
-    const primary = this.isWorkspace ? this.state.branches?.[this.members[0]?.projectKey] : null;
-    this.state.branch.branchKept = primary && typeof primary.branchKept === 'boolean'
-      ? primary.branchKept
-      : !this._isWorkspaceScan() && this.state.branch.mergeBack?.merged !== true   // merged back: the hidden branch is gone
-        && !this.state.branch.branchDeleted;                                         // C14: dropped as unchanged
-    if (primary?.branchDeleted) this.state.branch.branchDeleted = primary.branchDeleted;
   }
 
   /** Workspace scan: save the scan's map + description as the workspace's (workspace-scan-run.mjs
@@ -6778,177 +3719,6 @@ export class RunHarness extends EventEmitter {
       this._log('orchestrator', 'info', `Workspace ${res.outcome}: ${this.workspace.name} (${res.workspaceId})`);
       await appendAudit(this.pipeline.dir, `Workspace **${res.outcome}**: \`${res.workspaceId}\`.`);
     }
-  }
-
-  /**
-   * Commit every change in the worktree onto the feature branch so the kept
-   * branch actually carries the agent's work after the worktree is removed.
-   * Best-effort: never throws; returns a discriminated result. Skips
-   * cleanly when the working tree is clean (no diff from the checkpoint), which
-   * is the truthful "no change needed" outcome. Records the SHA on state.branch.
-   * @param {{worktreeDir:string, branch:string}} info the branch being kept
-   * @param {object} [branchRecord] the state branch object to stamp .commit onto
-   *   (defaults to the scalar this.state.branch; a workspace member passes its own
-   *   state.branches[projectKey] so per-member SHAs are recorded distinctly).
-   * @param {{excludePathspecs?:string[]}} [opts] §8.8 exclusion set for this
-   *   worktree. Since the native-rules revision every run passes one (the memory mount),
-   *   so the argv is `git add -A -- . :(exclude).claude/rules/worca`, preceded by a
-   *   `git rm -r --cached --ignore-unmatch -- .claude/rules/worca` that unstages anything an
-   *   agent force-staged there (`git add -A` with an exclude never unstages); the DEFAULT empty
-   *   array (a refused mount) still reproduces the bare `git add -A`. The detached
-   *   `_teardownRunRoot` path commits through this same method, so it is covered too.
-   * @returns {Promise<{ok:true,committed:boolean,sha:string|null}|
-   *                   {ok:false,step:'status'|'add'|'commit',message:string,fromStderr:boolean}|
-   *                   {ok:false,step:'not-written',code:'not_written',message:string,files:string[],fromStderr:false}>}
-   *   `fromStderr` records whether `message` embeds real stderr bytes (vs. the
-   *   `exit N` fallback), so the caller's warn can tag its provenance truthfully.
-   */
-  async _commitWork(info, branchRecord = this.state.branch, { excludePathspecs = [], forcePaths = [], unstagePaths = [] } = {}) {
-    const cwd = info?.worktreeDir;
-    if (!cwd) return { ok: true, committed: false, sha: null };
-    if (this._isWorkspaceScan()) {
-      this._log('git', 'info', 'Read-only workspace scan: nothing is committed.');
-      return { ok: true, committed: false, sha: null };
-    }
-    // A link an agent put at the checkout's path leads to another repository, maybe another person's: nothing is committed there.
-    const own = await openCheckout(cwd);
-    await own?.close();
-    if (!own && existsSync(cwd)) {
-      await this._recordRunWarning(`nothing was committed: the checkout at ${cwd} is not the run's own folder`);
-      return { ok: true, committed: false, sha: null };
-    }
-    // ignoreAbort on every call: teardown runs after stop/error has aborted the
-    // signal, so binding it would no-op these commands and lose the partial work.
-    const gitOpts = { cwd, ignoreAbort: true };
-    const status = await this._git(['status', '--porcelain'], gitOpts);
-    if (!status.ok) {
-      if (!existsSync(cwd)) {
-        // The checkout is gone: there is no work to retain, and stamping
-        // commitFailed would create an unclearable phantom retention (F15).
-        this._log('git', 'warn', `commit skipped: worktree missing at ${cwd}`);
-        return { ok: true, committed: false, sha: null };
-      }
-      const message = status.stderr.trim() || `exit ${status.code}`;
-      this._log('git', 'warn', `commit skipped: git status failed: ${message}`, errStreamAttr(status.stderr));
-      return { ok: false, step: 'status', message, fromStderr: !!status.stderr.trim() };
-    }
-    // 07-3 C18.7 (S29): a run whose agent steps all say writesProject: false (asked of its own manifest, so a resumed run
-    // answers as it started) stages and commits nothing. A file changed anyway is kept uncommitted in the checkout.
-    if (!writesProjectOf(this.state.stepper)) {
-      const changed = await this._changedProjectFiles(cwd, { excludePathspecs, unstagePaths });
-      if (changed === null) return { ok: false, step: 'status', message: 'git status failed', fromStderr: false };
-      if (!changed.length) {
-        this._log('git', 'info', 'Nothing to commit: this run\'s steps do not change the project.');
-        return { ok: true, committed: false, sha: null };
-      }
-      return { ok: false, step: 'not-written', code: RETAIN_REASONS.NOT_WRITTEN, message: notWrittenText(changed), files: changed, fromStderr: false };
-    }
-    if (!status.stdout.trim() && !forcePaths.length) {   // porcelain never lists an ignored deliverable (forcePaths)
-      this._log('git', 'info', 'No changes to commit (working tree clean).');
-      return { ok: true, committed: false, sha: null };
-    }
-    // `git add -A -- . :(exclude)X` does not UNSTAGE what is already in the index: an agent that
-    // ran `git add -f .claude/rules/worca` (the one way past the mount's `.gitignore` sentinel)
-    // would otherwise put memory files on the kept branch, and on a resume the tracked guard would
-    // then refuse the mount for the rest of the run. Drop the exclusion set from the index first —
-    // a no-op (exit 0) when nothing under it is staged, thanks to --ignore-unmatch.
-    if (excludePathspecs.length) {
-      await this._gitIndexWrite(['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--',
-        ...excludePathspecs.map((s) => s.replace(/^:\(exclude\)/, ''))], gitOpts);
-    }
-    const addEx = await this._addableExcludes(excludePathspecs, gitOpts);
-    const add = addEx.length
-      ? await this._gitIndexWrite(['add', '-A', '--', '.', ...addEx], gitOpts)
-      : await this._gitIndexWrite(['add', '-A'], gitOpts);
-    if (!add.ok) {
-      const message = add.stderr.trim() || `exit ${add.code}`;
-      this._log('git', 'warn', `commit skipped: git add failed: ${message}`, errStreamAttr(add.stderr));
-      return { ok: false, step: 'add', message, fromStderr: !!add.stderr.trim() };
-    }
-    // An agent's own engine config file (.cursor, .gemini) that only worca's info/exclude line hides (_engineConfigState): force-staged.
-    if (forcePaths.length) {
-      const f = await this._gitIndexWrite(['add', '-f', '--', ...forcePaths], gitOpts);
-      if (!f.ok) this._log('git', 'warn', `git add -f ${forcePaths.join(' ')}: ${f.stderr.trim() || `exit ${f.code}`}`, errStreamAttr(f.stderr));
-    }
-    // worca's own engine config files, whatever staged them (a user rule un-ignoring them, an agent's `git add -f`).
-    if (unstagePaths.length) {
-      await this._gitIndexWrite(['rm', '--cached', '-q', '--ignore-unmatch', '--', ...unstagePaths], gitOpts);
-    }
-    // §8.8 status recheck: with mounts present the porcelain gate above is never
-    // clean, so a run whose agent changed nothing would attempt a commit that fails
-    // with "nothing to commit". Re-check what actually got staged.
-    if (excludePathspecs.length || forcePaths.length || unstagePaths.length) {
-      const staged = await this._git(['diff', '--cached', '--quiet'], gitOpts);
-      if (staged.ok) {   // exit 0 => nothing staged
-        this._log('git', 'info', 'No changes to commit (working tree clean).');
-        return { ok: true, committed: false, sha: null };
-      }
-    }
-    // The run's commit message (commit-message.mjs, #1143): no model call; a summary shared by every member,
-    // this commit's own staged stats, and a Worca-Run trailer. Apply to branch rebuilds the same message.
-    const title = this.state.title || this.baseName || 'changes';
-    const changes = await readStagedChanges((args) => this._git(args, gitOpts));
-    const summary = this.pipeline ? await this._commitSummary() : '';
-    const msg = buildRunCommitMessage({ title, runId: this.pipeline?.id || null, summary, changes });
-    // Plain commit first (uses the repo's configured identity); fall back to a
-    // local identity so a repo with no user.name/email still commits — mirrors
-    // _ensureGitCheckpoint's belt-and-braces.
-    // The one place worca runs the project's own commit hooks (git-guard.mjs: never under agent isolation). A sandbox
-    // run's code came from an untrusted machine: no repo hook runs on this one for it, with the server's keys in its
-    // environment (the sync also refuses hook changes, remote-env.mjs). Local runs keep their hooks.
-    const hooks = !this._execBackend;
-    if (!hooks) this._log('git', 'info', `committing without git hooks: this run's code came from the ${this._execBackend.label}`);
-    let commit = await this._gitIndexWrite(['commit', '-m', msg], { ...gitOpts, hooks });
-    if (!commit.ok) {
-      commit = await this._git(
-        ['-c', 'user.email=orchestrator@local', '-c', 'user.name=orchestrator', 'commit', '-m', msg],
-        { ...gitOpts, hooks },
-      );
-    }
-    if (!commit.ok && this.runRootMode === 'detached') {
-      // §8.8 (detached runs only — legacy keeps its verbatim commit even now that it carries an
-      // exclusion set): a failing hook
-      // must never silently delete an agent's work. Teardown removeWorktree(force:true)s
-      // the checkout right after a successful commit, so this commit is the ONLY thing
-      // that carries the work onto the kept branch. A diff artifact does now survive
-      // every terminal path (run()/resume() build results on stopped and error too),
-      // but that is a read-only snapshot in the store — not a branch to check out,
-      // rebase or push. Detached worktrees make hook failure MORE likely (§8.1:
-      // husky/lint-staged resolve through an ancestor node_modules today and do not
-      // detached). Retry ONCE with hooks disabled for that invocation only, logging
-      // both facts. The gate is the MODE, not the exclusion set: before the native-rules
-      // revision a detached default-workflow run recorded no injected path at all and was
-      // silently excluded from the retry — exactly the runs §8.1 is about.
-      const hookErr = commit.stderr.trim() || `exit ${commit.code}`;
-      this._log('git', 'warn', `commit failed with hooks enabled: ${hookErr}`, errStreamAttr(commit.stderr));
-      const retry = await this._git(
-        ['-c', 'core.hooksPath=', '-c', 'user.email=orchestrator@local', '-c', 'user.name=orchestrator',
-         'commit', '-m', msg],
-        gitOpts,
-      );
-      if (retry.ok) {
-        this._log('git', 'warn', 'retried the commit with hooks BYPASSED (core.hooksPath=) so the agent work is not lost');
-        await this._recordRunWarning(
-          `commit hooks failed (${hookErr}); retried with hooks bypassed so the work was not lost.`,
-        );
-        commit = retry;
-      }
-    }
-    if (!commit.ok) {
-      const message = commit.stderr.trim() || `exit ${commit.code}`;
-      this._log('git', 'warn', `commit failed: ${message}`, errStreamAttr(commit.stderr));
-      return { ok: false, step: 'commit', message, fromStderr: !!commit.stderr.trim() };
-    }
-    const ref = await this._git(['rev-parse', 'HEAD'], gitOpts);
-    const sha = ref.ok ? ref.stdout.trim() : null;
-    if (branchRecord) branchRecord.commit = sha;
-    if (sha && this.pipeline) {
-      await appendAudit(
-        this.pipeline.dir,
-        `Committed agent work to \`${info.branch}\` at \`${sha.slice(0, 10)}\`.`,
-      );
-    }
-    return { ok: true, committed: true, sha };
   }
 
   /**
@@ -7569,370 +4339,40 @@ export class RunHarness extends EventEmitter {
     }
   }
 
-  // ── Night mode (src/core/night/*) ──────────────────────────────────────────
-  // While the user is away, a decider answers the open question in their place through
-  // answer(id, payload, NIGHT_ACTOR), so validation, answeredBy and every audit/persist
-  // path run unchanged. The user can still answer first; _ask's finally disarms the timer.
-
-  /** A --yes run hands an ask to Away mode when the run is allowed (settings / mark / its switch) and the ask is decidable. */
-  _nightOwnsAuto(q) {
-    try {
-      const { config } = effectiveNightConfig(this.projectDir);
-      return runAllowed({ config, optIn: this._night.optIn, override: this._night.override }) && !nightNeverDecides(config, q);
-    } catch { return false; }            // never let Away mode break today's --yes behaviour
-  }
-
-  _nightStateNow(config) {
-    const owner = this.awayOwner();
-    return nightState({ config, toggle: nightModeToggleFor(owner), hereSince: nightModeHereSinceFor(owner), optIn: this._night.optIn, override: this._night.override, now: this._nightClock.now() });
-  }
-
-  /** True when night mode may currently decide (used by the team soft-cap override). */
-  _nightActiveNow() {
-    try {
-      const { config } = effectiveNightConfig(this.projectDir);
-      return this._nightStateNow(config).active;
-    } catch { return false; }
-  }
-
-  /** May Away mode decide ask `q` right now, without its grace timer (a workflow answering a stop the moment it opens)?
-   *  True only off --yes, with Away active, `q.kind` not on neverDecide and no limit reached. Asking is not deciding: a
-   *  spent limit says false and pauses nothing. Never throws (false on error). */
-  nightMayDecideNow(q) {
-    try {
-      if (this.auto || !this._night) return false;
-      const { config } = effectiveNightConfig(this.projectDir);
-      if (!this._nightStateNow(config).active || nightNeverDecides(config, q)) return false;
-      return this._nightGuardrail(config) === null;
-    } catch { return false; }
-  }
-
-  /** The plan asks planRule declines (the attached-requirements agreement among them).
-   *  Decided at arm time, so such an ask never counts down, never starts the away stretch and cannot hit a limit's pause.
-   *  Never under --yes: that run's asks go the way they always did. */
-  _nightLeavesToPerson(q) {
-    if (this.auto) return false;
-    return q.kind === PLAN_ASK_KIND && planRule(q) === null;
-  }
-
-  /** Schedule (or re-schedule) the decision for the open question. `q` = a newly opened ask. */
-  _nightArm(q) {
-    if (!this._night) return;            // a harness built without the constructor (unit seams)
-    this._nightDisarm();
-    if (q) { this._night.q = q; this._night.openedAt = this._nightClock.now(); }
-    q = this._night.q;
-    if (!q || this.pendingQuestion?.id !== q.id) return;
-    try {
-      const { config } = effectiveNightConfig(this.projectDir);
-      this._night.decidable = !nightNeverDecides(config, q) && !this._nightLeavesToPerson(q);
-      if (!this._night.decidable) {
-        // The kind joined neverDecide after a --yes run handed the ask to night mode: nobody else
-        // will answer, so give today's --yes answer rather than hang.
-        if (this.auto) this._nightAutoFallback(q, `${q.kind} is on the never-decide list`);
-        return;
-      }
-      const st = this.auto ? { eligible: true, active: true, graceOn: false, wakeOn: false } : this._nightStateNow(config);
-      const delay = decideDelayMs({ state: st, config, openedAt: this._night.openedAt, now: this._nightClock.now() });
-      if (delay == null) return;
-      this._night.timer = this._nightClock.setTimeout(() => {
-        this._night.timer = null;
-        this._nightFire(q.id).catch((err) => this._nightFailed(q, `night decision failed: ${err?.message || err}`));
-      }, delay);
-    } finally { this._nightPublish(); }
-  }
-
-  /** Republish state.night when the open question's openedAt changed (the run page pill reads it). */
-  _nightPublish() {
-    if (!this._night) return;
-    const snap = this._nightSnapshot();
-    if (snap.openedAt === (this.state.night?.openedAt ?? null)) return;
-    this.state.night = snap;
-    this._emit('state', this.getState());
-  }
-
-  /** Night mode broke on `q`: log it, and in a night-owned --yes run give today's auto answer
-   *  (nobody else will answer — an unattended run must never hang). */
-  _nightFailed(q, why) {
-    if (this.pendingQuestion?.id !== q.id) return;   // superseded (answered, paused, stopped): nothing failed
-    this._log('night', 'warn', why);
-    if (this.auto && this.pendingQuestion?.id === q.id) this._nightAutoFallback(q, why);
-  }
-
-  /** May night mode decide the open question now? A night-owned --yes run always may. */
-  _nightDue(config) {
-    if (this.auto) return true;
-    const st = this._nightStateNow(config);
-    const graceDue = st.graceOn && config.graceMinutes != null && this._nightClock.now() - this._night.openedAt >= config.graceMinutes * 60_000;
-    return st.eligible && (st.active || graceDue);
-  }
-
-  /** Stop kills this.abort, pause kills this.pauseAbort: night work started from a timer must honour both. */
-  _nightSignal() {
-    const sigs = [this.abort.signal, this.pauseAbort.signal];
-    if (this._night?.decideAbort) sigs.push(this._night.decideAbort.signal);
-    return AbortSignal.any(sigs);
-  }
-
-  /** The ask `id` closed (answered by someone else, paused, stopped): kill its in-flight decision
-   *  (a running nightDecider child keeps billing, and `deciding` would hold up the next question). */
-  _nightCancel(id) {
-    if (this._night?.decideAbort && this._night.decidingId === id) this._night.decideAbort.abort();
-  }
-
-  _nightDisarm() {
-    if (!this._night) return;
-    if (this._night.timer != null) this._nightClock.clearTimeout(this._night.timer);
-    this._night.timer = null;
-  }
-
-  /** Timer fired: re-check activation (the window/grace may not be reached yet), then decide. */
-  async _nightFire(id) {
-    if (this.pendingQuestion?.id !== id || this._night.deciding) return;
-    const { config } = effectiveNightConfig(this.projectDir);
-    if (!this._nightDue(config)) { this._nightArm(); return; }
-    this._night.deciding = true;
-    this._night.decidingId = id;
-    this._night.decideAbort = new AbortController();
-    let outcome;
-    try { outcome = await this._nightDecide(this._night.q, config); }
-    finally {
-      this._night.deciding = false;
-      this._night.decidingId = null;
-      this._night.decideAbort = null;
-      // A NEW question may have been armed (and its timer fired and returned early above)
-      // while this decision was running — e.g. the user answered during a slow analysis.
-      // Re-arm it, or it would never be decided. A dropped decision re-arms its own question.
-      if (this.pendingQuestion && (outcome === 'rearm' || this.pendingQuestion.id !== id) && this._night.q?.id === this.pendingQuestion.id) this._nightArm();
-    }
-  }
-
-  /** Decisions that spend the per-run maxDecisions budget (from the DB, so they survive a resume). */
-  _nightCount() { return this.pipeline?.id ? countNightDecisions(this.pipeline.id) : this._night.count; }
-
-  async _nightDecide(q, config) {
-    // The user was already away when this question opened: the stretch the spend cap counts starts there.
-    this._night.since ??= this._night.openedAt;
-    // Guardrails: pause with a flagged reason.
-    const guard = this._nightGuardrail(config);
-    if (guard) {
-      // Night mode is done for this run: a resumed run must wait for the user rather than
-      // re-pause on its next question (the counters are read from the DB and still exceed
-      // the limit). The run-view switch turns it back on. Set BEFORE the pause so the
-      // resume point carries it.
-      this._night.override = 'off';
-      this.state.night = this._nightSnapshot();
-      // pause() acts only on a RUNNING run; otherwise (already pausing, stopped, not started)
-      // the question simply stays open. _pauseFor would record the reason even when pause()
-      // then refuses, so only a running run is asked to pause.
-      const paused = this.state.status === 'running' && this._pauseFor(REASON.NIGHT_GUARDRAIL, null, { label: 'night', detail: guard.detail });
-      const rec = this._nightRecord(q, { choice: null, strategy: 'guardrail', flagged: true, guardrail: guard.code, rationale: guard.detail });
-      this._emit('night-decision', { id: q.id, kind: q.kind, record: rec });
-      if (!paused) {
-        // A --yes run has nobody to wait for: give today's auto answer instead of hanging.
-        if (this.auto) return this._nightAutoFallback(q, `guardrail ${guard.code} and the run could not pause`);
-        this._log('night', 'warn', `Away mode limit ${guard.code}: the run could not pause; ${q.id} waits for the user`);
-      }
-      return;
-    }
-    const analysis = {};                        // the review's peak context, when one ran for this ask
-    const result = await decideAsk(q, {
-      config,
-      analyze: (qs) => this._nightAnalyze(qs, q, analysis),
-      gateCyclesUsed: (wireId) => (this.pipeline?.id ? nightGateCycles(this.pipeline.id, wireId) : 0),
-      budget: config.spendCapUsd != null ? { spent: this._nightSpentUsd(config), cap: config.spendCapUsd } : null,
-      // sleepAbortable RESOLVES early on a pause; pause() has then nulled pendingQuestion, so
-      // the check below drops the decision.
-      sleep: (ms) => sleepAbortable(ms, this._nightSignal()),
-    });
-    // No model can weigh the options (the Deep thinking role is empty and Claude Code is signed out): no decision, the
-    // question waits for a person (_nightAnalyze wrote the one warn line). A --yes run has nobody to wait for.
-    if (analysis.refused && this.pendingQuestion?.id === q.id) {
-      return this.auto ? this._nightAutoFallback(q, 'no model can weigh the options') : undefined;
-    }
-    if (!result || this.pendingQuestion?.id !== q.id) return;   // neverDecide, or the user answered while we thought
-    // The user may have switched night mode off while we thought (a slow analysis, a backoff):
-    // re-resolve the switches and drop the decision unless night mode may still decide.
-    const { config: nowConfig } = effectiveNightConfig(this.projectDir);
-    if (nightNeverDecides(nowConfig, q) || !this._nightDue(nowConfig)) {
-      this._log('night', 'info', `Away mode was switched off while answering ${q.kind} ${q.id}; it waits for the user`);
-      return 'rearm';
-    }
-    let record = result.record;
-    if (Number.isFinite(analysis.peakContextTokens)) record = { ...record, meta: { ...(record.meta || {}), reviewPeakContextTokens: analysis.peakContextTokens } };
-    // The review ran for this ask: the record names its model (null = the CLI default) and effort.
-    if (analysis.model !== undefined) record = { ...record, model: analysis.model, effort: analysis.effort };
-    // The review's identity and spend, per ASK (one review answers every question of it). A review
-    // stopped before its result has no cost (null) — only its list-price LOWER BOUND (I4).
-    if (analysis.reviewId) {
-      record = { ...record, reviewId: analysis.reviewId, reviewStatus: analysis.reviewStatus, costUsd: analysis.costUsd ?? null,
-        tokens: analysis.tokens ?? null, ...(analysis.reviewStatus === 'stopped' ? { floorUsd: analysis.floorUsd ?? null } : {}) };
-    }
-    const askExec = this._nightAskExecution(q);
-    if (askExec) record = { ...record, executionId: askExec };
-    // The record must be readable by nightDecision(id) BEFORE answer() resolves the ask (the
-    // answer writers run right after), so stage it first; it is written/emitted only once an
-    // answer landed.
-    this._night.decisions.set(q.id, { ...record, kind: q.kind, questionId: q.id });
-    let ok;
-    try {
-      ok = this.answer(q.id, result.payload, NIGHT_ACTOR);
-    } catch (err) {
-      if (err?.code !== 'INVALID_ANSWER' || q.kind !== 'form') { this._night.decisions.delete(q.id); throw err; }
-      // A decided form value failed gate 3: fall back to the proven auto answer, flagged.
-      record = { ...record, flagged: true, rationale: `${record.rationale}\nthe answer did not fit the form, so its default values were used` };
-      this._night.decisions.set(q.id, { ...record, kind: q.kind, questionId: q.id });
-      try { ok = this.answer(q.id, { form: q.form, version: q.version, values: q.autoValues || {} }, NIGHT_ACTOR); } catch { ok = false; }
-    }
-    if (!ok) {
-      // Stale id (the user won the race) or a validator that refused the payload: nothing was answered.
-      this._night.decisions.delete(q.id);
-      if (this.auto && this.pendingQuestion?.id === q.id) return this._nightAutoFallback(q, 'the answer was refused');
-      this._log('night', 'warn', `Away mode could not answer ${q.kind} ${q.id}; it waits for the user`);
-      return;
-    }
-    const rec = this._nightRecord(q, record);
-    this._emit('night-decision', { id: q.id, kind: q.kind, record: rec });
-  }
-
-  /** Night-owned --yes run only: answer with what --yes would have answered, flagged. If even
-   *  that is refused, reject the ask so the run fails loudly instead of hanging unattended. */
-  _nightAutoFallback(q, why) {
-    if (this.pendingQuestion?.id !== q.id) return;
-    const payload = autoAnswerPayload(q);
-    const record = { choice: proseHead(JSON.stringify(payload), 500), strategy: 'auto', confidence: null, flagged: true, rationale: `gave the --yes answer instead: ${why}`, reversible: null };
-    this._night.decisions.set(q.id, { ...record, kind: q.kind, questionId: q.id });
-    let ok = false;
-    try { ok = this.answer(q.id, payload, NIGHT_ACTOR); } catch { ok = false; }
-    if (!ok) {
-      this._night.decisions.delete(q.id);
-      const pq = this.pendingQuestion;
-      if (pq?.id === q.id) { this.pendingQuestion = null; pq.reject(new Error(`Away mode could not answer ${q.kind} ${q.id} in an unattended run`)); }
-      return;
-    }
-    const rec = this._nightRecord(q, record);
-    this._emit('night-decision', { id: q.id, kind: q.kind, record: rec });
-  }
-
-  /** Spend across all runs since the night anchor (the window start and/or this run's unattended stretch). */
-  _nightSpentUsd(config) {
-    return nightSpendSinceUsd(nightAnchorMs(config, this._nightClock.now(), this._night.since));
-  }
-
-  /** @returns {{code:'maxDecisions'|'spendCap', detail:string}|null} */
-  _nightGuardrail(config) {
-    const n = this._nightCount();
-    if (n >= config.maxDecisions) return { code: 'maxDecisions', detail: `Paused: worca answered ${n} times on this run, the limit you set. Resume to continue, or raise the limit in Settings › Away mode › Limits.` };
-    if (config.spendCapUsd != null) {
-      const spent = this._nightSpentUsd(config);
-      if (spent >= config.spendCapUsd) return { code: 'spendCap', detail: `Paused: spending while away reached $${config.spendCapUsd.toFixed(2)}. Resume to continue, or raise the cap.` };
-    }
-    return null;
-  }
-
-  /** Persist a decision that HAPPENED (table row, counters, log, state, policy run state).
-   *  The caller emits `night-decision` — only once the answer landed (or the guardrail paused).
-   *  @returns {object} the stored record */
-  _nightRecord(q, record) {
-    const rec = { ...record, kind: q.kind, questionId: q.id, at: new Date(this._nightClock.now()).toISOString() };
-    // Guardrail rows and cost-cap overrides are not "decisions" for the maxDecisions budget.
-    if (record.guardrail == null) this._night.decisions.set(q.id, rec);
-    try { writeNightDecision(this.pipeline?.id, { questionId: q.id, kind: q.kind, ...record }); }
-    catch (err) { this._log('night', 'warn', `could not record the Away mode answer: ${err?.message || err}`); }
-    if (this.pipeline?.id) this._nightSyncCounts();
-    else {
-      if (record.guardrail == null && q.kind !== 'cost-cap') this._night.count += 1;
-      if (rec.flagged) this._night.flagged += 1;
-      const c = awayAnswerCounts([rec]);
-      this._night.answers += c.answers; this._night.checks += c.checks;
-    }
-    this._log('night', rec.flagged ? 'warn' : 'info', `Away mode ${record.guardrail ? `limit ${record.guardrail}` : `answered ${q.kind} ${q.id} → ${proseHead(record.choice, 120)}`}${rec.flagged ? ' (please check)' : ''}`);
-    this.state.night = this._nightSnapshot();
-    this._emit('state', this.getState());
-    if (this.policyRun) this._persistPolicyState({ unattended: true, night: { decisions: this._night.count, flagged: this._night.flagged, answers: this._night.answers, checks: this._night.checks } });
-    return rec;
-  }
-
-  /** The night decision record for question `id`, or null (read by the answer writers). */
-  nightDecision(id) { return this._night.decisions.get(id) ?? null; }
-
-  /** Reload the counters from night_decisions, so a resumed run continues its totals instead
-   *  of overwriting the stored ones with numbers restarted at 0. Never throws. */
-  _nightSyncCounts() {
-    if (!this.pipeline?.id) return;
-    try {
-      const c = nightCounts(this.pipeline.id);
-      this._night.count = c.decisions; this._night.flagged = c.flagged;
-      this._night.answers = c.answers; this._night.checks = c.checks;
-      this.state.night = this._nightSnapshot();
-    } catch (err) { this._log('night', 'warn', `could not read the Away mode answers: ${err?.message || err}`); }
-  }
-
-  _nightSnapshot() {
-    const n = this._night;
-    const open = n.q && this.pendingQuestion?.id === n.q.id && n.decidable !== false && n.openedAt != null;
-    const snap = { optIn: n.optIn, override: n.override, decisions: n.count, flagged: n.flagged, answers: n.answers, checks: n.checks, openedAt: open ? new Date(n.openedAt).toISOString() : null };
-    // B4: whose "I'm here / I'm away" this run follows, and that person's switch (read-only for others).
-    if (awayPerPerson()) {
-      const owner = this.awayOwner();
-      const own = personAwayStatus(owner);
-      snap.owner = awayPersonKey(owner);
-      snap.ownerToggle = own ? own.toggle : null;   // null = the owner follows the instance default
-      snap.ownerHereSince = own?.hereSince ?? null;
-    }
-    return snap;
-  }
-
-  /** B4: the person whose Away mode this run follows: who last resumed it, else who started it
-   *  (a scheduled run's starter is the schedule's creator). Null = nobody in particular. */
-  awayOwner() {
-    return this._night?.owner || this.resumeOpts?.row?.started_by || this.opts.startedBy || null;
-  }
-
-  /** Run-view switch. @param {'auto'|'on'|'off'} mode */
-  setNightOverride(mode, by = 'local') {
-    if (!NIGHT_TOGGLES.includes(mode)) throw Object.assign(new Error('mode must be auto | on | off'), { code: 'BAD_NIGHT_MODE' });
-    const status = this.state.status;
-    if (ENDED_SET.has(status)) {
-      throw Object.assign(new Error(`the run is ${status}: its Away mode switch can no longer change`), { code: 'NIGHT_NOT_LIVE' });
-    }
-    this._night.override = mode;
-    // A paused run resumes from its saved point, which captured the switch at pause time.
-    if (status === 'paused' && this.state.resumePoint?.night) {
-      this.state.resumePoint.night.override = mode;
-      this._persist();
-    }
-    // No _recordAction: lastAction is "who stopped / paused / resumed" (the Paused-by banner and
-    // _auditAction read it). The audit line below names who flipped the switch.
-    const label = RUN_SWITCH_OPTIONS.find((o) => o.value === mode)?.label ?? mode;
-    if (this.pipeline?.dir) appendAudit(this.pipeline.dir, `- Away mode on this run set to **${label}**${byActor(by)}.`, { actor: by });
-    this.state.night = this._nightSnapshot();
-    this._emit('state', this.getState());
-    this._nightArm();
-    return true;
-  }
-
-  /** Settings / project prefs changed: re-evaluate the open question. */
-  nightConfigChanged() {
-    // B4: an owner's switch changed: republish it for the run page's read-only line.
-    if (this._night && awayPerPerson()) { try { this.state.night = this._nightSnapshot(); } catch { /* never break re-arming */ } }
-    this._nightArm();
-  }
-
-  /** What the Away mode review reads: the run's task.md and its NEWEST plan. Plans live in the
-   *  store's plans/ folder (indexed as kind 'plan', store-root-relative), not the run folder, and
-   *  superseded versions would only contradict the current one. Never throws. */
-  async _nightPlanPaths() {
-    if (!this.pipeline?.dir) return [];
-    const isFile = async (f) => { try { return (await stat(f)).isFile(); } catch { return false; } };
-    const out = [];
-    const task = join(this.pipeline.dir, 'task.md');
-    if (await isFile(task)) out.push(task);
-    try {
-      const plan = await newestPlanPath(this.pipeline.id, this._storeRoot());
-      if (plan) out.push(plan);
-    } catch { /* no index yet: the task alone */ }
-    return out;
-  }
+  // ── Away mode: the desk in night/harness-night.mjs answers the open question while the person is away ──
+  _nightOwnsAuto(q) { return nightDeskOf(this).nightOwnsAuto(q); }
+  _nightStateNow(config) { return nightDeskOf(this).nightStateNow(config); }
+  _nightActiveNow() { return nightDeskOf(this).nightActiveNow(); }
+  nightMayDecideNow(q) { return nightDeskOf(this).nightMayDecideNow(q); }
+  _nightLeavesToPerson(q) { return nightDeskOf(this).nightLeavesToPerson(q); }
+  _nightArm(q) { return nightDeskOf(this).nightArm(q); }
+  _nightPublish() { return nightDeskOf(this).nightPublish(); }
+  _nightFailed(q, why) { return nightDeskOf(this).nightFailed(q, why); }
+  _nightDue(config) { return nightDeskOf(this).nightDue(config); }
+  _nightSignal() { return nightDeskOf(this).nightSignal(); }
+  _nightCancel(id) { return nightDeskOf(this).nightCancel(id); }
+  _nightDisarm() { return nightDeskOf(this).nightDisarm(); }
+  _nightFire(id) { return nightDeskOf(this).nightFire(id); }
+  _nightCount() { return nightDeskOf(this).nightCount(); }
+  _nightDecide(q, config) { return nightDeskOf(this).nightDecide(q, config); }
+  _nightAutoFallback(q, why) { return nightDeskOf(this).nightAutoFallback(q, why); }
+  _nightSpentUsd(config) { return nightDeskOf(this).nightSpentUsd(config); }
+  _nightGuardrail(config) { return nightDeskOf(this).nightGuardrail(config); }
+  _nightRecord(q, record) { return nightDeskOf(this).nightRecord(q, record); }
+  nightDecision(id) { return nightDeskOf(this).nightDecision(id); }
+  _nightSyncCounts() { return nightDeskOf(this).nightSyncCounts(); }
+  _nightSnapshot() { return nightDeskOf(this).nightSnapshot(); }
+  awayOwner() { return nightDeskOf(this).awayOwner(); }
+  setNightOverride(mode, by) { return nightDeskOf(this).setNightOverride(mode, by); }
+  nightConfigChanged() { return nightDeskOf(this).nightConfigChanged(); }
+  _nightPlanPaths() { return nightDeskOf(this).nightPlanPaths(); }
+  _nightAnalyze(questions, q, into) { return nightDeskOf(this).nightAnalyze(questions, q, into); }
+  _nightReviewRecord(id, q, opts) { return nightDeskOf(this).nightReviewRecord(id, q, opts); }
+  _nightDeciderPair(config) { return nightDeskOf(this).nightDeciderPair(config); }
+  _nightBookAnalysis(id, q, startedAt, res, status, pair) { return nightDeskOf(this).nightBookAnalysis(id, q, startedAt, res, status, pair); }
+  _nightStepKey(q) { return nightDeskOf(this).nightStepKey(q); }
+  _nightAskExecution(q) { return nightDeskOf(this).nightAskExecution(q); }
+  _nightBookStopped(id, q, startedAt, turnUsage, pair, turnModel) { return nightDeskOf(this).nightBookStopped(id, q, startedAt, turnUsage, pair, turnModel); }
 
   /** The store this run's artifact index is relative to (plans/, …). Throws when it cannot be resolved. */
   _storeRoot() {
@@ -7950,182 +4390,6 @@ export class RunHarness extends EventEmitter {
       this._commitSummaryP = readCommitSummary({ pipelineId: this.pipeline?.id || null, pipelineDir: this.pipeline?.dir || null, storeRoot });
     }
     return this._commitSummaryP;
-  }
-
-  /** One nightDecider call for an ask; books cost like the Auto classifier (_recordAutoCost).
-   *  Deliberately no _checkCostLimits(): a cap pause raised from a timer callback would not
-   *  unwind the pending _ask; the next step's cap check catches it. */
-  async _nightAnalyze(questions, q, into = {}) {
-    const startedAt = new Date().toISOString();
-    // Pin the asker while its row is still open: the user's answer ends the ask at once, so a clarifier
-    // can finish (and the next node start) before the cut review settles and books.
-    const asker = this._nightAskExecution(q);
-    if (asker && !q.executionId) q = { ...q, executionId: asker };
-    // Random, not a per-instance counter: a resumed run is a NEW harness whose counter restarted at 1,
-    // so `night-decider-1` was upserted over the first review's row (sub_agents ON CONFLICT, artifacts.mjs).
-    const id = `night-decider-${randomUUID().slice(0, 8)}`;
-    const { config } = effectiveNightConfig(this.projectDir);
-    const pair = await this._nightDeciderPair(config);
-    if (pair.refusal) {
-      into.refused = true;
-      const line = `Away mode: ${pair.refusal.message} The question waits for you.`;
-      if (!(this._nightWarned ||= new Set()).has(line)) { this._nightWarned.add(line); this._log('night', 'warn', line); }
-      throw Object.assign(new Error(pair.refusal.message), { notStarted: true, code: pair.refusal.code });
-    }
-    // The decision record names the pair the review ran with, even when the call then fails.
-    into.model = pair.model; into.effort = pair.effort;
-    const tokensOf = (u) => (Number(u?.input_tokens) || 0) + (Number(u?.output_tokens) || 0);
-    let res;
-    try {
-      res = await runNightAnalysis({
-        questions, cwd: this.runCwd || this.workDir || this.projectDir,
-        task: this.pipeline?.promptText ?? this.opts.prompt ?? '', planPaths: await this._nightPlanPaths(),
-        memory: await readMemoryText(projectKey(this.projectDir)), criteria: config.criteria,
-        context: q.kind === 'questions' ? `Asked by ${q.agent || 'an agent'} mid-step.` : '', model: pair.model, effort: pair.effort,
-        ...this._helperSpawn(), mock: !!this.claude.mock, envScrub: this.guardrails?.envScrub, signal: this._nightSignal(),
-        run: this.opts.nightRunClaude,          // test seam; undefined → runClaude
-        bridgeTag: id,                          // a bridged decider model: its upstream cost comes back under this tag
-      });
-    } catch (err) {
-      if (Number.isFinite(err?.peakContextTokens)) into.peakContextTokens = err.peakContextTokens;
-      if (err?.notStarted) throw err;                       // aborted before the spawn: nothing ran, nothing to book
-      into.reviewId = id;
-      if (err?.priced) {
-        // A failed call that still reported its cost: book it, then let the strategy fall back (flagged).
-        this._nightBookAnalysis(id, q, startedAt, { costUsd: err.costUsd, usage: err.usage || {} }, 'error', pair);
-        Object.assign(into, { reviewStatus: 'error', costUsd: err.costUsd, tokens: tokensOf(err.usage) });
-      } else {
-        const floorUsd = this._nightBookStopped(id, q, startedAt, err?.turnUsage || {}, pair, err?.turnModel);
-        Object.assign(into, { reviewStatus: 'stopped', costUsd: null, tokens: tokensOf(err?.turnUsage), floorUsd });
-      }
-      throw err;
-    }
-    if (Number.isFinite(res.peakContextTokens)) into.peakContextTokens = res.peakContextTokens;
-    into.reviewId = id;
-    await this._nightReviewRecord(id, q, { startedAt, config, pair, res });
-    if (res.priced) {
-      this._nightBookAnalysis(id, q, startedAt, res, 'finished', pair);
-      Object.assign(into, { reviewStatus: 'finished', costUsd: res.costUsd, tokens: tokensOf(res.usage) });
-    } else {
-      // A reply with no priced `result` frame: its cost is unknown, never a silent $0.
-      const floorUsd = this._nightBookStopped(id, q, startedAt, res.turnUsage || {}, pair, res.turnModel);
-      Object.assign(into, { reviewStatus: 'stopped', costUsd: null, tokens: tokensOf(res.turnUsage), floorUsd });
-    }
-    return res.byId;
-  }
-
-  /** 6.3: one Away mode review, auditable after the fact — the prompt, the raw reply, the config in force and
-   *  the model that answered — at `<pipeline>/night/<reviewId>.json`. The pipeline dir already holds the task
-   *  and the memory the prompt quotes. Best effort: an unwritable dir never fails the decision. */
-  async _nightReviewRecord(id, q, { startedAt, config, pair, res }) {
-    if (!this.pipeline?.dir) return;
-    const rec = {
-      reviewId: id, askId: q?.id ?? null, kind: q?.kind ?? null, startedAt, finishedAt: new Date().toISOString(),
-      model: pair?.model ?? null, effort: pair?.effort ?? null, turnModel: res?.turnModel ?? null,
-      config: { criteria: config?.criteria ?? null, strategy: config?.strategy ?? null, maxExtraCycles: config?.maxExtraCycles ?? null,
-        deciderModel: config?.deciderModel ?? null, deciderEffort: config?.deciderEffort ?? null },
-      systemPrompt: res?.systemPrompt ?? null, prompt: res?.prompt ?? null, rawReply: res?.rawReply ?? null,
-    };
-    try {
-      // The agent can write in the pipeline dir: never through a link planted at `night` or at the file's name.
-      await inRealFolder(this.pipeline.dir, join(this.pipeline.dir, 'night'), (dir) => writeFileAtomic(dir.at(`${id}.json`), JSON.stringify(rec, null, 2) + '\n'));
-    } catch { /* best effort */ }
-  }
-
-  /** The nightDecider's model + effort for this call (night/decider-model.mjs). A configured model
-   *  that cannot run here never fails or pauses the run: the review falls back to the run's model,
-   *  and the run log says so ONCE per run (per distinct line). Never throws. */
-  async _nightDeciderPair(config) {
-    let models = [];
-    try { models = await listModels(''); } catch { /* unreadable catalog: a configured id reads as not in it */ }
-    // The decider runs on the helper engine (helperEngineFor: the run's engine, or Claude on a Cursor run), like every
-    // other run-scoped helper job: only that engine's catalog rows can be picked, the run's model counts only when the
-    // decider runs on the run's engine and that engine owns it (a Cursor model means nothing to Claude).
-    const engine = this._helperEngine();
-    const runModel = this._helperRunModel();
-    // The decider job (model-jobs.mjs `awayDecider`): the Away settings' pick, else the Deep thinking role (the
-    // project's team roles too), else the run's model, else Worca's Deep default; nothing: a refusal, no decision.
-    const pick = await this._jobModel('awayDecider', {
-      own: { model: config.deciderModel || null, effort: config.deciderEffort || null }, withRunModel: true,
-    });
-    if (pick.refusal) return { model: null, effort: null, source: 'none', stale: null, refusal: pick.refusal };
-    // The run's model goes in as the fallback resolveDeciderPair keeps for a configured model that needs a sign-in. The
-    // Away settings' effort goes in as stored (NIGHT_EFFORTS): resolveDeciderPair checks it against the model's efforts.
-    const pair = resolveDeciderPair({
-      deciderModel: pick.source === 'run-model' ? null : pick.model,
-      deciderEffort: config.deciderEffort || pick.effort,
-      runModel,
-    }, { models: models.filter((m) => m && runsOn(m, engine)) });
-    const warn = (text) => {
-      if ((this._nightWarned ||= new Set()).has(text)) return;
-      this._nightWarned.add(text);
-      this._log('night', 'warn', text);
-    };
-    const used = pair.model ? JSON.stringify(pair.model) : 'the default model';
-    // A set decider model this engine cannot run (another harness's): the resolver skipped it (pick.stale).
-    if (pick.stale && !pair.stale) warn(`Away mode: the model set to weigh the options, ${JSON.stringify(pick.stale)}, does not run on ${engine}; the review uses ${used} instead`);
-    if (pair.stale) warn(`Away mode: the model set to weigh the options, ${JSON.stringify(pair.stale)}, ${pair.staleWhy === 'sign-in' ? 'needs its provider set up' : 'is not in the model catalog'}; the review uses ${used} instead`);
-    if (pair.effortDropped) warn(`Away mode: ${used} does not offer effort "${pair.effortDropped}"; the review runs at ${pair.effort} effort`);
-    return pair;
-  }
-
-  /** One nightDecider call as a sub-agent row plus its cost on the run (like _recordAutoCost).
-   *  `runModel` is what the row's model pill and sub_agents.run_model show: the model the review
-   *  ACTUALLY ran on (the decider's), not the run's. */
-  _nightBookAnalysis(id, q, startedAt, res, status, pair) {
-    const stepKey = this._nightStepKey(q);
-    const rec = { id, label: `Away mode review (${q.kind})`, status, startedAt, finishedAt: new Date().toISOString(),
-      costUsd: res.costUsd, tokens: (res.usage.input_tokens || 0) + (res.usage.output_tokens || 0), subagentType: 'night-decider',
-      nodeId: q.nodeId || null, stepKey, runModel: pair.model || null, effort: pair.effort || null };
-    // A review settling after a resumed run took the row over: its sub_agents row (a random id) and its
-    // ledger line (_recordCost) are kept, but this harness no longer speaks for the run (no state, no frames).
-    const handedOff = this._rowHandedOff();
-    if (!handedOff && !this.state.subAgents.some((s) => s.id === rec.id)) this.state.subAgents.push(rec);
-    this._upsertSubAgent(rec);
-    if (!handedOff) {
-      this._subAgentTransition('spawn', rec);
-      this._subAgentTransition('finish', rec);
-    }
-    this._recordCost(res.costUsd, stepKey, { aux: 'away' });
-  }
-
-  /** The step an Away mode review books on: the asking execution, else a running step, else the last row. */
-  _nightStepKey(q) {
-    return this._nightAskExecution(q) || this._runningStepKeys()[0] || this.state.steps.at(-1)?.key || 'x:preflight:1';
-  }
-
-  /** The execution an ask came from: the one it names, else its node's open row. A clarifier's asks name
-   *  only their node (graph/executor.mjs), and _ask froze every running clock before the decision, so
-   *  neither `_runningStepKeys()` nor the last row is the asker in a parallel graph. Null when unknown. */
-  _nightAskExecution(q) {
-    return q.executionId || (q.nodeId && this.state.steps.findLast((s) => s.nodeId === q.nodeId && s.status === 'start')?.key) || null;
-  }
-
-  /** A review that ended with no priced `result` (the user answered, a pause or stop, the 5-min
-   *  timeout, a reply with no cost): a `stopped` row with its tokens and NO cost, and its list-price
-   *  LOWER BOUND kept apart (I4: input/cache tokens are exact at message start, output is a placeholder
-   *  ≤ the final count). The floor is priced at the decider pair's model; with none configured (the
-   *  CLI's default model) at `turnModel`, the model the review's own messages named. Returns the floor:
-   *  a number (0 for a {free} model or nothing streamed), or null when no model is known or it has no
-   *  list price. */
-  _nightBookStopped(id, q, startedAt, turnUsage, pair, turnModel = null) {
-    const stepKey = this._nightStepKey(q);
-    const tokens = (Number(turnUsage.input_tokens) || 0) + (Number(turnUsage.output_tokens) || 0);
-    const rec = { id, label: `Away mode review (${q.kind})`, status: 'stopped', startedAt, finishedAt: new Date().toISOString(),
-      costUsd: null, tokens, subagentType: 'night-decider', nodeId: q.nodeId || null, stepKey, runModel: pair.model || null, effort: pair.effort || null };
-    // As _nightBookAnalysis: a harness a resumed run replaced keeps the row, never the state or a frame.
-    const handedOff = this._rowHandedOff();
-    if (!handedOff && !this.state.subAgents.some((s) => s.id === rec.id)) this.state.subAgents.push(rec);
-    this._upsertSubAgent(rec);
-    if (!handedOff) {
-      this._subAgentTransition('spawn', rec);
-      this._subAgentTransition('finish', rec);
-    }
-    let floorUsd = null;
-    try { const rates = liveCostRates(pair.model || turnModel); floorUsd = rates ? estimateCost(turnUsage, rates) : null; } catch { floorUsd = null; }
-    if (!Number.isFinite(floorUsd)) floorUsd = null;
-    this._recordAuxStopped(stepKey, 'away', floorUsd);
-    return floorUsd;
   }
 
   /**
@@ -8190,85 +4454,6 @@ export class RunHarness extends EventEmitter {
   }
 
   /**
-   * Ensure `dir` is its OWN git repo with at least one commit, and return its
-   * checkpoint ref (HEAD), or null when none could be established. Pure of state
-   * writes — the caller wires checkpointRef(s)/state. Single-project and each
-   * workspace member call this with their own dir (D3: never an enclosing repo).
-   * @param {string} dir
-   * @returns {Promise<string|null>}
-   */
-  async _ensureGitCheckpointFor(dir) {
-    // C2 / #693: `--is-inside-work-tree` is true even when dir merely sits *inside* an enclosing repo (no .git of its
-    // own). Acting on that parent repo would create worca-cc/* branches + checkpoint commits in the developer's real
-    // repo, and `git init` here (what ≤ 1.10.0 did) made an inner repo that lacks every branch of the real one, so the
-    // worktree failed with "sourceBranch is not a valid ref". Require dir to BE the repo toplevel; a dir inside a repo
-    // is refused (terminal: a resume would replay into the same refusal); only a dir in NO repo is `git init`ed.
-    const projReal = await realpath(dir).catch(() => resolve(dir));
-    // A git that gave no answer (too slow and ended, held by a pipe, its config refused) says nothing about the folder:
-    // read as "no repository" or "no commit" it would be git-inited or get a commit of everything in it.
-    const answered = (r) => {
-      if (r.ok || r.code >= 0 || !gitAvailable() || this.abort.signal.aborted) return r;
-      throw new Error(`git gave no answer in ${dir}: ${r.stderr.trim() || 'it was ended'}`);
-    };
-    const top = answered(await this._git(['rev-parse', '--show-toplevel'], { cwd: dir }));
-    let topReal = null;
-    if (top.ok && top.stdout.trim()) {
-      topReal = await realpath(top.stdout.trim()).catch(() => top.stdout.trim());
-    }
-    const isOwnRepo = topReal === projReal;
-    // A read-only Workspace scan (scan D5) never `git init`s or commits a member. Both scan routes
-    // refuse such a member up front (workspaces.mjs scanMemberProblems); this refuses one that
-    // changed since, on the first run and on the setup replay alike.
-    if (this._isWorkspaceScan()) {
-      const why = !isOwnRepo ? 'is not its own git repository'
-        : answered(await this._git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: dir })).ok ? null : 'has no commit';
-      if (why) throw new Error(`read-only workspace scan: ${dir} ${why}`);
-    }
-    if (!isOwnRepo) {
-      // git could not answer (e.g. a "dubious ownership" parent): the stat-only walk still finds an enclosing .git.
-      const enc = topReal ? { repoRoot: topReal, partOf: getProjectByPath(topReal)?.name ?? null }
-        : enclosingRepoOf(dir, { gitOn: false });
-      if (enc) {
-        const err = markTerminal(new Error(nestedInRepoMessage(dir, enc)));
-        err.code = 'NESTED_IN_REPO';
-        throw err;
-      }
-      await this._git(['init'], { cwd: dir });
-      // Ensure an identity exists for the commit (local, non-destructive).
-      await this._git(['config', 'user.email', 'orchestrator@local'], { cwd: dir });
-      await this._git(['config', 'user.name', 'orchestrator'], { cwd: dir });
-    } else {
-      // #693: a repo an older worca git-inited inside the user's repo. Warn with the fix; change nothing on disk.
-      const made = worcaNestedRepoOf(dir);
-      if (made) {
-        const hint = worcaNestedRepoHint(dir, made);
-        this._log('git', 'warn', hint);
-        if (this.pipeline) await appendAudit(this.pipeline.dir, `Warning: ${hint}`);
-      }
-    }
-    // Is there any commit yet?
-    const head = answered(await this._git(['rev-parse', 'HEAD'], { cwd: dir }));
-    if (!head.ok) {
-      await this._gitIndexWrite(['add', '-A'], { cwd: dir });
-      const commit = await this._git([
-        '-c',
-        'user.email=orchestrator@local',
-        '-c',
-        'user.name=orchestrator',
-        'commit',
-        '--allow-empty',
-        '-m',
-        'orchestrator: initial checkpoint',
-      ], { cwd: dir });
-      if (!commit.ok) {
-        this._log('git', 'warn', `initial commit failed: ${commit.stderr.trim()}`, errStreamAttr(commit.stderr));
-      }
-    }
-    const ref = answered(await this._git(['rev-parse', 'HEAD'], { cwd: dir }));
-    return ref.ok ? ref.stdout.trim() : null;
-  }
-
-  /**
    * The diff of a run IN FLIGHT: every member worktree against its checkpoint, plus the
    * files an agent created that nothing has staged yet. Read-only (no `add -N`, so it can
    * never race an agent's own git use), persists nothing, and uses the same exclusion set
@@ -8315,7 +4500,7 @@ export class RunHarness extends EventEmitter {
     const perProject = buildPerProject(members);
     return {
       results: { summary: rollupSummary(perProject), perProject },
-      patch: patches.filter((p) => p.patch).map((p) => `# ${p.key}\n${p.patch}`).join('\n\n'),
+      patch: joinMemberPatches(patches.filter((p) => p.patch)),
       untrackedCapped,
     };
   }
@@ -8340,8 +4525,8 @@ export class RunHarness extends EventEmitter {
       // bound signal kills the staging before git can touch the index.
       // INSIDE the try: the stopped path calls _buildResults from run()'s catch, so
       // anything that escaped here would reject run() itself.
-      // The final sync runs BEFORE the two early returns below (`!members.length`,
-      // `noPatch && stage && !listed`), so results.json.memory is absent on those paths;
+      // The final sync runs BEFORE the two early returns below (nothing measured or saved,
+      // nothing changed on a stage path), so results.json.memory is absent on those paths;
       // the ledger (memory.json) is the durable carrier and History reads it.
       // `syncMemory: false` (an error pause): its sync ran before the row could be resumed (_completePaused); once it can,
       // only the resume sync or the stop's re-attach syncs the copy (I3: one sync of one copy at a time).
@@ -8381,7 +4566,13 @@ export class RunHarness extends EventEmitter {
         members.push({ projectKey: key, results });
         patches.push({ key, patch, listed: ns.length > 0 });
       }
-      if (!members.length) return;
+      const measured = members.length;
+      const lost = await this._savedPartsOfLost();
+      if (!measured && !lost.length) return;
+      for (const x of lost) {
+        members.push({ projectKey: x.projectKey, results: x.results });
+        if (x.patch != null) patches.push({ key: x.projectKey, patch: x.patch, listed: false });
+      }
       // Nothing changed under the checkpoint. Persisting here would index a 0-byte
       // diff-patch.patch plus an all-zero results.json, and every downstream
       // "does this run have a diff?" test is an EXISTENCE test, not an emptiness
@@ -8403,7 +4594,9 @@ export class RunHarness extends EventEmitter {
       // write-back (sources.mjs) and History read, so a review-only / plan-only /
       // no-op run must not lose them (review of PR #376). The 0-byte
       // diff-patch.patch is still never written on any path.
-      if (noPatch && stage && !listed) return;
+      // A part that was lost is written back all the same: without its mark (results.mjs savedMemberParts) what is saved
+      // still reads as work on a branch, and History offers a pull request for it.
+      if (noPatch && stage && !listed && !lost.length) return;
       const memory = this.memorySummary();
       if (members.length === 1 && !this.isWorkspace) {
         if (memory) members[0].results.memory = memory;
@@ -8413,12 +4606,20 @@ export class RunHarness extends EventEmitter {
         const perProject = buildPerProject(members);
         const results = { summary: rollupSummary(perProject), perProject, ...(memory ? { memory } : {}) };
         await persistResults(this.pipeline.dir, results);
-        if (!noPatch) await persistDiffPatch(this.pipeline.dir, patches.map((p) => `# ${p.key}\n${p.patch}`).join('\n\n'));
+        if (!noPatch && measured) await persistDiffPatch(this.pipeline.dir, joinMemberPatches(patches));   // only lost parts: the saved file says it already
       }
       await this._persist();
     } catch (err) {
       this._log('results', 'warn', `results build failed: ${err.message}`);
     }
+  }
+
+  /** A project whose checkout or copy did not come back at the resume has nothing to measure: the last pause's part of it. */
+  async _savedPartsOfLost() {
+    const lost = this.isWorkspace ? this.members.map((m) => m.projectKey).filter((k) => !this.workDirs.has(k)) : [];
+    const parts = await savedMemberParts(this.pipeline.dir, lost);
+    if (parts.length) this._log('results', 'info', `kept the saved results of ${parts.map((x) => x.projectKey).join(', ')}: nothing is left there to measure`);
+    return parts;
   }
 
   /**
@@ -8507,58 +4708,6 @@ export class RunHarness extends EventEmitter {
       try { this._log('metrics', 'warn', `team metrics: ${err?.message || err}`); } catch { /* never */ }
       return null;
     }
-  }
-
-  /** Single-project checkpoint: own repo + commit, record the scalar ref + state. */
-  async _ensureGitCheckpoint() {
-    if (this.workMode !== 'git') return;
-    this.checkpointRef = await this._ensureGitCheckpointFor(this.projectDir);
-    this.state.checkpointRef = this.checkpointRef;
-    // Mirror into the per-member map so the unified _buildResults / _reposCtx
-    // iteration reads ONE shape in both modes. Without this the unified iteration
-    // hits `if (!base) continue` and silently writes empty results/diff on every
-    // single-project run (§5.2 step 4).
-    const onlyKey = this.members[0]?.projectKey;
-    if (onlyKey) {
-      this.checkpointRefs[onlyKey] = this.checkpointRef;
-      this.state.checkpointRefs = { ...this.checkpointRefs };
-    }
-    if (this.checkpointRef) {
-      await appendAudit(
-        this.pipeline.dir,
-        `Git checkpoint at \`${this.checkpointRef.slice(0, 10)}\`.`,
-      );
-    } else {
-      this._log('git', 'warn', 'No git checkpoint ref could be established (continuing).');
-    }
-  }
-
-  /**
-   * Workspace checkpoint: run _ensureGitCheckpointFor once per member (serial —
-   * git is cheap and serial avoids interleaved index locks), record
-   * this.checkpointRefs[projectKey], mirror the scalar this.checkpointRef to the
-   * primary, and write state.checkpointRefs (+ scalar). Members are iterated in
-   * sorted-projectKey order so the primary is members[0].
-   */
-  async _ensureGitCheckpointAll() {
-    for (const m of this.members) {
-      if (this._memberWorkMode(m.projectKey) !== 'git') continue;
-      const ref = await this._ensureGitCheckpointFor(resolve(m.projectDir));
-      this.checkpointRefs[m.projectKey] = ref;
-      if (ref) {
-        await appendAudit(
-          this.pipeline.dir,
-          `Git checkpoint for \`${m.projectKey}\` at \`${ref.slice(0, 10)}\`.`,
-        );
-      } else {
-        this._log('git', 'warn', `No git checkpoint ref for ${m.projectKey} (continuing).`);
-      }
-    }
-    const primaryKey = this.members[0]?.projectKey;
-    this.checkpointRef = primaryKey ? this.checkpointRefs[primaryKey] : null;
-    this.state.checkpointRef = this.checkpointRef;
-    this.state.checkpointRefs = { ...this.checkpointRefs };
-    await this._persist();
   }
 
   /**
@@ -8676,15 +4825,7 @@ export class RunHarness extends EventEmitter {
     return this._git(args, opts);
   }
 
-  /** Workflow tests: the env Worca's own git runs with in a try's copy (its config is written by the
-   *  try's setup and agent): the outward guard (no token, no sign-in) and no hook, fsmonitor or signing program of the copy.
-   *  null for every other run, so their git is unchanged. */
-  _tryGitEnv() {
-    if (!this._isTestTry()) return null;
-    const logFile = this.pipeline?.dir ? join(this.pipeline.dir, CONNECTOR_CALLS_FILE) : null;
-    if (this._tryGitEnvOf?.logFile !== logFile) this._tryGitEnvOf = { logFile, env: tryGitEnv({ logFile }) };
-    return this._tryGitEnvOf.env;
-  }
+  _tryGitEnv() { return tryProfileOf(this).gitEnv(); }
 
   /**
    * Run a git command in the project dir. Never throws; returns
@@ -8714,7 +4855,7 @@ export class RunHarness extends EventEmitter {
     return new Promise((resolveP) => {
       let child;
       try {
-        child = spawn('git', tryEnv ? withSafeGitArgs(args) : args, {
+        child = spawn('git', tryEnv ? tryProfileOf(this).gitArgs(args) : args, {
           cwd: cwd || this.projectDir,
           env,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -9188,7 +5329,7 @@ export class RunHarness extends EventEmitter {
     // §10: an init without an `mcpServers` list says nothing about the copies (never "absent").
     if (Array.isArray(e.mcpServers) && this.mcpLayer?.copies.length) this._recordMcpInit(e.mcpServers);
     // N2: the claude.ai connectors this account loads, so the Test a version dialog can name them (a try loads none).
-    if (Array.isArray(e.mcpServers) && this.opts.workflowTest !== true) noteSeenServers(e.mcpServers);
+    if (Array.isArray(e.mcpServers) && this.opts.workflowTest !== true) tryProfileOf(this).noteSeenServers(e.mcpServers);
   }
 
   // I1: a turn the CLI never closes with a `result` (pause, stop, a crash, a retried attempt) was
@@ -9211,17 +5352,7 @@ export class RunHarness extends EventEmitter {
   // claude-runner.mjs — and are logged at `error` by the node failure handler.
   _onStderrEvent(role, e, attr) {
     const text = (e.text || '').trim();
-    // Workflow tests 3b, Task 5 (C1, L5): what a Pretend try's carry left out (a run warning) or brought along (a log line),
-    // once per run however many spawns say it.
-    const carried = carryLine(text);
-    if (carried) {
-      this._carrySaid ??= new Set();
-      if (this._carrySaid.has(carried.text)) return;
-      this._carrySaid.add(carried.text);
-      if (carried.kind === 'warning') this._recordRunWarning(carried.text).catch(() => {});
-      else this._log(role, 'info', carried.text, attr);
-      return;
-    }
+    if (tryProfileOf(this).carried(role, text, attr)) return;
     if (text) this._log(role, 'warn', text, { ...attr, stream: 'err' });
   }
 
@@ -9765,9 +5896,6 @@ export class RunHarness extends EventEmitter {
     this._subAgentTransition('update', rec);
   }
 
-
-
-
   /**
    * Attribute a dollar cost to the step currently executing and roll it into
    * the pipeline total. The active step is identified by the live (phase,cycle)
@@ -9785,7 +5913,7 @@ export class RunHarness extends EventEmitter {
    * per-execution counter when the node's terminal `result` arrives and
    * stamped on the step (`bridgeCalls`; `bridgeContinued` the tool-loop
    * continuations). Nothing for a non-bridged node, so the step shape is
-   * unchanged there. Persisted through exec_meta (artifacts.mjs).
+   * unchanged there. Persisted through exec_meta (runs/run-record.mjs).
    */
   _recordBridgeCalls(stepKey, executionId) {
     if (!executionId) return;
@@ -10186,8 +6314,8 @@ export class RunHarness extends EventEmitter {
     this._titlePromise = Promise.resolve()
       .then(async () => generateTitle(prompt, await this._titleGenOpts()))
       .then((real) => {
-        // No title from the model: a started title that is only the prompt's opening words (ui/server.mjs
-        // fallbackRunTitle) is cut to five; one someone gave is kept. It stays provisional, so a resumed run asks again.
+        // No title from the model: a started title that is only the prompt's opening words (fallbackRunTitle,
+        // ui/server/run-start-body.mjs) is cut to five; one someone gave is kept. It stays provisional, so a resumed run asks again.
         const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim();
         const started = flat(this.state.title);
         const short = capTitleWords(started);
@@ -10224,13 +6352,6 @@ export class RunHarness extends EventEmitter {
     } catch {
       await t.close().catch(() => {});   /* telemetry never fails a run */
     }
-  }
-
-  /** The round / resolve markers, on state.branch from the first frame and the first save: the Runs list and a chat's run
-   *  card fold a fix run under its origin while its worktree is still being set up (_setupRunRoot replaces this record). */
-  _earlyBranch() {
-    const { roundOf, resolves } = this.branchOpts || {};
-    return roundOf || resolves ? { ...(resolves ? { resolves } : {}), ...(roundOf ? { roundOf } : {}) } : null;
   }
 
   /**
@@ -10369,278 +6490,26 @@ export class RunHarness extends EventEmitter {
     this._log('orchestrator', 'warn', `control: unknown command action "${cmd.action}"; consumed, ignored`);
   }
 
-  // ── Execution environment (plans/e2b-execution-design.md §17–§18) ─────────────────
-  // Local is the ABSENCE of all of this: `this.execEnv` stays null, and every method below returns
-  // at once on a local run, so a local run's options, state, outcome and resume point gain no key.
-  // A remote run asks the registry for its backend; nothing here names a provider.
-
-  /** The backend of a remote run; null on local runs. */
-  get _execBackend() { return this.execEnvKind === 'local' ? null : getExecBackend(this.execEnvKind); }
-  _execLog(level, msg) { this._log(this.execEnvKind, level, msg); }
-
-  /** The run's state names every harness its steps use (`runEngines`, U sorted) when there is more than one; a
-   *  one-harness run's state has no such key (and a resume that moved every step to one harness drops it). */
-  _noteRunEngines() {
-    const { engines } = this._harnessPlan();
-    if (engines.length > 1) this.state.runEngines = engines;
-    else delete this.state.runEngines;
-  }
-
-  /** The steps on a harness other than the default one, as [{ step, engine }] (_harnessPlan over the nodes the latest
-   *  gate judged): a remote run runs every step on one harness. */
-  _execEnvElsewhere() {
-    const dflt = this.claude.engine || 'claude';
-    const plan = this._harnessPlan();
-    return Object.entries(plan.steps).filter(([e]) => e !== dflt).flatMap(([engine, steps]) => steps.map((step) => ({ step, engine })));
-  }
-
-  /** A remote environment that is only the saved default does not apply to a run whose steps use more than one
-   *  harness: the run runs locally, and its log says why (opts.execEnvFallback). Idempotent; a resume keeps its run's. */
-  _execEnvDefaultFallback() {
-    const b = this._execBackend;
-    if (!b || !this._execEnvDefault || this.resumeOpts) return;
-    if (!this._execEnvElsewhere().length) return;
-    // _execBackend is a getter over execEnvKind: setting the kind alone makes it null.
-    this.execEnvKind = 'local';
-    delete this.state.execEnv;
-    this.opts.execEnvFallback = `the saved ${b.title} default does not apply to a run whose steps use more than one harness; it runs locally`;
-  }
-
-  /** Sync: the server's 409 path and the run-start gate. null on local runs. */
-  execEnvStartRefusal() {
-    const b = this._execBackend;
-    if (!b) return null;
-    const { errors } = this._execEnvPreflight();
-    return errors.length ? `${b.title} execution cannot start: ${errors.join(' ')}` : null;
-  }
-  /** The generic remote-run checks (policy.mjs) + the backend's own, de-duplicated in order: for e2b, whose
-   *  preflight also runs remotePreflight, the result is exactly today's list. */
-  _execEnvPreflight() {
-    const b = this._execBackend;
-    const ctx = { engine: this.claude.engine, isWorkspace: this.isWorkspace, workMode: this.workMode,
-      mock: mockEnabled({ mock: this.claude.mock }), brokerOn: brokerEnabled(),
-      // this.runRootMode is set only at _setupRunRoot, after the gate; until then the setting decides.
-      runRootMode: this.runRootMode || runRootMode(),
-      // Set by the gate's async half (_engineChecks), which every start and resume path runs first; until then
-      // (undefined) the backend asks for the sign-in.
-      needsSignIn: this._codexSignIn };
-    const own = b.preflight(ctx);
-    // An explicit remote pick on a run whose steps use more than one harness (a saved default steps aside instead).
-    const harness = this._execEnvDefault ? null : remoteHarnessRefusal(b.title, this.claude.engine || 'claude', this._execEnvElsewhere());
-    return { errors: [...new Set([...remotePreflight({ title: b.title, ...ctx }), ...own.errors, ...(harness ? [harness] : [])])], warnings: own.warnings };
-  }
-  /** maxConcurrent | maxWaitMin: the backend's user setting, else its capability default. 0 on a local run. */
-  _execEnvLimit(which) { return this._execBackend ? execEnvLimit(this._execBackend, which) : 0; }
-  _execEnvMaxWaitMs() { return this._execEnvLimit('maxWaitMin') * 60_000; }
-  _openExecClient() { return this._execBackend.open({ mock: mockEnabled({ mock: this.claude.mock }) }); }
-
-  /** After setup (worktree, context, memory, engine config): one sandbox for this run. */
-  async _startExecEnv() {
-    const b = this._execBackend;
-    if (!b) return;
-    for (const w of this._execEnvPreflight().warnings) this._execLog('warn', w);
-    const maxWait = this._execEnvLimit('maxWaitMin');
-    const grace = effectiveNightConfig(this.projectDir)?.config?.graceMinutes;
-    if (Number.isFinite(grace) && grace >= maxWait) {
-      this._execLog('warn', `Away mode answers after ${grace} min, but ${withArticle(b.label)} waits at most ${maxWait} min for an answer; lower the Away grace or raise "Max wait for an answer".`);
-    }
-    const client = await this._openExecClient();
-    // Which environment (template) the sandbox starts from, and whether its build is stale: never blocks.
-    const target = resolveRunEnvironment(b, this.members[0].projectKey);
-    for (const n of target.notes) this._execLog(n.level, n.text);
-    const signal = AbortSignal.any([this.abort.signal, this.pauseAbort.signal]);
-    try {
-      this._execEnvRelease = await acquireSandboxSlot({
-        pool: b.name, cap: this._execEnvLimit('maxConcurrent'), signal,
-        countRunning: client.countRunning ? () => client.countRunning() : null,
-        onWait: ({ cap }) => {
-          this.state.execEnvWaiting = true;
-          this._execLog('info', `waiting for ${withArticle(b.label)} slot (${cap} of ${cap} in use)`);
-          this._emit('state', this.getState());
-        },
-      });
-    } finally {
-      // Also on a stop/pause while queued: a stopped or paused run must not keep showing "waiting".
-      if (this.state.execEnvWaiting) { delete this.state.execEnvWaiting; this._emit('state', this.getState()); }
-    }
-    const env = new RemoteExecEnv(this._execEnvOpts(client, target));
-    try { await env.start(); }
-    catch (err) {
-      await env.close('start failed').catch(() => {});
-      this._releaseExecEnvSlot();
-      throw markTerminal(err instanceof ExecEnvLostError ? err : new Error(`${b.label} setup failed: ${err?.message || err}`, { cause: err }));
-    }
-    this.execEnv = env;
-    this.state.execEnvSandbox = env.sandboxId;
-    this._execLog('info', `agents and scripts run in ${b.label} ${env.sandboxId} (${b.environmentNoun} ${target.name} from ${target.from}${client.describe ? `, ${client.describe()}` : ''})`);
-    await this._buildSandboxGraph();
-    await this._persist(); this._emit('state', this.getState());
-  }
-  /** `target`: resolveRunEnvironment's { name, buildId, rebuild }; a reconnect starts nothing, so it has no name or build. */
-  _execEnvOpts(client, target) {
-    const m = this.members[0];
-    const paths = artifactPaths(this.projectDir, this.workspaceKey);
-    const entries = this.injectedPaths?.[m.projectKey] || [];
-    return { backend: this._execBackend, client, environment: target?.name ?? null, environmentBuild: target?.buildId ?? null,
-      rebuildHint: target?.rebuild,
-      worktreeDir: this.workDirs.get(m.projectKey), pipelineDir: this.pipeline.dir,
-      storeRoots: [paths.plans, paths.reviews], mcpConfigPath: this.mcpConfigPath,
-      // §8.8 injected paths (memory mount, skills); the code graph is built in the sandbox instead. Engine config files
-      // (Cursor's .cursor/*.json) are not overlaid at start: the adapter mirrors them per spawn (syncEngineFiles), which
-      // also removes the ones it no longer writes and hides them from the sandbox clone's git.
-      injected: entries.filter((e) => e.kind !== 'engineConfig').map((e) => e.path).filter(Boolean),
-      // Re-uploaded when the host changes them mid-run: the memory rules mount (refreshMount), self-ignoring.
-      refreshPaths: entries.filter((e) => e.kind === MEMORY_INJECTED_ENTRY.kind).map((e) => e.path),
-      // Kept out of the sync tree: the same entries _excludePathspecs keeps out of the host's staging. Not Cursor's
-      // engine files: syncEngineFiles' info/exclude line keeps worca's own out of the patch, and a .cursor file the
-      // project tracks (registered on every Cursor run) must still bring the agent's edits home.
-      syncExcludes: entries.filter((e) => e?.path && e.kind !== 'claudeMdSection' && e.kind !== 'engineConfig').map((e) => e.path),
-      // The run-root CLAUDE.md sits above the worktree; Claude Code loads it from a parent dir.
-      supportFiles: [...SCRIPT_SUPPORT_FILES, ...(this.runRoot ? [join(this.runRoot, 'CLAUDE.md')] : [])],
-      metadata: { worca: '1', worcaInstance: instanceTag(worcaHome()), worcaRunId: this.pipeline.id, worcaProject: m.projectKey },
-      // Untracked and changed files matching these stay on this machine (secret-paths.mjs); the project adds its own.
-      secretPaths: secretPathsFor({ secretPaths: resolveSetting('secretPaths', { projectDir: this.projectDir, projectKey: m.projectKey }).value }),
-      // The sandbox's outbound network: null (open) unless the project's E2B egress setting is `allow`.
-      network: target?.network ?? null,
-      scratchDir: this._execEnvScratchDir(),
-      // The `.mcp.json` approvals a Claude spawn applies (orchestrator mcpjsonProjectDir); a workspace uses the worktree.
-      mcpjsonProjectDir: this.isWorkspace ? null : this.projectDir,
-      log: (level, msg) => this._execLog(level, msg),
-      // Files from the sandbox that only a person runs later (npm scripts, VS Code tasks): the run page lists them.
-      onReview: (items) => {
-        const have = Array.isArray(this.state.execEnvReview) ? this.state.execEnvReview : [];
-        const add = items.filter((i) => !have.some((h) => h.path === i.path)).map(({ path, why }) => ({ path, why }));
-        if (!add.length) return;
-        this.state.execEnvReview = [...have, ...add];
-        this._emit('state', this.getState());
-      },
-      onMaxWait: () => this._execEnvMaxWaitReached(),
-      // A first-use image build while the sandbox starts (backends/docker.mjs): the run page's "building the sandbox image".
-      onPhase: (phase) => {
-        if (phase) this.state.execEnvPreparing = phase;
-        else if (!Object.hasOwn(this.state, 'execEnvPreparing')) return;
-        else delete this.state.execEnvPreparing;
-        this._emit('state', this.getState());
-      },
-      // The run page's "answer by" line: when the parked sandbox is released if the question stays open.
-      onPark: (until) => {
-        if (until) this.state.execEnvWaitUntil = new Date(until).toISOString();
-        else if (!Object.hasOwn(this.state, 'execEnvWaitUntil')) return;
-        else delete this.state.execEnvWaitUntil;
-        this._emit('state', this.getState());
-      } };
-  }
-  _execEnvScratchDir() { return join(worcaHome(), 'tmp', this.execEnvKind, this.pipeline.id); }
-  _releaseExecEnvSlot() { const r = this._execEnvRelease; this._execEnvRelease = null; r?.(); }
-
-  /** done / stopped / error, from the finally: free the sandbox and the slot (the files and code
-   *  came home after every spawn and in _buildResults). */
-  async _finishExecEnv() {
-    const ee = this.execEnv;
-    // A resumed run that ended before (or while) reconnecting still owns its parked sandbox.
-    if (!ee) { await this._dropSavedSandbox(); this._releaseExecEnvSlot(); return; }
-    try { if (!ee.lost && !ee.syncFailure) await ee.syncBack(); }
-    catch (err) { this._execLog('error', `final sync failed: ${err?.message || err}`); }
-    finally { await ee.close('run ended').catch(() => {}); this._releaseExecEnvSlot(); }
-  }
-
-  /** The parked sandbox of a resume point this run never reconnected to (stop from paused, a resume
-   *  that failed): killed, and its host scratch dir removed. */
-  async _dropSavedSandbox() {
-    const id = this._savedExecEnv?.sandboxId;
-    if (!id || this.execEnv) return;
-    // The saved record names its own backend.
-    let b = null; try { b = getExecBackend(this._savedExecEnv.kind || this.execEnvKind); } catch { return; }
-    const client = await Promise.resolve().then(() => b.open({ mock: mockEnabled({ mock: this.claude.mock }) })).catch(() => null);
-    await client?.remove(id).catch(() => {});
-    if (this.pipeline?.id) await rm(this._execEnvScratchDir(), { recursive: true, force: true }).catch(() => {});
-  }
-
-  /** paused / drain: sync, then let the provider keep it for the backend's max wait (clarify: long-wait-policy). */
-  async _parkExecEnv() {
-    const ee = this.execEnv;
-    if (!ee || ee.lost) { this._releaseExecEnvSlot(); return; }
-    if (this._execEnvReleaseOnPark) {
-      // The max wait ran out (_execEnvMaxWaitReached): bring the last files home, release the sandbox, and leave a
-      // resume point without a sandbox id, so the resume starts a fresh one.
-      this._execEnvReleaseOnPark = false;
-      try { await ee.syncBack(); }
-      catch (err) { this._execLog('warn', `syncing the sandbox before releasing it failed: ${err?.message || err}`); }
-      await ee.close('max wait reached').catch(() => {});
-      if (this.state.resumePoint) this.state.resumePoint.execEnv = { kind: this.execEnvKind };
-      this._releaseExecEnvSlot();
-      return;
-    }
-    // Park whatever the sync did: an unparked sandbox's heartbeat would renew it for as long as the
-    // server runs. A patch that did not apply is kept in the pipeline dir; the resume fails on it.
-    try { await ee.syncBack(); }
-    catch (err) { this._execLog('error', `syncing the sandbox before the pause failed: ${err?.message || err}`); }
-    try { await ee.park(this._execEnvMaxWaitMs()); }
-    catch (err) { this._execLog('warn', `parking the sandbox failed: ${err?.message || err}`); }
-    if (this.state.resumePoint) this.state.resumePoint.execEnv = ee.resumeRecord();   // syncedTree moved
-    this._releaseExecEnvSlot();        // the in-process count; the provider's running count still sees it
-  }
-
-  /** Resume: reconnect to the parked sandbox, or fail cleanly (clarify: sandbox-loss). The
-   *  preflight refusal already ran before the row was claimed. */
-  async _resumeExecEnv() {
-    const b = this._execBackend;
-    if (!b) return;
-    const record = this._savedExecEnv;
-    if (!record?.sandboxId) { await this._startExecEnv(); return; }   // paused before the sandbox existed
-    const client = await this._openExecClient();
-    this._execEnvRelease = await acquireSandboxSlot({ pool: b.name, cap: this._execEnvLimit('maxConcurrent'), force: true });
-    const { rebuild } = resolveRunEnvironment(b, this.members[0].projectKey);
-    try { this.execEnv = await RemoteExecEnv.reconnect(record, this._execEnvOpts(client, { name: null, rebuild })); }
-    catch (err) {
-      this._releaseExecEnvSlot();
-      if (err?.sandboxGone) {
-        // The parked sandbox ended (its max wait, a provider restart): every finished step is already home, so
-        // continue in a fresh one. A step whose agent session lived in the old sandbox re-runs fresh.
-        this._execLog('warn', `sandbox ${record.sandboxId} is gone (${firstLine(err.message)}); starting a fresh ${b.label} from the work so far`);
-        await appendAudit(this.pipeline.dir, `Resume: the ${b.label} ${record.sandboxId} was gone; continued in a fresh one.`);
-        await this._startExecEnv();
-        return;
-      }
-      throw markTerminal(err instanceof ExecEnvLostError || err instanceof ExecEnvSyncError ? err
-        : new ExecEnvLostError(`The run's ${b.label} could not be resumed (${err?.message || err}); it may have outlived the ${this._execEnvLimit('maxWaitMin')}-minute wait. ${LOST_HINT}`, { cause: err }));
-    }
-    // The project's environment was built or changed while the run was paused: the reconnect brought the work
-    // home, so continue in a fresh sandbox from the new one. A record without `environment` predates this check.
-    const target = record.environment ? resolveRunEnvironment(b, this.members[0].projectKey) : null;
-    const was = (name, build) => `${name}${build ? ` (build ${build})` : ''}`;
-    if (target && (target.name !== record.environment || (target.buildId || null) !== (record.environmentBuild || null))) {
-      const change = `${was(record.environment, record.environmentBuild)} → ${was(target.name, target.buildId)}`;
-      this._execLog('info', `the run's ${b.environmentNoun} changed while it was paused (${change}); replacing sandbox ${record.sandboxId} with a fresh ${b.label}`);
-      await appendAudit(this.pipeline.dir, `Resume: the ${b.environmentNoun} changed (${change}); continued in a fresh ${b.label}.`);
-      const old = this.execEnv; this.execEnv = null;
-      await old.close('environment changed').catch(() => {});
-      this._releaseExecEnvSlot();
-      await this._startExecEnv();
-      return;
-    }
-    this.state.execEnvSandbox = this.execEnv.sandboxId;
-  }
-
-  /** The ask outlived the backend's max wait while the sandbox was parked (the provider ends it at the same time).
-   *  The run PAUSES instead of failing: a parked sandbox runs nothing, every finished step is already home, and a
-   *  resume starts a fresh sandbox from that work (a step whose agent session was in the old sandbox re-runs fresh).
-   *  The sandbox is released by _parkExecEnv once the pause has unwound, so no in-flight catch sees it lost. */
-  _execEnvMaxWaitReached() {
-    const ee = this.execEnv; const pq = this.pendingQuestion;
-    const ms = this._execEnvMaxWaitMs();
-    const label = this._execBackend.label;
-    if (!pq) {
-      // Nothing waits any more (answered as the timer fired): release it the old way.
-      if (ee && !ee.lost) ee.lost = new ExecEnvLostError(`No answer within ${Math.round(ms / 60_000)} min: the run's ${label} was released. ${LOST_HINT}`);
-      ee?.close('max wait reached').catch(() => {});
-      return;
-    }
-    const detail = `No answer within ${Math.round(ms / 60_000)} min: the run's ${label} was released to free its slot. Resume continues in a fresh ${label} from the work so far.`;
-    this._execEnvReleaseOnPark = true;
-    this._pauseFor(REASON.ERROR, new Error(detail), { detail });
-    this.pause();
-  }
+  // ── Execution environment (exec-env/harness-exec.mjs): a remote run's sandbox, nothing at all on a local one ──
+  get _execBackend() { return harnessExec.execBackend(this); }
+  _execLog(level, msg) { return harnessExec.execLog(this, level, msg); }
+  _noteRunEngines() { return harnessExec.noteRunEngines(this); }
+  _execEnvElsewhere() { return harnessExec.execEnvElsewhere(this); }
+  _execEnvDefaultFallback() { return harnessExec.execEnvDefaultFallback(this); }
+  execEnvStartRefusal() { return harnessExec.execEnvStartRefusal(this); }
+  _execEnvPreflight() { return harnessExec.execEnvPreflight(this); }
+  _execEnvLimit(which) { return harnessExec.sandboxLimit(this, which); }
+  _execEnvMaxWaitMs() { return harnessExec.execEnvMaxWaitMs(this); }
+  _openExecClient() { return harnessExec.openExecClient(this); }
+  _startExecEnv() { return harnessExec.startExecEnv(this); }
+  _execEnvOpts(client, target) { return harnessExec.execEnvOpts(this, client, target); }
+  _execEnvScratchDir() { return harnessExec.execEnvScratchDir(this); }
+  _releaseExecEnvSlot() { return harnessExec.releaseExecEnvSlot(this); }
+  _finishExecEnv() { return harnessExec.finishExecEnv(this); }
+  _dropSavedSandbox() { return harnessExec.dropSavedSandbox(this); }
+  _parkExecEnv() { return harnessExec.parkExecEnv(this); }
+  _resumeExecEnv() { return harnessExec.resumeExecEnv(this); }
+  _execEnvMaxWaitReached() { return harnessExec.execEnvMaxWaitReached(this); }
 
   /** Terminal bookkeeping for a pause: persist the resume point + paused status.
    *  An ERROR-pause additionally keeps what the retired error path produced — the
@@ -10829,7 +6698,7 @@ export class RunHarness extends EventEmitter {
       const onlyKey = this.members[0]?.projectKey;
       if (onlyKey && !this.checkpointRefs[onlyKey]) {
         this.checkpointRefs[onlyKey] = this.checkpointRef;
-        this.state.checkpointRefs = { ...this.checkpointRefs };
+        this._mirrorPrimaryCheckpoint();
       }
     }
     // The preflight bookend stays open through the replay: resume() reopened it
@@ -10948,12 +6817,12 @@ export class RunHarness extends EventEmitter {
 
   /** Preflight/Done are ledger rows like any other execution: keyed
    *  `x:<name>:1`, agentKey null, excluded from progress and execution counts by
-   *  the readers (run-decor's ledgerRows, cli/render's summary). */
+   *  the readers (ledgerRows of src/shared/run-steps.mjs). */
   _bookend(name, status) {
     const executionId = `x:${name}:1`;
     // _recordStep keys on `cycle ? phase#cycle : phase`, so pass cycle 0 to get
     // the executionId VERBATIM as the ledger key, then stamp the exec columns.
-    // `executionId` is NOT optional: artifacts.mjs persists execution_id from it,
+    // `executionId` is NOT optional: runs/run-record.mjs persists execution_id from it,
     // and without it a REHYDRATED run stops filtering the bookends.
     this._recordStep(executionId, 0, status, name);
     const row = this.state.steps.find((s) => s.key === executionId);
@@ -11003,53 +6872,6 @@ export class RunHarness extends EventEmitter {
     this._bookend('sync', this._syncStageFailed ? 'error' : 'done');
   }
 
-  /** The start a paused setup recorded for `key` before its createWorktree failed (replay only):
-   *  a member record with no worktreeDir. Single-project runs read the persisted state.branch. */
-  _pendingStart(key) {
-    const b = (this.state.branches && this.state.branches[key]) || (!this.isWorkspace ? this.state.branch : null);
-    return b && typeof b === 'object' && !b.worktreeDir && b.source ? b : null;
-  }
-
-  /** The diff base of a reused feature branch (see reusedBranchBase): measured against the remote the
-   *  sync used (its record), else the member's configured sync remote (default origin) — even with
-   *  sync off: the remote-tracking ref is read, never fetched. A replay keeps the first attempt's
-   *  recorded answer: nothing was fetched since, and on a resume opts.sync is absent, so memberFor()
-   *  would default the remote to origin. */
-  async _reusedBranchBase(m, source, featureRaw, pending = null, syncRecord = null) {
-    // Only for the SAME planned name — the rule willReuse already follows for pending.reuse.
-    if (pending && pending.diffBase && pending.plannedFeature === sanitizeBranchName(featureRaw)) {
-      return { sha: pending.diffBase, against: pending.diffBaseFrom || source };
-    }
-    return reusedBranchBase(resolve(m.projectDir), {
-      feature: sanitizeBranchName(featureRaw), source,
-      remote: syncRecord?.remote || this.syncOpts.memberFor(m.projectKey).remote,
-    });
-  }
-
-  /** A remote-only source (picked from the Remote only group / proposed by Ask) becomes a local
-   *  tracking branch before anything resolves or validates it (C14). Never on a read-only scan
-   *  or a memory-defrag run. Records the created branch's sha for the diff-base move (D17). */
-  async _ensureLocalSource(m, name, { replay = false } = {}) {
-    if (!name || !isSafeBranchName(name) || this._isWorkspaceScan() || this.memoryScope) return;
-    const cfg = this.syncOpts.memberFor(m.projectKey);
-    const remote = cfg.remote;
-    const dir = resolve(m.projectDir);
-    let c = await ensureLocalBranch(dir, { base: name, remote });
-    // A scheduled start skips the server's pre-check, so a source pushed after the last fetch
-    // is not in the refs yet and a workspace member would silently fall back to its default
-    // branch. With sync on for this member (never on a replay), fetch once and retry.
-    // maxAgeMs 0: the TTL would skip exactly the fetch this exists for when the background
-    // refresh or an Ask call fetched moments before the push. It runs only on a miss.
-    if (!c.ok && c.kind === 'missing' && cfg.enabled && !replay) {
-      await fetchRemote(dir, { remote, maxAgeMs: 0, timeoutMs: INTERACTIVE_TIMEOUT_MS });
-      c = await ensureLocalBranch(dir, { base: name, remote });
-    }
-    if (!(c.ok && c.created)) return;
-    this._createdSources.set(m.projectKey, c.to);
-    this._log('sync', 'info', `${m.projectKey}: created local ${name} tracking ${remote}/${name}`);
-    await appendAudit(this.pipeline.dir, `Created local \`${name}\` in \`${m.projectKey}\` from \`${remote}/${name}\` (\`${String(c.to).slice(0, 10)}\`).`);
-  }
-
   /** The branch record a member's diff-base fields ride: `state.branch` on a single-project run (it is what
    *  persists), else the member's `state.branches[key]`. */
   _diffBaseRecord(key) {
@@ -11066,269 +6888,15 @@ export class RunHarness extends EventEmitter {
     }
   }
 
-  /** The names of the refs that count as a member's base: the ref a conflict run was told to merge, the run's source
-   *  branch, the repository's default branch, and each one's remote-tracking copy. A merge of a commit one of these
-   *  contains, or a rebase onto one, brings in work that is not the run's own. Short names, as `git` resolves them. */
-  async _baseRefNames(key, rec) {
-    const remote = (typeof rec?.sync?.remote === 'string' && rec.sync.remote) || 'origin';
-    if (!this._defaultBranches) this._defaultBranches = new Map();
-    if (!this._defaultBranches.has(key)) {
-      const dir = resolve(this.memberByKey?.get(key)?.projectDir || this.projectDir || '.');
-      this._defaultBranches.set(key, (await defaultBranchRef(dir).catch(() => null))?.branch || null);
-    }
-    const def = this._defaultBranches.get(key);
-    const names = [rec?.mergeIn?.ref, ...Object.keys(rec?.baseRefs || {})];
-    for (const b of [rec?.source, def]) if (typeof b === 'string' && b) names.push(`${remote}/${b}`, b);
-    return [...new Set(names.filter((n) => typeof n === 'string' && n && !n.startsWith('-')))];
-  }
-
-  /** `{name: sha}` of the member's base refs at setup (recorded as `baseRefs`), for _baseTips after a fetch. */
-  async _baseRefsNow(key, dir, rec) {
-    const out = {};
-    for (const ref of await this._baseRefNames(key, rec)) {
-      const sha = await commitOf(dir, ref);
-      if (sha) out[ref] = sha;
-    }
-    return out;
-  }
-
-  /** `{ref, sha}` for every base ref of the member: its sha now and its sha at the run's start (`baseRefs`,
-   *  `mergeIn.at`), so a fetch either side of a merge or rebase never hides it. */
-  async _baseTips(key, dir, rec) {
-    const tips = [];
-    const seen = new Set();
-    const add = (ref, sha) => { if (sha && !seen.has(sha)) { seen.add(sha); tips.push({ ref, sha }); } };
-    for (const ref of await this._baseRefNames(key, rec)) {
-      add(ref, await commitOf(dir, ref));
-      add(ref, rec?.baseRefs?.[ref] || (ref === rec?.mergeIn?.ref ? rec.mergeIn.at : null));
-    }
-    return tips;
-  }
-
-  /** git's own merge of `ours` and `theirs` (autoMergeBase), cached per pair: deterministic, so a cache miss after a
-   *  restart rebuilds the same commit. */
-  async _autoMergeOf(dir, key, ours, theirs) {
-    if (!this._mergeBaseCache) this._mergeBaseCache = new Map();
-    const ck = `${ours}:${theirs}`;
-    let w = this._mergeBaseCache.get(ck) || null;
-    if (!w) {
-      w = await autoMergeBase(dir, { ours, theirs, pipelineId: this.pipeline?.id, key });
-      if (w) this._mergeBaseCache.set(ck, w);
-    }
-    if (!w) {
-      // git < 2.38 or any failure: the caller keeps the current base.
-      if (!this._mergeBaseWarned) this._mergeBaseWarned = new Set();
-      if (!this._mergeBaseWarned.has(ck)) {
-        this._mergeBaseWarned.add(ck);
-        this._log('worktree', 'warn', `${key}: git could not build its own merge of ${String(ours).slice(0, 10)} and ${String(theirs).slice(0, 10)}; keeping diff base ${String(this.checkpointRefs[key] || '').slice(0, 10)}`);
-      }
-    }
-    return w;
-  }
-
-  /**
-   * The diff base a member's checkout should be measured from now, so base-branch commits the branch picked up
-   * during the run never count as its work. The rule is GitHub's (a pull request is measured from the newest base
-   * commit its head contains), kept to the run's own start: `start` is where the checkout stood when the run began
-   * (`startHead`, else a fresh branch's `baseSha`, else the recorded base), `onto` the newest base commit in HEAD's (or
-   * MERGE_HEAD's) history that the start does not have (newestBaseIn over _baseTips). How it got there does not matter.
-   * - No such commit: the recorded start (`diffBase` / `baseSha`): a reused branch keeps its fork point.
-   * - The start is an ancestor of `onto` (a fast-forward, or a merge into a branch cut from that base): `onto`.
-   * - Otherwise git's own merge of the start and `onto`, conflict markers included, so the run's work and its conflict
-   *   resolution count and the base's commits do not. When the start has left HEAD's history (a rebase or reset), the
-   *   base is whichever is closer to HEAD: that merge or `onto` itself (what the start carried and the result dropped
-   *   is not counted as removed).
-   * null = keep the current base (git could not build the merge, or the start left the branch with no base commit).
-   */
-  async _diffBasePlan(key, dir, rec, { head, mergeHead, recordedBase }) {
-    const start = rec.startHead || rec.baseSha || recordedBase;
-    const tips = await this._baseTips(key, dir, rec);
-    const r = await newestBaseIn(dir, { heads: [head, mergeHead].filter(Boolean), start, tips });
-    const inHistory = await isAncestor(dir, start, head);
-    if (!r) {
-      if (inHistory) return { want: recordedBase, base: null };
-      if (!this._mergeBaseWarned) this._mergeBaseWarned = new Set();
-      const wk = `rebase:${head}`;
-      if (!this._mergeBaseWarned.has(wk)) {
-        this._mergeBaseWarned.add(wk);
-        this._log('worktree', 'warn', `${key}: the run's start ${String(start).slice(0, 10)} left the branch and it holds no newer base commit; keeping diff base ${String(this.checkpointRefs[key] || recordedBase).slice(0, 10)}`);
-      }
-      return null;
-    }
-    const base = { onto: r.onto, ref: r.ref, start, rebased: !inHistory, merged: false };
-    if (await isAncestor(dir, start, r.onto)) return { want: r.onto, base };
-    const w = inHistory ? await this._autoMergeOf(dir, key, start, r.onto) : await this._autoMergeOf(dir, key, r.onto, start);
-    if (!w) return null;
-    if (inHistory) return { want: w.sha, base: { ...base, merged: true } };
-    const [a, b] = await Promise.all([diffLineCount(dir, w.sha, head), diffLineCount(dir, r.onto, head)]);
-    return (a != null && (b == null || a <= b)) ? { want: w.sha, base: { ...base, merged: true } } : { want: r.onto, base };
-  }
-
-  /**
-   * Move each git member's diff base (`checkpointRefs[key]`) to what _diffBasePlan says, so the live diff, the step
-   * credit and results.json count only the run's own work when its branch merged or rebased onto a base branch
-   * during the run. `rec.diffBase` / `rec.baseSha` are never overwritten, so the plan is recomputed from the same
-   * record after a restart. Recomputed only when HEAD or MERGE_HEAD changed. Serialized on `_mergeBaseQueue`
-   * (live-diff polls race step-end measurements); one audit line per move. Never throws.
-   * @returns {Promise<Set<string>>} the member keys whose base changed
-   */
-  async _refreshMergeBases() {
-    const todo = [];
-    for (const [key, dir] of this.workDirs.entries()) {
-      const rec = this._diffBaseRecord(key);
-      if (!rec?.worktreeDir || this._memberWorkMode(key) !== 'git' || !(rec.diffBase || rec.baseSha)) continue;
-      if (!(rec.startHead || rec.baseSha || rec.mergeIn?.ref)) continue;   // a reused branch's record from before startHead
-      todo.push([key, dir]);
-    }
-    if (!todo.length) return new Set();
-    if (!this._mergeBaseQueue) this._mergeBaseQueue = serialQueue();
-    return this._mergeBaseQueue(() => this._refreshMergeBasesNow(todo)).catch(() => new Set());
-  }
-
-  async _refreshMergeBasesNow(todo) {
-    const s = (x) => String(x).slice(0, 10);
-    if (!this._diffBaseSeen) this._diffBaseSeen = new Map();     // key → `head:MERGE_HEAD` last planned
-    const changed = new Set();
-    for (const [key, dir] of todo) {
-      try {
-        const rec = this._diffBaseRecord(key);
-        const recordedBase = rec?.diffBase || rec?.baseSha || null;
-        if (!recordedBase) continue;
-        const head = await worktreeHead(dir);
-        if (!head) continue;                                 // the checkout is gone (teardown): the base is frozen
-        const mergeHead = await commitOf(dir, 'MERGE_HEAD');
-        const seenAs = `${head}:${mergeHead || ''}`;
-        if (this._diffBaseSeen.get(key) === seenAs) continue;
-        const plan = await this._diffBasePlan(key, dir, rec, { head, mergeHead, recordedBase });
-        this._diffBaseSeen.set(key, seenAs);
-        if (!plan) continue;
-        const { want, base } = plan;
-        if (base?.merged && !base.rebased) this._setAutoMergeRecord(key, { sha: want, ours: base.start, theirs: base.onto, ref: base.ref });
-        else this._setAutoMergeRecord(key, null);
-        if (want === this.checkpointRefs[key]) continue;
-        const was = this.checkpointRefs[key];
-        this.checkpointRefs[key] = want;
-        this._baseMovedSinceCursor = new Set([...(this._baseMovedSinceCursor || []), key]);
-        changed.add(key);
-        if (want !== recordedBase && this.pipeline?.id) await pinDiffBase(dir, this.pipeline.id, key, want);
-        let line;
-        if (want === recordedBase || !base) {
-          line = `Diff base for \`${key}\` moved back to \`${s(recordedBase)}\`: the branch holds no base-branch commit newer than the run's start.`;
-        } else if (base.merged && !base.rebased) {
-          line = `Diff base for \`${key}\` moved to git's own merge of the run's start \`${s(base.start)}\` and \`${s(base.onto)}\` (\`${base.ref}\`), the newest base commit on the branch: \`${s(want)}\`. Base-branch commits do not count; the conflict resolution and the run's own work do.`;
-        } else {
-          line = `Diff base for \`${key}\` moved to \`${s(want)}\`: the branch ${base.rebased ? 'was rebased or reset' : 'moved'} onto \`${base.ref}\` at \`${s(base.onto)}\`${want === base.onto ? '' : ' (git\'s own replay of the run\'s start onto it)'}. Base-branch commits do not count; the conflict resolution and the run's own work do.`;
-        }
-        if (was && this.pipeline?.dir) await appendAudit(this.pipeline.dir, line);
-      } catch (err) {
-        this._log('worktree', 'warn', `${key}: diff base refresh failed: ${err?.message || err}`);
-      }
-    }
-    if (changed.size) {
-      const primaryKey = this.members?.[0]?.projectKey;
-      if (primaryKey && this.checkpointRefs[primaryKey]) this.checkpointRef = this.checkpointRefs[primaryKey];
-      this.state.checkpointRef = this.checkpointRef;
-      this.state.checkpointRefs = { ...this.checkpointRefs };
-    }
-    return changed;
-  }
-
-  /** Teardown: drop the gc pin of a member's synthetic diff base (results.json is frozen by now). Best-effort. */
-  async _dropMergeBaseRef(key) {
-    if (!this.pipeline?.id) return;
-    const dir = resolve(this.memberByKey?.get(key)?.projectDir || this.projectDir);
-    await dropDiffBaseRefs(dir, this.pipeline.id, key).catch(() => 0);
-  }
-
-  /**
-   * Bring member `m`'s base up to date before its worktree exists. Returns
-   * { startRef?, record? }; throws a TERMINAL error only for a diverged base under
-   * onDiverged 'fail' (never a pause: resuming cannot fix a divergence).
-   * Never on a replay/resume, a read-only scan, or a memory-defrag run.
-   */
-  async _syncMemberBase(m, source, { replay = false, fellBack = false, sameAsSource = false } = {}) {
-    const cfg = this.syncOpts.memberFor(m.projectKey);
-    if (!cfg.enabled || replay || this._isWorkspaceScan() || this.memoryScope) return {};
-    const attr = { nodeId: 'sync', executionId: SYNC_EXECUTION_ID };
-    const prefix = this.isWorkspace ? `${m.projectKey}: ` : '';
-    // Say why a member is not synced. A workspace member whose named source exists nowhere
-    // falls back to its default branch (_resolveMemberBranches); the interactive pre-check looked
-    // at the NAMED branch, so syncing the fallback could fail a run nobody was asked about.
-    if (fellBack || !isSafeBranchName(source)) {
-      this._log('sync', 'info', `${prefix}not syncing ${JSON.stringify(String(source))}: ${fellBack ? 'the named source branch does not exist, so this is a fallback' : 'not a plain branch name'}`, attr);
-      return {};
-    }
-    // isSafeBranchName rejects only full SHAs. A tag or short SHA resolves without being a
-    // local branch: never sync it (no fetch, no record, no audit line). A name that resolves
-    // to NOTHING still goes on: the Sync fetch may create it ('created').
-    const mdir = resolve(m.projectDir);
-    if (!(await listLocalBranches(mdir)).includes(source) && (await isValidSourceRef(mdir, source))) {
-      this._log('sync', 'info', `${prefix}not syncing ${JSON.stringify(String(source))}: a tag or commit, not a branch`, attr);
-      return {};
-    }
-    const startedAtMs = Date.now();
-    const startedAt = new Date(startedAtMs).toISOString();
-    // Members sync concurrently (mapWithCap): restore the previous stage label only when the
-    // LAST in-flight sync finishes, so the status line never sticks on "Syncing…".
-    if (this._syncing === 0) this._stageBeforeSync = this.state.setupStage || null;
-    this._syncing += 1;
-    this._setupStage('Syncing the base branch');
-    let r;
-    try {
-      r = await syncBaseForRun(mdir, {
-        base: source, remote: cfg.remote, timeoutMs: this.syncOpts.timeoutMs, onDiverged: cfg.onDiverged });
-    } finally {
-      this._syncing -= 1;
-      if (this._syncing === 0) this._setupStage(this._stageBeforeSync);
-    }
-    // A project with no such remote has nothing to sync (beforeRun defaults to true, so this is
-    // every run of a local-only project): no record, no audit line, no Sync row.
-    if (r.result === 'skipped' && (r.reason === 'no-remote' || r.reason === 'bad-remote')) return {};
-    const quiet = r.result === 'skipped' || r.result === 'up-to-date' || r.result === 'no-upstream';
-    if (!quiet) this._openSyncStage(startedAtMs);
-    if (r.result === 'diverged') this._syncStageFailed = true;
-    for (const line of r.log) this._log('sync', r.result === 'fetch-failed' || r.result === 'diverged' ? 'warn' : 'info', `${prefix}${line}`, attr);
-    const record = {
-      result: r.result, ...(r.reason ? { reason: r.reason } : {}), remote: cfg.remote,
-      from: r.from || null, to: r.to || null, remoteSha: r.remoteSha || null,   // remote tip at start (resume / Ship-it measure from it)
-      commits: r.commits || 0, ahead: r.ahead || 0, behind: r.behind || 0,
-      stale: !!r.stale, fetchedAt: r.fetch?.fetchedAt || null, ...(r.fetch && !r.fetch.ok ? { fetchError: r.fetch.kind } : {}),
-      policy: cfg.onDiverged, policySource: cfg.policySource,
-      startedAt, endedAt: new Date().toISOString(), log: r.log.slice(0, 20),
-    };
-    await appendAudit(this.pipeline.dir, `Sync \`${m.projectKey}\`: ${source} ${r.result}${r.reason ? ` (${r.reason})` : ''}` +
-      `${r.commits ? `, ${r.commits} commit(s)` : ''}${r.to ? ` → \`${String(r.to).slice(0, 10)}\`` : ''}` +
-      ` (onDiverged ${cfg.onDiverged}, from ${cfg.policySource}).`);
-    // Run on the source branch: the run fast-forwards `source` onto its own work at the end, so it must
-    // START from `source` itself, brought up to date. A diverged base (either policy) or a remote start
-    // (dirty checkout, a checkout in another worktree, onDiverged 'origin') leaves `source` behind —
-    // refuse now (terminal: resuming never syncs) instead of a merge back that cannot work. Before the
-    // diverged block, so its "choose Start from origin" advice never reaches such a run.
-    if (sameAsSource && (r.result === 'diverged' || r.startRef)) {
-      this._syncStageFailed = true;
-      const why = r.reason || r.result;
-      // No worktreeDir: previousBranchesOf never waits on this record (D9).
-      this.state.branches[m.projectKey] = { source, sync: record, sameAsSource: true };
-      const fix = why === 'dirty' ? `commit or stash the uncommitted changes in ${mdir}`
-        : why === 'diverged' ? `${source} has local commits ${cfg.remote}/${source} lacks: push or reconcile them`
-        : why === 'in-use' ? `${source} is checked out in another worktree: switch that worktree to another branch`
-        : 'see the Sync log';
-      throw markTerminal(new Error(`Sync: could not fast-forward ${source} to ${cfg.remote}/${source} (${why}). ` +
-        `A run on the source branch must start from an up-to-date ${source}; ${fix}, then start again.`));
-    }
-    if (r.result === 'diverged') {
-      // Keep the refusal on the run (header Sync button, Ask get_run): the terminal run's persisted
-      // state.branch is mirrored from this before the setup-failure throw. No worktreeDir, so
-      // every pending-record reader skips it.
-      this.state.branches[m.projectKey] = { source, sync: record };
-      throw markTerminal(new Error(`Sync: ${source} has diverged from ${cfg.remote}/${source} (${r.ahead} ahead, ${r.behind} behind). ` +
-        'Worca never merges or resets a shared checkout; start again and choose "Start from origin", or set sync.onDiverged to "origin".'));
-    }
-    // Single project: close the row now so its time is the sync, not the worktree creation.
-    // Workspace members share the row; it closes after the member loop.
-    if (!this.isWorkspace) this._closeSyncStage();
-    return { ...(r.startRef ? { startRef: r.startRef } : {}), record };
-  }
+  // ── The diff base after a merge of, or a rebase onto, a base branch (run-merge-bases.mjs) ──
+  _baseRefNames(key, rec) { return mergeBases.baseRefNames(this, key, rec); }
+  _baseRefsNow(key, dir, rec) { return mergeBases.baseRefsNow(this, key, dir, rec); }
+  _baseTips(key, dir, rec) { return mergeBases.baseTips(this, key, dir, rec); }
+  _autoMergeOf(dir, key, ours, theirs) { return mergeBases.autoMergeOf(this, dir, key, ours, theirs); }
+  _diffBasePlan(key, dir, rec, opts) { return mergeBases.diffBasePlan(this, key, dir, rec, opts); }
+  _refreshMergeBases() { return mergeBases.refreshMergeBases(this); }
+  _refreshMergeBasesNow(todo) { return mergeBases.refreshMergeBasesNow(this, todo); }
+  _dropMergeBaseRef(key) { return mergeBases.dropMergeBaseRef(this, key); }
 
   /** Name what the open preflight is doing (`state.setupStage`): the run page's
    *  status line reads it while no workflow step runs yet. */

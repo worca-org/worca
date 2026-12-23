@@ -10,16 +10,16 @@ import { WORKSPACE_KEY_RE, isGitRepo, memberHasTeamRepo, memberWorkMode } from '
 import { NO_PROJECT_ERRORS } from '../../../src/shared/no-project.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { badRequest, resolveProjectDir, sendMetricsError, sendPolicyError, syncMode } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // Wizard step (§4.8). No POST /api/workspaces/:id route exists, so nothing shadows this path.
 app.post('/api/workspaces/metrics-scan', async (req, res) => {
   const paths = req.body && Array.isArray(req.body.projectPaths) ? req.body.projectPaths.filter((p) => typeof p === 'string' && p) : null;
   if (!paths || !paths.length) return badRequest(res, 'projectPaths must be a non-empty array of paths');
   if (paths.length > 50) return badRequest(res, 'at most 50 projectPaths');
-  const normalized = paths.map((p) => resolveProjectDir(p)).filter(Boolean);
+  const normalized = paths.map((p) => ctx.resolveProjectDir(p)).filter(Boolean);
   // Same checks as POST /api/workspaces/scan (:~2948): never discover (and write a config row for) a junk path.
   for (const p of normalized) {
     if (!fs.existsSync(p)) return badRequest(res, `member path is missing: ${p}`);
@@ -35,13 +35,13 @@ app.post('/api/workspaces/metrics-scan', async (req, res) => {
     res.json({ members: normalized.map((p) => byPath.get(p) || { path: p, key: projectKey(p), slug: path.basename(p), hasOrigin: false, enabled: false,
       delegateTo: null, recordsLocally: false, enabledAt: null, workspaceRuns: null, error: null }) });
   }
-  catch (err) { sendMetricsError(res, err); }
+  catch (err) { ctx.sendMetricsError(res, err); }
 });
 
 app.post('/api/workspaces/:id/metrics-route', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   try { res.json(await routeWorkspaceMembers(req.params.id)); }
-  catch (err) { sendMetricsError(res, err); }
+  catch (err) { ctx.sendMetricsError(res, err); }
 });
 app.get('/api/workspaces/:id/sync', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
@@ -55,7 +55,7 @@ app.get('/api/workspaces/:id/sync', async (req, res) => {
 app.post('/api/workspaces/:id/sync', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   const body = req.body || {};
-  const mode = syncMode(body.mode || 'ff');
+  const mode = ctx.syncMode(body.mode || 'ff');
   if (!mode) return badRequest(res, 'mode must be "fetch" or "ff"');
   const bases = body.bases && typeof body.bases === 'object' && !Array.isArray(body.bases) ? body.bases : {};
   for (const v of Object.values(bases)) if (!isSafeBranchName(v)) return badRequest(res, 'bases must name branches');
@@ -68,6 +68,6 @@ app.post('/api/workspaces/:id/sync', async (req, res) => {
 app.post('/api/workspaces/:id/policy-route', async (req, res) => {
   if (!WORKSPACE_KEY_RE.test(req.params.id)) return res.status(404).json({ error: 'workspace not found', code: 'NOT_FOUND' });
   try { res.json(await routeWorkspaceMembersPolicy(req.params.id)); }
-  catch (err) { sendPolicyError(res, err); }
+  catch (err) { ctx.sendPolicyError(res, err); }
 });
 }

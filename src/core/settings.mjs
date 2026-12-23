@@ -3,7 +3,7 @@
 // moves: <home>/.worca-cc/settings.json. Keys:
 //   root                   — base folder under which Worca CC keeps its .worca-cc
 //                            data dir (history store, projects.json, workflows);
-//                            projects.mjs#worcaHome() reads it to resolve where
+//                            home.mjs#worcaHome() reads it to resolve where
 //                            everything lives.
 //   runRootMode            — §10 master switch, 'detached' | 'legacy'.
 //   projectsRoot           — §5.1 the top-level folder the user's projects live
@@ -44,10 +44,10 @@
 //
 // IMPORTANT: this module imports NOTHING from the core graph (Node builtins
 // plus src/shared, the model-env.mjs and night/config.mjs leaves, the
-// web-allowlist.mjs leaf, which imports only node:net and node:url, and the
-// secrets/settings-resolver.mjs leaf, which imports only node:fs and refs.mjs). projects.mjs imports it, so
-// importing projects.mjs back would make worcaHome() -> getWorcaRoot() ->
-// projects.mjs an infinite cycle.
+// web-allowlist.mjs leaf, which imports only node:net and node:url, the
+// secrets/settings-resolver.mjs leaf, which imports only node:fs and refs.mjs, and
+// the home.mjs leaf, which finds the data folder and this settings file).
+// projects.mjs imports it, so importing projects.mjs back would be a cycle.
 //
 // Reads are synchronous + never-throwing (worcaHome's callers are sync). There
 // is deliberately no in-module cache: worcaHome() is read fresh per operation,
@@ -61,7 +61,8 @@ export { suggestModelHandle };
 import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync } from 'node:fs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
-import { homedir, availableParallelism } from 'node:os';
+import { availableParallelism } from 'node:os';
+import { defaultRoot, settingsFile, getWorcaRoot } from './home.mjs';
 import {
   EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag, envOptIn,
   OPENCODE_ZEN_RE, AGY_FIXED_EFFORT_RE,
@@ -88,20 +89,7 @@ import { DEFAULT_PATTERN, DEFAULT_TYPES, TYPE_RE, patternProblem } from '../shar
 import { IMAGE_SERVICES, IMAGE_SHAPES, originOf } from '../shared/image-services.mjs';
 import { isObj } from '../shared/is.mjs';
 export { IMAGE_SERVICES, IMAGE_SHAPES };
-
-/**
- * The real OS home base, honoring HOME/USERPROFILE so tests can sandbox it.
- * This is the DEFAULT Worca CC root when nothing is configured, and the parent
- * of the fixed settings file. (Mirrors normalizeProjectPath's tilde idiom.)
- */
-export function defaultRoot() {
-  return process.env.HOME || process.env.USERPROFILE || homedir();
-}
-
-/** Fixed bootstrap path — ALWAYS under defaultRoot(), never the movable root. */
-export function settingsFile() {
-  return join(defaultRoot(), '.worca-cc', 'settings.json');
-}
+export { defaultRoot, settingsFile, getWorcaRoot };
 
 /** Read settings synchronously. Missing/corrupt/non-object -> {}. Never throws. */
 export function readSettings() {
@@ -121,12 +109,6 @@ export function readSettings() {
  */
 export function homeGuarded() {
   return !!process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
-}
-
-/** The configured root base, or '' when unset/blank. Synchronous, never throws. */
-export function getWorcaRoot() {
-  const r = readSettings().root;
-  return typeof r === 'string' && r.trim() ? r : '';
 }
 
 export const DEFAULT_RUN_ROOT_MODE = 'detached'; // Phase-5 flip landed; WORCA_RUN_ROOT=legacy is the §10 rollback
@@ -362,9 +344,9 @@ export function defaultProjectsRoot() {
 }
 
 /**
- * The DEFAULT projects root, <worcaHome>/projects (U6): New and Clone from URL create projects there. Mirrors
- * projects.mjs#worcaHome()'s base rule (this module may not import projects.mjs); no node:test guard — it only
- * computes a path. Never creates it.
+ * The DEFAULT projects root, <worcaHome>/projects (U6): New and Clone from URL create projects there. Repeats
+ * home.mjs#worcaHome()'s base rule instead of calling it: worcaHome() throws under node:test without a sandbox, and
+ * this only computes a path. Never creates it.
  */
 export function worcaProjectsFolder() {
   const env = process.env.WORCA_HOME;
@@ -1371,7 +1353,7 @@ export async function setPythonPath(input) {
 // the server user, so POST /api/settings refuses an `actions` key from agent callers.
 export const ACTIONS_KEEP = ['never', 'on-success', 'until-pr'];
 /** Settings › Runs › Actions › Preview ports: every loopback port, or the Actions range and running Actions only.
- *  The server forces 'range' on a hosted Worca whatever is stored here (ui/server.mjs previewPortMode). */
+ *  The server forces 'range' on a hosted Worca whatever is stored here (ui/server/previews.mjs previewPortMode). */
 export const PREVIEW_PORT_MODES = ['all', 'range'];
 export const DEFAULT_ACTIONS_SETTINGS = Object.freeze({ keep: 'never', portLow: 4400, portHigh: 4499, editor: '', terminal: '', maxCheckouts: null, previewPorts: 'all' });
 const isPort = (v) => Number.isSafeInteger(v) && v >= 1024 && v <= 65535;
@@ -2112,7 +2094,7 @@ export const setPrDescriptionModel = PR_DESCRIPTION_MODEL.write;
 // `agentGenModel`: the { model, effort } pair of the agent wizard's one claude call
 // (agent-gen.mjs). User-level and Claude-only: agent generation always runs on Claude and has
 // no project, so there is no project override and no other engine's slot. Unset = the CLI's
-// default model. Read when Generate is clicked (server.mjs startAgentGen).
+// default model. Read when Generate is clicked (ui/server/agent-jobs.mjs startAgentGen).
 const AGENT_GEN_MODEL = makeModelPair('agentGenModel', {
   model: 'agent generation uses the CLI default', effort: 'agent generation uses the model\'s default effort' });
 export const agentGenModel = AGENT_GEN_MODEL.read;
@@ -4114,7 +4096,7 @@ export async function setNetworkProxy(patch) {
 // The keys POST /api/settings understands, in the order it writes them. The route keeps a legacy contract: a body naming
 // NONE of them clears root (test/settings-projects-root.test.mjs "a bodyless POST resets root"), so a setting without a
 // row here would wipe the root on its first save. What the route adds to a key (its checks, its frame) is
-// SETTINGS_PATCH_ROWS in ui/server.mjs; test/user-settings-table.test.mjs holds both tables to the same keys.
+// SETTINGS_PATCH_ROWS in ui/server/settings.mjs; test/user-settings-table.test.mjs holds both tables to the same keys.
 //
 // { key, kind, default, warnTail, read, write }: a getter's and a setter's name do not follow from the key, so the row
 // names them. `read` is the person's own value: called without a scope, no project layer applies. `kind` is the factory

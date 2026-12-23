@@ -1,5 +1,6 @@
 // ui/public/house-brief-view.mjs — Settings → Project → House brief: the generated brief (read-only), its word count,
 // its sources with read times, the pinned lines, and one action row whose only button is the secondary 'Refresh now'.
+import { failedTitle } from './action-errors.mjs';
 import { notify, cardAlert } from './feedback.mjs';
 import { button, h } from './dom.mjs';
 import { jsonFetch } from './http.mjs';
@@ -63,7 +64,7 @@ export function mountHouseBrief(host, { projectKey, fetchFn = (url, options) => 
   const savePins = async (next) => {
     cardAlert(card, null);
     try { render(await call('PUT', '/pinned', { pinned: next })); input.value = ''; }
-    catch (error) { cardAlert(card, { title: 'Pinned lines not saved', detail: error.message }); }
+    catch (error) { cardAlert(card, { title: failedTitle(error, 'Pinned lines not saved', 'The pinned lines may not have been saved'), detail: error.message }); }
   };
   pinAdd.addEventListener('click', () => { if (input.value.trim()) void savePins([...pinned, input.value]); });
   refresh.addEventListener('click', async () => {
@@ -73,7 +74,7 @@ export function mountHouseBrief(host, { projectKey, fetchFn = (url, options) => 
       const view = await call('POST', '/refresh');
       render(view);
       notify({ tone: 'ok', title: 'Brief refreshed', detail: `${num(view.words)} of ${num(view.budget)} words` }, { doc });
-    } catch (error) { cardAlert(card, { title: 'House brief could not be refreshed', detail: error.message }); }
+    } catch (error) { cardAlert(card, { title: failedTitle(error, 'House brief could not be refreshed', 'The house brief may not have been refreshed'), detail: error.message }); }
     finally { refresh.disabled = false; refresh.textContent = 'Refresh now'; }
   });
   const reload = async () => {

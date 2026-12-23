@@ -1,10 +1,10 @@
 // src/shared/ask-where.mjs — which page a chat context names ("on Run · Diff"): a label and an icon (a key of
-// ui/public/icons.mjs ICONS). Pure and import-free: the server writes it on the user row (ui/server.mjs startAskTurn,
+// ui/public/icons.mjs ICONS). Pure and import-free: the server writes it on the user row (ui/server/ask-turns.mjs startAskTurn,
 // the `where` block) and the browser names the composer's page chip with it (ui/public/ask-page-chips.mjs).
 
 const page = (label, icon) => Object.freeze({ label, icon });
 
-/** Every view with a top bar but Chat, Workflows and Design (app.js VIEW_NAMES, plus the resolved detail kinds). */
+/** Every view with a top bar but Chat, Workflows and Design (ui/public/router.mjs VIEW_NAMES, plus the resolved detail kinds). */
 export const WHERE_PAGES = Object.freeze({
   runs: page('Runs', 'run'),
   history: page('Runs', 'run'),

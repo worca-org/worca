@@ -550,13 +550,28 @@ test('pull-request card of a mixed workspace run counts only its Git members: a 
   assert.deepEqual([w.block.card.branch, w.block.card.filesChanged, w.block.card.additions, w.block.card.deletions], ['worca/ws-mixed', 2, 20, 0]);
 });
 
+test('pull-request card of a workspace run that lost a checkout: the work it still shows for that project is on no branch, so it is not counted', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
+  const WK = 'wks-cards-00000003'; const LK = 'lost-0000000e';
+  const members = [{ projectKey: project.key, projectDir: project.path, projectName: 'actcards' }, { projectKey: LK, projectDir: '/nowhere/lost', projectName: 'lost' }];
+  const feat = { source: 'main', feature: 'worca/ws-lost', branchKept: true };
+  const ws = await seedWorkspacePipeline(project.path, WK, { title: 'Lost one', status: 'stopped', workspaceName: 'Team', projects: members,
+    projectKeys: members.map((m) => m.projectKey), branches: { [project.key]: feat, [LK]: feat }, branch: {} }, members);
+  const sum = (n, add) => ({ filesNew: n, filesChanged: 0, filesDeleted: 0, linesAdded: add, linesRemoved: 0 });
+  await writeFile(join(ws.dir, 'results.json'), JSON.stringify({ summary: sum(5, 50), perProject: { [LK]: { summary: sum(3, 30), carriedOver: true }, [project.key]: { summary: sum(2, 20) } } }));
+  const w = await host().apply({ kind: 'pull-request', runId: ws.id }, { actor: 'local' });
+  assert.equal(w.ok, true, JSON.stringify(w));
+  assert.deepEqual([w.block.card.filesChanged, w.block.card.additions, w.block.card.deletions], [2, 20, 0]);
+});
+
 test('a started Changes card links its run to the chat, for both landing kinds (#1949)', async () => {
   const round = { kind: 'round', title: 'Changes to Invites · on feat/x', start: 'Start round 2', target: { roundOf: 'aaaa0001', round: 2, sourceBranch: 'feat/x', pr: null } };
   const followUp = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
-  // A `card` link's failed run wakes the chat (ui/routes/chat/run-events.mjs): the seam takes each turn's start, so this
+  // A `card` link's failed run wakes the chat (ui/server/run-events.mjs): the seam takes each turn's start, so this
   // test starts no chat turn, which could outlive WORCA_MOCK (after() removes it) and spawn the real claude. It reads the
   // seam after a few awaits: each pass waits for its wake before the next, and the seam goes back only after the last.
-  const wake = await import('../ui/routes/chat/run-events.mjs');
+  const wake = await import('../ui/server/run-events.mjs');
   const prevStart = wake._testing.start;
   const woke = [];
   const startedRuns = [];

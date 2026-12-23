@@ -1,7 +1,7 @@
 // ui/public/marketplace/marketplaces-tab.mjs — the Marketplaces tab (marketplace P7, board 4.1): one card per marketplace,
 // the header's Refresh all and Add marketplace, each card's Browse / refresh / Retry / ⋯ (Copy URL, Open repository,
 // Remove… in its own dialog), and P3's "No marketplaces yet" inline add (SM20). One delegated click listener per paint.
-import { createDialog } from './layers.mjs';
+import { createDialog } from '../design-system/layers.mjs';
 import { kindTile } from './kinds.mjs';
 import { renderNoMarketplaces } from './browse.mjs';
 import { renderMarketplaceCards, repoWebUrl } from './marketplaces-view.mjs';

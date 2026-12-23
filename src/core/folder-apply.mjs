@@ -14,7 +14,8 @@ import {
   readFolderManifest, scanChanges, buildChangesPatch, writeChangesFiles, writeChangesJson, readChangesFile, rewriteLinkTarget,
   safeRelPath, folderCopyRoot, openRegular, hashHandle, copyHandle, readlinkInside,
 } from './folder-copy.mjs';
-import { appendAuditById, recordArtifact } from './artifacts.mjs';
+import { appendAuditById } from './runs/run-record.mjs';
+import { recordArtifact } from './runs/artifact-index.mjs';
 import { byActor } from './identity.mjs';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
@@ -89,6 +90,7 @@ export async function readFolderChanges(target) {
     counts: c.counts || { added: 0, modified: 0, deleted: 0 },
     ...(c.appliedAt ? { appliedAt: c.appliedAt } : {}),
     ...(Array.isArray(c.skipped) ? { skipped: c.skipped } : {}),
+    ...(c.patchTruncated ? { patchTruncated: true } : {}),   // some of the text diffs were left out of the patch: the page says so
   };
 }
 

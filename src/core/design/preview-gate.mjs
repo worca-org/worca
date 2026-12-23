@@ -9,8 +9,8 @@
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { openArtifactUnder } from '../artifacts.mjs';
-import { streamHandle } from '../stream-handle.mjs';
+import { openArtifactUnder } from '../runs/artifact-index.mjs';
+import { sendRange } from '../stream-handle.mjs';
 import { mimeForPath } from '../../shared/artifact-kinds.mjs';
 import { DESIGN_ID_RE } from './ids.mjs';
 import { TOKEN_RE } from './preview-grants.mjs';
@@ -69,7 +69,7 @@ export function parsePreviewPath(pathname) {
 }
 
 /**
- * `sendArtifactRaw`'s script rule (`ui/server.mjs`, V16), copied: a script load from the worca page itself is refused,
+ * `sendArtifactRaw`'s script rule (`ui/server/run-files.mjs`, V16), copied: a script load from the worca page itself is refused,
  * and agent JS is served as a script only to a cross-site requester (the opaque preview frame). Anything else gets it
  * as text, which nosniff never runs. Header values are lowercased as `fetchHeader` does there.
  * @param {Record<string, unknown> | undefined} headers the request's headers
@@ -185,9 +185,8 @@ export function registerPreviewTokenRoute(app, { flagGate, grants, getDesign, vi
   });
 }
 
-/** Serves `<workDir>/<rel>` from the handle `openArtifactUnder` checked, with `sendArtifactRaw`'s Range and HEAD
- *  handling (minus its `If-*` preconditions, size cap and `Content-Disposition`). The handle is closed on every path
- *  that does not stream; a stream closes it itself, also when the client aborts. */
+/** Serves `<workDir>/<rel>` from the handle `openArtifactUnder` checked, whole or by one byte range (sendRange), with
+ *  neither the `If-*` preconditions, the size cap nor the `Content-Disposition` of the artifact route. */
 async function sendPreviewFile(req, res, { workDir, rel, mode, base }) {
   const mime = mimeForPath(rel);
   if (!mime) return notFound(res);                              // L3.19: an unknown type discloses nothing
@@ -195,31 +194,14 @@ async function sendPreviewFile(req, res, { workDir, rel, mode, base }) {
   if (refuse) return res.status(403).json({ error: 'artifact scripts do not run in the worca page' });
   const fh = await openArtifactUnder(workDir, rel);
   if (!fh) return notFound(res);
-  let streaming = false;
+  let handed = false;
   try {
     if (!spelledExactly(workDir, rel)) return notFound(res);
     const { size } = await fh.stat();
-    res.set(previewHeaders({ csp: previewCsp({ mode, base, nonce: freshNonce() }) }));
-    res.set('Accept-Ranges', 'bytes');
-    const ranges = req.headers.range ? req.range(size, { combine: true }) : null;
-    if (ranges === -1 || (ranges && size === 0)) {
-      res.set('Content-Range', `bytes */${size}`);
-      return res.status(416).end();
-    }
-    let start = 0, end = size - 1, status = 200;
-    if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
-      ({ start, end } = ranges[0]);
-      status = 206;
-      res.set('Content-Range', `bytes ${start}-${end}/${size}`);
-    }
-    res.status(status);
-    res.set('Content-Length', String(size ? end - start + 1 : 0));
-    res.set('Content-Type', servedMime);
-    // A zero-byte file never streams: createReadStream({start: 0, end: -1}) throws ERR_OUT_OF_RANGE.
-    if (req.method === 'HEAD' || size === 0) return res.end();
-    streaming = true;
-    streamHandle(fh, res, { start, end });
+    res.set(previewHeaders({ csp: previewCsp({ mode, base, nonce: freshNonce() }) }));   // on a 416 too
+    handed = true;
+    return sendRange(req, res, fh, { size, headers: { 'Content-Type': servedMime } });
   } finally {
-    if (!streaming) await fh.close().catch(() => {});
+    if (!handed) await fh.close().catch(() => {});
   }
 }

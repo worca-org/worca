@@ -12,6 +12,7 @@ import { modelTrigger, columnsValue } from './models/model-columns.mjs';
 import { effortsOn, pickEffortsOn } from '../../src/shared/connections.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
+import { AUTO_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
 import { setRunButton } from './icons.mjs';
 import { jsonFetch } from './http.mjs';
 
@@ -25,7 +26,6 @@ export const CHECKING_TEXT = 'Checking your note…';
 export const CONFLICT_TITLE = 'Your note may conflict with the spec';
 export const RUN_IN_PROGRESS_TEXT = 'This feature already has a run in progress.';
 export const NOTE_MAX_LENGTH = 2000;   // NOTE_MAX (src/core/requirements/note-check.mjs)
-export const AUTO_WORKFLOW_ID = 'wf_auto';
 export const MIN_CYCLES = 1;
 export const MAX_CYCLES = 100;   // OVERLAY_MAX_CYCLES (src/core/run-overlay.mjs)
 const PRESET_TOGGLES = ['fanOut', 'askQuestions', 'subagentModel', 'roles'];

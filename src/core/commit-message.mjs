@@ -6,7 +6,8 @@
 // trailer. The task prompt is never read: it can hold internal notes, pasted logs or attachment text, and
 // this message rides the branch into a pull request.
 import { join } from 'node:path';
-import { readPipelineExtras, newestPlanPath } from './artifacts.mjs';
+import { readPipelineExtras } from './runs/run-record.mjs';
+import { newestPlanPath } from './runs/artifact-index.mjs';
 import { readRegularText } from './folder-copy.mjs';
 import { OVERVIEW_FILE } from './results.mjs';
 import { scanSecrets } from './secret-scan.mjs';

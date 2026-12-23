@@ -46,7 +46,7 @@ const RESOLVER_CALLS = [
 
 // Rule 4 (mcp-raw): a direct read of a snapshot secret record's value outside the MCP store and resolver. A heuristic
 // for that one form (`secrets[key].value`, `bag[k]?.value`), not a full taint check.
-const MCP_RAW_SCOPE = /^(?:src\/core\/mcp\/|src\/core\/ask\/|ui\/routes\/mcp-servers\/)/;
+const MCP_RAW_SCOPE = /^(?:src\/core\/mcp\/|src\/core\/ask\/|src\/core\/design\/chat\/|ui\/routes\/mcp-servers\/)/;
 const MCP_RAW_OWNERS = ['src/core/mcp/store.mjs', 'src/core/mcp/registry.mjs'];
 const MCP_RAW_RE = /\b(secrets|bag)\b[^;\n]*\]\s*\??\.\s*value\b/;
 

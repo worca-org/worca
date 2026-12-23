@@ -269,7 +269,7 @@ const PLAIN_WRITES = {
     'src/core/skills-registry/library.mjs': 1, 'src/core/speech-assets.mjs': 1, 'src/core/terminal/shell.mjs': 1, 'src/core/workflow-tests/before-run.mjs': 2,
     'src/core/workflow-tests/connectors.mjs': 1, 'src/core/workflow-tests/try-guard-env.mjs': 1,
   },
-  'a file the person at the terminal named, or a folder they chose to save into': { 'src/cli/worca-cc.mjs': 3, 'src/core/workflow-export.mjs': 2 },
+  'a file the person at the terminal named, or a folder they chose to save into': { 'src/cli/plugin.mjs': 2, 'src/cli/workflow.mjs': 1, 'src/core/workflow-export.mjs': 2 },
   'runs as the agent, not as the server': {
     'src/core/engines/chat-probe-mcp.mjs': 1, 'src/core/file-read-guard-cli.mjs': 1, 'src/core/memory-usage-hook.mjs': 2, 'src/core/workflow-tests/settings-canary.mjs': 1,
     'src/core/workflow-tests/try-guard.mjs': 1,
@@ -286,7 +286,7 @@ test('every plain write in the server\'s code is on the register, with why it is
   const SAFE = /flag:\s*['"]wx['"]|COPYFILE_EXCL|O_EXCL/;
   const HANDLE = /(?:fh|handle|to|client|res)\.(?:writeFile|appendFile)\(/;
   const root = new URL('../', import.meta.url);
-  const files = ['src/', 'ui/routes/'].flatMap((top) => readdirSync(new URL(top, root), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => top + f)).concat('ui/server.mjs')
+  const files = ['src/', 'ui/routes/', 'ui/server/'].flatMap((top) => readdirSync(new URL(top, root), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => top + f)).concat('ui/server.mjs')
     .filter((f) => !/(?:^|[/-])(?:mock[^/]*|e2b-fake)\.mjs$/.test(f));   // stand-ins for an engine or a service: no server runs them
   const found = {};
   for (const f of files) {
@@ -299,12 +299,16 @@ test('every plain write in the server\'s code is on the register, with why it is
 
 // The modules whose every read is of a folder an agent can write in: none of them reads plainly.
 test('the modules that read a run\'s folder or a checkout read through the guarded readers only', () => {
-  for (const m of ['graph/exec-io', 'graph/executor', 'graph/script-runner', 'protocol', 'orchestrator', 'design/chat-actions', 'design/routes', 'ask/design-deps',
+  const store = readdirSync(new URL('../src/core/runs/', import.meta.url)).map((f) => `runs/${f.replace(/\.mjs$/, '')}`);
+  assert.ok(store.length > 1, 'the run store was listed');
+  for (const m of [...store, 'graph/exec-io', 'graph/executor', 'graph/script-runner', 'protocol', 'orchestrator', 'ask-forms', 'design/chat-actions', 'design/routes', 'design/chat/design-deps',
     'engines/try-log-redaction', 'run-log', 'directions', 'results', 'overview-agent',
     'run-context', 'store', 'workspaces', 'worktree', 'git-pointer', 'git-lock', 'in-base', 'checkout', 'git-info', 'git-sync', 'draft-release', 'dep-seed',
-    'house-brief', 'human-backfill', 'migrate-fs-to-db', 'artifacts', 'script-bench', 'chat-links', 'tool-folder', 'dev-server', 'workspace-import', 'workflow-export',
+    'house-brief', 'human-backfill', 'migrate-fs-to-db', 'script-bench', 'chat-links', 'tool-folder', 'dev-server', 'workspace-import', 'workflow-export',
     'auto/fingerprint', 'git-free/team-repo', 'repo-readiness/facts', 'requirements/save', 'engines/turn', 'engines/qwen', 'exec-env/git-transfer', 'exec-env/remote-env',
-    'workflow-tests/project-copy', 'workflow-tests/project-claude-settings', 'workspace-map/files', 'workspace-map/extract']) {
+    'workflow-tests/project-copy', 'workflow-tests/project-claude-settings', 'workspace-map/files', 'workspace-map/extract', 'workspace-map/start',
+    'node-pick', 'run-code-graph', 'run-engine-gate', 'run-folder-members', 'run-git-setup', 'run-memory', 'run-merge-bases', 'run-start-checks', 'run-teardown', 'run-text',
+    'night/harness-night', 'exec-env/harness-exec']) {
     const plain = readFileSync(new URL(`../src/core/${m}.mjs`, import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*(?:\/\/|\*)/.test(l) && /(?<![\w$.])(?:fsp?\.)?(?:readFile|copyFile)(?:Sync)?\(/.test(l));
     assert.deepEqual(plain, [], m);
   }

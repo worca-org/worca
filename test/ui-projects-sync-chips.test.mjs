@@ -53,7 +53,7 @@ async function boot({ projects = PROJECTS, workspaces = WORKSPACES, git = 'on', 
     calls.push({ url: u, method, body: opts.body ? JSON.parse(opts.body) : null });
     if (u.includes('/api/sync/projects')) return ok(chips());
     if (u.includes('/api/sync/all')) return ok(all(opts.body ? JSON.parse(opts.body) : {}));
-    if (/\/api\/projects\/[^/]+\/sync/.test(u) && method === 'POST') return ok(post());
+    if (/\/api\/projects\/[^/]+\/sync/.test(u) && method === 'POST') return Promise.resolve(post()).then((r) => (typeof r.json === 'function' ? r : ok(r)));
     if (gitInit && /\/api\/projects\/[^/]+\/git-init$/.test(u) && method === 'POST') return gitInit(opts.body ? JSON.parse(opts.body) : {});
     if (u.includes('/api/projects')) return ok({ projects });
     if (u.includes('/api/workspaces')) return ok({ workspaces });
@@ -231,23 +231,29 @@ test('a row Sync POSTs by key, repaints, and does not open the project page', as
   }
 });
 
-test('a refused row Sync raises a toast that leaves with its project', async (t) => {
-  const ctx = await boot({ post: () => { throw new Error('offline'); } });
-  const timers = useAppTimers(t);
-  try {
-    await go(ctx.window, timers, 'projects');
-    const slot = () => ctx.doc.querySelector('.proj-sync[data-key="k1"]');
-    await waitFor(timers, () => settled(slot()));
-    click(ctx.window, slot().querySelector('button'));
-    const toast = () => ctx.doc.querySelector('#toasts > .toast.err');
-    await waitFor(timers, toast);
-    assert.equal(toast().querySelector('.tt').textContent, 'Sync failed');
-    assert.equal(toast().dataset.subject, 'project:k1');
-    ctx.recv({ type: 'projects-changed', action: 'deleted', key: 'k1' });
-    assert.equal(toast(), null);
-  } finally {
-    t.mock.timers.reset();
-  }
+test('a row Sync that fails raises a toast that leaves with its project: a refusal, and an answer that got lost', async (t) => {
+  await checkRows([
+    { name: 'the server refused', post: () => reply(500, { error: 'disk full' }), title: 'Sync failed', words: /disk full/ },
+    { name: 'no answer came', post: () => Promise.reject(new TypeError('Failed to fetch')), title: 'The project may not have been synced', words: /could not be reached/ },
+  ].map(({ name, post, title, words }) => ({ name, run: async () => {
+    const ctx = await boot({ post });
+    const timers = useAppTimers(t);
+    try {
+      await go(ctx.window, timers, 'projects');
+      const slot = () => ctx.doc.querySelector('.proj-sync[data-key="k1"]');
+      await waitFor(timers, () => settled(slot()));
+      click(ctx.window, slot().querySelector('button'));
+      const toast = () => ctx.doc.querySelector('#toasts > .toast.err');
+      await waitFor(timers, toast);
+      assert.equal(toast().querySelector('.tt').textContent, title);
+      assert.match(toast().textContent, words);
+      assert.equal(toast().dataset.subject, 'project:k1');
+      ctx.recv({ type: 'projects-changed', action: 'deleted', key: 'k1' });
+      assert.equal(toast(), null);
+    } finally {
+      t.mock.timers.reset();
+    }
+  } })));
 });
 
 test('Sync all POSTs /api/sync/all {mode:ff} and Check origin now POSTs {mode:fetch}; both paint from the answer', async (t) => {

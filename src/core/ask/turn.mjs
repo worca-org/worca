@@ -34,7 +34,7 @@ import { refreshAskMemoryMount } from './memory-deps.mjs';
 import { createUsageTally, noteOfReadMemory, recordMemoryUsage } from '../memory-usage.mjs';
 import { materializeSkillMount } from '../skills-registry/mount.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
-import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
+import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames, codexMemoryLine } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { createProposalChecker, replacesRefused, PROPOSAL_TOOLS } from './proposal-check.mjs';
 import { validateRunSequence } from './sequence-proposal.mjs';
@@ -56,7 +56,6 @@ import { validateEnvProposal } from './env-proposal.mjs';
 import { scriptApprovalCard } from './script-approval.mjs';
 import { defaultScriptDeps } from './script-deps.mjs';
 import { claimFileForAgent } from '../agent-user.mjs';
-import { DESIGN_ID_RE } from '../design/ids.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { createWebValidator } from './web-proposal.mjs';
@@ -70,13 +69,12 @@ import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
-import { composerCardFrom } from './composer-payload.mjs';
+import { SURFACES, onSurfaceResult } from './surfaces.mjs';
 import { scriptNodesForThread } from './composer-deps.mjs';
 import { askLimits, ASK_LIMITS } from './limits.mjs';
 import { chatDescriptor, chatEngineGate } from '../engines/chat.mjs';
 import { VANISHED_RE } from '../engines/session-errors.mjs';
 import { chatModelRates } from './chat-price.mjs';
-import { codexMemoryLine } from './prompt.mjs';
 import { RUN_EVENT_NOT_APPLIED, RUN_EVENT_PARENT_REFUSED, capTurnLimits } from './run-events.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
@@ -92,6 +90,42 @@ import { setPendingCardComments, clearPendingCardComments } from '../diff-commen
 import { recordClaudeLimit } from '../usage-limits.mjs';
 
 export function createAskTurn(opts) { return new AskTurn(opts); }
+
+/**
+ * One turn's bridges to this process, each with its token: the relay that runs the turn's tools here, or the terminal, the
+ * proxy and the tabs for the turn's own tool child. Agent mode never rides the relay: relay mode is agent isolation, where
+ * the terminal refuses agent callers. When a later one cannot open, the opened ones are closed and the error goes on.
+ * @param {{agentRelay?:Function|null, commandBridge?:Function|null, proxyBridge?:Function|null, tabsBridge?:Function|null}} d
+ * @param {{threadId:string, agentMode:boolean, relayArgs:object}} o  relayArgs: what the relay needs beside the thread
+ * @returns {{relay:object|null, commands:object|null, proxyBridge:object|null, tabsBridge:object|null, disposeAll:() => void}}
+ */
+export function openTurnBridges(d, { threadId, agentMode, relayArgs }) {
+  const opened = [];
+  const open = (opener, args = {}) => {
+    const bridge = opener ? opener({ threadId, ...args }) : null;
+    if (bridge) opened.push(bridge);
+    return bridge;
+  };
+  // splice: a second call finds nothing left to close.
+  const disposeAll = () => { for (const bridge of opened.splice(0)) { try { bridge.dispose(); } catch { /* already gone */ } } };
+  try {
+    const relay = open(d.agentRelay, relayArgs);
+    if (relay) return { relay, commands: null, proxyBridge: null, tabsBridge: null, disposeAll };
+    return { relay, commands: open(agentMode ? d.commandBridge : null), proxyBridge: open(d.proxyBridge), tabsBridge: open(d.tabsBridge), disposeAll };
+  } catch (err) {
+    disposeAll();
+    throw err;
+  }
+}
+
+/** What the turn's MCP config is built from (spawn.mjs buildMcpConfig, which leaves out each part that is null): the
+ *  turn's own values and its open bridges, plus what run() works out for it (`more`). */
+const turnMcpSpec = (turn, more) => ({
+  threadId: turn.threadId, reader: turn.reader, web: turn.web, engine: turn.engine, model: turn.model, widgets: turn.widgets, turnOrigin: turn.turnOrigin,
+  extraServers: turn.mcp ? turn.mcp.servers : null,
+  relay: turn.relay, commands: turn.commands, proxy: turn.proxyBridge, tabs: turn.tabsBridge,
+  ...more,
+});
 
 // worca Chat P2 (review P2-1): what a sub-agent's chat-action call asked for, in the "Not applied: …" notice.
 const SUB_ACTION_WORDS = Object.freeze({ change_setting: 'change a setting', pause_run: 'pause a run', resume_run: 'resume a run',
@@ -225,13 +259,13 @@ class AskTurn extends EventEmitter {
     // Next-prompt suggestion (ask-suggestion): the server sets it for a user's message (never an event turn). Off by
     // default, so a turn built without it — every test fixture — never spawns the suggestion call.
     this.suggest = suggest === true;
-    // A chat with a design (Design P5): its design tools' results go to deps.designAction (_onDesignAction); it stays a
-    // plain chat otherwise. surfaceLocked: the Workflows chat — no Ask cards, no sign-in probe, no Task built-in, no
+    // A chat with a design (Design P5): what its design tools answer counts (surfaces.mjs); it stays a plain chat
+    // otherwise. surfaceLocked: the Workflows chat — no Ask cards, no sign-in probe, no Task built-in, no
     // suggestion.
     this.design = design === true;
     // Design P8 (L8.10): a locked-down Design chat's {workDir, projectDir?}, extra read roots of read_file / grep / glob.
     this.designRoots = designRoots && typeof designRoots === 'object' && !Array.isArray(designRoots) ? designRoots : null;
-    this.surfaceLocked = !!this.composer;
+    this.surfaceLocked = SURFACES.some((s) => s.locks && !!this[s.id]);   // the options above carry the rows' ids
     // Chat widgets (plan 01 C9): the server decided whether this turn has them (D3; every chat but the workflow
     // editor's), and who started it (D4: 'person', 'event', 'run-event'). Both reach the tool server: the per-turn
     // config, or the relay under isolation.
@@ -328,11 +362,11 @@ class AskTurn extends EventEmitter {
       lookupTask: deps.lookupTask === undefined ? lookupTask : deps.lookupTask,
       trackRun: deps.trackRun ?? null,
       awaySwitch: deps.awaySwitch ?? null,
-      // worca Chat P2: (req, {threadId}) => {ok, block?:{state, card}, notice?} — ui/server.mjs askChatActions.apply. null = none.
+      // worca Chat P2: (req, {threadId}) => {ok, block?:{state, card}, notice?} — ui/server/ask-tools.mjs askChatActions.apply. null = none.
       chatAction: deps.chatAction ?? null,
       // Design P5: (requested, {threadId}) => {ok:true, block:{id, state, card}, posted?(added)} | {ok:false, notice}. null = none.
       designAction: deps.designAction ?? null,
-      // Conversation chips: (refs) → resolved chip entries (ui/server.mjs resolveAskMentions). null = none.
+      // Conversation chips: (refs) → resolved chip entries (ui/server/ask-context.mjs resolveAskMentions). null = none.
       resolveMentions: deps.resolveMentions ?? null,
       generateTitle: deps.generateTitle ?? generateTitle,
       generateSuggestion: deps.generateSuggestion ?? generateSuggestion,
@@ -589,7 +623,7 @@ class AskTurn extends EventEmitter {
     if (block) this._persistBlocks();
   }
 
-  /** track_run's card (D3/D4): the MCP child only resolved the id — deps.trackRun (ui/server.mjs askTrackRun)
+  /** track_run's card (D3/D4): the MCP child only resolved the id — deps.trackRun (ui/server/ask-followers.mjs askTrackRun)
    *  links the run to this thread and follows a live one; this mints ONE stateless progress card per pipeline
    *  per reply (older replies keep theirs — every card derives what it shows). */
   async _onTrackRun(input, isError) {
@@ -664,43 +698,6 @@ class AskTurn extends EventEmitter {
       ? this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: r.block.state || 'applied', card: r.block.card })
       : this.reducer.addBlock({ kind: 'notice', text: (r && r.notice) || 'Could not do that: unknown error' });
     if (block) this._persistBlocks();                          // null after finish() — too late for this reply
-  }
-
-  /** Design P5: a Design chat tool's RESULT. The child validated; design_questions becomes an `asking` card here, and
-   *  start_design_build / change_design go to deps.designAction (the design registry), whose card lands on this reply
-   *  — then posted(added) runs after the store write — or whose refusal becomes a notice row. An isError result or a
-   *  child refusal already reached the model as text. */
-  async _onDesignAction(name, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    if (!out || out.ok !== true) return;
-    const d = this.deps;
-    if (name === 'design_questions') {
-      // The card names the design it asks about (several designs per chat): its answer makes that design active.
-      const about = typeof out.designId === 'string' && DESIGN_ID_RE.test(out.designId) ? { designId: out.designId } : {};
-      const added = this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'asking',
-        // `fields` asked: the card carries its compiled form (design-payload.mjs compileDesignFields) instead of questions.
-        card: out.form && typeof out.form === 'object'
-          ? { type: 'design-questions', heading: out.heading, form: out.form, summary: out.heading, ...about }
-          : { type: 'design-questions', heading: out.heading, questions: out.questions, summary: out.heading, ...about } });
-      if (added) this._persistBlocks();
-      return;
-    }
-    if (typeof d.designAction !== 'function' || !out.requested) return;
-    let r;
-    try { r = await d.designAction(out.requested, { threadId: this.threadId }); }
-    catch (err) { r = { ok: false, notice: `Could not start the build: ${err?.message || err}` }; }
-    if (r && r.ok && r.block) {
-      // Once _complete began (a stop, a limit or CLI-error exit), the reply's next store write is finishMessage, after
-      // this: the card goes in as its own row (posted(false)), so the receipt finds it when posted runs (M4).
-      const added = this._completed ? null
-        : this.reducer.addBlock({ kind: 'card', id: r.block.id, state: r.block.state, card: r.block.card });
-      if (added) this._persistBlocks();                        // null after finish() — too late for this reply
-      if (typeof r.posted === 'function') r.posted(Boolean(added));
-      return;
-    }
-    if (this.reducer.addBlock({ kind: 'notice', text: (r && r.notice) || 'Could not start the build.' })) this._persistBlocks();
   }
 
   /**
@@ -816,22 +813,13 @@ class AskTurn extends EventEmitter {
     this._persistBlocks();
   }
 
-  /** Workflows chat (D13): a composer tool's RESULT becomes a card the dock applies — canvas-edit (applied at
-   *  once, inline Undo), workflow-build (Apply to canvas), agent-draft / script-draft (Save). Errors stay tool rows. */
-  async _onComposerResult(name, text, isError) {
-    if (isError) return;
-    let out = null;
-    try { out = JSON.parse(text); } catch { out = null; }
-    // The chat read the commands redacted; the card shows, and its Save confirms, the real ones. When they cannot be read
-    // the card keeps the redacted list, and the Save (409 SCRIPTS_UNCONFIRMED) answers with the real one to confirm.
-    if (!this.composer && Array.isArray(out?.scriptNodes) && out.scriptNodes.length) {
-      try { out = { ...out, scriptNodes: await this.deps.scriptNodesForThread(this.threadId, out.workflow?.nodes) }; } catch { /* the redacted list stays */ }
-    }
-    // An Ask chat (no composer session) stamps its pinned scope on a graph card: its Save event names that target.
-    const card = composerCardFrom(name, out, this.composer, this.composer ? {} : { target: this.pinnedScope });
-    if (!card) return;
-    if (!this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card })) return;   // finished reducer
-    this._persistBlocks();
+  /** What a surface's tool answered (surfaces.mjs) goes on this reply, stored at once. */
+  _onSurfaceResult(call) {
+    return onSurfaceResult({
+      threadId: this.threadId, deps: this.deps, composer: this.composer, pinnedScope: this.pinnedScope,
+      addBlock: (block) => { const added = this.reducer.addBlock(block); if (added) this._persistBlocks(); return added; },   // null after finish(): too late for this reply
+      ended: () => this._completed,
+    }, call);
   }
 
   /** RESULT: re-validate the returned shape in the parent (assemble, validateGraph, match, buildProposal) and flip the block. */
@@ -936,7 +924,7 @@ class AskTurn extends EventEmitter {
       onToolSeen: ({ name, input }) => this._onToolSeen(name, input),
       onWorkflowStart: this.surfaceLocked ? null : ({ toolUseId, input }) => this._onWorkflowStart(toolUseId, input),
       onWorkflowResult: ({ toolUseId, text, isError }) => this._onWorkflowResult(toolUseId, text, isError),   // the hook's `input` is not needed here: the card is rebuilt from `out`
-      onComposerResult: ({ name, text, isError }) => this._onComposerResult(name, text, isError),
+      onComposerResult: (call) => this._onSurfaceResult(call),   // in every chat: an Ask chat drafts agents, scripts and workflows too
       onTrackRun: this.surfaceLocked ? null : ({ input, isError }) => this._onTrackRun(input, isError),
       onRunCommand: ({ text, isError }) => this._onRunCommand(text, isError),
       onShowFiles: ({ text, isError }) => this._onShowFiles(text, isError),
@@ -945,14 +933,14 @@ class AskTurn extends EventEmitter {
       ...Object.fromEntries(PROPOSAL_KINDS.map((kind) => [kind.hook, (call) => this._onCardProposal(kind, call)])),
       onScopeSwitch: this.surfaceLocked ? null : ({ input, text, isError }) => this._onScopeSwitch(input, text, isError),
       onQuestion: this.surfaceLocked ? null : ({ input, text, isError }) => this._onQuestion(input, text, isError),
-      onDesignAction: this.design ? ({ name, text, isError }) => this._onDesignAction(name, text, isError) : null,
+      onDesignAction: this.design ? (call) => this._onSurfaceResult(call) : null,
       // pause / resume / skip / mark-read in the child → the server's schedules-changed frames.
       onScheduleMutation: (e) => { try { this.deps.onScheduleMutation(e); } catch { /* a broken sink never breaks the turn */ } },
       // The MCP child cannot broadcast; the parent turns its comment writes into
       // the same poke the REST routes emit.
       onCommentMutation: (e) => { try { this.deps.onCommentMutation(e); } catch { /* a broken sink never breaks the turn */ } },
       // Same shape for worktrees: open/remove/navigate in the child → the server
-      // broadcasts the thread's worktree envelope (ui/server.mjs emitAskWorktrees).
+      // broadcasts the thread's worktree envelope (ui/server/ask-threads.mjs emitAskWorktrees).
       onWorktreeMutation: (e) => { this._worktreeMutated = true; try { this.deps.onWorktreeMutation(e); } catch { /* a broken sink never breaks the turn */ } },
       // ...and for memory: a remember/forget in the child becomes the server's memory-changed frame.
       onMemoryMutation: (e) => { try { this.deps.onMemoryMutation(e); } catch { /* a broken sink never breaks the turn */ } },
@@ -1328,6 +1316,7 @@ class AskTurn extends EventEmitter {
     });
     let timer = null;
     let mcpConfigPath = null;
+    let bridges = null;
     let out;
     // propose_run's per-agent picks check Claude Code's sign-in: asked now, so a probe overlaps the mounts below. The
     // Workflows chat proposes no runs and never asks. Never rejects.
@@ -1365,11 +1354,9 @@ class AskTurn extends EventEmitter {
       // A Codex turn's set skills (#635): this message's mount folder only, read through read_file for this turn only.
       const skillRoot = this.lockedDown && this.skills && this.skillMount ? this._skillBase : null;
       const designRoots = this.lockedDown ? this.designRoots : null;
-      this.relay = d.agentRelay ? d.agentRelay({ threadId: this.threadId, reader: this.reader || null, web: this.web, widgets: this.widgets, turnOrigin: this.turnOrigin, ...(this.lockedDown ? { model: this.model } : {}), ...(skillRoot ? { skillRoot } : {}), ...(designRoots ? { designRoots } : {}) }) : null;
-      // Agent mode never rides the relay: relay mode is agent isolation, where the terminal refuses agent callers.
-      this.commands = !this.relay && this.agentMode && d.commandBridge ? d.commandBridge({ threadId: this.threadId }) : null;
-      this.proxyBridge = !this.relay && d.proxyBridge ? d.proxyBridge({ threadId: this.threadId }) : null;
-      this.tabsBridge = !this.relay && d.tabsBridge ? d.tabsBridge({ threadId: this.threadId }) : null;
+      bridges = openTurnBridges(d, { threadId: this.threadId, agentMode: this.agentMode,
+        relayArgs: { reader: this.reader || null, web: this.web, widgets: this.widgets, turnOrigin: this.turnOrigin, ...(this.lockedDown ? { model: this.model } : {}), ...(skillRoot ? { skillRoot } : {}), ...(designRoots ? { designRoots } : {}) } });
+      ({ relay: this.relay, commands: this.commands, proxyBridge: this.proxyBridge, tabsBridge: this.tabsBridge } = bridges);
       // One sign-in answer per turn: handed to the MCP child (spawn.mjs WORCA_ASK_CLAUDE_AUTH) and used by _onProposal,
       // so the model and the card get one verdict however long the turn runs. A relayed chat runs its tools here, in
       // this process (preflight's cache), so its child gets nothing.
@@ -1378,7 +1365,7 @@ class AskTurn extends EventEmitter {
       await d.fs.writeFile(
         mcpConfigPath,
         // MCP registry §9.2: the copies ride after `worca` — refs only (`${MCPSECRET_…}`); the values go in spawnEnv.
-        JSON.stringify(d.buildMcpConfig({ homeBase, threadId: this.threadId, serverPath: d.serverPath, git: d.gitAvailable(), ...(claudeAuth ? { claudeAuth } : {}), ...(this.reader ? { reader: this.reader } : {}), ...(this.relay ? { relay: this.relay } : {}), ...(this.web ? { web: this.web } : {}), ...(this.mcp ? { extraServers: this.mcp.servers } : {}), ...(this.commands ? { commands: this.commands } : {}), ...(this.proxyBridge ? { proxy: this.proxyBridge } : {}), ...(this.tabsBridge ? { tabs: this.tabsBridge } : {}), ...(this.lockedDown ? { engine: this.engine, model: this.model } : {}), ...(skillRoot ? { skillRoot } : {}), ...(designRoots ? { designRoots } : {}), ...(this.widgets ? { widgets: true } : {}), ...(this.turnOrigin ? { turnOrigin: this.turnOrigin } : {}) }), null, 2),
+        JSON.stringify(d.buildMcpConfig(turnMcpSpec(this, { homeBase, serverPath: d.serverPath, git: d.gitAvailable(), claudeAuth, skillRoot, designRoots })), null, 2),
         // Never a key value (webKeyVar: the key rides the process env). A relayed turn runs as
         // the person's agent user (agent-pool.mjs), which reads this file through its group. It
         // carries this turn's relay token: with a pool the file goes to that user's own group (worca
@@ -1413,10 +1400,8 @@ class AskTurn extends EventEmitter {
       if (timer != null) d.clearTimeout(timer);
       if (mcpConfigPath) await d.fs.unlink(mcpConfigPath).catch(() => {});
       if (this._skillBase) { try { await d.removeSkillMount(this._skillBase); } catch { /* best effort: the thread's folder goes with the thread */ } }
-      if (this.relay) { try { this.relay.dispose(); } catch { /* already gone */ } this.relay = null; }
-      if (this.commands) { try { this.commands.dispose(); } catch { /* already gone */ } this.commands = null; }
-      if (this.proxyBridge) { try { this.proxyBridge.dispose(); } catch { /* already gone */ } this.proxyBridge = null; }
-      if (this.tabsBridge) { try { this.tabsBridge.dispose(); } catch { /* already gone */ } this.tabsBridge = null; }
+      if (bridges) bridges.disposeAll();
+      this.relay = this.commands = this.proxyBridge = this.tabsBridge = null;
       // Memory usage: ONE merge per turn (an Ask turn is one execution). Best-effort: a failure costs the counts only.
       if (this._memoryReads.size) {
         try { await d.recordMemoryUsage(this._memoryReads.events()); }

@@ -71,6 +71,11 @@ export function bulkBody(action, targets) {
   return { action, targets: targets.filter((t) => !t.members).map(ref), groups };
 }
 
+/** The body of Archive and Delete: just the runs of the plan the person was asked about. One it skips is not sent, for it can
+ *  have ended since. `unapplied`: those whose only copy of their work the confirm named; the server leaves any other that holds one. */
+export const planBody = ({ action, apply, cancel }) => ({ action, targets: [...apply, ...cancel].map(ref), groups: [],
+  unapplied: apply.filter((t) => t.unapplied).map((t) => t.pipelineId) });
+
 /** Group N's runs: every selected pipeline (a group row's members), deduped, with its title. */
 export function pipelineTargets(targets) {
   const out = new Map();

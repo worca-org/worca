@@ -9,13 +9,12 @@ import { pinpointCwd, pinpointModel, runPinpoint, validatePinpointInput } from '
 import { JobModelRefusal } from '../../../src/core/model-roles.mjs';
 import { CLAUDE_SIGNED_OUT_MESSAGE } from '../../../src/core/preflight.mjs';
 import { worcaHome } from '../../../src/core/projects.mjs';
-import { badRequest, brokerStartRefusal } from '../../server.mjs';
-import { sendError } from '../http.mjs';
+import { badRequest, sendError } from '../http.mjs';
 
 /** The route's seams, read only inside the handler (tests swap them): mock mode, the model pick, the spawn. */
 export const pinpointDeps = { mock: () => mockEnabled({}), model: pinpointModel, run: undefined };
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // POST /api/pinpoint  -> Pinpoint (#669): Explain / Alternatives on a selected span.
@@ -57,7 +56,7 @@ app.post('/api/pinpoint', async (req, res) => {
       if (err instanceof JobModelRefusal) return res.status(409).json({ code: err.code, error: err.message, role: err.role });
       return sendError(res, err);
     }
-    const refusal = await brokerStartRefusal(req, [pick.model || '']);
+    const refusal = await ctx.brokerStartRefusal(req, [pick.model || '']);
     if (refusal) return res.status(409).json({ error: refusal, code: 'credential-missing' });
   }
   res.status(200);

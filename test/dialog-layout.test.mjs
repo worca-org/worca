@@ -26,7 +26,7 @@ const NO_FOOT = new Set(['#viewer-card']);
 const INNER_OK = ['.export-plan', '.export-pr-preview > pre', '.proj-bulk-list', '.report-modal #report-preview', '.viewer', '.artifact-view'];
 
 // The JS builders' modal and column classes, as they build them (branch-sync.mjs:432/530, folder-changes.mjs:123,
-// schedule-sheet.mjs:152, scheduled-runs/schedule-dialog.mjs:312, setup-assistant/guide.mjs, modal-guard.mjs:152, app.js openModelEditorDialog → #mv-editor-host), so the CSS census
+// schedule-sheet.mjs:152, scheduled-runs/schedule-dialog.mjs:312, setup-assistant/guide.mjs, modal-guard.mjs:152, models/model-dialog.mjs openModelEditorDialog → #mv-editor-host), so the CSS census
 // covers the JS-built dialogs too. The builders' real output is pinned by the extended suites below.
 const REGIONS = '<div class="dlg-head"></div><div class="dlg-body"></div><div class="dlg-foot"></div>';
 page.body.insertAdjacentHTML('beforeend', `
@@ -195,7 +195,7 @@ test('no rule re-enables card scrolling (static and JS-built), and only bounded 
 });
 
 test('already-pinned dialogs keep their own head outside their scroller', () => {
-  // Add model's step 2 (the import inside it), laid out as app.js showAddList does: the list scrolls in its own box,
+  // Add model's step 2 (the import inside it), laid out as models/add-model-flow.mjs showAddList does: the list scrolls in its own box,
   // under the pinned head.
   const step2 = renderAddStep2({ provider: 'copilot' }, { doc: page });
   layoutDialog(step2, { head: [step2.querySelector(':scope > .mdl-add-head')], foot: [step2.querySelector(':scope > .mdl-add-foot')] });

@@ -10,13 +10,14 @@ export function conflictShare(rows, key) {
 }
 export const fmtShare = (s) => `${s.conflicted}/${s.total} (${s.pct}%)`;
 
-/** ui/server.mjs plus every ui/routes/**.mjs of one tree (the indexes too), as { path, text }. */
+/** ui/server.mjs plus every ui/server/**.mjs and ui/routes/**.mjs of one tree (the indexes too), as { path, text }. */
 export function codeFiles(dir) {
   const files = [{ path: 'ui/server.mjs', text: readFileSync(join(dir, 'ui/server.mjs'), 'utf8') }];
-  const routes = join(dir, 'ui/routes');
-  if (existsSync(routes)) {
-    for (const f of readdirSync(routes, { recursive: true }).map((n) => String(n).split('\\').join('/')).filter((n) => n.endsWith('.mjs')).sort()) {
-      files.push({ path: `ui/routes/${f}`, text: readFileSync(join(routes, f), 'utf8') });
+  for (const top of ['ui/server', 'ui/routes']) {
+    const from = join(dir, top);
+    if (!existsSync(from)) continue;
+    for (const f of readdirSync(from, { recursive: true }).map((n) => String(n).split('\\').join('/')).filter((n) => n.endsWith('.mjs')).sort()) {
+      files.push({ path: `${top}/${f}`, text: readFileSync(join(from, f), 'utf8') });
     }
   }
   return files;

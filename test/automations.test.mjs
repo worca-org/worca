@@ -1230,7 +1230,7 @@ test('graduation runs once: a second call is ran:false and a rule turned on in b
   assert.equal(listRules()[0].enabled, true);
 });
 
-test('graduation: no rules changes nothing but the marker; no store_meta is ran:false; a throwing write leaves rules on and no marker', () => {
+test('graduation: no rules changes nothing but the marker; no store_meta or no rules table is ran:false; a throwing write leaves rules on and no marker', () => {
   assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: true, wasOn: false, rulesOff: 0, eventsSettled: 0 });
   assert.equal(markerOf().rulesOff, 0);
   getDb().exec("DELETE FROM store_meta WHERE key = 'automations-graduated'");
@@ -1241,9 +1241,11 @@ test('graduation: no rules changes nothing but the marker; no store_meta is ran:
   finally { db.exec('ALTER TABLE automation_events_gone RENAME TO automation_events'); }
   assert.equal(getRule(r.id).enabled, true);
   assert.equal(markerOf(), null);
-  db.exec('ALTER TABLE store_meta RENAME TO store_meta_gone');
-  try { assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: false }); }
-  finally { db.exec('ALTER TABLE store_meta_gone RENAME TO store_meta'); }
+  for (const table of ['store_meta', 'automation_rules']) {
+    db.exec(`ALTER TABLE ${table} RENAME TO ${table}_gone`);
+    try { assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: false }, table); }
+    finally { db.exec(`ALTER TABLE ${table}_gone RENAME TO ${table}`); }
+  }
 });
 
 test('after graduation a tick polls no host; an approval of a formerly waiting event starts nothing; turning a rule on does not replay', async () => {
@@ -1270,5 +1272,5 @@ test('server boot: graduateAutomations runs after migrateSecretVaultFlag, before
   const runner = at('if (!automationsHeld) automations.runner.start()', grad);
   assert.ok(at('server.listen(PORT', grad) > grad && at('server.listen(PORT', grad) < runner);
   assert.equal(src.split('if (automationsHeld) return notFound();').length - 1, 2);
-  assert.ok(!src.includes("flagEnabled('gitAutomations')"));
+  assert.ok(!readServerSource().includes("flagEnabled('gitAutomations')"));
 });

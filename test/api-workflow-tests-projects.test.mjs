@@ -256,7 +256,7 @@ test('a whole project test: the plan\'s disk, the progress phases, then what cha
     'at most the limit, cut at a whole line');
   const t = (await import('../src/core/workflow-tests/store.mjs')).readTry(v.tryId);
   const { existsSync } = await import('node:fs');
-  // worcaHome() is <WORCA_HOME>/.worca-cc (src/core/projects.mjs)
+  // worcaHome() is <WORCA_HOME>/.worca-cc (src/core/home.mjs)
   assert.equal(existsSync(join(homeDir, '.worca-cc', 'runs', t.pipelineId)), false, 'the checkout and run folder are gone after the checks');
 });
 

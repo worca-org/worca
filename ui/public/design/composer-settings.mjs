@@ -6,6 +6,7 @@
 // picker's menu opens beside it as its submenu (create the pickers with `parent: settings.panel`). No state of its own:
 // the pickers and the switches stay the caller's. The Pictures row (createPicturesRow) keeps one state, the last good
 // answer of GET /api/images; the chat dock's Sound row (createSoundRow) the last good answer of the design's sound.
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { createFlyout } from '../side-flyout.mjs';
 import { icon } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
@@ -210,7 +211,7 @@ export function createSoundRow({ doc, fetch: fetchFn, designId, kind, onResult =
     const said = body && typeof body.error === 'string' ? body.error.trim() : '';
     if (status === 201) onResult({ close: true, note: '' });
     else if (said) onResult({ close: true, note: said });
-    else onResult({ close: status === 409, note: `Sound was not opened (HTTP ${status}).` });
+    else onResult({ close: status === 409, note: status ? `Sound was not opened (HTTP ${status}).` : `Sound may not have been opened. ${UNREACHABLE_DETAIL}` });
   });
 
   paint();

@@ -206,6 +206,11 @@ test('readServerSource on a split tree: the server, then every area file in inde
   assert.equal(readServerSource(ui), '// server\n\n// ask\n\n// search-index: an area, not an index\n');
   assert.equal(readServerSource(ui, { routes: false }), '// server\n', 'routes:false is exactly the server file');
   assert.equal(readServerSource(ui, {}), readServerSource(ui), 'the default still appends the routes');
+  mkdirSync(join(ui, 'server'));
+  writeFileSync(join(ui, 'server/runs.mjs'), '// runs\n');
+  writeFileSync(join(ui, 'server/context.mjs'), '// context\n');
+  assert.equal(readServerSource(ui), '// server\n\n// context\n\n// runs\n\n// ask\n\n// search-index: an area, not an index\n', 'its own modules follow the server file, by name');
+  assert.equal(readServerSource(ui, { routes: false }), '// server\n', 'routes:false leaves them out too');
   rmSync(ui, { recursive: true, force: true });
 });
 

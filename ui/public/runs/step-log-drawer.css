@@ -3,7 +3,7 @@
    bottom of the viewport so the graph stays in view above it. Height: dragged / arrow keys on
    the handle (--wf-log-h, kept per browser), else 40% of the viewport within 200–480px.
    z-index 10: above the graph's zoom cluster (.gv-nav, 6), below menus and modals. */
-.wf-log-drawer{position:sticky;bottom:0;z-index:10;flex:none;margin-top:14px;display:flex;flex-direction:column;
+.wf-log-drawer{position:sticky;bottom:0;z-index:var(--z-sticky);flex:none;margin-top:14px;display:flex;flex-direction:column;
   height:var(--wf-log-h,clamp(200px,40vh,480px));background:var(--panel);border:1px solid var(--line);
   border-radius:var(--r-card) var(--r-card) 0 0;box-shadow:var(--shadow-dock);}
 .wf-log-drawer[hidden]{display:none;}

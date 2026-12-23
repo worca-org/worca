@@ -50,7 +50,7 @@
 .mk-sheet-foot:empty,.mk-dialog-foot:empty{display:none;}
 .mk-close{flex:none;}
 .mk-dialog-head > .mk-dlg-close{margin-left:auto;flex:none;}
-.viewer-modal.mk-dialog-host{z-index:52;background:var(--scrim-soft);}
+.viewer-modal.mk-dialog-host{z-index:calc(var(--z-modal) + 2);background:var(--scrim-soft);}
 .mk-dialog{width:min(520px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;background:var(--panel);border-radius:var(--r-card);box-shadow:var(--shadow-pop);}
 .mk-dialog[data-width="sm"]{width:min(420px,100%);}
 .mk-dialog[data-width="lg"]{width:min(600px,100%);}
@@ -61,7 +61,7 @@
 .mk-dialog .btn-danger{background:var(--red-ink-strong);color:var(--panel);}
 .mk-dialog .btn-danger:hover:not(:disabled){background-color:var(--danger-solid-hover);color:var(--panel);}
 /* A ⋯ menu (menu.mjs appends to <body>, z 45) opened from a sheet or dialog floats above it; #confirm-modal (60) stays on top. */
-body:has(> .mk-layer:not(.hidden)) > .wfv-menu{z-index:58;}
+body:has(> .mk-layer:not(.hidden)) > .wfv-menu{z-index:calc(var(--z-modal) + 8);}
 .wfv-menu-ic{color:var(--ink-2);}
 .wfv-menu-item.is-danger{color:var(--red-ink-strong);}
 .wfv-menu-item.is-danger .wfv-menu-ic{color:inherit;}

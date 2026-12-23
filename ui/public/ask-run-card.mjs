@@ -1,6 +1,6 @@
 // ui/public/ask-run-card.mjs — one run snapshot's shape and words for the chat. Two producers feed the same shape:
 // app.js askRunSnapshot(r) (live, from the run model) and snapshotFromState(state) here (REST rowToState). Pure, no
-// fetch, no timers. runPill mirrors app.js statusPill/activeCopy so a pill and the Running list never disagree on a
+// fetch, no timers. runPill mirrors runs/step-model.mjs statusPill/activeCopy so a pill and the Running list never disagree on a
 // family (one wording deviation: the question state reads "Waiting for your answer", the request's own name for it).
 // The large progress card that lived here went with chat flow C18: a run in the chat is one line
 // (chat/run-line-row.mjs), and its card beside the chat says the rest (chat/run-card-view.mjs).
@@ -13,15 +13,15 @@ import { pauseWord } from '../../src/shared/pause-words.mjs';
 import { workModeOf } from './run-kind.mjs';
 
 export const PROGRESS_CARD_TYPE = 'progress';
-/** The statuses a run of the chat is over in; app.js isTerminalStatus asks the same list. */
+/** The statuses a run of the chat is over in; runs/step-model.mjs isTerminalStatus asks the same list. */
 export const TERMINAL_RUN_STATUS = TERMINAL_SET;
-/** app.js isLive's status arm: a run that is scheduling work. A REST row carries no pendingQuestion. */
+/** runs/step-model.mjs isLive's status arm: a run that is scheduling work. A REST row carries no pendingQuestion. */
 const LIVE_STATUS = new Set(['starting', 'running', 'pausing']);
-/** The six manifest colours the view's h-* / --c vocabulary knows (style.css .gv-world .h-*; app.js PILL_FAMILIES). */
+/** The six manifest colours the view's h-* / --c vocabulary knows (style.css .gv-world .h-*; runs/step-model.mjs PILL_FAMILIES). */
 const NODE_COLORS = new Set(['violet', 'blue', 'green', 'red', 'peach', 'amber']);
 
 /** Chat P3 (U10): the active nodes with what the chat run card's agent chips show — the node's model (the run's
- *  manifest cell, as app.js activeNodes reads it) named through `modelLabel` (app.js: the catalog label; REST: the
+ *  manifest cell, as runs/step-model.mjs activeNodes reads it) named through `modelLabel` (app.js: the catalog label; REST: the
  *  raw id) and the cycle the in-flight execution is on (its ledger ordinal). [] without a decor bag. */
 export function activeAgents(decor, stepper, { modelLabel = null } = {}) {
   if (!decor || !Array.isArray(decor.activeNodes)) return [];
@@ -46,7 +46,7 @@ function liveFacts(live) {
   return out;
 }
 
-/** A frozen snapshot from GET /api/ask/runs/:id `state` (artifacts.mjs rowToState). null for a non-object.
+/** A frozen snapshot from GET /api/ask/runs/:id `state` (runs/run-state.mjs rowToState). null for a non-object.
  *  `extras` is the same response's `extras` (Chat P3): a finished run's results.json counts + top files, its last
  *  (newest) artifacts and its PR — null / false when absent. `live` is the same response's `live` (chat flow C7):
  *  what the server holds of a live run, laid over `run` (liveFacts). */
@@ -54,7 +54,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
   if (!state || typeof state !== 'object') return null;
   const status = String(state.status || '').toLowerCase();
   const graph = isGraphManifest(state.stepper);
-  // live derives from the status exactly as app.js isLive does for the Running list: a row that is still running
+  // live derives from the status exactly as runs/step-model.mjs isLive does for the Running list: a row that is still running
   // marches its ants and paints unfinished executions active; a paused/finished row is resolved (run-decor's decorFromState).
   const live = LIVE_STATUS.has(status);
   const decor = graph ? decorFromState(state, { live, now }) : null;
@@ -122,7 +122,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
   };
 }
 
-/** {family, text} — app.js statusPill + activeCopy, in the SAME branch order (parked-ness before the question, the question before done/stopped/error). */
+/** {family, text} — runs/step-model.mjs statusPill + activeCopy, in the SAME branch order (parked-ness before the question, the question before done/stopped/error). */
 export function runPill(snap) {
   if (!snap) return { family: 'peach', text: 'Starting' };
   const s = snap.status;

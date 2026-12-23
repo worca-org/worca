@@ -2,7 +2,8 @@
 // turn has a thread. The rule lives in src/core/run-changes.mjs (runChangesCheck), over the thread's run links.
 import { runChangesCheck } from '../run-changes.mjs';
 import { listRunLinks } from './store.mjs';
-import { readPrState, findPipelineRowById } from '../artifacts.mjs';
+import { readPrState } from '../runs/run-record.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { readRunTags } from '../run-tags-store.mjs';
 import { readRunLabels } from '../run-labels-store.mjs';
 

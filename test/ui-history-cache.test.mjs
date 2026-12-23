@@ -72,9 +72,9 @@ test('instant paint from cache before the /api/history fetch resolves, then SWR 
   const ctx = await boot({
     fetchHandler: (url) => (url.endsWith('/api/history') ? deferred : null),
   });
-  // Pre-seed a valid v1 cache BEFORE navigating to Runs.
+  // Pre-seed a valid cache BEFORE navigating to Runs.
   ctx.window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-    v: 1, ts: 1700000000000, ghAvailable: true,
+    v: 2, ts: 1700000000000, ghAvailable: true,
     pipelines: [{ id: 'c1', projectKey: 'k1', projectName: 'K1', title: 'Cached', status: 'done', startedAt: '2026-01-01T00:00:00Z' }],
   }));
   ctx.showRuns();
@@ -107,7 +107,7 @@ test('corrupt/old cache version is busted (no stale paint, key removed) then net
   });
   // Wrong version + a stale row that must NEVER paint.
   ctx.window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-    v: 0, ts: 1, ghAvailable: true,
+    v: 1, ts: 1, ghAvailable: true,
     pipelines: [{ id: 'STALE', projectKey: 'k1', title: 'Stale', status: 'done' }],
   }));
   ctx.showRuns();
@@ -142,7 +142,7 @@ test('writeHistoryCache strips the live pr and retainedWork fields before persis
     { name: 'writeHistoryCache strips the live `pr` field before persisting', run: () => {
       assert.ok(raw, 'a cache was written from the fresh skeleton');
       const parsed = JSON.parse(raw);
-      assert.equal(parsed.v, 1);
+      assert.equal(parsed.v, 2);
       assert.ok(parsed.pipelines.length >= 1);
       assert.ok(parsed.pipelines.every((row) => !('pr' in row)), 'no persisted row carries a live pr');
     } },
@@ -156,7 +156,7 @@ test('writeHistoryCache strips the live pr and retainedWork fields before persis
 });
 
 const CACHED_ROW = { id: 'c1', projectKey: 'k1', projectName: 'K1', title: 'Cached', status: 'done', startedAt: '2026-01-01T00:00:00Z' };
-const seedCache = (window) => window.localStorage.setItem(CACHE_KEY, JSON.stringify({ v: 1, ts: 1700000000000, ghAvailable: true, pipelines: [CACHED_ROW] }));
+const seedCache = (window) => window.localStorage.setItem(CACHE_KEY, JSON.stringify({ v: 2, ts: 1700000000000, ghAvailable: true, pipelines: [CACHED_ROW] }));
 
 test('a successful empty History clears the cache, so the next boot paints no deleted rows', async () => {
   const ctx = await boot({ fetchHandler: (url) => (url.endsWith('/api/history') ? skeleton([]) : null) });

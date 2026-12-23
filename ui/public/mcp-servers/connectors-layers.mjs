@@ -1,8 +1,8 @@
-// ui/public/mcp-servers/connectors-layers.mjs — the Connectors page's pop-ups on the shared Marketplace layers
-// (marketplace/layers.mjs): `modal` (centred .mk-dialog) and `sheet` (right .mk-sheet) keep the open/close/onClose/
+// ui/public/mcp-servers/connectors-layers.mjs — the Connectors page's pop-ups on the shared layers
+// (design-system/layers.mjs): `modal` (centred .mk-dialog) and `sheet` (right .mk-sheet) keep the open/close/onClose/
 // shows/afterClose interface mcp-view.mjs, skill-import.mjs and mcp-server-import.mjs already use; `confirm` is a
 // decision dialog that names what goes and opens on Cancel. Esc, the scrim, focus trap and focus return are the layers'.
-import { createDialog, createSheet } from '../marketplace/layers.mjs';
+import { createDialog, createSheet } from '../design-system/layers.mjs';
 import { icon } from '../icons.mjs';
 import { h as make } from '../dom.mjs';
 

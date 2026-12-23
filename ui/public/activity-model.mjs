@@ -1,5 +1,5 @@
 // ui/public/activity-model.mjs — the top bar's Activity panel: what needs you (dense rows), what happened lately
-// (Recent), and the Activity button's one badge. Pure: app.js adapts its runs (runsLiveItem / runsHistItem, plus
+// (Recent), and the Activity button's one badge. Pure: runs/run-items.mjs adapts the runs (runsLiveItem / runsHistItem, plus
 // `live`) into the plain inputs below; nothing here reads the DOM, fetches or keeps state.
 //
 // Needs you is EXACTLY the Runs badge's rule (runs-list.mjs needsYouItems, which countNeedsYou counts) plus the Design
@@ -8,7 +8,7 @@
 // ("<title> building"), newest first. The badge is the amber Needs you count, else a neutral count of Recent lines
 // newer than the seen marker (the panel's last opening).
 //
-// Inputs: `live` = the Runs list's live items { runId, pipelineId, title, status, ask, unread, … } (overviewRuns),
+// Inputs: `live` = the Runs list's live items { runId, pipelineId, title, status, ask, unread, … } (runs/run-items.mjs runsLiveItem),
 // `history` = History rows { id, projectKey, title, status, … }, `active` = the same item shape for every run
 // liveRuns() holds, `designs` = the open Design builds { designId, title, status, waiting } (design/activity.mjs).
 // A `group` row is a stopped run sequence (`groups`: GET /api/run-groups' groups; plan 04 Δ1: one stop, one item, the
@@ -18,6 +18,7 @@ import { growStopText, isGrowStop, sequenceStopHead } from '../../src/shared/run
 import { fmtUsd } from './graph/run-decor.mjs';
 import { zonedParts, formatInstant } from '../../src/shared/schedule/recurrence.mjs';
 import { relTime as ageOf } from '../../src/shared/format.mjs';
+import { LIVE_BUILD_STATUSES } from '../../src/shared/design-names.mjs';
 
 export const RECENT_MAX = 4;
 export const SEEN_KEY = 'worca-cc.activity.seenAt';
@@ -36,8 +37,6 @@ function splitRuns({ live = [], history = [], active = [], groups = [] } = {}) {
   return { needs, stops: needsYouStops({ groups }, needs), running: active.filter((it) => it && !asking.has(it.runId)) };
 }
 
-const DESIGN_LIVE = ['planning', 'building', 'integrating'];
-
 /** The Design builds' rows (design/activity.mjs items()): a question waiting (named over a pause) or a pause
  *  needs you, a live build runs, anything else is not listed. */
 function designRows(designs = []) {
@@ -51,7 +50,7 @@ function designRows(designs = []) {
     });
     if (waiting > 0) needs.push(row(`${waiting} question${waiting === 1 ? '' : 's'}`, 'need'));
     else if (d.status === 'paused') needs.push(row('Paused', 'need'));
-    else if (DESIGN_LIVE.includes(d.status)) running.push(row('Building', 'run'));
+    else if (LIVE_BUILD_STATUSES.includes(d.status)) running.push(row('Building', 'run'));
   }
   return { needs, running };
 }

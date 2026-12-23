@@ -1,22 +1,16 @@
 // The board geometry of a deck or a video stage (ui/public/design/kind-view.mjs): pure numbers from the mockup's
-// `_layoutView` and `_tileGeom` (canvas/src/engine.js), the kinds the server builds as boards, and the labels a tile
-// grid needs. No DOM.
+// `_layoutView` and `_tileGeom` (canvas/src/engine.js), the nouns of each kind's units, and the labels a tile grid
+// needs. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BOARD_CANVAS, isDeckKind, isBoardKind, unitNoun, boardLayout, stageRegions, boardPost, kindChromeView, cursorLabel,
-  guideSpan, tagSize,
+  BOARD_CANVAS, unitNoun, boardLayout, stageRegions, boardPost, kindChromeView, cursorLabel, guideSpan, tagSize,
 } from '../ui/public/design/kind-view.mjs';
-import { isBoardKind as serverIsBoardKind, isDeckKind as serverIsDeckKind } from '../src/core/design/kinds.mjs';
 
 const close = (a, b, d = 0.01) => assert.ok(Math.abs(a - b) <= d, `${a} vs ${b}`);
 const C = { w: 1920, h: 1080 };
-const KINDS = ['web', 'presentation', 'pitch', 'video', 'document', 'constructor', undefined];
 
-test('the kinds and nouns match the server', () => {
-  assert.deepEqual(['web', 'presentation', 'pitch', 'video', 'document'].map(isBoardKind), ['web', 'presentation', 'pitch', 'video', 'document'].map(serverIsBoardKind));
-  assert.deepEqual(KINDS.map(isBoardKind), KINDS.map(serverIsBoardKind));
-  assert.deepEqual(KINDS.map(isDeckKind), KINDS.map(serverIsDeckKind));
+test('a board tile is 1920 by 1080, and each kind names its units', () => {
   assert.deepEqual(BOARD_CANVAS, C);
   assert.deepEqual([unitNoun('web', 2), unitNoun('web', 1), unitNoun('pitch', 12), unitNoun('presentation', 1), unitNoun('video', 8), unitNoun('video', 1), unitNoun('document', 3), unitNoun('document', 1)], ['sections', 'section', 'slides', 'slide', 'scenes', 'scene', 'sections', 'section']);
 });

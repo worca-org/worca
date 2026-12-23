@@ -268,6 +268,31 @@ test('the History / chat resume path (resumePipeline) shows Resuming… on an in
   ]);
 });
 
+test('Resume in History on a run that already finished: no error, the parked copy ends, and the page follows the fresh row', async () => {
+  const row = { id: 'p1', title: 't', status: 'paused', projectKey: 'k' };
+  const ctx = await bootLive({ fetchHandler: (url) => (url.includes('/api/resume')
+    ? Promise.resolve({ ok: false, status: 400, json: async () => ({ error: 'pipeline is "done", not resumable' }) })
+    : historyArms(row)(url)) });
+  const np = ctx.window.__np;
+  ctx.showHistory();
+  await ctx.settle();
+  ctx.showDetail('k', 'p1');
+  await ctx.settle();
+  np.upsertRun({ runId: 'r1', pipelineId: 'p1', title: 't', projectDir: PROJECT, status: 'paused' });
+  const hash = ctx.window.location.hash;
+  const btn = ctx.window.document.querySelector('#hist-detail .hd-resume');
+  const label = btn.textContent;
+  row.status = 'done';   // it finished while this tab was away: the page still reads paused
+  btn.click();
+  await ctx.settle(12);
+  assert.deepEqual([btn.disabled, btn.textContent, btn.title, btn.dataset.resumeState], [false, label, '', undefined]);
+  assert.deepEqual(toasts(ctx), []);
+  assert.equal(np.getRun('r1').status, 'done');
+  assert.equal(ctx.window.location.hash, hash, 'the person stays on the saved run');
+  const resume = ctx.window.document.querySelector('#hist-detail .hd-resume');
+  assert.ok(!resume || resume.hidden, 'the page read the run again: nothing is left to resume');
+});
+
 test('#1090: the start reply\'s late starting does not undo a running the socket already delivered', async () => {
   const { window } = await bootLive();
   const np = window.__np;

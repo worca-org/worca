@@ -223,7 +223,7 @@ test('event and notice text: applied lists the follow-ups; failed carries the er
 });
 
 test('tool: propose_workspace_change validates in the child, fills a pinned workspace (never for create), and is absent without the bundle', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const t = createAskTools({

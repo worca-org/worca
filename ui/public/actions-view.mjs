@@ -3,6 +3,7 @@
 import { copyButton, copyFromButton } from './copy-button.mjs';
 import { button, h, svg } from './dom.mjs';
 import { icon } from './icons.mjs';
+import { isChangedMember } from '../../src/shared/actions-members.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
 export const TERMINAL = new Set(['exited', 'failed', 'stopped']);
@@ -149,10 +150,6 @@ export function middleClip(text, max = 56) {
   const head = Math.ceil((max - 1) * 0.55);
   return `${s.slice(0, head)}…${s.slice(s.length - (max - 1 - head))}`;
 }
-/** A member the run changed: the only ones the tab offers. `affected: null` means its facts could not
- *  be decided (a legacy run, or one still going) — treat that as changed and offer it, rather than
- *  silently hiding work. Keep in step with the `offered` predicate in ui/server.mjs's actions route. */
-export const isChangedMember = (m) => m.affected !== false && (m.state !== 'no-branch' || m.workMode === 'folder');
 
 /** Ticked when the table first opens: every changed member not already sitting in a folder of your
  *  own, up to five. Past five, one click would start a long setup by accident. */
@@ -869,7 +866,7 @@ export async function releaseCheckout({ api, url, members, external = false, dir
     if (!(await confirm({ title: 'Stop using this folder?', message: ['Running services stop first. ', { strong: dir || 'the folder' }, ' stays exactly as it is.'], confirmLabel: 'Unlink' }))) return null;
     return api('DELETE', url, { members });
   }
-  if (!(await confirm({ title: 'Discard the checkout?', message: 'Running services stop first. Uncommitted changes are saved as a patch in the run\'s files.', danger: true, confirmLabel: 'Discard' }))) return null;
+  if (!(await confirm({ title: 'Discard the checkout?', message: 'Running services stop first. Uncommitted changes are saved as a patch.', danger: true, confirmLabel: 'Discard' }))) return null;
   let r = await api('DELETE', url, { members });
   if (!r.ok && r.data?.code === 'SNAPSHOT_FAILED') {
     if (!(await confirm({ title: 'Saving the uncommitted changes failed', message: 'Discard anyway? Uncommitted changes in the checkout will be lost.', danger: true, confirmLabel: 'Discard anyway' }))) return null;
@@ -958,7 +955,7 @@ export function createActionsController({ runId, scopeQuery, api, ws, host, doc,
   };
   // What a Discard / Unlink did, said in the card (the words the summary card's toast used).
   const released = (external, r) => ({ kind: 'ok', text: external ? 'Folder unlinked. The folder stays as it was.'
-    : `Checkout discarded. ${(r.data?.patches || []).length ? 'Uncommitted changes were saved as a patch in the run\'s files.' : 'Nothing uncommitted needed saving.'}` });
+    : `Checkout discarded. ${(r.data?.patches || []).length ? `Uncommitted changes were saved as a patch: ${r.data.patches.join(', ')}` : 'Nothing uncommitted needed saving.'}` });
 
   const handlers = {
     onCheckout: async (members) => busyWhile(memberKeys('checkout', members),

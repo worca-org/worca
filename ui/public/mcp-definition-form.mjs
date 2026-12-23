@@ -6,13 +6,12 @@
 import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
+import { QUERY_SECRET_RE } from '../../src/shared/secret-names.mjs';
 
 // One "Add …" button: the shared plus icon, never a typed "+" (docs/design-system.md › Button).
 const addBtn = (doc, label, data) => { const b = button(doc, label, { size: 'sm', data }); b.prepend(icon(doc, 'plus', 14)); return b; };
 
 const PLACEHOLDER_RE = /\{([A-Za-z][A-Za-z0-9_]{0,31})\}/g;
-// Mirrors QUERY_SECRET_RE in src/core/mcp-secrets.mjs (test/ui-mcp-definition-form.test.mjs pins the two).
-const QUERY_SECRET_RE = /^(api[-_]?key|key|token|access[-_]?token|secret|password|auth|sig|signature)$/i;
 export const fieldKeyFor = (name) => {
   const k = String(name).replace(/[^A-Za-z0-9_]/g, '_').replace(/^[^A-Za-z]+/, '');
   return (k || 'field').slice(0, 32);

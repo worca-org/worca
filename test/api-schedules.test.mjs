@@ -618,7 +618,7 @@ test('a shaped schedule paused before the upgrade never runs as a plain run: Run
   const req = JSON.parse(db.prepare('SELECT request FROM schedules WHERE id = ?').get(made.scheduleId).request);
   delete req.workflowId;
   db.prepare("UPDATE schedules SET request = ?, status = 'paused' WHERE id = ?").run(JSON.stringify({ ...req, shape: { perspectives: ['product'] } }), made.scheduleId);
-  const { closeOldShaperWork } = await import('../src/core/db.mjs');
+  const { closeOldShaperWork } = await import('../src/core/migrations/old-shaper.mjs');
   closeOldShaperWork(db);
   assert.equal(JSON.parse(db.prepare('SELECT request FROM schedules WHERE id = ?').get(made.scheduleId).request).workflowId, 'wf_shape');
   const runsBefore = db.prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;

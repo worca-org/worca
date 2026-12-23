@@ -195,7 +195,7 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
 
   function open() {
     if (pop) return;
-    pop = mk('div', 'mk-tu-pop mk-tu-movepop');
+    pop = mk('div', 'menu pop mk-tu-pop mk-tu-movepop');
     listEl = mk('div', 'mk-tu-list');
     listEl.id = `${uid}-list`;
     listEl.setAttribute('role', 'listbox');

@@ -171,6 +171,7 @@ test('GET sound file: a listed file, whole and by one range, never cached', asyn
   const late = await raw(`/api/design/${made.id}/sound/files/voice-open.wav`, { range: `bytes=${bytes.length + 10}-` });
   assert.equal(late.status, 416);
   assert.equal(late.headers.get('content-range'), `bytes */${bytes.length}`);
+  assert.deepEqual(['content-type', 'cache-control', 'x-content-type-options'].map((n) => late.headers.get(n)), [null, 'no-store', 'nosniff']);
 
   const music = await raw(`/api/design/${made.id}/sound/files/music.wav`);
   assert.equal(music.status, 200);

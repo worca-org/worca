@@ -1,13 +1,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, chmod } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
-import { countPipelines, listAllPipelines } from '../src/core/artifacts.mjs';
+import { claimForResume, countPipelines, listAllPipelines } from '../src/core/artifacts.mjs';
 import { writeRunManifest, updateRunManifest } from '../src/core/run-manifest.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -51,6 +52,32 @@ test('active statuses refuse archive (RUNNING error code preserved)', async () =
   const { id } = await seedPipeline('/tmp/proj-a', { status: 'running' });
   await assert.rejects(() => archivePipeline({ projectDir: '/tmp/proj-a', id }),
     (e) => e.code === 'RUNNING');
+});
+
+test('a paused run resumed while its archive looks up the pull requests keeps everything: the archive is refused', async () => {
+  const { id, dir } = await seedPipeline('/tmp/proj-a', { status: 'paused', resumePoint: { version: 2 } });
+  const archived = archivePipeline({ projectDir: '/tmp/proj-a', id });
+  assert.equal(claimForResume(id), true, 'the archive has read the row and removed nothing yet');
+  await assert.rejects(archived, (e) => e.code === 'RUNNING');
+  const row = getDb().prepare('SELECT status, archived_at FROM pipelines WHERE id = ?').get(id);
+  assert.deepEqual({ ...row }, { status: 'running', archived_at: null });
+  assert.ok(existsSync(dir), 'the run goes on in its own folder');
+});
+
+test('two archives of one run at the same time: one removes it, the other finds it archived', async () => {
+  const { id } = await seedPipeline('/tmp/proj-a', { status: 'done' });
+  const both = await Promise.all([1, 2].map(() => archivePipeline({ projectDir: '/tmp/proj-a', id })));
+  assert.deepEqual(both.map((r) => !!r.alreadyArchived).sort(), [false, true]);
+});
+
+test('POSIX: an archive that fails half way leaves the run in the list, to archive again', async () => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) return;
+  const { id, dir } = await seedPipeline('/tmp/proj-b', { status: 'paused', resumePoint: { version: 2 } });
+  await chmod(dirname(dir), 0o555);   // the run's folder cannot leave it
+  try { await assert.rejects(archivePipeline({ projectDir: '/tmp/proj-b', id }), (e) => e.code === 'EACCES'); } finally { await chmod(dirname(dir), 0o755); }
+  assert.equal(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(id).archived_at, null);
+  assert.equal((await archivePipeline({ projectDir: '/tmp/proj-b', id })).archived, true);
+  assert.equal(existsSync(dir), false);
 });
 
 test('archive refuses a live worktree retained after a commit failure', async () => {
@@ -97,11 +124,11 @@ test('unknown id returns null (404 mapping preserved)', async () => {
 });
 
 test('archive refuses manifest-only retention (DB stamp lost)', async () => {
-  const retainedDir = tmpDir('worca-retained-manifest-');
+  const { id } = await seedPipeline('/tmp/proj-a', { status: 'done' }); // NO commitFailed in DB
+  const runRoot = join(worcaHome(), 'runs', id);
+  const retainedDir = join(runRoot, 'repos', 'proj-a');
   try {
-    const { id } = await seedPipeline('/tmp/proj-a', { status: 'done' }); // NO commitFailed in DB
-    const runRoot = join(worcaHome(), 'runs', id);
-    await mkdir(runRoot, { recursive: true });
+    await mkdir(retainedDir, { recursive: true });
     await writeRunManifest(runRoot, { pipelineId: id, runRootMode: 'detached', isWorkspace: false, members: [] });
     await updateRunManifest(runRoot, {
       retain: { reason: 'commit_failed', members: [{ worktreeDir: retainedDir }] },

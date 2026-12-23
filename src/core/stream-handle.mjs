@@ -23,3 +23,46 @@ export function streamHandle(fh, res, { start, end }) {
     stream.destroy();
   }
 }
+
+/**
+ * Sends the open file `fh` of `size` bytes as the answer to `req`, honouring one byte range (express's `req.range`).
+ * - no Range, a malformed one, or several that do not join into one: 200 and the whole file;
+ * - one range: 206; a range the file does not have, or any range of an empty file: 416 with `Content-Range: bytes *\/<size>`;
+ * - HEAD and an empty file: the headers and no body.
+ * `headers` go out with 200 and 206 only, so a refusal never names or types the file: a header the 416 needs too is set
+ * on `res` by the caller first, as is any check of its own (a 304, 412 or 413).
+ * `fh` belongs to this function from the call on and is closed on every path: the caller closes it on a return or a throw
+ * BEFORE the call and never after it (a second close cuts the stream, an open one ends the server).
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @param {import('node:fs/promises').FileHandle} fh
+ * @param {{ size: number, headers?: Record<string, string> }} file
+ * @returns {Promise<void>}
+ */
+export async function sendRange(req, res, fh, { size, headers = {} }) {
+  let streaming = false;
+  try {
+    res.set('Accept-Ranges', 'bytes');
+    const ranges = req.headers.range ? req.range(size, { combine: true }) : null;
+    if (ranges === -1 || (ranges && size === 0)) {
+      res.set('Content-Range', `bytes */${size}`);
+      res.status(416).end();
+      return;
+    }
+    let start = 0, end = size - 1, status = 200;
+    if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+      ({ start, end } = ranges[0]);
+      status = 206;
+      res.set('Content-Range', `bytes ${start}-${end}/${size}`);
+    }
+    res.status(status);
+    res.set('Content-Length', String(size ? end - start + 1 : 0));
+    res.set(headers);
+    // A zero-byte file never streams: createReadStream({start: 0, end: -1}) throws ERR_OUT_OF_RANGE.
+    if (req.method === 'HEAD' || size === 0) { res.end(); return; }
+    streaming = true;
+    streamHandle(fh, res, { start, end });
+  } finally {
+    if (!streaming) await fh.close().catch(() => {});
+  }
+}

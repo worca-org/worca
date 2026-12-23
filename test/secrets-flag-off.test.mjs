@@ -3,7 +3,7 @@
 // Plus the harness's own positive control.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runFlagOffPair, snapshotTree, diffTrees } from './helpers/flag-off.mjs';
 import { importClosure } from './helpers/import-closure.mjs';
@@ -47,10 +47,14 @@ test('diffTrees reports missing, extra, bytes and mode', () => {
   assert.equal(snapshotTree(fileURLToPath(new URL('./fixtures/secrets', import.meta.url))).get('vault-child.mjs').mode === null, process.platform === 'win32');
 });
 
+// The CLI loads a command's file only when that command runs, so each of them is an entry of its own.
+const cliFiles = readdirSync(new URL('../src/cli/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `src/cli/${f}`);
+assert.ok(cliFiles.includes('src/cli/bare-run.mjs') && cliFiles.includes('src/cli/worca-cc.mjs'));
+
 test('static: neither the server nor the CLI imports the vault or the OS store', () => {
-  for (const entry of ['ui/server.mjs', 'src/cli/worca-cc.mjs']) {
+  for (const entry of ['ui/server.mjs', 'src/cli/worca-cc.mjs']) assert.ok(importClosure(entry).modules.length > 10, entry);
+  for (const entry of ['ui/server.mjs', ...cliFiles]) {
     const { modules } = importClosure(entry);
-    assert.ok(modules.length > 10, entry);
     for (const m of ['src/core/secrets/vault.mjs', 'src/core/secrets/os-store.mjs']) assert.ok(!modules.includes(m), `${entry} reaches ${m}`);
   }
 });
@@ -77,7 +81,7 @@ test('vault off: worca help and worca secrets status match a run with no store s
 });
 
 test('static: the server, the CLI and the status route reach no secrets module and no keyring', () => {
-  for (const entry of ['ui/server.mjs', 'src/cli/worca-cc.mjs', 'ui/routes/settings/secrets.mjs']) {
+  for (const entry of ['ui/server.mjs', ...cliFiles, 'ui/routes/settings/secrets.mjs']) {
     const { modules, bare } = importClosure(entry);
     for (const m of FORBIDDEN.slice(1)) assert.ok(!modules.includes(m), `${entry} reaches ${m}`);
     assert.ok(!bare.some((b) => b.startsWith('@napi-rs/keyring')), `${entry} imports the keyring`);

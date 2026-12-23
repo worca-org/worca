@@ -37,7 +37,7 @@ export function makeSwitch(doc, { label = '', ariaLabel = '', checked = false, i
   const why = doc.createElement('span');
   why.className = 'switch-why';
   row.append(why);
-  // data-locked keeps setPanelBusy (app.js) and the accordion's re-enable pass from unlocking it.
+  // data-locked keeps setPanelBusy (runs/question-panel.mjs) and the accordion's re-enable pass from unlocking it.
   const setLocked = (reason) => {
     input.disabled = !!reason;
     if (reason) input.dataset.locked = '1'; else delete input.dataset.locked;

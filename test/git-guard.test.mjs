@@ -18,6 +18,7 @@ import { fetchRemote, fastForward } from '../src/core/git-sync.mjs';
 import { guardEntries, parseConfigList, safeLocalSshCommand, guardedGitEnv, guardedGitEnvSync, guardedWorktreeAdd, worktreeIsOwnCheckout, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { existsSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const created = [];
@@ -244,6 +245,44 @@ test('guardEntries: safe local shapes are kept, pinned; first-wins keys refuse t
   assert.equal(guardEntries([L('extensions.worktreeConfig', 'true'), L('extensions.worktreeConfig', 'false')], { env: {} }).worktreeConfig, true);
   assert.equal(guardEntries([L('extensions.worktreeConfig', 'true'), { scope: 'worktree', key: 'extensions.worktreeConfig', value: 'false' }],
     { env: {} }).worktreeConfig, true);
+});
+
+test('a worktree whose files cannot be checked out goes again: by git, or by the caller\'s own `undo` and never by git too', async () => {
+  const repo = templateRepo('g2-undo', { branch: 'main', user: true, files: { 'a.txt': 'one of a kind\n' }, prefix: 'worca-cc-g2-undo-' }); created.push(repo);
+  const blob = git(repo, 'rev-parse', 'HEAD:a.txt');
+  rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true });
+  const base = tmp('worca-cc-g2-undo-wt-');
+  assert.equal((await guardedWorktreeAdd(repo, join(base, 'plain'), 'main', { detach: true })).ok, false);
+  assert.equal(existsSync(join(base, 'plain')), false);
+  let undone = 0;
+  assert.equal((await guardedWorktreeAdd(repo, join(base, 'own'), 'main', { detach: true, undo: async () => { undone += 1; } })).ok, false);
+  assert.deepEqual([undone, existsSync(join(base, 'own'))], [1, true]);
+});
+
+test('what takes the place of a new worktree while it is made is not removed, and the answer says that it was replaced', POSIX, async () => {
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const moved = (dir, victim) => `"${real}" worktree move --force "${victim}" "${dir}"`;
+  for (const [name, take, unseen = false] of [
+    ['another worktree, moved there by git', moved],
+    ['another worktree, and the disk does not say what stands there', moved, true],
+    ['a link to it', (dir, victim) => `ln -s "${victim}" "${dir}"`],
+  ]) {
+    const { repo } = repoWithOrigin();
+    const base = tmp('worca-cc-g2-taken-');
+    const [dir, victim, bin] = ['wt', 'victim', 'bin'].map((n) => join(base, n));
+    assert.equal((await guardedWorktreeAdd(repo, victim, 'HEAD', { detach: true })).ok, true);
+    writeFileSync(join(victim, 'work.txt'), 'not committed\n');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n"${real}" "$@"; e=$?\nif [ "$1" = worktree ] && [ "$2" = add ]; then mv "${dir}" "${dir}-away"; ${take(dir, victim)}; fi\nexit $e\n`, { mode: 0o755 });
+    const was = process.env.PATH; process.env.PATH = `${bin}:${was}`;
+    const restore = patchFs('lstat', (lstat) => async (p, ...a) => {
+      if (unseen && p === dir) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      return lstat(p, ...a);
+    });
+    let r;
+    try { r = await guardedWorktreeAdd(repo, dir, 'HEAD', { detach: true }); } finally { process.env.PATH = was; restore(); }
+    assert.deepEqual([r.ok, r.replaced, existsSync(join(dir, 'work.txt'))], [false, true, true], `${name}: ${r.stderr}`);
+  }
 });
 
 test('core.worktree naming the checkout itself (a submodule) is no refusal; anywhere else is', POSIX, async () => {

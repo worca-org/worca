@@ -536,7 +536,7 @@ export function chatGroupThreadIds(groupId) {
 }
 
 /** Ungroup: the chats stay, ungrouped, and the group goes. { deleted, threadIds }. The API's deleteChats=true deletes
- *  the chats first (ui/server.mjs deleteAskThreadFully), then calls this. */
+ *  the chats first (ui/server/ask-threads.mjs deleteAskThreadFully), then calls this. */
 export function deleteChatGroup(id) {
   getDb();
   return tx(() => {
@@ -880,7 +880,7 @@ export function findPullRequestCards(prUrl) {
   return out;
 }
 
-/** The PR fix-run cards (a `progress` card with `fix`, ui/server.mjs askPrFixRun) posted for this fix run. → [{ threadId, block }] */
+/** The PR fix-run cards (a `progress` card with `fix`, ui/server/ask-followers.mjs askPrFixRun) posted for this fix run. → [{ threadId, block }] */
 export function findFixRunCards(runId) {
   return cardsMentioning(runId).filter(({ block }) => block.card.type === 'progress' && !!block.card.fix && block.card.runId === runId);
 }

@@ -4,9 +4,11 @@
 // test fixture. `fixtures.mjs` re-exports it as FIXTURE_DEFAULT so the engine
 // tests and the shipping default can never drift apart.
 //
-// Pure data + one pure helper — no IO, no dependency on the registry. The one import is a pure shared constant:
-// the role-review round cap.
+// Pure data + one pure helper — no IO, no dependency on the registry. The imports are pure shared constants: the
+// role-review round cap, Auto's id and name, and the capability table.
 import { ROLE_REVIEW_MAX_ROUNDS } from '../../shared/review/role-review.mjs';
+import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME } from '../../shared/workflow-capabilities.mjs';
+export { capabilitiesOf } from '../../shared/workflow-capabilities.mjs';
 export { WORKSPACE_SCAN_DEFAULT_MODELS } from '../factory-models.mjs';
 
 /** Recursively freeze a value and everything reachable from it, returning the
@@ -95,8 +97,7 @@ export const GRAPH_LEAN_WORKFLOW = deepFreeze({
 /** The Auto entry's reserved id. Like wf_default it is NEVER a row: the picker
  *  lists it as a client-side constant, POST /api/run + the CLI accept it, and the
  *  orchestrator decides the real graph per run (auto-workflow spec §5). */
-export const AUTO_WORKFLOW_ID = 'wf_auto';
-export const AUTO_WORKFLOW_NAME = 'Auto';
+export { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME };
 
 /** What readWorkflow('wf_auto') answers: an id + name and NO graph, so nothing
  *  can validate or run it as a template. `auto: true` is the discriminator. */

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const PUBLIC = new URL('../ui/public/', import.meta.url);
-const NATIVE_LEFT = { 'requirements-view.mjs': 7 };          // may only go down
+const NATIVE_LEFT = { 'requirements-view.mjs': 3, 'requirements/files-card.mjs': 2, 'requirements/helper-panel.mjs': 1, 'requirements/brief-page.mjs': 1 };   // may only go down
 
 test('no new window.confirm / window.prompt call sites', () => {
   const files = readdirSync(PUBLIC, { recursive: true }).map((p) => String(p).replaceAll('\\', '/'))

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 import { createModelChangeValidator, mergeEditPatch, maskEntry, LOCAL_MIN_WINDOW, MODEL_CHANGE_KINDS, MODEL_ERRORS } from '../src/core/ask/model-proposal.mjs';
 import { applyModelChange, defaultModelDeps, validateModelChange } from '../src/core/ask/model-deps.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { copilotBlockHost } from '../src/shared/ghe-host.mjs';

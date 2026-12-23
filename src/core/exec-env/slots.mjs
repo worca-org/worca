@@ -11,6 +11,7 @@ const wakers = new Set();
 export function _resetSlotsForTests() { inUse.clear(); waiters.clear(); wakers.clear(); }
 const wake = () => { for (const w of [...wakers]) w(); };
 const used = (pool) => inUse.get(pool) || 0;
+const give = (pool) => inUse.set(pool, Math.max(0, used(pool) - 1));
 /** Runs of this server waiting for a slot of `pool` right now. */
 export const slotWaiters = (pool) => waiters.get(pool) || 0;
 
@@ -25,21 +26,27 @@ function waitTurn(signal, pollMs) {
   });
 }
 
-/** Resolves to a release() once a slot of `pool` is free. onWait({inUse, cap}) fires on the first wait only. */
+/** Resolves to a release() once a slot of `pool` is free. The slot is held while the provider counts, so two runs asking at
+ *  the same moment never both take the last one. onWait({inUse, cap}) fires on the first wait only. */
 export async function acquireSandboxSlot({ pool = 'e2b', cap, signal = null, onWait = () => {}, countRunning = null, pollMs = 15_000, force = false } = {}) {
   let told = false;
   try {
     while (!force) {
       const mine = used(pool);
-      const remote = mine < cap && countRunning ? await countRunning().catch(() => 0) : 0;
-      if (mine < cap && remote < cap) break;
+      let remote = 0;
+      if (mine < cap) {
+        inUse.set(pool, mine + 1);
+        remote = countRunning ? await Promise.resolve().then(countRunning).catch(() => 0) : 0;
+        if (remote < cap) break;
+        give(pool);   // nobody is woken: they would find the provider as full, and look again on their own
+      }
       if (!told) { told = true; waiters.set(pool, slotWaiters(pool) + 1); onWait({ inUse: Math.max(mine, remote), cap }); }
       await waitTurn(signal, pollMs);
     }
   } finally {
     if (told) waiters.set(pool, Math.max(0, slotWaiters(pool) - 1));
   }
-  inUse.set(pool, used(pool) + 1);
+  if (force) inUse.set(pool, used(pool) + 1);
   let released = false;
-  return () => { if (released) return; released = true; inUse.set(pool, Math.max(0, used(pool) - 1)); wake(); };
+  return () => { if (released) return; released = true; give(pool); wake(); };
 }

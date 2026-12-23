@@ -6,9 +6,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import {
-  GRAPH_BUILD_PLAN_WORKFLOW as CUR, BUILD_PLAN_WORKFLOW_ID as ID, buildPlanGraphFingerprint,
-} from '../src/core/graph/build-plan-workflow.mjs';
+import { GRAPH_BUILD_PLAN_WORKFLOW as CUR, BUILD_PLAN_WORKFLOW_ID as ID } from '../src/core/graph/build-plan-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 const rowFor = (db) => db.prepare('SELECT * FROM workflows WHERE id = ?').get(ID);
 const graphOf = (db) => JSON.parse(rowFor(db).graph);
@@ -27,7 +26,7 @@ test('a fresh DB has wf_build_plan named Build a plan', () => {
     assert.equal(row.version, 2);
     assert.equal(row.origin, null, 'a worca seed, not a plugin row');
     assert.equal(row.archived_at, null);
-    assert.equal(buildPlanGraphFingerprint(graphOf(db)), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(graphOf(db)), presentationGraphFingerprint(CUR));
     assert.deepEqual(graphOf(db).nodes.find((n) => n.kind === 'task').config, { planStoreSeed: true });
   } finally { db.close(); }
 });
@@ -52,7 +51,7 @@ const FIRST_SHAPE = {
 const plain = (g) => JSON.parse(JSON.stringify(g));
 
 test('an unedited first-shape seed is refreshed to the shape with a decompose step on the bump', async () => {
-  assert.equal(buildPlanGraphFingerprint(FIRST_SHAPE), 'n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5', 'fixture: the first shape');
+  assert.equal(presentationGraphFingerprint(FIRST_SHAPE), 'n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5', 'fixture: the first shape');
   await checkRows(LATER_STAMPS.flatMap((stamped) => [
     { name: `stamped ${stamped}: the seed takes the new shape, and a loop budget a project saved for w4 still applies`, run: () => {
       const db = freshMigrated();
@@ -81,7 +80,7 @@ test('an unedited first-shape seed is refreshed to the shape with a decompose st
         db.exec(`PRAGMA user_version = ${stamped}`);
         migrate(db);
         const g = graphOf(db);
-        assert.equal(buildPlanGraphFingerprint(g), buildPlanGraphFingerprint(CUR));
+        assert.equal(presentationGraphFingerprint(g), presentationGraphFingerprint(CUR));
         assert.deepEqual(g.nodes.find((n) => n.id === 'n_impl').config, { model: 'opus-pinned' });
       } finally { db.close(); }
     } },

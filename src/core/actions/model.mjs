@@ -1,6 +1,7 @@
 // Actions (issue #529): the stored shape of a project's setup + actions and a
 // workspace's stacks, validated in ONE place. Pure: no fs, no DB, no spawn.
 import { resolve, relative, isAbsolute, sep } from 'node:path';
+import { portProblem } from '../../shared/actions-ports.mjs';
 
 export const ACTION_KINDS = Object.freeze(['service', 'task']);
 export const READY_KINDS = Object.freeze(['port', 'output', 'immediate']);
@@ -24,12 +25,9 @@ const fail = (msg, field) => { throw new ActionConfigError(msg, field); };
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
 export function validatePortValue(v) {
-  if (v === 'auto' || v === '' || v == null) return 'auto';
-  const s = String(v).trim();
-  if (!/^\d+$/.test(s)) fail('a port must be "auto" or a whole number');
-  const n = Number(s);
-  if (n < 1024 || n > 65535) fail('a port must be between 1024 and 65535');
-  return n;
+  const problem = portProblem(v);
+  if (problem) fail(problem);
+  return v === 'auto' || v === '' || v == null ? 'auto' : Number(String(v).trim());
 }
 
 function normCwd(raw, field) {

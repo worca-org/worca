@@ -3,11 +3,12 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { createSheet, createDialog, LAYER_CLOSED } from '../ui/public/marketplace/layers.mjs';
+import { createSheet, createDialog, LAYER_CLOSED } from '../ui/public/design-system/layers.mjs';
 import { dialogOpen, guardModal } from '../ui/public/modal-guard.mjs';
 import { openMenu } from '../ui/public/workflows/menu.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody, zIndexOf } from './helpers/css-rules.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const CSS = readStyleCss();
@@ -173,10 +174,11 @@ test('createDialog: decision closes on the scrim, form never; busy holds Escape,
 });
 
 test('style.css: the 600px right sheet; z-order sheet 50 < dialog 52 < menus over a layer 58 < #confirm-modal 60; solid red in a dialog', () => {
-  for (const re of [/\.mk-sheet\{position:absolute;top:0;right:0;bottom:0;width:min\(600px,100%\);/, /\.viewer-modal\.mk-dialog-host\{z-index:52;/,
-    /body:has\(> \.mk-layer:not\(\.hidden\)\) > \.wfv-menu\{z-index:58;\}/, /#confirm-modal\.viewer-modal\{z-index:60;\}/,
+  for (const re of [/\.mk-sheet\{position:absolute;top:0;right:0;bottom:0;width:min\(600px,100%\);/,
     /\.mk-dialog \.btn-danger\{background:var\(--red-ink-strong\);color:var\(--panel\);\}/, /\.mk-sheet:focus,\.mk-dialog:focus\{outline:none;\}/,
     /\.mk-dialog-head > \.mk-dlg-close\{margin-left:auto;flex:none;\}/, /\.mk-sheet-body > \*,\.mk-dialog-body > \*\{flex-shrink:0;\}/]) assert.match(CSS, re);
+  assert.deepEqual(['.viewer-modal', '.viewer-modal.mk-dialog-host', 'body:has(> .mk-layer:not(.hidden)) > .wfv-menu', '#confirm-modal.viewer-modal']
+    .map((sel) => zIndexOf(ruleBody(CSS, sel))), [50, 52, 58, 60]);
 });
 
 test('openMenu: an item may lead with an icons.mjs glyph and be destructive', () => {

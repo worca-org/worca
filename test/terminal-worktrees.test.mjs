@@ -7,7 +7,11 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { openBranchWorktree, removeBranchWorktree, releaseBranchWorktree, enforceBranchWorktreeCap, sweepBranchWorktrees, branchCheckoutName } from '../src/core/terminal/worktrees.mjs';
 import { listBranchWorktrees, insertBranchWorktree, deleteBranchWorktree } from '../src/core/terminal/store.mjs';
+import { checkoutRun } from '../src/core/checkout.mjs';
+import { archivePipeline } from '../src/core/pipeline-delete.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
 
 useTempHome(after);
 const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
@@ -38,6 +42,47 @@ test('a branch named with capitals and dots attaches as itself', async () => {
   assert.equal(w.detached, false);
   assert.equal(git(w.dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'Feature/ABC-1.2');
   assert.equal(git(repo, 'branch', '--list', 'feature/abc-1-2').stdout.trim(), '', 'no sanitized twin was created');
+});
+
+test('a branch terminal whose folder was deleted by hand opens again, and the person\'s own worktree out of reach stays', async () => {
+  const own = worktreeOutOfReach(repo, 'their-branch');
+  const x = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/x' });
+  rmSync(x.dir, { recursive: true, force: true });
+  const again = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/x' });
+  assert.deepEqual([again.dir, again.detached, again.warning], [x.dir, false, null]);
+  assert.equal(git(again.dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'feat/x', 'on its branch, as before');
+  own.assertKept('a branch terminal');
+  git(repo, 'worktree', 'remove', '--force', own.dir);
+});
+
+test('a run\'s branch opens attached once its checkout was deleted by hand', async () => {
+  git(repo, 'branch', 'feat/tried');
+  const { id } = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: 'feat/tried', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  const { members: [m] } = await checkoutRun({ id });
+  rmSync(m.worktreeDir, { recursive: true, force: true });
+  const w = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/tried' });
+  assert.deepEqual([w.detached, w.warning], [false, null]);
+  await removeBranchWorktree(w.dir, { force: true, projectDirOf });
+});
+
+test('a branch that the person\'s own worktree out of reach holds opens detached, and theirs stays', async () => {
+  const own = worktreeOutOfReach(repo, 'feat/unseen');
+  const w = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/unseen' });
+  assert.deepEqual([w.detached, /detached copy/.test(w.warning)], [true, true]);
+  own.assertKept('a branch terminal on their branch');
+  await removeBranchWorktree(w.dir, { force: true, projectDirOf });
+  git(repo, 'worktree', 'remove', '--force', own.dir);
+});
+
+test('so does one held by the checkout of an archived run that the person moved away', async () => {
+  git(repo, 'branch', 'feat/moved');
+  const { id, key } = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: 'feat/moved', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  const { members: [m] } = await checkoutRun({ id });
+  moveAway(m.worktreeDir);
+  await archivePipeline({ key, id });
+  const w = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/moved' });
+  assert.deepEqual([w.detached, isRegistered(repo, m.worktreeDir)], [true, true]);
+  await removeBranchWorktree(w.dir, { force: true, projectDirOf });
 });
 
 test('the branch held by the person\'s own checkout opens detached, with a warning', async () => {

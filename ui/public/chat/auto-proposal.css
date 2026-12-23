@@ -44,7 +44,6 @@
 /* The nav never prevents pointerdown (a press must still click a chip), so a drag-pan would select card text: like .gv-canvas. */
 .gv-well{user-select:none;-webkit-user-select:none;}
 .gv-well .gv-stage,.gv-well .gv-world .node{cursor:grab;}
-.gv-well .gv-stage.panning,.gv-well .gv-stage.panning *{cursor:grabbing !important;}
 .gv-well > .gv-nav{right:12px;bottom:12px;}
 /* A chat card sits on the text column and so does every part of it: a graph well (.gv-well: the build card's, the
    Auto card's, the run card's) is as wide as its card, and its host fits the graph into it (run-hosts `card`,

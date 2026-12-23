@@ -4,6 +4,7 @@
 // past run, Task 13 Test a version and the progress page, Task 14 Compare and side by side. The views themselves are
 // tests-view, example-editor, test-progress, test-compare and test-dialogs. app.js builds one controller per page load
 // (createWorkflowTests) and calls it from its own functions.
+import { failedTitle } from '../action-errors.mjs';
 import { notify } from '../feedback.mjs';
 import { flagOn } from '../flags.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
@@ -133,18 +134,18 @@ export function createWorkflowTests(deps) {
         if (!ask) return;
         const r = await wftCall('POST', `${wftBase(id)}/runs`, { a: run.a, b: run.b, exampleIds: [exampleId], tries: ask.tries,
           reuseA: true, reuseB: true, quickCheck: false, capUsd: ask.capUsd, connectors: run.connectors });
-        if (!r.ok) { notify({ tone: 'err', title: 'More tries did not start', detail: r.error }); return; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'More tries did not start', 'More tries may not have started'), detail: r.error }); return; }
         if (still()) wftShow('progress', { runId: r.data.run.id });   // elsewhere by now: the results-ready toast opens it (C13)
       },
       checkCriteria: async () => {   // P4-Q15, P4-M5: "Check them on these tries"; the page shows the check at once, then polls
         const r = await wftCall('POST', `${wftBase(id)}/runs/${run.id}/criteria/check`, {});
-        if (!r.ok) { notify({ tone: 'err', title: 'Worca did not start checking', detail: r.error }); return; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Worca did not start checking', 'The checking may not have started'), detail: r.error }); return; }
         if (still()) { wft.checkStopped = null; await wftRefresh(); wftPollCriteria(id, run.id); }   // board 59 C: a new check ends the line
       },
       // Board 59 C: "Stop checking" (the stop route ends a check of these tries at once); the band then says how many tries it checked.
       stopCheck: async () => {
         const r = await wftCall('POST', `${wftBase(id)}/runs/${run.id}/stop`, { only: 'criteria' });   // review M5: never the test itself
-        if (!r.ok) { notify({ tone: 'err', title: 'Not stopped', detail: r.error }); return; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not stopped', 'It may not have stopped'), detail: r.error }); return; }
         const n = r.data && r.data.run ? r.data.run.checked : null;
         // Round 5 review M6: a stop with no count is kept too (no line), so the band that follows takes the Stop button's focus.
         if (still()) { wft.checkStopped = n ? { runId: run.id, done: n.done, of: n.of } : { runId: run.id }; await wftRefresh(); }
@@ -188,7 +189,7 @@ export function createWorkflowTests(deps) {
       wftShow('checker', { ...keep, roundId: null, checkerEmpty: { kind, text: r.error } });
       return;
     }
-    notify({ tone: r.status === 409 ? 'info' : 'err', title: 'Check the checker did not start', detail: r.error });
+    notify({ tone: r.status === 409 ? 'info' : 'err', title: failedTitle(r.status, 'Check the checker did not start', 'Check the checker may not have started'), detail: r.error });
   }
   let wftCheckerTimer = null;
   /** D97: while Worca makes the round, read it again every 2 s; stops when the view, the workflow or the round changes. */
@@ -254,7 +255,7 @@ export function createWorkflowTests(deps) {
       retry: () => wftConfirmCriterion(exampleId, crit, { exampleName: name }),
       tryOnce: async () => {   // P4-M3's "Try your draft once now": a try of the example, then its progress (G2)
         const r = await wftCall('POST', `${wftBase(id)}/examples/${exampleId}/try-once`, {});
-        if (!r.ok) { notify({ tone: 'err', title: 'The test did not start', detail: r.error }); return; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'The test did not start', 'The test may not have started'), detail: r.error }); return; }
         if (wft.view === 'checker' && wftWorkflowId() === id) wftShow('progress', { runId: r.data.run.id });
       },
       pickLiked: () => { void wftOpenExample(exampleId, { liked: true }); },   // board 59 A: the example's "A result you liked"
@@ -344,13 +345,13 @@ export function createWorkflowTests(deps) {
       back: () => wftShow('list', { overview: null }),
       stop: async () => {
         const r = await wftCall('POST', `${wftBase(id)}/runs/${runId}/stop`, {});
-        if (!r.ok) notify({ tone: 'err', title: 'Not stopped', detail: r.error });
+        if (!r.ok) notify({ tone: 'err', title: failedTitle(r.status, 'Not stopped', 'It may not have stopped'), detail: r.error });
         if (still()) await wftRefresh();   // U-T8: the stopped page first, then the button is given back
       },
       continue: async (capUsd) => {
         if (Number.isNaN(capUsd)) { notify({ tone: 'err', title: 'The rest did not start', detail: 'Give the cost limit in dollars, such as $15.' }); return; }
         const r = await wftCall('POST', `${wftBase(id)}/runs/${runId}/continue`, capUsd != null ? { capUsd } : {});
-        if (!r.ok) { notify({ tone: 'err', title: 'The rest did not start', detail: r.error }); return; }   // boards 27, 29 (C18)
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'The rest did not start', 'The rest may not have started'), detail: r.error }); return; }   // boards 27, 29 (C18)
         if (still()) void wftRefresh();
       },
       open: () => {
@@ -362,7 +363,7 @@ export function createWorkflowTests(deps) {
       startNew: async () => {
         if (!(run && run.kind === 'once')) { wftTestVersion({ a: run.a, b: run.b, exampleIds: run.exampleIds, tries: run.tries }); return; }
         const r = await wftCall('POST', `${wftBase(id)}/examples/${run.exampleIds[0]}/try-once`, {});
-        if (!r.ok) { notify({ tone: 'err', title: 'The test did not start', detail: r.error }); return; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'The test did not start', 'The test may not have started'), detail: r.error }); return; }
         if (still()) wftShow('progress', { runId: r.data.run.id });
       },
       editExample: (exampleId) => void wftOpenExample(exampleId),   // board 35: a setup that failed is fixed in the example
@@ -434,7 +435,7 @@ export function createWorkflowTests(deps) {
         const id = wftWorkflowId();                                  // the workflow the picks belong to, before any await
         if (!id) return { ok: false };
         const r = await wftCall('POST', `${wftBase(id)}/examples/from-runs`, { pipelineIds });
-        if (!r.ok) { notify({ tone: 'err', title: 'Examples not added', detail: r.error }); return { ok: false }; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Examples not added', 'The examples may not have been added'), detail: r.error }); return { ok: false }; }
         const n = r.data.examples.length;
         notify({ tone: 'ok', title: n === 1 ? 'Added 1 example' : `Added ${n} examples`, detail: 'Open each to say what a good result needs.' });   // G4
         if (r.data.skipped.length) notify({ tone: 'info', title: 'Some files were left out', detail: `${r.data.skipped.join(', ')}: larger than 5 MB, or more than 8 files.` });
@@ -477,7 +478,7 @@ export function createWorkflowTests(deps) {
       return { ok: true };
     } });
   }
-  /** G6: the saved run page's ⋯ item. `data.state.stepper` is the run's manifest (artifacts.mjs rowToState). 3a (D65): a
+  /** G6: the saved run page's ⋯ item. `data.state.stepper` is the run's manifest (runs/run-state.mjs rowToState). 3a (D65): a
    *  single-project git run too; never a Folder or workspace run (the server would only refuse it). */
   function wftRunMenuItems(record, data) {
     const st = data && data.state;
@@ -686,7 +687,7 @@ export function createWorkflowTests(deps) {
       },
       removeLiked: async () => {
         const r = await wftCall('DELETE', `${base}/examples/${session.exampleId}/liked`);
-        if (!r.ok) { notify({ tone: 'err', title: 'Not removed', detail: r.error }); return r; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not removed', 'It may not have been removed'), detail: r.error }); return r; }
         keep(r.data.example);
         return { ok: true, example: r.data.example };
       },
@@ -700,7 +701,7 @@ export function createWorkflowTests(deps) {
       message: 'Its request, files, answers and checks are removed. The tries already made stay in the tests they belong to.' });
     if (!ok) return;
     const r = await wftCall('DELETE', `${wftBase(id)}/examples/${e.id}`);
-    if (!r.ok) { notify({ tone: 'err', title: 'Not deleted', detail: r.error }); return; }
+    if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not deleted', 'It may not have been deleted'), detail: r.error }); return; }
     if (wftWorkflowId() === id) wftShow('list', { overview: null });
   }
 

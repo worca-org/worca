@@ -150,3 +150,20 @@ test('API: GET /api/run-groups carries pr.notOpened for a one-PR sequence whose 
   const g = (await get('/api/run-groups')).body.groups.find((x) => x.id === s.id);
   assert.equal(g.pr.notOpened, 'the host refused the push');
 });
+
+test('API: both ship routes refuse a wrong field in the same words, before they look for the group', async () => {
+  const over = (n) => 'x'.repeat(n + 1);
+  const wrong = [
+    [{ watch: 'yes' }, 'watch must be a boolean'],
+    [{ draft: null }, 'draft must be a boolean'],
+    [{ watch: 1, draft: 1 }, 'watch must be a boolean'],
+    [{ title: 7 }, 'title must be a string of at most 256 characters'],
+    [{ title: over(256) }, 'title must be a string of at most 256 characters'],
+    [{ body: ['x'] }, 'body must be a string of at most 60000 characters'],
+    [{ body: over(60000), title: null }, 'body must be a string of at most 60000 characters'],
+  ];
+  for (const path of ['/api/chains/none/ship', '/api/run-groups/none/ship']) {
+    for (const [body, error] of wrong) assert.deepEqual(await post(path, { mode: 'separate', ...body }), { status: 400, body: { error } }, `${path} ${error}`);
+    assert.notEqual((await post(path, { mode: 'one', title: null, body: null, watch: false, draft: true })).status, 400, `${path}: good fields pass`);
+  }
+});

@@ -22,6 +22,7 @@ import { readyEnginesCached } from '../core/engines/ready-cache.mjs';
 import { shortHelp } from '../shared/forms/project.mjs';
 import { fmtUsd } from '../shared/format.mjs';
 import { pauseWord } from '../shared/pause-words.mjs';
+import { ledgerRows, sessionHistoryShown, sessionNeverHosted } from '../shared/run-steps.mjs';
 import { clip, plural } from '../shared/text.mjs';
 
 const nodesOf = (m) => ((m && m.graph && m.graph.nodes) || []).filter(Boolean);
@@ -224,7 +225,7 @@ export function formatSessionsReport(report, { color = (n, s) => s, labelOf: nam
     const host = s.hostSessionId ? `${conv ? 'conversation' : 'host'} ${s.hostSessionId} (epoch ${s.hostEpoch})` : conv ? 'no conversation' : 'no host session';
     // A session separate from the start never had a host: every restore writes a resume or restart for it (the live lines
     // drop them, correction 42), so its report counts and lists none.
-    const never = s.mode === 'separate' && s.hostSessionId == null && !(s.turns > 0);
+    const never = sessionNeverHosted(s);
     const steps = finite(s.costUsd) ? Math.max(0, s.costUsd - (finite(s.hostOverheadUsd) ? s.hostOverheadUsd : 0)) : null;
     const split = s.mode === 'shared' ? '' : ` (steps ${sessionUsd(e, steps)}, hand-offs ${finite(s.hostOverheadUsd) ? sessionUsd(e, s.hostOverheadUsd) : 'unknown'})`;
     const cost = finite(s.costUsd) && engineReportsCost(e) ? `${sessionUsd(e, s.costUsd)}${split}`
@@ -257,11 +258,7 @@ export function formatSessionsReport(report, { color = (n, s) => s, labelOf: nam
     else if (g.torn || g.invalid || g.seqGaps) {
       lines.push(color('yellow', `  ⚠ trace: ${plural(g.torn || 0, 'torn line')}, ${plural(g.invalid || 0, 'invalid line')}, ${plural(g.seqGaps || 0, 'seq gap')} (skipped lines are not shown)`));
     }
-    // A session separate from the start: its degrade entry only repeats the head line's reason, and its resumes and
-    // restarts are the restores of a host it never had.
-    const repeats = (h) => s.mode === 'separate' && !(s.turns > 0) && h.kind === 'degrade' && (h.reason ?? null) === (s.modeReason ?? null);
-    const hist = (Array.isArray(s.history) ? s.history : []).filter((h) => !repeats(h) && !(never && (h.kind === 'resume' || h.kind === 'restart')))
-      .map((h) => historyText(h));
+    const hist = (Array.isArray(s.history) ? s.history : []).filter((h) => sessionHistoryShown(s, h)).map((h) => historyText(h));
     if (hist.length) lines.push(`  history: ${hist.join(' · ')}`);
     blocks.push(lines.join('\n'));
   }
@@ -274,8 +271,7 @@ export function formatSessionsReport(report, { color = (n, s) => s, labelOf: nam
 export function executionCount(state) {
   const st = state || {};
   if (!(st.stepper && st.stepper.version === 2)) return null;
-  return (Array.isArray(st.steps) ? st.steps : [])
-    .filter((s) => s && s.executionId && !BOOKEND_EXECUTION_IDS.includes(s.executionId)).length;
+  return ledgerRows(st).length;
 }
 
 /** The loop-delivery total the History Overview's DURATION sub-line renders
@@ -301,8 +297,7 @@ export function loopDeliveries(state) {
 export function formatRunSummary(state) {
   const st = state || {};
   if (!(st.stepper && st.stepper.version === 2)) return [];
-  const rows = (Array.isArray(st.steps) ? st.steps : [])
-    .filter((s) => s && s.executionId && !BOOKEND_EXECUTION_IDS.includes(s.executionId));
+  const rows = ledgerRows(st);
   const lines = [];
   // Quiescence is the reducer's rule: the run reached `done` WITHOUT the End node
   // firing. A stopped/errored run also has endReached false and must NOT claim it.
@@ -361,7 +356,7 @@ export function formatWorkflowProposal(w) {
 
 // ── ask forms: the CLI's prompt FORMATTING (spec §8) ────────────────────────────
 //
-// The readline loop lives in worca-cc.mjs and every coercion rule lives in P1's
+// The readline loop lives in shared.mjs and every coercion rule lives in P1's
 // coerceInput() — nothing here parses. `field` is one entry of
 // promptFields(ask): { field, label, widget, type, schema, options: [{value,label}],
 // items, itemFields, verdicts, free, default, required, when }. Colour is the

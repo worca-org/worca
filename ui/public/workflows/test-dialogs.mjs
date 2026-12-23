@@ -6,20 +6,17 @@ import { fmtUsd, parseUsd } from '../../../src/shared/workflow-tests/checks.mjs'
 import { estimateOf, fmtUsdRange, aboutUsd } from '../../../src/shared/workflow-tests/compare.mjs';
 import { serverName } from '../../../src/shared/workflow-tests/connector-name.mjs';
 import { ENDED_SET } from '../../../src/shared/run-status.mjs';
+import { AUTO_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { andList } from '../../../src/shared/text.mjs';
 import { allOnProject, leftOutText, leftOutBlockedText, NONE_READY_TEXT, LOCK_LEAD, LOCK_REST, REAL_BLOCKED_HINT, DISK_KEY, TIME_KEY, TIME_NOT_KNOWN, diskRow, aboutDuration, SETUP_TAKES_LEAD, setupTakesRest,
   pickerNoneText, RUN_IT_ONCE, WRITE_YOURSELF, fromRunIntro, WHERE_TITLE, STARTS_FROM_RUN, pastRunProjectNote, DEV_CAPTION, SETUP_LABEL, SETUP_HINT_PAST,
-  PLUGINS_OFF_PERSONAL, PLUGINS_OFF_PROJECT, pluginsEngineNoteLine, BEFORE_RUNS_LEAD, BEFORE_RUNS_SEVERAL, beforeRunsRest }
+  PLUGINS_OFF_PERSONAL, PLUGINS_OFF_PROJECT, pluginsEngineNoteLine, engineNoteLine, fileServerOffLine, BEFORE_RUNS_LEAD, BEFORE_RUNS_SEVERAL, beforeRunsRest }
   from '../../../src/shared/workflow-tests/project-text.mjs';
-
-/** Auto's id (src/core/graph/builtin-workflows.mjs AUTO_WORKFLOW_ID; the browser cannot load /src/core, and the dialogs
- *  test pins this to the server's constant). An Auto run that matched no saved workflow keeps it (auto/proposal.mjs). */
-const AUTO_WORKFLOW_ID = 'wf_auto';
 
 /** G6 (3a: a project run too): the run page's More menu offers "Use as test example" for a finished run without a project
  *  or a finished single-project git run (D65) of a saved user workflow. Folder and workspace runs are refused by the server,
  *  so the item is not offered for them. A plugin's workflow (`wfp_<plugin>_<slug>`, plugin-workflows.mjs) has no tests
- *  (review M7), nor has Auto when it matched no saved workflow: the item would only be refused. */
+ *  (review M7), nor has Auto when it matched no saved workflow (such a run keeps Auto's id): the item would only be refused. */
 export function canUseAsExample({ flag, noProject, projectRun = false, status, templateId, reserved }) {
   return !!flag && (!!noProject || !!projectRun) && ENDED_SET.has(String(status || '')) && !!templateId && !reserved
     && templateId !== AUTO_WORKFLOW_ID && !/^wfp_/.test(String(templateId));
@@ -251,10 +248,6 @@ export function openFromRunDialog({ doc, win, past, onSubmit, onSuggest = null, 
 
 // ── Test a version (boards 4, 30) ──
 
-/** Board 30's sentences, copied from src/core/workflow-tests/connectors.mjs (the browser cannot load /src/core); the
- *  dialogs test pins them to the server's. */
-export const engineNoteLine = (label) => `Steps on ${label} can still use connectors from ${label}'s own settings. Pretend can't stop those.`;
-export const fileServerOffLine = (name) => `${name} is switched off: Worca can't pretend for servers from a project file.`;
 const PREVIEW_ERROR_LINE = 'Worca could not list your connectors just now.';   // controller-approved copy (2026-10-27)
 
 /**

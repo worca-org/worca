@@ -15,7 +15,7 @@ body.view-workflows .main{padding:0;overflow:hidden;display:flex;flex-direction:
 .wfv-stage{position:relative;flex:1 1 auto;min-width:0;border-radius:var(--r-sm);border:1px solid var(--line);overflow:hidden;isolation:isolate;background:var(--canvas-2);}
 .wfv-canvas{position:absolute;inset:0;}
 .wfv-canvas.is-drop::after{content:"";position:absolute;inset:6px;border-radius:var(--r-sm);border:1.5px dashed var(--ink-3);background:color-mix(in srgb,var(--field) 45%,transparent);pointer-events:none;z-index:5;}
-.wfv-float{position:absolute;z-index:20;}
+.wfv-float{position:absolute;z-index:var(--z-float);}
 .wfv-tl{top:12px;left:12px;max-width:calc(100% - 32px - var(--wfv-tr-w,0px));}
 .wfv-tl .wfv-bar{max-width:100%;}
 .wfv-tr{top:12px;right:12px;display:flex;align-items:center;gap:8px;height:40px;}
@@ -23,7 +23,7 @@ body.view-workflows .main{padding:0;overflow:hidden;display:flex;flex-direction:
 .wfv-br{right:12px;bottom:14px;display:flex;gap:8px;transition:bottom .2s;}
 .wfv-br.is-up{bottom:66px;}
 @media (prefers-reduced-motion:reduce){.wfv-br{transition:none;}}
-.wfv-dock{left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:flex-end;gap:8px;z-index:30;max-width:calc(100% - 24px);}
+.wfv-dock{left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:flex-end;gap:8px;z-index:var(--z-panel);max-width:calc(100% - 24px);}
 .wfv-dock > .wfv-bar{flex:0 0 auto;}
 .wfv-bar{display:flex;align-items:center;height:40px;box-sizing:border-box;padding:4px;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);}
 .wfv-sep{width:1px;align-self:stretch;margin:6px 4px;background:var(--line);}
@@ -67,14 +67,14 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 /* 40px square: the chat pill and the Auto-layout / zoom bars are 40px, and the dock bottom-aligns, so a 32px .btn-icon sat low. */
 .wfv-plus{flex:0 0 auto;width:40px;height:40px;}
 .wfv-plus svg{width:17px;height:17px;stroke-width:2;}
-.wfv-menu{position:fixed;z-index:45;min-width:180px;max-height:min(60vh,420px);overflow:auto;}
+.wfv-menu{position:fixed;z-index:calc(var(--z-nav) + 5);min-width:180px;max-height:min(60vh,420px);overflow:auto;}
 .wfv-menu-hint{margin-left:auto;color:var(--ink-2);font-size:11px;}
 .wfv-menu-hint.is-zero{color:var(--ink-3);}
 /* The View menus (Runs list, Chats column): 256px, and openMenu's segmented item spans it with the one .seg skin. */
 .wfv-view-menu{width:256px;}
 .wfv-menu .wfv-seg{display:flex;margin:0 0 4px;}
 .wfv-menu .wfv-seg > button{flex:1 1 auto;min-width:0;padding:0 6px;}
-.wfv-overlay{position:absolute;inset:0;pointer-events:none;z-index:10;}
+.wfv-overlay{position:absolute;inset:0;pointer-events:none;z-index:var(--z-sticky);}
 .wfv-tb{position:absolute;pointer-events:auto;display:flex;align-items:center;gap:1px;box-sizing:border-box;padding:2px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-pop);white-space:nowrap;max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none;}
 .wfv-tb .btn-quiet:is([aria-expanded="true"],[aria-pressed="true"]){background:var(--hover);color:var(--ink);}
 .wfv-tb .btn[aria-pressed="true"]{font-weight:600;}
@@ -87,7 +87,7 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 .wfv-step output{min-width:18px;text-align:center;font-variant-numeric:tabular-nums;}
 .wfv-pop{position:absolute;pointer-events:auto;width:300px;max-height:min(60vh,520px);overflow:auto;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow-pop);}
 .wfv-pop button:focus-visible{outline:2px solid var(--ink);outline-offset:1px;}
-.wfv-sheet{position:absolute;inset:0;z-index:40;display:grid;place-items:center;padding:24px;background:var(--scrim-soft);}
+.wfv-sheet{position:absolute;inset:0;z-index:var(--z-nav);display:grid;place-items:center;padding:24px;background:var(--scrim-soft);}
 .wfv-sheet-card{width:min(1080px,100%);max-height:100%;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow-sheet);overflow:hidden;}
 .wfv-sheet-head{display:flex;align-items:center;gap:8px;height:46px;flex:0 0 auto;padding:0 10px 0 16px;border-bottom:1px solid var(--line);}
 .wfv-sheet-title{margin:0;font-size:13px;font-weight:600;}
@@ -198,13 +198,13 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 .wfl-fold > .wfl-empty{margin:6px 8px 8px;text-align:left;}
 .wfl-empty{margin:20px 10px;color:var(--ink-2);text-align:center;font-size:13px;}
 .wfl-foot{flex:0 0 auto;height:38px;display:flex;align-items:center;padding:0 14px;border-top:1px solid var(--line);color:var(--ink-2);font-size:12px;}
-@media (max-width:760px){.wfl{position:absolute;top:8px;right:8px;bottom:8px;z-index:35;width:min(380px,calc(100% - 16px));box-shadow:var(--shadow-sheet);}}
+@media (max-width:760px){.wfl{position:absolute;top:8px;right:8px;bottom:8px;z-index:calc(var(--z-panel) + 5);width:min(380px,calc(100% - 16px));box-shadow:var(--shadow-sheet);}}
 @media (prefers-reduced-motion:reduce){.wfl{transition:none;}.wfl-item.is-flash{animation:none;}}
 /* Workflow versions (plans/workflow-tests-plan.md Part 1). The Canvas · Versions buttons keep the .seg 28px (A5). */
 .wfv-vstatus{margin:0 4px;white-space:nowrap;color:var(--ink-2);}
 /* The page sits on the stage above the canvas overlay (10) and under the top bars (20); the canvas tools leave while it shows.
    The bars' room is the page's top border, outside what scrolls: the page's text never passes under them. */
-.wfv-versions{position:absolute;inset:0;z-index:15;overflow:auto;background:var(--bg);border-top:64px solid var(--bg);padding:8px 32px 48px;}
+.wfv-versions{position:absolute;inset:0;z-index:calc(var(--z-sticky) + 5);overflow:auto;background:var(--bg);border-top:64px solid var(--bg);padding:8px 32px 48px;}
 .wfv-changes{margin:4px 0 12px;padding-left:18px;}
 .wfv-changes li{margin:2px 0;}
 .wfv-check{display:flex;align-items:center;gap:8px;font-size:13px;}

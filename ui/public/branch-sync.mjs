@@ -3,18 +3,19 @@
 // list say about a branch, the details dialog, and the diverged/offline chooser.
 // Models are pure (unit-tested without a DOM); the dialogs follow modal-guard.mjs
 // (Escape and a real outside click close them; focus returns to the opener).
+import { failureText } from './action-errors.mjs';
 import { hx } from './dom.mjs';
 import { icon, strokeSvg } from './icons.mjs';
 import { guardModal } from './modal-guard.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 import { relTime } from '../../src/shared/format.mjs';
+import { chipState, RANK } from '../../src/shared/branch-chip.mjs';
 
 /** False for a base the server refuses to sync: the UI paints it Unknown without asking. */
 export { isSafeBranchName as isSyncableBranchName } from '../../src/shared/branch-name.mjs';
 
 const WORD = { diverged: 'diverged', dirty: 'dirty', behind: 'behind', offline: 'offline', local: 'not on the remote', ok: 'up to date' };
 const TONE = { diverged: 'amber', dirty: 'amber', behind: 'blue', offline: 'grey', local: 'grey', ok: 'green' };
-const RANK = { diverged: 4, dirty: 3, behind: 2, offline: 1, local: 0.5, ok: 0 };   // no ties: the workspace chip must not depend on member order
 
 export const ago = (iso, now = Date.now()) => relTime(iso, { now, style: 'min', empty: 'never', round: 'each' });
 /** "3 min ago", or — with no fetch time — "never" only when nothing failed: a failed fetch can
@@ -162,18 +163,7 @@ export function wsRollupModel(rows) {
   return { text: parts.join(' · '), tone: diverged ? 'amber' : behind ? 'blue' : 'muted' };
 }
 
-/** Projects/Workspaces chip — must match src/core/project-sync.mjs#chipState. */
-export function chipState(b) {
-  if (!b || !b.remote || b.state === 'unknown') return null;
-  if (b.stale) return 'offline';
-  if (b.state === 'diverged') return 'diverged';
-  if (b.dirty && b.checkedOutHere) return 'dirty';
-  if (b.state === 'behind') return 'behind';
-  // remote-only = the branch IS on the remote, only the local copy is missing: no chip, never "not on the remote".
-  if (b.state === 'remote-only') return null;
-  if (b.state === 'no-upstream' || b.state === 'missing') return 'local';
-  return 'ok';
-}
+/** Projects/Workspaces chip: the worst word of the members' branches (chipState, as the server counts it), or null. */
 export function worstChip(blocks) {
   const states = (blocks || []).map(chipState).filter(Boolean).sort((a, b) => RANK[b] - RANK[a]);
   return states[0] ? { state: states[0], tone: TONE[states[0]], text: WORD[states[0]] } : null;
@@ -320,7 +310,7 @@ function buildPrefsSection(prefs) {
         if (view) paint(view);
         setMsg('Saved for this project.');
       } catch (err) {
-        if (mine === saving) setMsg((err && err.message) || 'Could not save', 'err');
+        if (mine === saving) setMsg(failureText(err), 'err');
       }
     });
   }

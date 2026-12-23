@@ -20,7 +20,7 @@ export async function runOnce(workflowId) {
   const projectDir = gitDir(workflowId);
   const orch = createOrchestrator({ projectDir, workflowId, prompt: 'demo', auto: true, claude: { mock: true } });
   orch.on('exec', (e) => { if (e.status === 'start') facts.starts.push([e.nodeId, e.executionId]); });
-  orch.on('token', (e) => facts.tokens.push([e.from.node, e.from.port]));          // scheduler.mjs:268-279
+  orch.on('token', (e) => facts.tokens.push([e.from.node, e.from.port]));          // graph/dataflow.mjs's token event
   execT.runClaude = async (opts) => { facts.raw.push(opts.systemPrompt + BRIEF_DIVIDER + opts.prompt); return runClaude(opts); };
   hostT.onDefinitions = (defs, memberOpts, member) => {
     const [type, def] = Object.entries(defs).find(([k]) => k.startsWith('worca-x-'));

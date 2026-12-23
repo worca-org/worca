@@ -70,6 +70,16 @@ test("an idle Worca checkout holds the source: it is fast-forwarded there and sh
   assert.equal(git(m.worktreeDir, ['status', '--porcelain']).stdout, '');
 });
 
+test('the checkout that held the source was deleted by hand: a plain fast-forward, no holder', async () => {
+  const repo = freshRepo(); git(repo, ['branch', 'feat/deleted']);
+  const { id } = await seedDoneRun(repo, 'feat/deleted');
+  const { members: [m] } = await checkoutRun({ id });
+  const to = nextCommit(repo, 'feat/deleted');
+  await rm(m.worktreeDir, { recursive: true, force: true });
+  const r = await fastForwardSource({ projectDir: repo, base: 'feat/deleted', to, message, busy: new Set() });
+  assert.deepEqual([r.ok, r.holder, sha(repo, 'feat/deleted')], [true, undefined, to], JSON.stringify(r));
+});
+
 test('a Worca checkout with a running action or terminal is left alone: in-use, naming its run', async () => {
   const repo = freshRepo(); git(repo, ['branch', 'feat/busy']);
   const { id } = await seedDoneRun(repo, 'feat/busy');

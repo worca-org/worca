@@ -8,6 +8,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectStorePath, workspaceStorePath } from './store.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
+import { hasSqliteTable } from './sqlite.mjs';
 import { estimateStepHours, proseWords, jsonItems, roundHours } from '../shared/human-estimate.mjs';
 
 const TERMINAL = "('done','error','stopped')";   // `interrupted` and `paused` are resumable (stats.mjs buckets them together): the step path owns them
@@ -30,11 +31,6 @@ function pipelineDirFor(root, id, cache) {
 
 const producer = (over) => ({ nodeKind: 'agent', agent: { runnerType: 'producer' }, cycle: 1, code: null, outputs: [], reads: null, ...over });
 
-/** db.mjs's hasSqliteTable is not exported; a hand-seeded upgrade fixture may lack a table. */
-function hasTable(db, name) {
-  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
-}
-
 function defaultRootFor(row) {
   try {
     return row.target === 'workspace' && row.workspace_key ? workspaceStorePath(row.workspace_key) : projectStorePath(row.project_key);
@@ -47,7 +43,8 @@ function defaultRootFor(row) {
  * @returns {{runs:number, credited:number}}
  */
 export function backfillHumanHours(db, { rootFor = defaultRootFor } = {}) {
-  if (!hasTable(db, 'artifacts') || !hasTable(db, 'reviews')) return { runs: 0, credited: 0 };
+  // A hand-seeded upgrade fixture may lack a table.
+  if (!hasSqliteTable(db, 'artifacts') || !hasSqliteTable(db, 'reviews')) return { runs: 0, credited: 0 };
   const rows = db.prepare(`SELECT id, project_key, workspace_key, target FROM pipelines
     WHERE status IN ${TERMINAL} AND human_hours = 0`).all();
   const hasStepEstimate = db.prepare('SELECT 1 AS n FROM pipeline_steps WHERE pipeline_id = ? AND human_hours IS NOT NULL LIMIT 1');

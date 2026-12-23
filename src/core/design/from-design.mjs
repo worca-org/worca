@@ -5,7 +5,7 @@
 // shipped, exported or kept in a version, and a design made from one made from another never nests copies. Nothing is
 // stored: no column, no design field, no file outside `work/.from/`.
 
-import { givenId } from '../ask/design-payload.mjs';
+import { givenId } from './chat/design-payload.mjs';
 import { selectThreadDesign } from './chat-thread.mjs';
 import { getDesign } from './store.mjs';
 import { copyLatestVersionInto } from './versions.mjs';

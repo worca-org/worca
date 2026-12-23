@@ -9,6 +9,7 @@ import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
 import { _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import { registerChatActionCards } from '../ui/public/chat/action-cards.mjs';
 import { buildSequenceStopCard } from '../ui/public/chat/sequence-stop-card.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const TID = 'ask_00000001';
 const CARD_ID = 'card_0000ab01';
@@ -86,7 +87,7 @@ test('a press posts { askThreadId, askCardId } to the verb\'s route; a refusal s
   click(card2.querySelector('[data-seq-verb="skip"]'));
   await tick(); await tick();
   assert.equal(off.calls[0].url, `/api/run-sequences/${SEQ}/skip`);
-  assert.equal(card2.querySelector('.ask-card-err').textContent, 'Failed to fetch');
+  assert.equal(card2.querySelector('.ask-card-err').textContent, UNREACHABLE_DETAIL);
   assert.equal(card2.querySelector('[data-seq-verb="skip"]').disabled, false);
   // A success needs no repaint (the flip's frame redraws the card): the buttons stay held, the error line cleared.
   refuse = false;

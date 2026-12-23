@@ -105,7 +105,7 @@ function skipCode(src, i, close) {
 const NOOP_TAIL = /^\s*\.catch\(\s*\(\s*\)\s*=>\s*\{\s*\}\s*\)/;
 function noopTails(src) {
   const hits = [];
-  for (const m of src.matchAll(/(?<![\w$])(?:appendAudit|this\._persist)\(/g)) {
+  for (const m of src.matchAll(/(?<![\w$])(?:appendAudit|(?:this|host)\._persist)\(/g)) {
     const lineStart = src.lastIndexOf('\n', m.index) + 1;
     const before = src.slice(lineStart, m.index);
     if (before.includes('//') || /^\s*\/?\*/.test(before)) continue;   // a call named in a comment
@@ -115,7 +115,7 @@ function noopTails(src) {
   return hits;
 }
 
-test('no `.catch(() => {})` follows an appendAudit( call or this._persist() in src or ui', () => {
+test('no `.catch(() => {})` follows an appendAudit( call, this._persist() or host._persist() in src or ui', () => {
   const sample = [
     'await appendAudit(this.pipeline.dir, `x ${a.map((b) => `(${b})`).join(\')\')}`).catch(() => {});',
     'appendAudit(dir,',
@@ -124,8 +124,9 @@ test('no `.catch(() => {})` follows an appendAudit( call or this._persist() in s
     '// appendAudit(dir, x).catch(() => {});',
     'this._persist().catch(() => {});',
     'appendAuditById(id, x);',
+    'host._persist().catch(() => {});',
   ].join('\n');
-  assert.deepEqual(noopTails(sample), [1, 2, 6], 'the scan finds one-line and multi-line tails, and only those');
+  assert.deepEqual(noopTails(sample), [1, 2, 6, 8], 'the scan finds one-line and multi-line tails, and only those');
   const root = join(import.meta.dirname, '..');
   const hits = [];
   for (const top of ['src', 'ui']) {

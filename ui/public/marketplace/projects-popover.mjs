@@ -24,7 +24,7 @@ export function openProjectsPopover({ doc, anchor, host = null, profileLabel, tr
   let active = null;
   let open = true;
 
-  const el = mk('div', 'mk-tu-pop mk-tu-projpop');
+  const el = mk('div', 'menu pop mk-tu-pop mk-tu-projpop');
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', 'Projects you work on');
   const lab = mk('label', 'sr-only', 'Find a project');

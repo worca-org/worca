@@ -34,20 +34,11 @@
 .code-editor .code-editor-ta::selection{background:var(--selection);}
 .code-editor.ro{background:var(--field);}
 .code-editor.ro .code-editor-ta{cursor:default;caret-color:transparent;}
-.code-editor :is(.hljs-comment,.hljs-quote,.hljs-punctuation){color:var(--hd-syntax-comment);}
-.code-editor :is(.hljs-keyword,.hljs-operator,.hljs-meta,.hljs-deletion){color:var(--hd-syntax-keyword);}
-.code-editor :is(.hljs-type,.hljs-built_in,.hljs-attr,.hljs-attribute,
-  .hljs-selector-class,.hljs-selector-id,.hljs-selector-tag){color:var(--hd-syntax-type);}
-.code-editor :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--hd-syntax-string);}
-.code-editor :is(.hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet,
-  .hljs-variable,.hljs-template-variable){color:var(--hd-syntax-literal);}
-.code-editor :is(.hljs-title,.hljs-section,.hljs-name){color:var(--hd-syntax-title);}
-.code-editor :is(.hljs-comment,.hljs-quote){font-style:italic;}
 
 
 /* The large editor window: a body-level .viewer-modal (scrim, fixed, centred) above the popover and the
    Scripts sheet, below #confirm-modal. It is no .card, so the .viewer-modal .card cap does not apply. */
-.viewer-modal.code-editor-modal{z-index:56;}
+.viewer-modal.code-editor-modal{z-index:calc(var(--z-modal) + 6);}
 .code-editor-modal-card{width:min(1400px,94vw);height:90vh;display:flex;flex-direction:column;background:var(--panel);
   border-radius:var(--r-card);box-shadow:var(--shadow-sheet);overflow:hidden;}
 .code-editor-modal-head{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;border-bottom:1px solid var(--line);}

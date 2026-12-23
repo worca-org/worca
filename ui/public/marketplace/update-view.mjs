@@ -1,5 +1,6 @@
 // ui/public/marketplace/update-view.mjs — the Update review sheet's pure renderers (marketplace P6, board 3.2): one card
 // per update and the footer. Pure: every function takes `doc` and returns detached DOM; no fetch, no state, no listeners.
+import { failedTitle } from '../action-errors.mjs';
 import { kindCounts, pluginIconKind, kindTile, chip } from './kinds.mjs';
 import { icon } from '../icons.mjs';
 import { renderNeedsGit } from '../plugins-view.mjs';
@@ -20,7 +21,7 @@ function stateChips(doc, card) {
     case 'uptodate': return [chip(doc, 'off', 'Up to date')];
     case 'failed':
       if (card.error?.gitMissing) return [renderNeedsGit(doc)];
-      return [chip(doc, 'bad', card.error?.phase === 'preview' ? 'Preview failed' : 'Update failed', { icon: 'alert' })];
+      return [chip(doc, 'bad', card.error?.phase === 'preview' ? 'Preview failed' : failedTitle(card.error?.message, 'Update failed', 'May not be updated'), { icon: 'alert' })];
     default: {
       const a = accessChip(card.preview?.access);
       const out = [a ? (a.red ? chip(doc, 'bad', a.label, { icon: 'key' }) : chip(doc, 'warn', a.label, { icon: 'alert' }))

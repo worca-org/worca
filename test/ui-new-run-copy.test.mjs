@@ -43,8 +43,8 @@ test('every string that names the page reads "New run"', () => {
 test('no user-visible "New pipeline" is left in the UI, Ask\'s prompt or the policy help (comments aside)', () => {
   const files = [
     INDEX_HTML,
-    ...readdirSync(new URL('../ui/public/', import.meta.url)).filter((f) => /\.(m?js)$/.test(f)).map((f) => `ui/public/${f}`),
-    ...readdirSync(new URL('../src/core/ask/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `src/core/ask/${f}`),
+    ...['ui/public', 'src/shared'].flatMap((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true }).filter((f) => /\.(m?js)$/.test(f)).map((f) => `${dir}/${f}`)),
+    ...['src/core/ask', 'src/core/design/chat'].flatMap((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `${dir}/${f}`)),
     'src/core/policy/registry.mjs',
   ];
   assert.ok(files.length > 40, `${files.length} files`);

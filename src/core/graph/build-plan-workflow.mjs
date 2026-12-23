@@ -13,7 +13,6 @@
 // are the decompose step's): a loop budget is stored by wire id (a project's config_workflow_wires, a run's overlay),
 // so the review loop stays w4. No code outside this file and its seed lines names it.
 import { deepFreeze } from './builtin-workflows.mjs';
-import { presentationGraphFingerprint } from './presentation-workflow.mjs';
 
 export const BUILD_PLAN_WORKFLOW_ID = 'wf_build_plan';
 
@@ -41,9 +40,6 @@ export const GRAPH_BUILD_PLAN_WORKFLOW = deepFreeze({
     { id: 'w7', from: { node: 'n_decompose', port: 'tasks' }, to: { node: 'n_impl', port: 'task' } },
   ],
 });
-
-/** Same structural fingerprint as the Presentation seed: sorted node ids + sorted wire ids. */
-export const buildPlanGraphFingerprint = presentationGraphFingerprint;
 
 /** Every shape this workflow has been SHIPPED as before the current one, newest last. When the shape changes, append
  *  the OUTGOING fingerprint here and bump SCHEMA_VERSION (the procedure is the one presentation-workflow.mjs

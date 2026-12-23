@@ -1,5 +1,5 @@
-// ui/public/tab-fold.mjs — which tabs of a detail screen's tab line go under "More" at the width the line has (app.js
-// initDetailTabs `overflow`). Pure: measured widths in, the fold out.
+// ui/public/tab-fold.mjs — which tabs of a detail screen's tab line go under "More" at the width the line has
+// (run-page/detail-tabs.mjs initDetailTabs `overflow`). Pure: measured widths in, the fold out.
 
 const px = (n) => (Number.isFinite(n) ? n : 0);
 

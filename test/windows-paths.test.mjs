@@ -42,8 +42,8 @@ test('the built-in layer is non-empty through the DEFAULT (argument-less) regist
 });
 
 // Sweep: no module may derive a filesystem path from `import.meta.url` via
-// `.pathname` again. Walks src/, tools/, scripts/ and ui/server.mjs (the Node side —
-// browser modules never touch the filesystem).
+// `.pathname` again. Walks src/, tools/, scripts/ and the server's files (ui/server.mjs,
+// ui/server/, ui/routes/): the Node side. Browser modules never touch the filesystem.
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);

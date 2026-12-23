@@ -2,7 +2,7 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { describeExecEnvs } from '../../../src/core/exec-env/index.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // The registered execution environments, for every "Runs in" picker (plans/e2b-execution-design.md §17).
 app.get('/api/exec-envs', (_req, res) => { res.json({ execEnvs: describeExecEnvs() }); });

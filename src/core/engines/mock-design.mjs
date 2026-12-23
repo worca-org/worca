@@ -16,12 +16,12 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { MAX_SECTIONS } from '../design/ids.mjs';
 import { isBoardKind, isDeckKind, isDocKind, isFilmKind } from '../design/kinds.mjs';
 import { readJsonFile } from '../json-file.mjs';
 import { abortError, sleep } from '../async-util.mjs';
 
 const SECTION_IDS = ['hero', 'features', 'pricing', 'faq', 'team', 'contact', 'cta', 'footer'];
-const MAX_SECTIONS = 40;
 /** `MOCK_<X>_SECTION=<id>` on the lead's prompt writes `MOCK_<X>` into that section's brief. `ASK_ALWAYS` comes first so
  *  the alternation never stops at `ASK`. */
 const SECTION_TOKEN_RE = /\bMOCK_(ASK_ALWAYS|ASK|FAIL|HANG|TOOL_ERROR|RATE_LIMIT|USAGE_LIMIT)_SECTION=([a-z][a-z0-9-]*)/g;

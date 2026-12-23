@@ -106,10 +106,10 @@ export const WORK_GUIDES = {
     ],
     controls: [
       { label: 'No project', file: 'ui/public/new-run/new.html' },
-      { label: 'Auto', file: 'ui/public/app.js', find: "name: 'Auto'" },
+      { label: 'Auto', file: 'src/shared/workflow-capabilities.mjs', find: "AUTO_WORKFLOW_NAME = 'Auto'" },
       { label: 'Human in the loop', file: 'ui/public/new-run/new.html' },
-      { label: 'Accept & run', file: 'ui/public/app.js' },
-      { label: 'Cancel run', file: 'ui/public/app.js' },
+      { label: 'Accept & run', file: 'ui/public/runs/question-panel.mjs' },
+      { label: 'Cancel run', file: 'ui/public/runs/question-panel.mjs' },
       { label: 'Start run', file: 'ui/public/new-run/new.html' },
     ],
   },

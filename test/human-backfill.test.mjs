@@ -73,6 +73,15 @@ test('missing files credit nothing and never throw; a run with a step estimate i
   assert.equal(getDb().prepare('SELECT human_hours FROM pipelines WHERE id = ?').get(live.id).human_hours, 0);
 });
 
+test('a database without the artifacts or the reviews table credits nothing and never throws', () => {
+  const db = getDb();
+  for (const table of ['artifacts', 'reviews']) {
+    db.exec(`ALTER TABLE ${table} RENAME TO ${table}_gone`);
+    try { assert.deepEqual(backfillHumanHours(db), { runs: 0, credited: 0 }, table); }
+    finally { db.exec(`ALTER TABLE ${table}_gone RENAME TO ${table}`); }
+  }
+});
+
 test('a plan-only stopped run: its verdicts count as json, and without a code diff there is no verifier read', async () => {
   const projectDir = tmpDir('hb-proj3-');
   const { id } = await seedPipeline(projectDir, { status: 'stopped', steps: [step('a', 'planner'), step('b', 'refiner')] });

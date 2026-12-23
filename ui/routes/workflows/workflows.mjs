@@ -14,11 +14,10 @@ import { exportGraphJson, importGraphWorkflow, isExportUse, nodeDefaultsError, s
 import { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, assertRunnableWorkflow, deleteWorkflow, graphNeedsRepo, listWorkflows, setWorkflowNodeDefaults, workflowNodeDefaults } from '../../../src/core/workflows.mjs';
 import { runsOn } from '../../../src/shared/connections.mjs';
 import { ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
-import { AGENTS_DIR, MARKETPLACE_ID_RE, badRequest, gitMissing, isTruthy, resolveProjectDir } from '../../server.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { sendError, sendMapped } from '../http.mjs';
+import { badRequest, sendError, sendMapped } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 // ---------------------------------------------------------------------------
 // Workflow templates (global store at ~/.worca-cc/workflows). Topology only;
@@ -61,7 +60,7 @@ function sendWorkflowShareError(res, err) {
 }
 
 app.get('/api/workflows', async (req, res) => {
-  if (isTruthy(req.query.archived)) {
+  if (ctx.isTruthy(req.query.archived)) {
     const all = await listWorkflows({ includeArchived: true });
     return res.json({ workflows: all.filter((w) => w.archivedAt) });
   }
@@ -69,7 +68,7 @@ app.get('/api/workflows', async (req, res) => {
   // built-ins are never persisted rows (listWorkflows filters their ids), so none appears twice. The seeded rows
   // (Shaper among them) come from listWorkflows like any saved row: no workflow id is named here.
   // P3 (U13): each row says whether one of its agents expects a code repository (the No-project note).
-  const registry = loadAgentRegistry(AGENTS_DIR);
+  const registry = loadAgentRegistry(ctx.AGENTS_DIR);
   res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW,
     ...(await listWorkflows())]
     .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
@@ -93,7 +92,7 @@ app.get('/api/workflows/:id', async (req, res) => {
       const engine = ENGINE_NAMES.includes(req.query.engine) ? req.query.engine : 'claude';
       // An engine with no helper slots (Cursor): no stored pair, the defrag runs on that engine's default.
       if (!HELPER_ENGINES.includes(engine)) return res.json(defragWorkflowView(wf, null));
-      const dir = typeof req.query.projectDir === 'string' && req.query.projectDir ? resolveProjectDir(req.query.projectDir) : null;
+      const dir = typeof req.query.projectDir === 'string' && req.query.projectDir ? ctx.resolveProjectDir(req.query.projectDir) : null;
       const slot = jobSlotPair(engine, 'memoryDefrag', dir ? { projectDir: dir } : null);
       const stored = { model: slot.model, effort: slot.effort };
       const models = stored.model ? (await listModels(dir || '')).filter((m) => runsOn(m, engine)) : [];
@@ -123,7 +122,7 @@ app.post('/api/workflows', async (req, res) => {
   // WITHOUT an id mints wf_<slug(name)> — a GUESS that must never silently
   // replace a pipeline the user can see (MAJ-5 -> 409).
   try {
-    const { workflow, warnings } = await saveGraphWorkflow(req.body || {}, { agentsDir: AGENTS_DIR });
+    const { workflow, warnings } = await saveGraphWorkflow(req.body || {}, { agentsDir: ctx.AGENTS_DIR });
     return res.status(201).json({ workflow, warnings });
   } catch (err) {
     return sendWorkflowShareError(res, err);
@@ -147,7 +146,7 @@ app.post('/api/workflows/import-json', async (req, res) => {
     // D18: a dry run validates and lists the script commands the Import dialog must show first.
     const dryRun = body.dryRun === true;
     const r = await importGraphWorkflow(src, {
-      name: typeof body.name === 'string' ? body.name : undefined, agentsDir: AGENTS_DIR, dryRun,
+      name: typeof body.name === 'string' ? body.name : undefined, agentsDir: ctx.AGENTS_DIR, dryRun,
       acceptScripts: body.acceptScripts === true,
     });
     if (dryRun) return res.json({ scriptNodes: r.scriptNodes, warnings: r.warnings, requestedName: r.requestedName });
@@ -245,8 +244,8 @@ app.post('/api/workflows/:id/export', async (req, res) => {
   // ── destination 'marketplace' (#717): the plugin goes to a registered marketplace as ONE pull
   //    request on worca/plugin/<name>. dryRun = Preview (clone, build, validate; push nothing).
   if (destination === 'marketplace') {
-    if (!gitAvailable()) return gitMissing(res);   // it clones, commits and pushes with git
-    if (typeof body.marketplaceId !== 'string' || !MARKETPLACE_ID_RE.test(body.marketplaceId)) {
+    if (!gitAvailable()) return ctx.gitMissing(res);   // it clones, commits and pushes with git
+    if (typeof body.marketplaceId !== 'string' || !ctx.MARKETPLACE_ID_RE.test(body.marketplaceId)) {
       return badRequest(res, 'marketplaceId is required for a marketplace export');
     }
     if (!(body.draft === undefined || body.draft === true || body.draft === false)) {
@@ -273,7 +272,7 @@ app.post('/api/workflows/:id/export', async (req, res) => {
   // ── destination 'plugin' (#421): a plugin folder the recipient links/reimports.
   //    Same Plan/Apply shape as the Claude Code export, so the modal renders both.
   if (destination === 'plugin') {
-    const pluginDir = resolveProjectDir(body.pluginDir);
+    const pluginDir = ctx.resolveProjectDir(body.pluginDir);
     if (!pluginDir) return badRequest(res, 'pluginDir is required for a plugin export');
     try {
       const result = await exportWorkflowPlugin({
@@ -290,7 +289,7 @@ app.post('/api/workflows/:id/export', async (req, res) => {
   }
   let projectDir;
   if (destination === 'project') {
-    projectDir = resolveProjectDir(body.projectDir);
+    projectDir = ctx.resolveProjectDir(body.projectDir);
     if (!projectDir) return badRequest(res, 'projectDir is required for a project export');
   }
   // Validate conflict handling the same way the CLI does — the write loop only fails safe if

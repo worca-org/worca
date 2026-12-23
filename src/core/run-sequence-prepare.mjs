@@ -68,7 +68,7 @@ function shapeRefusal(input) {
 }
 
 /**
- * What startRunHandler refuses about a workflow on every fired member's ticket (no scan target, no `memoryScope`), or
+ * What startRun refuses about a workflow on every fired member's ticket (no scan target, no `memoryScope`), or
  * null: the workspace scans start only from the Workspaces view, and Memory defragment needs a memory scope a sequence
  * never carries.
  */
@@ -178,7 +178,7 @@ export async function prepareRunSequence(input, deps) {
     const askLink = inp.askThreadId && inp.askCardId ? { threadId: inp.askThreadId, cardId: inp.askCardId } : null;
     // Every workflow a member runs, so the start gates (engine, exec env) are asked once per workflow; the shared
     // overlay rides only the members on the sequence's own workflow.
-    const workflows = [...templates].map(([id, template]) => ({ id, template, overlay: id === inp.workflowId }));
+    const workflows = [...templates.keys()].map((id) => ({ id, overlay: id === inp.workflowId }));
     const c = await deps.checkShared({ shared, projectDir, workflow: templates.get(inp.workflowId), workflows, askLink, actor });
     if (!c || c.error) {
       const error = c && c.error ? c.error : 'The run settings could not be checked.';

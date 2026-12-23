@@ -136,7 +136,7 @@ test("a card's Start links with origin card; track_run links with track; a later
 });
 
 test('attachAskFollower reads the link\'s origin and hands each event to runFollowerEvent with it', async () => {
-  const runEvents = await import('../ui/routes/chat/run-events.mjs');
+  const runEvents = await import('../ui/server/run-events.mjs');
   const seen = [];
   runEvents._testing.seen = (link, event) => seen.push({ link, event });
   const mkOrch = () => { const o = new EventEmitter(); o.state = {}; o.getState = () => ({ ...o.state }); return o; };

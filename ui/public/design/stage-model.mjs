@@ -2,22 +2,19 @@
 // person's actions into the stage's state plus a list of effects, which stage.mjs runs against the DOM. One cursor is
 // one agent on stage, and nothing moves or appears without a fact behind it. No DOM, no timers, no randomness, and
 // no reducer changes the state it is given: each copies what it changes and returns the same state when nothing does.
-//
-// P2's status lists (src/core/design/store.mjs) are copied here, since a browser module cannot reach src/core.
 
 import { BOARD_CANVAS, boardLayout, stageRegions, kindChromeView, cursorLabel, tagSize } from './kind-view.mjs';
+import {
+  CONTINUABLE_BUILD_STATUSES, END_BUILD_STATUSES, LIVE_BUILD_STATUSES as LIVE_BUILD, OPEN_BUILD_STATUSES,
+} from '../../../src/shared/design-names.mjs';
 import { fmtUsd, fmtDuration } from '../../../src/shared/format.mjs';
 import { clip, plural } from '../../../src/shared/text.mjs';
 
+export { LIVE_BUILD };
+
 /** Agent statuses with a cursor on the stage: P2's AGENT_STATUSES less TERMINAL_AGENT_STATUSES. */
 export const ON_STAGE = Object.freeze(['starting', 'thinking', 'writing', 'reading', 'waiting', 'retrying']);
-/** Build statuses with agents at work: P2's OPEN_BUILD_STATUSES less `paused`. */
-export const LIVE_BUILD = Object.freeze(['planning', 'building', 'integrating']);
-/** Build statuses that end a round: P2's BUILD_STATUSES less OPEN_BUILD_STATUSES. */
-export const END_BUILD = Object.freeze(['done', 'stopped', 'error', 'interrupted']);
-// A build still open, so a snapshot is worth asking for; and the statuses a Continue picks a build up from.
-const OPEN_BUILD = Object.freeze([...LIVE_BUILD, 'paused']);
-const HALTED_BUILD = Object.freeze([...END_BUILD, 'paused']);
+const HALTED_BUILD = Object.freeze([...END_BUILD_STATUSES, 'paused']);
 
 /**
  * Builder colours, in the order of the mock's crew (engine.js `CREW`), as worca hue tokens. Violet is Labs-only, so
@@ -506,7 +503,7 @@ function onBuild(state, f) {
     };
     effects.push({ type: 'load', mode });
     // A build first seen once it ended has nothing left to stream.
-    if (OPEN_BUILD.includes(status)) effects.push({ type: 'subscribe', buildId });
+    if (OPEN_BUILD_STATUSES.includes(status)) effects.push({ type: 'subscribe', buildId });
     wasLive = false;
   } else {
     s = state;
@@ -533,7 +530,7 @@ function onBuild(state, f) {
     waiting: f.waiting ?? 0,
     stats: f.stats ?? s.stats,
   };
-  if (END_BUILD.includes(status) || status === 'paused') {
+  if (END_BUILD_STATUSES.includes(status) || status === 'paused') {
     // A safety net for agent frames that never came (P2 normally ends each agent first): every agent still on
     // stage takes the build's word and leaves, settling its section's text; a pause spares the agents waiting on an
     // answer (M12).
@@ -870,7 +867,7 @@ export function reduceUser(state, action, now = 0) {
       return pins.length === state.pins.length ? unchanged(state) : { state: { ...state, pins }, effects: [] };
     }
     case 'rejoin':
-      if (!state.buildId || !OPEN_BUILD.includes(state.status)) return unchanged(state);
+      if (!state.buildId || !OPEN_BUILD_STATUSES.includes(state.status)) return unchanged(state);
       return { state: { ...state, resyncing: true }, effects: [{ type: 'subscribe', buildId: state.buildId }] };
     default: return unchanged(state);
   }
@@ -1270,7 +1267,7 @@ export function selectKindChrome(state) {
     duration: Number.isFinite(sec.duration) ? sec.duration : null,
   }));
   return kindChromeView({
-    kind: state.kind, live: OPEN_BUILD.includes(state.status), docMode: state.docMode, sections,
+    kind: state.kind, live: OPEN_BUILD_STATUSES.includes(state.status), docMode: state.docMode, sections,
     stageW: state.view.stageW, stageH: state.view.stageH,
   });
 }
@@ -1299,8 +1296,6 @@ const SEARCH_TOOLS = Object.freeze(['Grep', 'Glob']);
 const ERROR_MAX = 80;
 // A finished agent that failed loses its crew colour in the popover.
 const FAILED_TOKEN = '--ink-3';
-// The build statuses P2's `continue` picks a round up from, besides a `done` round with sections stopped (`partial`).
-const RETRY_FROM = Object.freeze(['paused', 'stopped', 'error', 'interrupted']);
 const SEP = ' · ';
 
 const usd = (v) => fmtUsd(v, { round: 'fixed' });
@@ -1383,7 +1378,7 @@ function roundCost(stats) {
 
 /** Whether P2's `continue` would take the round now (L4.13): a paused or halted round, or one done with sections stopped. */
 function canRetry(state) {
-  return RETRY_FROM.includes(state.status) || (state.status === 'done' && state.reason === 'partial');
+  return CONTINUABLE_BUILD_STATUSES.includes(state.status) || (state.status === 'done' && state.reason === 'partial');
 }
 
 /** The HUD's state word and its class: the first that holds of a round ended, halted, failed, waiting or at work. */

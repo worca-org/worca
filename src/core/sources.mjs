@@ -11,7 +11,9 @@ import { enabledPlugins } from './plugins-lock.mjs';
 import { listProfiles, DEFAULT_PROFILE } from './plugin-config.mjs';
 import { pluginManifest } from './plugin-manifest-read.mjs';
 import { getDb } from './db.mjs';
-import { runDirForRow, readStoreMeta, readPromptFile, appendAuditById } from './artifacts.mjs';
+import { runDirForRow, readStoreMeta } from './runs/run-rows.mjs';
+import { readPromptFile } from './runs/run-create.mjs';
+import { appendAuditById } from './runs/run-record.mjs';
 import { RESULTS_FILE } from './results.mjs';
 import { anyPrHost, findPrForBranch } from './git-info.mjs';
 import { liveFeature } from './workspace-prs.mjs';
@@ -96,7 +98,7 @@ export function taskAttachments(task) {
   }));
 }
 
-/** The title a plugin-source run starts with, before its task is read (ui/server.mjs fallbackRunTitle). */
+/** The title a plugin-source run starts with, before its task is read (ui/server/run-start-body.mjs fallbackRunTitle). */
 export function sourcePlaceholderTitle(source) {
   return `${source.plugin}: ${source.taskId}`;
 }
@@ -136,7 +138,7 @@ export async function resolveTaskInput(source, { projectDir } = {}) {
       // A NAMED file that cannot be read is an ERROR, never an empty prompt: the
       // old catch{} degradation here (and the identical one in createPipeline) ran
       // a whole pipeline on "" and exited 0. Throws PROMPT_FILE_UNREADABLE — the
-      // CLI fail()s on it and ui/server.mjs answers 400.
+      // CLI fail()s on it and the server answers 400.
       const promptText = await readPromptFile(projectDir, src.promptFile);
       return { promptText, promptFile: src.promptFile, sourceMeta: null };
     }
@@ -418,7 +420,7 @@ async function terminalBundle(row) {
   let results = null;
   try { results = JSON.parse(await readRegularText(join(dir, RESULTS_FILE))); } catch { results = null; }
   const branch = featureBranchOf(row);
-  // PR link, best-effort (same anyPrHost-gated pattern as artifacts.mjs#rowToHistoryEntry).
+  // PR link, best-effort (same anyPrHost-gated pattern as runs/run-history.mjs#rowToHistoryEntry).
   let prUrl = null;
   if (branch) {
     try {

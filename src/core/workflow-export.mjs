@@ -26,7 +26,7 @@ import { EFFORTS as EFFORT_LIST } from './model-env.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { normalizeCases, CASES_VERSION } from '../shared/graph/script-cases.mjs';
-import { slugify } from './artifacts.mjs';
+import { slugify } from '../shared/slug.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { isValidSkillName, collectRequiredSkills, resolveSkill, pluginSkillDirs } from './skills.mjs';

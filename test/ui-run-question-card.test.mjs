@@ -154,7 +154,7 @@ test('Submit makes one answer call with the card\'s ids; a false or failed answe
   assert.deepEqual(r.log.answered, []);
 });
 
-test("an answer refused with a reason shows Not sent and the reason on the card's error line", async () => {
+test("an answer refused with a reason shows Not sent and the reason on the card's error line; a lost one may have been sent", async () => {
   const REASON = 'the answer was not taken: the question is no longer pending';
   const r = rig({ answer: async () => REASON });
   const { el } = buildRunQuestionCard(block(), r.ctx, r.controls);
@@ -164,6 +164,11 @@ test("an answer refused with a reason shows Not sent and the reason on the card'
   const err = el.querySelector('.chat-rc-q-err');
   assert.equal(err.hidden, false);
   assert.equal(err.textContent, `Not sent: ${REASON}`);
+  r.controls.answer = async () => ({ lost: 'the server could not be reached' });
+  el.querySelector('[data-qpanel-submit]').click();
+  await settle();
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, 'It may not have been sent: the server could not be reached');
   // the same element is reused: a later throw reads the connection text again
   r.controls.answer = () => { throw new Error('offline'); };
   el.querySelector('[data-qpanel-submit]').click();

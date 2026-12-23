@@ -9,8 +9,9 @@ import { isReservedWorkflowId } from '../graph/builtin-workflows.mjs';
 import { isVersionableRow, liveVersionNo, latestVersion, listRevisions } from '../workflow-revisions.mjs';
 import { loadAgentRegistry } from '../agent-registry.mjs';
 import { modelLabeler } from '../workflow-versions.mjs';
-import { findPipelineRowById, openArtifactUnder, readStepQuestions, readClarifyRow, runDirForRow,
-  readStoreMeta } from '../artifacts.mjs';
+import { findPipelineRowById, runDirForRow, readStoreMeta } from '../runs/run-rows.mjs';
+import { openArtifactUnder } from '../runs/artifact-index.mjs';
+import { readStepQuestions, readClarifyRow } from '../runs/run-record.mjs';
 import { isNoProjectKey, testCopyDirFor } from '../store.mjs';
 import { listProjects } from '../projects.mjs';
 import { mapLimit } from '../async-util.mjs';

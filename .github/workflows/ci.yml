@@ -75,8 +75,7 @@ jobs:
             engine:
               - 'src/**'
               - 'ui/server.mjs'
-              - 'ui/public/hljs-loader.mjs'
-              - 'ui/public/diff-view.mjs'
+              - 'ui/server/**'
               - 'agents/**'
               - 'skills/**'
               - 'scripts/**'

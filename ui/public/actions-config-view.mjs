@@ -6,6 +6,7 @@
 
 import { appendWithPageLinks, projectActionsHref } from './actions-view.mjs';
 import { button, h } from './dom.mjs';
+import { portProblem } from '../../src/shared/actions-ports.mjs';
 
 const BASE_PLACEHOLDERS = ['{branch}', '{worktree}', '{runId}', '{member}'];
 const BUILTINS = [
@@ -47,17 +48,9 @@ function card(doc, cls, title, sub) {
 const val = (root, sel) => root.querySelector(sel)?.value ?? '';
 const orNull = (s) => (s.trim() ? s.trim() : null);
 
-/**
- * Inline copy of src/core/actions/model.mjs validatePortValue: ui/public must not import
- * src/core, and src/shared holds only purity-safe modules. Returns the error text or null.
- */
+/** The error text of a typed port, or null. The field is trimmed first, so a blank one or a padded `auto` reads as auto. */
 export function portError(v) {
-  const s = String(v ?? '').trim();
-  if (s === '' || s === 'auto') return null;
-  if (!/^\d+$/.test(s)) return 'a port must be "auto" or a whole number';
-  const n = Number(s);
-  if (n < 1024 || n > 65535) return 'a port must be between 1024 and 65535';
-  return null;
+  return portProblem(String(v ?? '').trim());
 }
 function portValue(raw) {
   const s = String(raw ?? '').trim();

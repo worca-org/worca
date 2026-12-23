@@ -8,7 +8,7 @@ import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { membersOfRow } from '../checkout.mjs';
 import { runCostKnown } from '../../shared/engine-switch.mjs';
-import { runEnginesOfRow } from '../artifacts.mjs';
+import { runEnginesOfRow } from '../runs/run-state.mjs';
 import { refFromHref, refsInText } from '../../shared/chip-refs.mjs';
 import { shownKindOf } from './show-files.mjs';
 import { linkStartedByChat } from './store.mjs';
@@ -20,7 +20,7 @@ function parse(v) {
   if (v == null || typeof v !== 'string') return v && typeof v === 'object' ? v : null;
   try { return JSON.parse(v); } catch { return null; }
 }
-/** The run's engine as History reads it (artifacts.mjs RUN_ENGINE_SQL): the outcome's, else the resume point's. */
+/** The run's engine as History reads it (runs/run-state.mjs RUN_ENGINE_SQL): the outcome's, else the resume point's. */
 function runEngineOf(row) {
   return parse(row.outcome)?.runEngine || parse(row.resume_point)?.claude?.engine || 'claude';
 }

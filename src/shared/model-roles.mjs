@@ -7,7 +7,7 @@ export const MODEL_ROLES = Object.freeze(['deep', 'everyday', 'quick']);
 export const ROLE_LABELS = Object.freeze({ deep: 'Deep thinking', everyday: 'Everyday tasks', quick: 'Quick jobs' });
 export const ROLE_SUBS = Object.freeze({ deep: 'Plans and reviews', everyday: 'Code and Chat answers', quick: 'Short helper calls' });
 // The harnesses that keep roles: every engine with catalog models. Steps (and Chat) run on all of them, so each one's
-// roles are its step fallback; helper jobs still run on Claude or Codex only (src/core/model-env.mjs HELPER_ENGINES).
+// roles are its step fallback; helper jobs still run on Claude or Codex only (engine-switch.mjs HELPER_ENGINES).
 export const ROLE_HARNESSES = MODEL_ENGINE_NAMES;
 // The harnesses a team policy's models.roles (and a shared team setup) may name: their roles are upstream ids that map
 // to this machine's sources (src/core/model-roles.mjs mapUpstreamModel), checked on Claude's or Codex's effort scale.

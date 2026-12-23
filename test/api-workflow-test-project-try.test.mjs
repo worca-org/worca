@@ -33,7 +33,7 @@ const SETUP_OK = 'node -e "const f=require(\'fs\');f.mkdirSync(\'node_modules/x\
 
 before(async () => {
   homeDir = tmpDir('worca-cc-wftptry-');
-  wh = join(homeDir, '.worca-cc');   // worcaHome() is <WORCA_HOME>/.worca-cc (src/core/projects.mjs)
+  wh = join(homeDir, '.worca-cc');   // worcaHome() is <WORCA_HOME>/.worca-cc (src/core/home.mjs)
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };

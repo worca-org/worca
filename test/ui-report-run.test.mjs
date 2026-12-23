@@ -346,7 +346,7 @@ test('Escape closes the report modal WITHOUT navigating the detail screen away',
 
 // #report-modal is a top-level `position:fixed;inset:0` overlay with a live document
 // keydown listener — the same class as #stop-modal and #ship-it-modal, and those are
-// torn down on the way out in three places (app.js showView, closeRunDetail,
+// torn down on the way out in three places (router.mjs showView, app.js closeRunDetail,
 // closeHistDetail). Leaving the screen with one up floats a full-screen dialog for a
 // run the user has navigated away from over an unrelated view, and a pending debounce
 // can still POST /report for it.

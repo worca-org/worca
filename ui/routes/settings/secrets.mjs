@@ -8,7 +8,6 @@
 // about secrets moved into the vault is read (GET /api/secrets/notice) and acknowledged (POST /api/secrets/notice/ack,
 // compare-and-delete on its id) here too; there is no export route: export is local CLI only.
 import { worcaHome } from '../../../src/core/projects.mjs';
-import { DEPLOYMENT, agentMayBeCaller, teamOriginOk } from '../../server.mjs';
 import { vaultUnavailableHere } from '../../../src/core/secrets/place.mjs';
 import { noteLastStatus } from '../../../src/core/secrets/last-status.mjs';
 import { migrateSecretsIfEnabled, vaultInUse } from '../../../src/core/secrets/flag.mjs';
@@ -62,9 +61,9 @@ const ID_RE = /^[0-9a-f]{16}$/;
 
 const ACT_AGENT_TEXT = 'Change the secret vault in your own browser, not from an agent.';
 /** The guard of every vault action: the person's own same-origin page, a JSON body, the confirm the dialog sent. */
-function refuseAction(req, res, { confirm = false } = {}) {
-  if (agentMayBeCaller(req)) { res.status(403).json({ error: ACT_AGENT_TEXT, code: 'VAULT_AGENT_BLOCKED' }); return true; }
-  if (!teamOriginOk(req, res)) return true;
+function refuseAction(ctx, req, res, { confirm = false } = {}) {
+  if (ctx.agentMayBeCaller(req)) { res.status(403).json({ error: ACT_AGENT_TEXT, code: 'VAULT_AGENT_BLOCKED' }); return true; }
+  if (!ctx.teamOriginOk(req, res)) return true;
   if (!req.is('application/json')) { res.status(415).json({ error: 'send the body as application/json', code: 'JSON_REQUIRED' }); return true; }
   if (confirm && req.body?.confirm !== true) { res.status(400).json({ error: 'confirm the action first', code: 'CONFIRM_REQUIRED' }); return true; }
   if (vaultUnavailableHere(process.env)) { res.status(409).json({ error: 'The secret vault is not available in a container.', code: 'VAULT_CONTAINER' }); return true; }
@@ -78,9 +77,9 @@ const VAULT_OFF_ERROR = 'The secret vault is off. Turn it on first.';
  * `settingsKeys` (provider and model keys can be vaulted here: this Worca home owns settings.json); in a container the fixed answer, with no OS store
  * loaded. Not in use: the `off` status, with no store call and no failed-check overlay.
  */
-async function statusNow() {
+async function statusNow(ctx) {
   const enabled = secretVaultSettingOn();
-  const moves = DEPLOYMENT === 'local';   // only a local install moves the keys already in files
+  const moves = ctx.DEPLOYMENT === 'local';   // only a local install moves the keys already in files
   if (vaultUnavailableHere(process.env)) {
     const { containerStatus } = await import('../../../src/core/secrets/status.mjs');
     return { ...containerStatus(), enabled, moves, counts: { vault: {}, files: {} } };
@@ -102,21 +101,21 @@ async function statusNow() {
   return { ...shown, enabled, moves, settingsKeys, counts };
 }
 
-export function register(app) {
+export function register(app, ctx) {
   app.get('/api/secrets/status', async (_req, res) => {
-    res.set('Cache-Control', 'no-store').json(await statusNow());
+    res.set('Cache-Control', 'no-store').json(await statusNow(ctx));
   });
 
   // Check now: the OS store's write and read check on a throwaway item (worca secrets status --check). Moves nothing.
   app.post('/api/secrets/check', async (req, res) => {
     try {
-      if (refuseAction(req, res)) return undefined;
-      if (!vaultInUse()) return res.status(409).json({ error: VAULT_OFF_ERROR, code: 'VAULT_OFF', status: await statusNow() });
+      if (refuseAction(ctx, req, res)) return undefined;
+      if (!vaultInUse()) return res.status(409).json({ error: VAULT_OFF_ERROR, code: 'VAULT_OFF', status: await statusNow(ctx) });
       const { checkOsStore } = await import('../../../src/core/secrets/status.mjs');
       const { VAULT_MESSAGES } = await import('../../../src/core/secrets/refs.mjs');
       const r = await checkOsStore();
       if (r.ok) noteStoreCheck({ state: 'done' });
-      return res.json({ ok: r.ok, label: r.label, ...(r.ok ? {} : { message: VAULT_MESSAGES[r.code] ?? STORE_CHECK_MESSAGE }), status: await statusNow() });
+      return res.json({ ok: r.ok, label: r.label, ...(r.ok ? {} : { message: VAULT_MESSAGES[r.code] ?? STORE_CHECK_MESSAGE }), status: await statusNow(ctx) });
     } catch {
       return res.status(500).json({ error: 'The key store could not be checked.' });
     }
@@ -126,20 +125,20 @@ export function register(app) {
   // move of the keys saved in files (as at the start).
   app.post('/api/secrets/enable', async (req, res) => {
     try {
-      if (refuseAction(req, res, { confirm: true })) return undefined;
+      if (refuseAction(ctx, req, res, { confirm: true })) return undefined;
       const { checkOsStore } = await import('../../../src/core/secrets/status.mjs');
       const check = await checkOsStore();
       if (!check.ok) {
         noteStoreCheck({ state: 'skipped', reason: check.code === 'store-locked' ? 'locked' : 'unavailable', code: 'store-check' });
-        return res.status(409).json({ error: `${check.label} did not pass its write and read check, so nothing was moved.`, code: 'STORE_CHECK', status: await statusNow() });
+        return res.status(409).json({ error: `${check.label} did not pass its write and read check, so nothing was moved.`, code: 'STORE_CHECK', status: await statusNow(ctx) });
       }
       const turnedOn = !secretVaultSettingOn();
       if (turnedOn) await setSecretVaultEnabled(true);
-      const r = await migrateSecretsIfEnabled({ reason: 'ui', deployment: DEPLOYMENT, log: () => {} });
+      const r = await migrateSecretsIfEnabled({ reason: 'ui', deployment: ctx.DEPLOYMENT, log: () => {} });
       // An install with remote access moves nothing by design: turning on worked, and there is nothing to retry.
       if (r.reason === 'deployment') {
         noteStoreCheck({ state: 'done' });
-        const status = await statusNow();
+        const status = await statusNow(ctx);
         const left = totalOf(status.counts.files);
         return res.json({ ok: true, moved: 0, left, ...(left ? { note: KEPT_IN_FILES_TEXT } : {}), status });
       }
@@ -147,9 +146,9 @@ export function register(app) {
       const moved = Object.values(r.moved || {}).reduce((a, b) => a + b, 0);
       if (r.state !== 'done') {
         const why = r.state === 'busy' ? 'Another Worca process is moving the keys. Try again in a minute.' : 'The keys were not moved. They keep working from their files.';
-        return res.status(409).json({ error: turnedOn ? `The vault is on for new keys. ${why}` : why, code: 'MOVE_' + String(r.state).toUpperCase(), status: await statusNow() });
+        return res.status(409).json({ error: turnedOn ? `The vault is on for new keys. ${why}` : why, code: 'MOVE_' + String(r.state).toUpperCase(), status: await statusNow(ctx) });
       }
-      return res.json({ ok: true, moved, left: r.left, status: await statusNow() });
+      return res.json({ ok: true, moved, left: r.left, status: await statusNow(ctx) });
     } catch {
       return res.status(500).json({ error: 'The keys could not be moved. They keep working from their files.' });
     }
@@ -158,12 +157,12 @@ export function register(app) {
   // Reset: an unreadable vault moves aside so a new one can start (worca secrets reset). A readable one is refused.
   app.post('/api/secrets/reset', async (req, res) => {
     try {
-      if (refuseAction(req, res, { confirm: true })) return undefined;
-      if (!vaultInUse()) return res.status(409).json({ error: VAULT_OFF_ERROR, code: 'VAULT_OFF', status: await statusNow() });
+      if (refuseAction(ctx, req, res, { confirm: true })) return undefined;
+      if (!vaultInUse()) return res.status(409).json({ error: VAULT_OFF_ERROR, code: 'VAULT_OFF', status: await statusNow(ctx) });
       const { resetVault } = await import('../../../src/core/secrets/status.mjs');
       const r = await resetVault({ confirm: async () => true });
-      if (r.outcome === 'refused') return res.status(409).json({ error: r.reason === 'readable' ? 'The vault can be read, so there is nothing to reset.' : 'The vault cannot be reset right now.', code: 'RESET_REFUSED', status: await statusNow() });
-      return res.json({ ok: true, outcome: r.outcome, status: await statusNow() });
+      if (r.outcome === 'refused') return res.status(409).json({ error: r.reason === 'readable' ? 'The vault can be read, so there is nothing to reset.' : 'The vault cannot be reset right now.', code: 'RESET_REFUSED', status: await statusNow(ctx) });
+      return res.json({ ok: true, outcome: r.outcome, status: await statusNow(ctx) });
     } catch {
       return res.status(500).json({ error: 'The vault could not be reset.' });
     }
@@ -183,8 +182,8 @@ export function register(app) {
   // Got it: the person's own browser only (an agent cannot dismiss the message about the moved keys).
   app.post('/api/secrets/notice/ack', async (req, res) => {
     try {
-      if (agentMayBeCaller(req)) return res.status(403).json({ error: NOTICE_AGENT_TEXT });
-      if (!teamOriginOk(req, res)) return undefined;
+      if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: NOTICE_AGENT_TEXT });
+      if (!ctx.teamOriginOk(req, res)) return undefined;
       const id = req.body?.id;
       if (typeof id !== 'string' || !ID_RE.test(id)) return res.status(400).json({ error: 'send the notice id' });
       const { ackNotice } = await import('../../../src/core/secrets/notice.mjs');

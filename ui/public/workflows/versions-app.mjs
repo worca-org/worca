@@ -2,6 +2,7 @@
 // the Canvas · Versions · Tests switch, the top-bar status line, Save version and the Versions page's actions, plus the
 // gvApi calls they use. app.js builds one controller per page load (createWorkflowVersions) and calls it from its own
 // functions; the Tests page is tests-app.mjs.
+import { failedTitle } from '../action-errors.mjs';
 import { notify } from '../feedback.mjs';
 import { flagOn, onFlagChange } from '../flags.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
@@ -196,7 +197,7 @@ export function createWorkflowVersions(deps) {
           if (!ok) return;
         }
         const r = await gvApi.restoreRevision(id, rev);
-        if (!r.ok) { notify({ tone: 'err', title: 'Not restored', detail: wfvRestoreRefusal(r) }); return; }
+        if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not restored', 'It may not have been restored'), detail: wfvRestoreRefusal(r) }); return; }
         if (composer().template().id !== id) {
           // Another workflow opened meanwhile: the canvas keeps it, and the toast says which workflow's draft changed.
           notify({ tone: 'ok', title: `Restored ${label} into the draft of "${(o && o.name) || id}"`, detail: RESTORE_UNDO });

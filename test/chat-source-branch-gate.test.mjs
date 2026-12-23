@@ -7,7 +7,6 @@ import { mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync }
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SERVER_MJS } from '../src/core/read-server-source.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { branchNeeds, cardBranchGate, targetsForBody, fixedSources, fixedSourceRefusal } from '../src/core/chat-source-branch-gate.mjs';
@@ -111,10 +110,10 @@ test('R-arch-12: one decider — each gate function is called only by its named 
   walk(join(root, 'src')); walk(join(root, 'ui'));
   const callers = (name) => files.filter((f) => readFileSync(f, 'utf8').split('\n')
     .some((line) => line.includes(`${name}(`) && !/export (async )?function/.test(line))).map((f) => relative(root, f).split('\\').join('/')).sort();
-  assert.deepEqual(callers('chatSourceBranchMode'), ['src/core/chat-source-branch-gate.mjs', SERVER_MJS]);   // the server's chat context header reads it too
+  assert.deepEqual(callers('chatSourceBranchMode'), ['src/core/chat-source-branch-gate.mjs', 'ui/server/ask-context.mjs']);   // the chat context header reads it too
   assert.deepEqual(callers('branchNeeds'), ['src/core/ask/proposal.mjs', 'src/core/chat-source-branch-gate.mjs']);
-  // ui/routes/runs/run-sequences.mjs: the run sequence card's door applies the same gate as a card start (plan 04 D19, C4 step 4).
-  assert.deepEqual(callers('chatCardBranchGate'), ['ui/routes/runs/run-sequences.mjs', SERVER_MJS]);
+  // ui/server/run-sequences.mjs: the run sequence card's door applies the same gate as a card start (plan 04 D19, C4 step 4).
+  assert.deepEqual(callers('chatCardBranchGate'), ['ui/server/run-sequences.mjs', 'ui/server/run-start.mjs']);
   assert.deepEqual(callers('fixedSources'), ['src/core/ask/proposal.mjs', 'src/core/chat-source-branch-gate.mjs']);
   assert.deepEqual(callers('cardBranchGate'), ['ui/routes/new-run/run-defaults.mjs']);
 });

@@ -126,7 +126,8 @@ export async function makeDesign({ doc, fetch: fetchFn, body, engine = () => nul
   };
   const settle = ({ ok, answer }) => {
     const id = ok && isObj(answer) && isObj(answer.design) && typeof answer.design.id === 'string' && answer.design.id ? answer.design.id : null;
-    return id ? { ok: true, id } : { ok: false, error: errorOf(answer, 'Could not create the design. Nothing changed.') };
+    // An ok answer that cannot be read: the design may be there.
+    return id ? { ok: true, id } : { ok: false, error: errorOf(answer, ok ? UNREACHABLE_DETAIL : 'Could not create the design. Nothing changed.') };
   };
   const first = await post(body);
   const { status, answer } = first;

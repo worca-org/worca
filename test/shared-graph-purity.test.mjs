@@ -4,6 +4,8 @@
 // node: builtins, no DOM, no module-level mutable state. And every ui/public
 // specifier that leaves the static root must land inside src/shared at a URL
 // equal to its disk path — which is exactly what the /src/shared mount serves.
+// The way back is closed too: the CLI, the core and the server take nothing
+// from ui/public, so a rule both sides need lives in src/shared.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -14,6 +16,7 @@ import { checkRows } from './helpers/rows.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = path.join(ROOT, 'src/shared');
 const PUBLIC = path.join(ROOT, 'ui/public');
+const PRODUCT = ['src', 'ui'].map((d) => path.join(ROOT, d));
 const IMPORT_RE = /\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(?\s*['"]([^'"]+)['"]/g;
 const walk = (d, out = []) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); e.isDirectory() ? walk(p, out) : /\.(mjs|js)$/.test(e.name) && out.push(p); } return out; };
 const specs = (src) => [...src.matchAll(IMPORT_RE)].map((m) => m[1] || m[2]);
@@ -63,4 +66,16 @@ test('ui/public leaves the static root only into src/shared, at the URL the moun
       assert.equal(url, '/' + posix(path.relative(ROOT, onDisk)), `${f}: browser URL != disk path`);
     }
   }
+});
+
+test('no module of the CLI, the core, src/shared or the server imports a module of the browser', () => {
+  const files = PRODUCT.flatMap((d) => walk(d)).filter((f) => !f.startsWith(PUBLIC + path.sep));
+  assert.ok(files.length > 500, `the folders were walked (${files.length} files)`);
+  const found = [];
+  for (const f of files) {
+    for (const s of specs(readFileSync(f, 'utf8'))) {
+      if (s.startsWith('.') && path.resolve(path.dirname(f), s).startsWith(PUBLIC + path.sep)) found.push(`${posix(path.relative(ROOT, f))}: ${s}`);
+    }
+  }
+  assert.deepEqual(found, [], 'move what both sides need into src/shared');
 });

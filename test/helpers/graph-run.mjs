@@ -3,7 +3,7 @@
 // same ctx shape P4's GraphOrchestrator._execute will build (minus the ledger, the DB
 // and the harness). Everything spawns through the offline mock (`claudeOpts.mock`).
 import { join } from 'node:path';
-import { createScheduler } from '../../src/core/graph/scheduler.mjs';
+import { createScheduler } from '../../src/core/graph/dataflow.mjs';
 import {
   runExecution, allocateOutputs, allocateVerdict, expandsOutputPort,
   readDecomposition, publishable,

@@ -78,7 +78,7 @@ test('delete worktree: a 500 or a throw keeps the worktree listed with one error
       assert.equal(state.deletes, 1);
       const toasts = errToasts(ctx);
       assert.equal(toasts.length, 1, 'one error toast');
-      assert.equal(toasts[0].querySelector('.tt').textContent, 'Could not remove the worktree');
+      assert.equal(toasts[0].querySelector('.tt').textContent, del === 500 ? 'Could not remove the worktree' : 'The worktree may not have been removed');
       assert.equal(toasts[0].dataset.subject, `chat:${TID}`, 'leaves with its chat');
       if (del === 500) assert.equal(toasts[0].querySelector('.td').textContent, 'disk is busy');
       assert.equal(await wtCount(ctx), '1', 'worktree still listed');
@@ -102,7 +102,7 @@ test('delete chat: a 500 or a throw keeps the chat (stored pointer, title) with 
       assert.equal(state.deletes, 1);
       const toasts = errToasts(ctx);
       assert.equal(toasts.length, 1, 'one error toast');
-      assert.equal(toasts[0].querySelector('.tt').textContent, 'Could not delete the chat');
+      assert.equal(toasts[0].querySelector('.tt').textContent, del === 500 ? 'Could not delete the chat' : 'The chat may not have been deleted');
       assert.equal(toasts[0].dataset.subject, `chat:${TID}`, 'leaves with its chat');
       assert.equal(ctx.storage.getItem('worca-cc.ask.thread'), TID, 'stored pointer kept');
       assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'Stored', 'still on the chat');

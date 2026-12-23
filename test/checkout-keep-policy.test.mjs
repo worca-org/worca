@@ -1,8 +1,8 @@
 // test/checkout-keep-policy.test.mjs — keep a finished run's checkout by policy (issue #529, D10/D11).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -89,6 +89,22 @@ test('until-pr: released when the PR is MERGED or CLOSED, kept while OPEN or abs
   const states = { [`https://github.com/o/r/pull/MERGED`]: 'MERGED', [`https://github.com/o/r/pull/CLOSED`]: 'CLOSED' };
   const { released } = await releaseKeptCheckouts({ prState: async ({ prUrl }) => states[prUrl] || 'OPEN' });
   assert.deepEqual(released.sort(), [ids.MERGED, ids.CLOSED].sort());
+});
+
+test('until-pr: a checkout whose edits cannot be saved now is kept, and released at the next look', async () => {
+  await setActionsSettings({ keep: 'until-pr' });
+  await releaseKeptCheckouts({ prState: async () => 'MERGED' });           // clear earlier rows' checkouts
+  const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/held-edits']);
+  const { id } = await seedDoneRun(repo, 'worca-cc/held-edits');
+  const { members: [{ worktreeDir }] } = await keepAfterRun({ pipelineId: id });
+  persistPrState(id, { url: 'https://github.com/o/r/pull/5', number: 5, state: 'OPEN' });
+  await writeFile(join(worktreeDir, 'mine.txt'), 'x');
+  const lock = join(git(worktreeDir, ['rev-parse', '--absolute-git-dir']).stdout.trim(), 'index.lock');
+  await writeFile(lock, '');                                               // another git process is at work in it
+  const merged = { prState: async () => 'MERGED' };
+  assert.deepEqual([(await releaseKeptCheckouts(merged)).released, existsSync(join(worktreeDir, 'mine.txt'))], [[], true]);
+  await rm(lock);
+  assert.deepEqual([(await releaseKeptCheckouts(merged)).released, existsSync(worktreeDir)], [[id], false]);
 });
 
 test('until-pr: an Azure DevOps PR URL is released when its PR is MERGED', async () => {

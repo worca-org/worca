@@ -8,6 +8,7 @@
 // which change at 2 Hz (L4.17). Its parts (zones) are rebuilt only when the phase, the question or `followOff`
 // changes; every other paint updates them in place, so a paint never swaps a button under the pointer.
 
+import { failedTitle } from '../action-errors.mjs';
 import { button as make, h } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 
@@ -257,7 +258,7 @@ export function createHud({ doc, host, onStop, onResume, onExport, onFollow, onH
     if (zone.dots) syncDots(hud.dots);
     const failed = error && ((error.kind === 'stop' && confirm) || (error.kind === 'resume' && !confirm && phase === 'halt'));
     zone.text.textContent = failed
-      ? (error.kind === 'stop' ? 'Could not stop' : 'Could not resume')
+      ? (error.kind === 'stop' ? failedTitle(error.message, 'Could not stop', 'May not have stopped') : failedTitle(error.message, 'Could not resume', 'May not have resumed'))
       : str(confirm ? hud.stopWord : hud.text);
     if (failed && error.message) zone.text.title = error.message;
     else zone.text.removeAttribute('title');

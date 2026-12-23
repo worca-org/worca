@@ -277,7 +277,7 @@ export function buildPullRequestCard(block, ctx) {
       lock(true);                                      // one dialog per card, until it closes
       let r = null;
       try {
-        // P1's ctx delegates to app.js chatDeps.openShipIt (openShipItFor) at call time; it settles when the dialog closes.
+        // P1's ctx delegates to app.js chatDeps.openShipIt (history/ship-it.mjs openShipItFor) at call time; it settles when the dialog closes.
         r = await ctx.openShipIt({ pipelineId: card.pipelineId, projectKey: card.projectKey, ...(card.workspaceId ? { workspaceId: card.workspaceId } : {}) },
           { askThreadId: ctx.threadId(), askCardId: block.id });
       } catch (e) { r = { opened: false, error: errorOf(e) }; }

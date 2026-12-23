@@ -10,7 +10,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createThread } from '../src/core/ask/store.mjs';
-import { createAskTools, AskToolError, splitUnifiedDiff } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
+import { splitUnifiedDiff } from '../src/core/ask/tools.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { defaultWorktreeDeps } from '../src/core/ask/worktree-deps.mjs';
 

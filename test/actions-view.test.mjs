@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { memberViewState, renderActionsCard, renderOverviewStrip, renderRunPill, renderShipItStrip, shipItTryState,
   renderRunningActionRows, historyActionBadges, formatUptime, isSafeHref, createActionsController, releaseCheckout,
-  isChangedMember, defaultPicks, DEFAULT_PICK_LIMIT } from '../ui/public/actions-view.mjs';
+  defaultPicks, DEFAULT_PICK_LIMIT } from '../ui/public/actions-view.mjs';
+import { isChangedMember } from '../src/shared/actions-members.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 /** Stub the clipboard; returns the writes. `fail` refuses every write (and jsdom has no execCommand fallback). */
@@ -370,7 +371,7 @@ test('single-project: an unchanged run says so and offers no Check out', () => {
 });
 
 test('the client and the server agree on which members count as changed', () => {
-  // The actions route (ui/routes/runs/checkout-and-actions.mjs) imports isChangedMember for totals.changed, so
+  // The tab and the actions route (ui/routes/runs/checkout-and-actions.mjs, totals.changed) ask the same rule, so
   // this pins the predicate itself: unknown counts as changed, and a Folder member needs no branch.
   const ms = [member({ projectKey: 'a', affected: true }), member({ projectKey: 'b', affected: false }),
     member({ projectKey: 'c', affected: null }), member({ projectKey: 'd', branch: null, state: 'no-branch', affected: false }),
@@ -688,7 +689,7 @@ test('releaseCheckout: the Actions tab\'s Discard / Unlink copy and DELETE, shar
   // Discard: danger confirm, then DELETE with the members.
   await releaseCheckout({ api, url: '/api/runs/ab/checkout?projectKey=app', members: ['app-0cea65fb'], confirm: yes });
   assert.equal(asked[0].title, 'Discard the checkout?');
-  assert.equal(asked[0].message, 'Running services stop first. Uncommitted changes are saved as a patch in the run\'s files.');
+  assert.equal(asked[0].message, 'Running services stop first. Uncommitted changes are saved as a patch.');
   assert.equal(asked[0].danger, true);
   assert.deepEqual(calls[0], ['DELETE', '/api/runs/ab/checkout?projectKey=app', { members: ['app-0cea65fb'] }]);
   // Unlink: names the folder, never danger.
@@ -759,7 +760,7 @@ test('controller: a Discard that succeeds says so in the card', async () => {
   [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
-  assert.match(host.textContent, /Checkout discarded\. Uncommitted changes were saved as a patch in the run's files\./);
+  assert.match(host.textContent, /Checkout discarded\. Uncommitted changes were saved as a patch: checkout-discard-app\.patch/);
   ctl.destroy();
 });
 

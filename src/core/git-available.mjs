@@ -3,8 +3,9 @@ import { execFile } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { findOnPath as defaultFindOnPath } from './actions/builtins.mjs';
+import { GIT_MISSING } from '../shared/git-missing.mjs';
 
-export const GIT_MISSING = Object.freeze({ code: 'GIT_MISSING', message: 'git is not installed on this machine' });
+export { GIT_MISSING };
 /** Without git, team branches and plugin sources work on GitHub only (P6 speaks the GitHub API): a Bitbucket one says so. */
 export const BITBUCKET_NEEDS_GIT = 'git is required for Bitbucket repositories here: install git where worca runs (without git, team branches and plugin sources work on GitHub only)';
 // The HOST is bitbucket.org (or a subdomain: altssh.): after scheme://[user@], or before the first ":" / "/" (scp, host slug).

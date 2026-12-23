@@ -7,9 +7,8 @@
 // agents/scripts join the ports function. Nothing here writes to disk: drafts are saved by the user, from a card.
 import { getThread, listMessages } from './store.mjs';
 import { loadAgentRegistry, normalizeMeta } from '../agent-registry.mjs';
-import { listScripts } from '../script-store.mjs';
+import { listScripts, sourceFileFor, assertKeyAllowed } from '../script-store.mjs';
 import { readAgent, keyFromName, AGENT_KEY_RE } from '../agent-store.mjs';
-import { sourceFileFor, assertKeyAllowed } from '../script-store.mjs';
 import { readWorkflow, GRAPH_DEFAULT_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID } from '../workflows.mjs';
 import { validateMetaV2 } from '../../shared/graph/agent-meta.mjs';
 import { normalizeScriptMeta, SCRIPT_KEY_RE, SCRIPT_COLORS } from '../../shared/graph/script-meta.mjs';

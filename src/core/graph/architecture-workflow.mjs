@@ -7,7 +7,6 @@
 //         │        └──────────────────found─────────────────────▲    ▲ fix (≤2) ◀── review ┘
 //         └───────────────────────────task──────────────────────┘
 import { deepFreeze } from './builtin-workflows.mjs';
-import { presentationGraphFingerprint } from './presentation-workflow.mjs';
 
 export const ARCHITECTURE_WORKFLOW_ID = 'wf_architecture_c4';
 
@@ -42,9 +41,6 @@ export const GRAPH_ARCHITECTURE_WORKFLOW = deepFreeze({
     { id: 'w10', from: { node: 'n_render', port: 'renders' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
-
-/** Same structural fingerprint as the Presentation seed: sorted node ids + sorted wire ids. */
-export const architectureGraphFingerprint = presentationGraphFingerprint;
 
 /** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the
  *  first shape is the constant above. When the shape changes, append the OUTGOING fingerprint here

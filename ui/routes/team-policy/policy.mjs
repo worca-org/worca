@@ -12,9 +12,9 @@ import { discoverAllPolicies, listPolicyScopes, publishPolicy, resolveProjectPol
 import { resolveSkillRegistry as policySkillRegistry } from '../../../src/core/skills-registry/resolve.mjs';
 import { skillSkipReasonText as policySkillWhy } from '../../../src/core/skills-registry/texts.mjs';
 import fs from 'node:fs';
-import { badRequest, mcpRunPreview, mcpTargetOf, parseMcpOptOut, sendPolicyError } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
-export function register(app) {
+export function register(app, ctx) {
 
 app.get('/api/policy/scopes', async (req, res) => {
   try {
@@ -28,7 +28,7 @@ app.get('/api/policy/scopes', async (req, res) => {
     // MCP and skill rows from the policy cache — the source the consent routes hash against (MCP registry spec §11.3,
     // skills registry spec §5).
     res.json({ ...scopes, requirements: pluginRequirements(docs), blockedPlugins: blockedPluginFindings(docs), mcpRequirements: await mcpRequirements(), skillRequirements: await skillRequirements() });
-  } catch (err) { sendPolicyError(res, err); }
+  } catch (err) { ctx.sendPolicyError(res, err); }
 });
 
 /** Skills registry §2b-13: the Team set's skill deviations for a run on `target` — P3's resolver over the target, its
@@ -52,18 +52,18 @@ app.get('/api/policy', async (req, res) => {
     const fields = fieldsForRun(r.doc, { workspaceRun });
     if (fields['mcp.required']) {
       try {
-        const target = await mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
-        if (target) { const p = await mcpRunPreview(target); payload.deviations.push(...mcpDeviations(fields, p.result, (sk) => skipReasonText(sk, p.catalog))); }
+        const target = await ctx.mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
+        if (target) { const p = await ctx.mcpRunPreview(target); payload.deviations.push(...mcpDeviations(fields, p.result, (sk) => skipReasonText(sk, p.catalog))); }
       } catch { /* a registry fault adds no MCP deviations */ }
     }
     if (fields['skills.required']) {
       try {
-        const target = await mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
+        const target = await ctx.mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
         if (target) payload.deviations.push(...(await policySkillNotes(fields, target)));
       } catch { /* a registry fault adds no skill deviations; the policy's own card still paints */ }
     }
     res.json(payload);
-  } catch (err) { sendPolicyError(res, err); }
+  } catch (err) { ctx.sendPolicyError(res, err); }
 });
 
 // New pipeline form (board 8): the notes for a selection — caps, off-policy picks, plugin gaps.
@@ -74,7 +74,7 @@ app.get('/api/policy/notes', async (req, res) => {
     // MCP registry (§6.2): the form's opt-out, comma-joined like `models`, adds the MCP deviations. A
     // repeated parameter arrives as an array and is checked entry by entry; any other shape is a 400.
     const rawOptOut = req.query.mcpOptOut;
-    const optOut = parseMcpOptOut(rawOptOut == null || rawOptOut === '' ? null : typeof rawOptOut === 'string' ? rawOptOut.split(',') : rawOptOut);
+    const optOut = ctx.parseMcpOptOut(rawOptOut == null || rawOptOut === '' ? null : typeof rawOptOut === 'string' ? rawOptOut.split(',') : rawOptOut);
     if (optOut.error) return badRequest(res, optOut.error);
     const { meta, r, workspaceRun } = await policyForScope(scope);
     if (!r.ok) return res.json({ scope: meta, policy: null, notes: [] });
@@ -85,21 +85,21 @@ app.get('/api/policy/notes', async (req, res) => {
     const dev = deviationsFor(fields, { guardrailsId, guardrailSet: set, stepModels: models, installed: installedPluginsMap(), worcaVersion: POLICY_WORCA_VERSION, metricsRecord: null });
     if (fields['mcp.required']) {
       try {
-        const target = await mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
+        const target = await ctx.mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
         if (target) {
-          const p = await mcpRunPreview(target, { optOut: optOut.list, models: models.map((m) => m.model) });
+          const p = await ctx.mcpRunPreview(target, { optOut: optOut.list, models: models.map((m) => m.model) });
           dev.push(...mcpDeviations(fields, p.result, (sk) => skipReasonText(sk, p.catalog)));
         }
       } catch { /* a registry fault adds no MCP notes; the policy's own notes still paint */ }
     }
     if (fields['skills.required']) {
       try {
-        const target = await mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
+        const target = await ctx.mcpTargetOf(scope.kind === 'project' ? { projectKey: scope.id } : { workspaceId: scope.id });
         if (target) dev.push(...(await policySkillNotes(fields, target, optOut.list)));
       } catch { /* a registry fault adds no skill notes */ }
     }
     res.json({ scope: meta, policy: { home: r.home, sha: r.sha, delegated: r.delegated, from: r.from, caps: capSummary(r.doc, { workspaceRun }) }, notes: dev, guardrailsDefault: fields['guardrails.default']?.value ?? null });
-  } catch (err) { sendPolicyError(res, err); }
+  } catch (err) { ctx.sendPolicyError(res, err); }
 });
 
 // Publish (board 5): one commit to the home's worca-policy branch; a rejection comes back verbatim.
@@ -113,7 +113,7 @@ app.put('/api/policy', async (req, res) => {
     if (!r.homeDir || !fs.existsSync(r.homeDir)) return res.status(409).json({ error: `the policy home ${r.home} is not checked out on this machine`, code: 'NOT_HOME' });
     const out = await publishPolicy(r.homeDir, req.body.doc, { message: typeof req.body.message === 'string' ? req.body.message : null, by: actorOf(req) });
     res.json({ ok: true, slug: out.slug, sha: out.sha, unchanged: !!out.unchanged, doc: out.doc });
-  } catch (err) { sendPolicyError(res, err); }
+  } catch (err) { ctx.sendPolicyError(res, err); }
 });
 
 // Validate without publishing (the editor's live check): the normaliser's warnings, if any.
@@ -124,6 +124,6 @@ app.post('/api/policy/validate', (req, res) => {
 
 app.post('/api/policy/discover', async (_req, res) => {
   try { await discoverAllPolicies({ force: true }); res.json(await listPolicyScopes()); }
-  catch (err) { sendPolicyError(res, err); }
+  catch (err) { ctx.sendPolicyError(res, err); }
 });
 }

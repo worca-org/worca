@@ -1,7 +1,7 @@
 // ui/public/plugins-view.mjs
 // Pure DOM renderers for the Plugins view. Every function takes the target
 // `document` via opts (defaults to the browser global) and returns DETACHED
-// elements — no fetch, no listeners outside the returned tree. app.js owns
+// elements — no fetch, no listeners outside the returned tree. The modules in marketplace/ own
 // endpoint calls, the modal shell, and mounting; node:test drives these via jsdom.
 
 import { engineLabel } from '../../src/shared/engine-switch.mjs';

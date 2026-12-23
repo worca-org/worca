@@ -379,7 +379,7 @@ the issue as it is when it starts, and can write its result back.
   server re-validates the tool input against the live rows before a card appears; a
   change the rows no longer allow becomes a notice, never a card. Applying a schedule
   card runs the same code as the matching button on the Schedules page
-  (`scheduleVerb` in `ui/server.mjs`), then Chat gets a
+  (`scheduleVerb` in `ui/server/schedules.mjs`), then Chat gets a
   `[worca event] schedule card <id> applied | declined | failed` turn and confirms.
 - **A repeating card follows its series** (#1567). Every occurrence of a series made
   from a card starts and is linked to the chat through the card, timed or Run now. The

@@ -9,7 +9,7 @@ import { ICON_SLOTS } from './tool-kinds.mjs';
 import { viewOf, viewKey, inView, scopeKey, openKeyOf, DEFAULT_WIDTH, BLOCKED } from './tool-tabs.mjs';
 
 const MIN_W = 320;
-/** Below the Runs page's slide breakpoint (app.js RUNS_SPLIT_MIN, 880 px) the panel is a full-screen sheet. */
+/** Below the Runs page's slide breakpoint (runs/runs-page.mjs RUNS_SPLIT_MIN, 880 px) the panel is a full-screen sheet. */
 export const SHEET_QUERY = '(max-width: 879px)';
 const NO_VIEW = Object.freeze({ project: null, side: null });
 

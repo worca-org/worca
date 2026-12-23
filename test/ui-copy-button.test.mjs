@@ -103,6 +103,7 @@ function sources() {
     }
   };
   walk(UI);
+  walk(join(ROOT, 'src/shared'));
   return out;
 }
 const TYPED_COPY = [

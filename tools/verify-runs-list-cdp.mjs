@@ -31,7 +31,7 @@ const { mod: { runs }, base, load } = await startProofServer({ home,
   } });
 const { getDb } = await load('src/core/db.mjs');
 const { projectKey } = await load('src/core/store.mjs');
-const { writeStoreMeta } = await load('src/core/artifacts.mjs');
+const { writeStoreMeta } = await load('src/core/runs/run-rows.mjs');
 const { createTicket } = await load('src/core/scheduler.mjs');
 const { createRunGroup, addToGroup } = await load('src/core/run-groups.mjs');
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });

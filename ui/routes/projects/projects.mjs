@@ -18,12 +18,11 @@ import { assertChatSourceBranchInput, getProjectsRoot } from '../../../src/core/
 import { applyCreationSourceBranch } from '../../../src/core/settings-cascade.mjs';
 import path from 'node:path';
 import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/security-posture.mjs';
-import { CLONE_JOBS, afterProjectRegistered, agentMayBeCaller, badRequest, broadcast, detectTeamMemorySoon, emitChanged, fsAllowedRoots, fsLimitedHere, isFinishingRun, liveRunIds, noRawCommand, pinUiLevel, publicCloneJob, refuseAgentCaller, requireFsAllowed, runs, startCloneJob, tmProject } from '../../server.mjs';
 import { readProjectActions, writeProjectActions } from '../../../src/core/config.mjs';
 import { detectDevServer, devServerAction } from '../../../src/core/dev-server.mjs';
 import { ActionConfigError } from '../../../src/core/actions/model.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
-import { sendError, sendMapped } from '../http.mjs';
+import { badRequest, sendError, sendMapped } from '../http.mjs';
 
 // The hardened box (docs/hardened-box.md) adds projects by clone only: a folder there is on the box's own disk, and
 // results leave as pushed branches. The Add project dialog offers Clone from URL only (HARDENED_CLONE_ONLY).
@@ -45,19 +44,19 @@ function creationSourceBranch(res, body) {
   catch (err) { res.status(400).json({ error: err.message, code: 'INVALID_SETTING' }); return undefined; }
 }
 
-export function register(app) {
+export function register(app, ctx) {
 
 // The Browser tab's dev server offer (issue 1064, src/core/dev-server.mjs): only while the project has no service
 // Action. POST saves it as a project Action through the one Actions config; the body carries no command (ids only).
 app.get('/api/projects/:key/dev-server', async (req, res) => {
-  const p = await tmProject(req, res); if (!p) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   if (readProjectActions(p.key).actions.some((a) => a.kind === 'service')) return res.json({ suggestion: null, reason: 'HAS_SERVICE' });
   res.json({ suggestion: await detectDevServer(p.path) });
 });
 app.post('/api/projects/:key/dev-server', async (req, res) => {
-  if (agentMayBeCaller(req)) return refuseAgentCaller(res);
-  if (!noRawCommand(req, res)) return;
-  const p = await tmProject(req, res); if (!p) return;
+  if (ctx.agentMayBeCaller(req)) return ctx.refuseAgentCaller(res);
+  if (!ctx.noRawCommand(req, res)) return;
+  const p = await ctx.tmProject(req, res); if (!p) return;
   try {
     // Detect first: the read, the check and the write below run with no await between them, so an Actions editor
     // save or a second Use this landing meanwhile is never overwritten.
@@ -101,32 +100,32 @@ app.get('/api/projects', async (_req, res) => {
 app.post('/api/projects', async (req, res) => {
   if (refuseFolderInHardenedBox(res)) return;
   const body = req.body || {};
-  if (!(await requireFsAllowed(req, res, [normalizeProjectPath(body.path)]))) return;
+  if (!(await ctx.requireFsAllowed(req, res, [normalizeProjectPath(body.path)]))) return;
   const sourceBranch = creationSourceBranch(res, body);
   if (sourceBranch === undefined) return;
   if (body.useGit === true) {                  // Use git: git init once on a no-git folder, then register (Task 3)
     try {
-      await pinUiLevel();
+      await ctx.pinUiLevel();
       const out = await addProjectFolder({ name: body.name, path: body.path, useGit: true });
       applyCreationSourceBranch(out.project.path, sourceBranch.mode, sourceBranch.fixedName);
-      afterProjectRegistered(out.project);
+      ctx.afterProjectRegistered(out.project);
       const projects = await projectsForApi(out.projects);
       return res.json({ projects, project: projects.find((p) => p.key === out.project.key) || null });
     } catch (err) { return projectAddFail(res, err); }
   }
   try {
-    await pinUiLevel();                        // before the first project ends "fresh install"
+    await ctx.pinUiLevel();                        // before the first project ends "fresh install"
     const projects = await addProject({ name: body.name, path: body.path });
     applyCreationSourceBranch(normalizeProjectPath(body.path), sourceBranch.mode, sourceBranch.fixedName);
-    emitChanged('projects-changed', 'created');
+    ctx.emitChanged('projects-changed', 'created');
     discoverProject(normalizeProjectPath(body.path), { force: true })
-      .then(() => emitChanged('team-metrics-changed', 'discovered'))
+      .then(() => ctx.emitChanged('team-metrics-changed', 'discovered'))
       .catch(() => { /* offline or not a git repo: discovery retries hourly */ });
     // Its team policy at once too (MCP registry spec §11.2): removing a project drops its policy cache, so a re-added or
     // re-cloned project's home must not read "no project here follows" (a greyed Team set) until the background discovery.
     discoverPolicy(normalizeProjectPath(body.path), { force: true }).catch(() => { /* offline: the background discovery retries */ });
     void evaluateAddedProject(normalizeProjectPath(body.path));
-    detectTeamMemorySoon(normalizeProjectPath(body.path));
+    ctx.detectTeamMemorySoon(normalizeProjectPath(body.path));
     res.json({ projects: await projectsForApi(projects) });
   } catch (err) {
     if (err?.code === 'NESTED_IN_REPO') return res.status(400).json({ error: err.message, code: err.code, partOf: err.partOf, repoRoot: err.repoRoot });
@@ -147,18 +146,18 @@ app.post('/api/projects/bulk', async (req, res) => {
   const items = req.body && req.body.projects;
   if (!Array.isArray(items) || !items.length) return badRequest(res, 'projects must be a non-empty array of {name, path}');
   if (items.length > MAX_BULK_PROJECTS) return badRequest(res, `at most ${MAX_BULK_PROJECTS} projects per request`);
-  if (!(await requireFsAllowed(req, res, items.map((i) => normalizeProjectPath(i && i.path))))) return;
-  await pinUiLevel();                        // before the first project ends "fresh install"
+  if (!(await ctx.requireFsAllowed(req, res, items.map((i) => normalizeProjectPath(i && i.path))))) return;
+  await ctx.pinUiLevel();                        // before the first project ends "fresh install"
   const { results, projects } = await addProjects(items);
   const addedPaths = results.filter((r) => r.status === 'added').map((r) => r.path);
   if (addedPaths.length) {
-    emitChanged('projects-changed', 'created');
+    ctx.emitChanged('projects-changed', 'created');
     // One discovery at a time: N parallel remote probes would stampede the network.
     void (async () => {
       for (const p of addedPaths) {
         try {
           await discoverProject(p, { force: true });
-          emitChanged('team-metrics-changed', 'discovered');
+          ctx.emitChanged('team-metrics-changed', 'discovered');
         } catch { /* offline or not a git repo: discovery retries hourly */ }
         await discoverPolicy(p, { force: true }).catch(() => { /* offline: the background discovery retries */ });
         await evaluateAddedProject(p);
@@ -190,10 +189,10 @@ app.post('/api/projects/create', async (req, res) => {
     }
     const sourceBranch = creationSourceBranch(res, body);
     if (sourceBranch === undefined) return;
-    await pinUiLevel();                        // before the first project ends "fresh install"
+    await ctx.pinUiLevel();                        // before the first project ends "fresh install"
     const out = await createProject({ name: body.name, useGit: body.useGit === true });
     applyCreationSourceBranch(out.project.path, sourceBranch.mode, sourceBranch.fixedName);
-    afterProjectRegistered(out.project);
+    ctx.afterProjectRegistered(out.project);
     const projects = await projectsForApi(out.projects);
     return res.status(201).json({ project: projects.find((p) => p.key === out.project.key) || null, projects, ...where });
   } catch (err) { return projectAddFail(res, err, where); }
@@ -202,11 +201,11 @@ app.post('/api/projects/create', async (req, res) => {
 // GET /api/projects/probe?path= — what the Add project dialog's Folder pane shows for a path.
 app.get('/api/projects/probe', async (req, res) => {
   const raw = typeof req.query.path === 'string' ? req.query.path : '';
-  if (!(await requireFsAllowed(req, res, [normalizeProjectPath(raw)]))) return;
+  if (!(await ctx.requireFsAllowed(req, res, [normalizeProjectPath(raw)]))) return;
   try {
     const out = await probeFolder(raw);
     // #693: the enclosing repository is offered as "Add <root>" only where this viewer may use it.
-    if (out.repoRoot && fsLimitedHere(req) && !(await checkInside(out.repoRoot, await fsAllowedRoots())).inside) {
+    if (out.repoRoot && ctx.fsLimitedHere(req) && !(await checkInside(out.repoRoot, await ctx.fsAllowedRoots())).inside) {
       delete out.repoRoot; delete out.nestedHint;
     }
     return res.json(out);
@@ -218,17 +217,17 @@ app.post('/api/projects/clone', async (req, res) => {
   const sourceBranch = creationSourceBranch(res, body);
   if (sourceBranch === undefined) return;
   try {
-    const job = await startCloneJob({ url: body.url, branch: body.branch ?? null, name: body.name ?? null, chatSourceBranch: sourceBranch.mode, chatSourceBranchFixed: sourceBranch.fixedName });
-    res.status(202).json({ jobId: job.id, job: publicCloneJob(job) });
+    const job = await ctx.startCloneJob({ url: body.url, branch: body.branch ?? null, name: body.name ?? null, chatSourceBranch: sourceBranch.mode, chatSourceBranchFixed: sourceBranch.fixedName });
+    res.status(202).json({ jobId: job.id, job: ctx.publicCloneJob(job) });
   } catch (err) {
     const code = err instanceof CloneError ? err.code : 'failed';
     sendMapped(res, err, CLONE_STATUS[code] || 500, { code });
   }
 });
 app.get('/api/projects/clone/:id', (req, res) => {
-  const job = CLONE_JOBS.get(String(req.params.id));
+  const job = ctx.CLONE_JOBS.get(String(req.params.id));
   if (!job) return res.status(404).json({ error: 'clone job not found' });
-  res.json({ job: publicCloneJob(job) });
+  res.json({ job: ctx.publicCloneJob(job) });
 });
 
 // What Remove project (and Use git on a Folder project) waits for in THIS process: a run of the project in the runs
@@ -239,10 +238,10 @@ app.get('/api/projects/clone/:id', (req, res) => {
 function liveRunHolding(project) {
   const dir = canon(project.path);
   const same = (p) => typeof p === 'string' && !!p && samePath(canon(p), dir);
-  for (const r of runs.values()) {
+  for (const r of ctx.runs.values()) {
     if (r.kind === 'action' || r.kind === 'scriptbench' || r.kind === 'agentgen') continue;
     const status = String(r.status || '');
-    const holds = (status !== 'paused' && PROJECT_HOLD_STATUSES.includes(status)) || (!!r.pipelineId && isFinishingRun(r.pipelineId));
+    const holds = (status !== 'paused' && PROJECT_HOLD_STATUSES.includes(status)) || (!!r.pipelineId && ctx.isFinishingRun(r.pipelineId));
     if (!holds) continue;
     const members = Array.isArray(r.orch?.members) ? r.orch.members : [];
     if (same(r.projectDir) || members.some((m) => same(m?.projectDir))) {
@@ -262,7 +261,7 @@ app.delete('/api/projects', async (req, res) => {
   // The checks, the removal and the schedule cleanup are the CLI's too (removeProjectChecked); the answers are this route's.
   let removed;
   try {
-    removed = await removeProjectChecked(name, { liveHolder: liveRunHolding, liveIds: liveRunIds(), deleteFolder: wantFolder });
+    removed = await removeProjectChecked(name, { liveHolder: liveRunHolding, liveIds: ctx.liveRunIds(), deleteFolder: wantFolder });
   } catch (err) {
     if (err?.code === 'PROJECT_BUSY') {
       const { row, busy } = err;
@@ -282,9 +281,9 @@ app.delete('/api/projects', async (req, res) => {
     throw err;
   }
   const { row, projects, folder, cancelled } = removed;
-  if (cancelled) emitChanged('schedules-changed', 'target-removed');
+  if (cancelled) ctx.emitChanged('schedules-changed', 'target-removed');
   // Names the removed project, so every tab drops what is about it (its toasts).
-  broadcast({ type: 'projects-changed', action: 'deleted', key: row ? row.key : null });
+  ctx.broadcast({ type: 'projects-changed', action: 'deleted', key: row ? row.key : null });
   const out = { projects: await projectsForApi(projects) };
   if (folder) out.folder = { ...folder, displayPath: displayPath(folder.path) };
   if (folder && !folder.deleted) {
@@ -299,10 +298,10 @@ app.delete('/api/projects', async (req, res) => {
 // stored vcs. A live Folder run works IN the folder, so the init path waits for it.
 app.post('/api/projects/:key/git-init', async (req, res) => {
   try {
-    const p = await tmProject(req, res); if (!p) return;
-    if (!(await requireFsAllowed(req, res, [p.path]))) return;
+    const p = await ctx.tmProject(req, res); if (!p) return;
+    if (!(await ctx.requireFsAllowed(req, res, [p.path]))) return;
     if (p.vcs === 'none') {
-      const busy = projectHolder(p, { liveHolder: liveRunHolding, liveIds: liveRunIds() });
+      const busy = projectHolder(p, { liveHolder: liveRunHolding, liveIds: ctx.liveRunIds() });
       if (busy) {
         const how = busy.status === 'paused' ? 'is paused' : 'is still running';
         return res.status(409).json({
@@ -313,7 +312,7 @@ app.post('/api/projects/:key/git-init', async (req, res) => {
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const out = await makeGitProject({ key: p.key, remoteUrl: body.remoteUrl });
-    afterProjectRegistered(out.project, 'updated');
+    ctx.afterProjectRegistered(out.project, 'updated');
     res.json({ ...out, projects: await projectsForApi(await listProjects()) });
   } catch (err) {
     if (!res.headersSent) projectAddFail(res, err);

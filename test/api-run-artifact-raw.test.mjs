@@ -1,8 +1,8 @@
 // test/api-run-artifact-raw.test.mjs
-// The raw-bytes artifact route (GET /api/runs/:id/artifact-raw/*, plus the
-// history and workspace twins): `rel` still only SELECTS among the run's indexed
-// rows, the Content-Type comes from the shared mime table, scriptable markup is
-// served under a sandbox CSP, and an oversize file is refused with 413.
+// The raw-bytes artifact route (GET /api/runs/:id/artifact-raw/*), for a project
+// run and a workspace run: `rel` still only SELECTS among the run's indexed rows,
+// the Content-Type comes from the shared mime table, scriptable markup is served
+// under a sandbox CSP, and an oversize file is refused with 413.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -11,13 +11,13 @@ import { mkdir, rm, writeFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { recordArtifact } from '../src/core/artifacts.mjs';
-import { seedPipeline } from './helpers/db-seed.mjs';
+import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-let homeDir, srv, base, prevHome, proj, key, id, dir;
+let homeDir, srv, base, prevHome, proj, key, id, dir, wsId;
 
 before(async () => {
   homeDir = tmpDir('worca-rawart-');
@@ -50,6 +50,14 @@ before(async () => {
   await mkdir(join(dir, 'out'), { recursive: true });
   await writeFile(join(dir, 'out', 'report.docx'), Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(' report')]));
   recordArtifact(id, 'result', 'out/report.docx');
+  const ws = await seedWorkspacePipeline(proj, 'wks-team-a-00000001', { title: 'ws run', status: 'done' },
+    [{ projectKey: key, projectDir: proj, projectName: 'alpha' }]);
+  wsId = ws.id;
+  await mkdir(join(ws.dir, 'shots'), { recursive: true });
+  await writeFile(join(ws.dir, 'shots', 'ws01.png'), PNG);
+  await writeFile(join(ws.dir, '..', 'outside.html'), '<b>never</b>', 'utf8');
+  recordArtifact(wsId, 'deck-shot', 'shots/ws01.png');
+  recordArtifact(wsId, 'evil', '../outside.html');
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -101,9 +109,27 @@ test('unknown extension → 415, unindexed path → 404, traversal row → 404, 
   assert.deepEqual(JSON.parse(big.text), { error: 'artifact too large to preview', rel: 'big.pdf', size: 26 * 1024 * 1024 });
 });
 
-test('the history twin exists and its key is guarded', async () => {
-  assert.equal((await raw(`/api/history/${key}/${id}/artifact-raw/shots/s01.png`)).status, 200);
-  assert.equal((await raw(`/api/history/${encodeURIComponent('bad key')}/${id}/artifact-raw/shots/s01.png`)).status, 404);
+test('a saved workspace run streams by its id alone', async () => {
+  const r = await raw(`/api/runs/${wsId}/artifact-raw/shots/ws01.png`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['content-type'], 'image/png');
+  assert.deepEqual(r.body, PNG);
+});
+
+test('an unindexed path and a stored `..` row are a 404 for a project run and a workspace run; an unknown run is a 404 of its own', async () => {
+  const notFound = async (path, error) => {
+    const r = await raw(path);
+    assert.equal(r.status, 404, path);
+    assert.deepEqual(JSON.parse(r.text), { error }, path);
+  };
+  for (const runId of [id, wsId]) {
+    await notFound(`/api/runs/${runId}/artifact-raw/not/indexed.png`, 'artifact not found');
+    // The slash is encoded, or the client folds the `..` away and the route never sees it.
+    await notFound(`/api/runs/${runId}/artifact-raw/..%2Foutside.html`, 'artifact not found');
+  }
+  for (const unknown of ['00000000', encodeURIComponent('bad key')]) {
+    await notFound(`/api/runs/${unknown}/artifact-raw/shots/s01.png`, 'pipeline not found');
+  }
 });
 
 // The viewer frames a deck with sandbox="allow-scripts" and no allow-same-origin,

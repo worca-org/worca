@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const json = (status, body) => Promise.resolve({ ok: status < 300, status, json: async () => body });
 const posts = [];
@@ -81,13 +82,13 @@ test('a good pick after the failed one does not hide the failure, and the pills 
 });
 
 test('after a refusal or a lost connection the form says why and the next Start is sent', async () => {
-  const row = (name, first, detail) => ({ name, run: async () => {
+  const row = (name, first, detail, title = 'Run not started') => ({ name, run: async () => {
     posts.length = 0;
     answer = first;
     $('prompt').value = 'Do the thing';
     await start();
     assert.equal(posts.length, 1);
-    assert.deepEqual(alertNow(), { title: 'Run not started', detail });
+    assert.deepEqual(alertNow(), { title, detail });
     assertUnlocked(name);
     answer = started;
     await start();
@@ -100,7 +101,7 @@ test('after a refusal or a lost connection the form says why and the next Start 
     row('a 400', () => json(400, { error: 'prompt is too long' }), 'prompt is too long'),
     row('an engine refusal the person may override', () => json(409, { code: 'engine-refused', overridable: true, error: 'Codex cannot enforce these rules.' }),
       'Tick Allow unguarded to run anyway.'),
-    row('a network throw', () => Promise.reject(new TypeError('Failed to fetch')), 'Error: Failed to fetch'),
+    row('a network throw', () => Promise.reject(new TypeError('Failed to fetch')), UNREACHABLE_DETAIL, 'No answer from Worca'),
   ]);
 });
 

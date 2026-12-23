@@ -1,5 +1,5 @@
 // test/graph-scheduler.test.mjs
-// scheduler.mjs is the single-owner dataflow loop of the v2 graph engine: the token
+// dataflow.mjs is the single-owner dataflow loop of the v2 graph engine: the token
 // store, the drain/launch walk over loops.launchOrder, per-wire loop budgets and
 // their human gates, the OR valve's same-drain collapse, End completion (the
 // recorded-not-routed drain) and the resume snapshot.
@@ -16,7 +16,7 @@
 // later (a deferred) lands in a LATER drain (test 7). Do not "simplify" the fake.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createScheduler } from '../src/core/graph/scheduler.mjs';
+import { createScheduler } from '../src/core/graph/dataflow.mjs';
 import { flowPorts, ROLE_REVIEW_PORTS } from '../src/shared/graph/ports.mjs';
 import { AWAIT_PORT } from '../src/shared/graph/constants.mjs';
 

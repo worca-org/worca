@@ -16,6 +16,10 @@ import {
   INTERACTIVE_TTL_MS, INTERACTIVE_TIMEOUT_MS, RUN_TIMEOUT_MS,
 } from './git-sync.mjs';
 import { branchTips, tipsRelation } from './git-info.mjs';
+import { forgetDeletedCheckouts } from './checkout.mjs';
+import { chipState, RANK } from '../shared/branch-chip.mjs';
+
+export { chipState };
 
 export const projectSyncEvents = new EventEmitter();
 
@@ -102,6 +106,7 @@ export async function projectSyncBlock({ dir, projectKey = null, base = null, mo
   if (!info.ok) return { base: explicit ? base : b, remote: null, state: 'unknown', settings: pub, ...nc };
   if (explicit && !b) return { base, remote: info.name, remoteLabel: info.label, state: 'unknown', settings: pub, ...nc };
   if (!b) return { base: null, remote: info.name, remoteLabel: info.label, state: 'unknown', settings: pub, ...nc };
+  if (mode === 'ff') await forgetDeletedCheckouts({ projectDir: dir, branch: b });
   const r = await syncRepo(dir, { base: b, remote: info.name, mode, maxAgeMs, timeoutMs });
   const block = {
     base: b, remote: info.name, remoteLabel: info.label, state: r.state || 'unknown',
@@ -138,21 +143,6 @@ export async function workspaceSyncBlocks(workspaceId, { mode = 'status', bases 
   return members.map((m, i) => ({ projectKey: m.projectKey, ...blocks[i] }));
 }
 
-// No ties: the workspace chip must not depend on member order.
-const RANK = { diverged: 4, dirty: 3, behind: 2, offline: 1, local: 0.5, ok: 0 };
-/** 'diverged'|'dirty'|'behind'|'offline'|'local'|'ok' — the chip word ('local' = the branch is not on
- *  the remote: never "up to date"); shared by the server and ui/public/branch-sync.mjs (keep equal). */
-export function chipState(b) {
-  if (!b || !b.remote || b.state === 'unknown') return null;
-  if (b.stale) return 'offline';
-  if (b.state === 'diverged') return 'diverged';
-  if (b.dirty && b.checkedOutHere) return 'dirty';
-  if (b.state === 'behind') return 'behind';
-  // remote-only = the branch IS on the remote, only the local copy is missing: no chip.
-  if (b.state === 'remote-only') return null;
-  if (b.state === 'no-upstream' || b.state === 'missing') return 'local';
-  return 'ok';
-}
 export function worstChipState(blocks) {
   return (blocks || []).map(chipState).filter(Boolean).sort((a, b) => RANK[b] - RANK[a])[0] || null;
 }

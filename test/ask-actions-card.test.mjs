@@ -234,7 +234,7 @@ test('event and notice text: applied carries the detail, failed the error; conte
 // ── the tools ────────────────────────────────────────────────────────────────
 
 test('tools: five Actions tools with the bundle, none without; nothing starts, stops, checks out or discards', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';

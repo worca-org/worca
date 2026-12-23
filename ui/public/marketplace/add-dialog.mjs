@@ -2,7 +2,7 @@
 // L6): idle → the server's real progress → the result, the linked plugin folder, or an error that stays in the dialog.
 // One controller, one P3 createDialog per opening (SM21); P2's job API: POST {url, progress:true} → 202, then
 // marketplace-add-changed frames (onJob), with a 2 s poll as the fallback for a quiet socket.
-import { createDialog } from './layers.mjs';
+import { createDialog } from '../design-system/layers.mjs';
 import { kindTile, glyphTile, pluginIconKind, kindCounts, addsSummary, secretsSummary, chip } from './kinds.mjs';
 import { buildCatalog } from './catalog.mjs';
 import { displayUrl, isLocalPath, marketplaceNotes, renderNotes, renderDisclosure } from './marketplaces-view.mjs';
@@ -12,7 +12,7 @@ import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { plural } from '../../../src/shared/text.mjs';
 
-export const ADD_POLL_MS = 2000;   // the clone dialog's fallback interval (app.js pollCloneJob): a dropped socket never strands the dialog
+export const ADD_POLL_MS = 2000;   // the clone dialog's fallback interval (projects/add-dialogs.mjs pollCloneJob): a dropped socket never strands the dialog
 export const PHASES = Object.freeze(['resolving', 'fetching', 'reading', 'checking']);
 export function phaseLines(job) {
   const at = job.phase === 'saved' ? PHASES.length : Math.max(0, PHASES.indexOf(job.phase));

@@ -13,7 +13,8 @@ import { DEFAULT_RUN_LIMITS, runLimits, setRunLimits, assertRunLimitsInput, test
 import { composeSpawnEnv } from '../src/core/engines/spawn.mjs';
 import { acquireRunSlot, liveRunSlots } from '../src/core/run-slots.mjs';
 import { seedRefusal, seedNodeModules } from '../src/core/dep-seed.mjs';
-import { keptBranches, onlyOnThisBranch } from '../src/core/run-retention.mjs';
+import { keptBranches } from '../src/core/run-retention.mjs';
+import { onlyOnThisBranch } from '../src/core/runs/branch-keep.mjs';
 import { rescueModifiedMounts } from '../src/core/run-manifest.mjs';
 import { loadFactor, loadBudget } from './helpers/load-budget.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';

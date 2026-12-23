@@ -1,8 +1,8 @@
 // ui/public/run-glance.mjs — what the run pages and the run rows read off a run: its glance state, the steps
 // running now, whether it is still setting up, and a finished run's headline. Pure: plain data in (the run model's
 // own fields), words out, no DOM.
-import { ledgerRows } from './graph/run-decor.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../../src/shared/graph/constants.mjs';
+import { ledgerRows } from '../../src/shared/run-steps.mjs';
 import { folderDoneWords } from './folder-changes.mjs';
 import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 

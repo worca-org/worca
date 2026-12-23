@@ -67,9 +67,11 @@
 .settings-load-msg{margin:0 0 14px;max-width:760px;}
 
 /* One menu (docs/design-system.md › Menu): openMenu's .wfv-menu, the sidebar flyouts (.nav-fly), the composer pickers
-   (.ask-pop) and the split-button menus (.btn-split-menu) all wear .menu for the box and
-   .menu-item for a row. Each family keeps its own position, width and z-index only. */
+   (.ask-pop), the split-button menus (.btn-split-menu) and the pickers all wear .menu for the box and .menu-item for a
+   row. Each family keeps its own width, padding and scrolling. .pop is the place of a popup a script puts beside its
+   button (placeFlyout): over the page and its dialogs, never wider than the window. A family without .pop has its own. */
 .menu{padding:4px;background:var(--menu);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-menu);font-size:var(--fs-body);}
+.pop{position:fixed;z-index:var(--z-popup);max-width:calc(100vw - 16px);}
 .menu-item{display:flex;align-items:center;gap:10px;width:100%;min-height:30px;padding:4px 9px;border:0;border-radius:var(--r-sm);
   background:none;color:var(--ink);text-align:left;font:inherit;cursor:pointer;}
 .menu-item:hover,.menu-item:focus-visible{background:var(--hover);outline:none;}

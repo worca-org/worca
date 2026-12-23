@@ -7,8 +7,9 @@ import { limitBlocked, noteLimited, readLimitKeyOfPrUrl, _testing as hostLimitsT
 import { linkTargetOf } from './forge.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { baseNotFetchedText } from '../shared/run-model.mjs';
+import { MAX_FIX_RUNS } from '../shared/run-limits.mjs';
 
-export const MAX_FIX_RUNS = 3;
+export { MAX_FIX_RUNS };
 /** Every fix run is an unattended Implement ⇄ Review: the origin's own workflow may start with
  *  Clarify (blocks unattended) and re-plan the whole feature for one review comment. It is the
  *  built-in wf_pr_fix, never a saved row, so a fix run starts on every home. */

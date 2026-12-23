@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { cssRules, zIndexOf } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
@@ -148,7 +148,8 @@ test("the model picker's menu is fixed over the page, at two classes so the Chat
   // right and bottom at one class each: a one-class .mdl-pick-pop would lose on order; .ask-pop.mdl-pick-pop (0,2,0) wins.
   assert.deepEqual(pop.map((r) => r.sel), ['.ask-pop.mdl-pick-pop']);
   const body = pop[0].body.replace(/\s+/g, '');
-  for (const d of ['position:fixed', 'right:auto', 'bottom:auto', 'z-index:58']) assert.match(body, new RegExp(`(?:^|;)${d}(?:;|$)`), d);
+  for (const d of ['position:fixed', 'right:auto', 'bottom:auto']) assert.match(body, new RegExp(`(?:^|;)${d}(?:;|$)`), d);
+  assert.equal(zIndexOf(pop[0].body), 58);
 });
 
 // The whole-menu walk (P7): rows that a live page showed wrong.

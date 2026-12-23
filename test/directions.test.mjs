@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rm, readFile, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  DIRECTIONS_FILE, appendDirection, appendConsumption, readDirections, pendingDirections, renderDirectionsBlock,
+  DIRECTIONS_FILE, DIRECTION_MAX_CHARS, appendDirection, appendConsumption, readDirections, pendingDirections, renderDirectionsBlock,
 } from '../src/core/directions.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -21,6 +21,12 @@ test('append + read-back: ids are unique, records carry ts/source/text', () => w
   assert.deepEqual(parsed.directions.map((d) => d.text), ['cut the roadmap section', 'accent is too pale']);
   assert.equal(parsed.malformed, 0);
   assert.equal(pendingDirections(parsed).length, 2);
+}));
+
+test('a direction holds 4000 characters: a longer text is cut there, a text of that length is kept whole', () => withDir(async (dir) => {
+  assert.equal(DIRECTION_MAX_CHARS, 4000);
+  assert.equal((await appendDirection(dir, { text: 'x'.repeat(4001), source: 'ui' })).text, 'x'.repeat(4000));
+  assert.equal((await appendDirection(dir, { text: 'y'.repeat(4000), source: 'ui' })).text, 'y'.repeat(4000));
 }));
 
 test('a consumption record removes the direction from pending; unknown ids are ignored', () => withDir(async (dir) => {

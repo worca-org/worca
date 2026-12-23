@@ -50,7 +50,7 @@ async function boot({ fetchHandler } = {}) {
   const refresh = () => wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pipelines-changed' }) });
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const prTokens = () => calls.filter((c) => c.url.endsWith('/api/history/pr') && c.opts.body).map((c) => JSON.parse(c.opts.body).token);
-  const historyGets = () => calls.filter((c) => c.url.endsWith('/api/history') && !c.opts.method).length;
+  const historyGets = () => calls.filter((c) => c.url.endsWith('/api/history') && (c.opts.method || 'GET') === 'GET').length;
   const dispatchPr = (msg) => wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'history-pr', done: true, items: [], ...msg }) });
   return { window, calls, wsBox, showRuns, refresh, tick, prTokens, historyGets, dispatchPr };
 }

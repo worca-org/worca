@@ -45,9 +45,9 @@ const COMMENT_WRITE_TOOLS = new Set([
   'mcp__worca__resolve_diff_comment', 'mcp__worca__delete_diff_comment',
 ]);
 // The worktree-mutating tools (P4): the MCP child opens/removes checkouts and
-// moves HEAD (checkout/switch/fetch → tools.mjs noteNav) — invisible to this
+// moves HEAD (checkout/switch/fetch → git-tools.mjs noteNav) — invisible to this
 // process, so a successful result becomes the same `ask-worktrees` broadcast
-// the REST DELETE route emits (ui/server.mjs emitAskWorktrees). `git` counts
+// the REST DELETE route emits (ui/server/ask-threads.mjs emitAskWorktrees). `git` counts
 // only when its subcommand is one noteNav acts on; a `log`/`status` never pokes.
 const WORKTREE_TOOLS = new Set(['mcp__worca__open_worktree', 'mcp__worca__remove_worktree', 'mcp__worca__git']);
 // The settings cards' tools, each to its row (proposal-kinds.mjs): main stream only, so a sub-agent's call mints nothing.
@@ -56,7 +56,7 @@ const KIND_BY_TOOL = new Map(PROPOSAL_KINDS.flatMap((kind) => kind.tools.map((to
 const PROPOSAL_NAMES = new Set(['mcp__worca__propose_run', 'mcp__worca__propose_run_sequence']);
 const GIT_NAV_SUBCOMMANDS = new Set(['checkout', 'switch', 'fetch']);
 // The memory writers (agent-memory-design.md §9.1): a successful remember/forget in the CHILD
-// becomes the same `memory-changed` broadcast the REST routes emit (ui/server.mjs emitMemoryChanged).
+// becomes the same `memory-changed` broadcast the REST routes emit (ui/server/memory.mjs emitMemoryChanged).
 // The scope key rides the tool RESULT (`scopeKey`), like pokeCommentWrite reads `comment.runId`.
 const MEMORY_WRITE_TOOLS = new Set(['mcp__worca__remember', 'mcp__worca__forget']);
 // …and the script writer (scripts-workbench-design.md §3.3, §9.1): save_script writes a file
@@ -80,11 +80,11 @@ const SCHEDULE_WRITE_TOOLS = new Set(['mcp__worca__pause_schedule', 'mcp__worca_
 const CHAT_ACTION_TOOLS = new Set(['mcp__worca__change_setting', 'mcp__worca__pause_run', 'mcp__worca__resume_run',
   'mcp__worca__propose_stop_run', 'mcp__worca__send_direction', 'mcp__worca__propose_pull_request',
   'mcp__worca__pause_schedule', 'mcp__worca__resume_schedule', 'mcp__worca__propose_changes']);
-// The Workflows chat's card tools (D13): their RESULT becomes a composer card in the parent (turn.mjs).
-const COMPOSER_CARD_TOOLS = new Set(['mcp__worca__edit_canvas', 'mcp__worca__build_workflow', 'mcp__worca__draft_agent', 'mcp__worca__draft_script']);
+// The Workflows chat's card tools (D13): their RESULT becomes a composer card in the parent (surfaces.mjs).
+export const COMPOSER_CARD_TOOLS = new Set(['mcp__worca__edit_canvas', 'mcp__worca__build_workflow', 'mcp__worca__draft_agent', 'mcp__worca__draft_script']);
 // The Design chat's tools (Design P5): the child validated; the PARENT acts on the RESULT — starts or changes the build,
-// or posts the clarifying-questions card (turn.mjs _onDesignAction). Main stream only.
-const DESIGN_ACTION_TOOLS = new Set(['mcp__worca__start_design_build', 'mcp__worca__change_design', 'mcp__worca__design_questions']);
+// or posts the clarifying-questions card (surfaces.mjs). Main stream only.
+export const DESIGN_ACTION_TOOLS = new Set(['mcp__worca__start_design_build', 'mcp__worca__change_design', 'mcp__worca__design_questions']);
 /** True when a SUCCESSFUL call of `name` with `input` changed this thread's worktree rows. */
 export function worktreeMutatingCall(name, input) {
   if (!WORKTREE_TOOLS.has(name)) return false;
@@ -406,8 +406,8 @@ export function createTurnReducer({
   onMemoryRead = null,           // read_memory RESULT → { scope, projectKey, name, layer } (memory usage counts; never the body)
   onScriptMutation = null,        // save_script RESULT { ok: true, key, created } → { key, action }
   onWidgetMutation = null,        // set_widgets RESULT { ok: true, changed: true, rev } → { rev } (main stream and sub-agents)
-  onComposerResult = null,     // Workflows chat: edit_canvas / build_workflow / draft_* RESULT → a composer card (turn.mjs)
-  onDesignAction = null,       // Design chat: start_design_build / change_design / design_questions RESULT → the parent acts (turn.mjs)
+  onComposerResult = null,     // Workflows chat: edit_canvas / build_workflow / draft_* RESULT → a composer card (surfaces.mjs)
+  onDesignAction = null,       // Design chat: start_design_build / change_design / design_questions RESULT → the parent acts (surfaces.mjs)
   estimateLiveCost = null,
   attachmentNames = {},
   resolveCost = null,

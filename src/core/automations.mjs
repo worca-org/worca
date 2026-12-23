@@ -24,6 +24,7 @@
 // Every side effect is injected (createAutomationEngine deps), so the server owns the IO, like pr-watch.mjs.
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
+import { hasSqliteTable } from './sqlite.mjs';
 import { parseEnvFlags } from '../shared/flags/resolve.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';
 import { fmtUsd } from '../shared/format.mjs';
@@ -380,8 +381,7 @@ const OPEN_EVENT_STATUSES = ['debouncing', 'queued', 'starting', 'running', 'awa
  *  no marker and no change. → { ran:false } when the marker exists or the tables are missing. */
 export function graduateAutomations({ settings, env = process.env.WORCA_FLAGS, now = Date.now() } = {}) {
   const db = getDb();
-  const has = (name) => !!db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
-  if (!has('store_meta') || !has('automation_rules')) return { ran: false };
+  if (!hasSqliteTable(db, 'store_meta') || !hasSqliteTable(db, 'automation_rules')) return { ran: false };
   if (db.prepare('SELECT 1 FROM store_meta WHERE key = ?').get(GRADUATED_KEY)) return { ran: false };
   const wasOn = automationsWasOn(settings, env);
   const at = nowIso(now);

@@ -2,7 +2,7 @@
 // parent applies), refuse what they can see on the run's row, and stay out of the Workflows chat.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { resumeBlocker, defaultSettingsRegistryDeps } from '../src/core/ask/chat-action-deps.mjs';
 import { labelForTool } from '../src/core/ask/events.mjs';

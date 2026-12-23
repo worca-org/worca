@@ -193,7 +193,7 @@ test('the popover: where it opens, what closes it, what a repaint keeps, and the
       let release;
       const settings = window.fetch;
       const held = new Promise((r) => { release = r; });
-      window.fetch = globalThis.fetch = async (u, o) => { if (String(u).endsWith('/settings') && !o) await held; return settings(u, o); };
+      window.fetch = globalThis.fetch = async (u, o) => { if (String(u).endsWith('/settings') && (o?.method || 'GET') === 'GET') await held; return settings(u, o); };
       try {
         await app.click([...pop.querySelectorAll('.rp-foot a')].find((a) => a.textContent === 'Settings'));
         assert.equal(window.location.hash, `#${SETTINGS}`);

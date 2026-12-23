@@ -9,7 +9,7 @@ import { errText } from '../../shared/error-text.mjs';
 
 const HOUR_MS = 3_600_000;
 const REFUSED = 'Not started by itself: ';
-/** The sequence door's lock (ui/routes/runs/run-sequences.mjs): another start of the card is under way. */
+/** The sequence door's lock (ui/server/run-sequences.mjs): another start of the card is under way. */
 const SEQUENCE_LOCK = 'This card is being started.';
 const FILE_GONE = 'An attached file is no longer in this chat.';
 const TOO_LONG = 'it took too long';

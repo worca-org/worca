@@ -385,7 +385,7 @@ export function landingOf(f) {
 }
 
 /**
- * The run's place in its chain or run sequence (D3), from app.js groupHomeOf(pid) and the History rows (`histOf`), or
+ * The run's place in its chain or run sequence (D3), from app.js groupHomeOf(pid) and the History rows (`histOf`, runs/run-items.mjs), or
  * null outside one (a user group's runs are independent). Pure.
  * @param {{ row:{groupKind:string,members:object[]}, member:object, position:number, total:number }|null} home
  */

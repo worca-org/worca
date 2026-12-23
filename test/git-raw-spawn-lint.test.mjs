@@ -28,7 +28,6 @@ const ALLOWED = {
   'src/core/store.mjs': [2, 'plumbing: rev-parse --git-common-dir (sync, and primeGitFacts\' async one)'],
   'src/core/workspaces.mjs': [1, 'plumbing: rev-parse (isGitRepo; the scan launch check asks through workspace-import)'],
   'src/core/script-bench.mjs': [1, 'plumbing: rev-parse HEAD'],
-  'src/core/checkout.mjs': [1, 'plumbing: worktree prune (removes stale registrations, runs no command)'],
   'src/core/workspace-map/detectors/git-submodules.mjs': [1, 'plumbing: remote get-url'],
   'src/core/git-available.mjs': [1, 'a comment names the call; the probe itself runs git --version, no repository'],
   'src/core/chat-links.mjs': [1, 'readBlobHead(): cat-file blob <sha> with a byte cap (binary-safe, no textconv/filters); env from guardedGitEnv'],

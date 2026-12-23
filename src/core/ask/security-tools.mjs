@@ -11,11 +11,11 @@
 // base image: those are the operator's.
 
 /**
- * @param {{deps: object, SCHEMA: object, str: (v:any) => string, AskToolError: typeof Error,
+ * @param {{deps: object, SCHEMA: object, str: (v:any) => string, AskToolError: typeof Error, wrapErr: Function,
  *   scopeError: (target: object) => Promise<string|null>, pinnedScope: () => object|null}} h  tools.mjs's helpers
  * @returns {{defs: object[], handlers: Record<string, Function>}}
  */
-export function securityToolFamily({ deps, SCHEMA, str, AskToolError, scopeError, pinnedScope }) {
+export function securityToolFamily({ deps, SCHEMA, str, AskToolError, wrapErr, scopeError, pinnedScope }) {
   const sec = deps.security && typeof deps.security === 'object' ? deps.security : null;
   const env = deps.envProposals && typeof deps.envProposals === 'object' ? deps.envProposals : null;
   if (!sec) return { defs: [], handlers: {} };
@@ -68,25 +68,21 @@ export function securityToolFamily({ deps, SCHEMA, str, AskToolError, scopeError
     async get_security_posture() {
       const s = securityOf('get_security_posture');
       const proxyStatus = deps.proxy && typeof deps.proxy.status === 'function' ? deps.proxy.status : null;
-      try { return await s.posture({ proxyStatus }); }
-      catch (err) { throw new AskToolError(`get_security_posture: ${err && err.message ? err.message : err}`); }
+      return wrapErr('get_security_posture', () => s.posture({ proxyStatus }));
     },
     async get_execution_environments() {
       const s = securityOf('get_execution_environments');
-      try { return await s.execEnvs(); }
-      catch (err) { throw new AskToolError(`get_execution_environments: ${err && err.message ? err.message : err}`); }
+      return wrapErr('get_execution_environments', () => s.execEnvs());
     },
     async get_secrets_status() {
       const s = securityOf('get_secrets_status');
       if (typeof s.secrets !== 'function') throw new AskToolError('get_secrets_status: the secret vault is unavailable');
-      try { return await s.secrets(); }
-      catch (err) { throw new AskToolError(`get_secrets_status: ${err && err.message ? err.message : err}`); }
+      return wrapErr('get_secrets_status', () => s.secrets());
     },
     async get_project_environment(input) {
       const s = securityOf('get_project_environment');
       const key = await projectKeyOf(input, 'get_project_environment');
-      try { return await s.projectEnv(key); }
-      catch (err) { throw new AskToolError(`get_project_environment: ${err && err.message ? err.message : err}`); }
+      return wrapErr('get_project_environment', () => s.projectEnv(key));
     },
     async propose_environment_spec_change(input) {
       const v = proposalsOf('propose_environment_spec_change');

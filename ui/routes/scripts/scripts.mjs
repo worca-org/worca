@@ -5,9 +5,13 @@ import { SCRIPT_KEY_RE, createScript, deleteScript, duplicateScript, listScripts
 import { openRegularFile } from '../../../src/core/regular-file.mjs';
 import { PORT_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import process from 'node:process';
-import { STORE_ERROR_CODES, agentErrorStatus, badRequest, emitChanged, runs, startScriptBench } from '../../server.mjs';
+import { badRequest } from '../http.mjs';
 
-export function register(app) {
+// The store's own codes: their text is shown, any other code gets a fixed line. The codes ARE the agent store's, so
+// agentErrorStatus maps them unchanged.
+const STORE_ERROR_CODES = new Set(['NOT_FOUND', 'BAD_REQUEST', 'PLUGIN', 'BUILTIN', 'DUPLICATE', 'REFERENCED']);
+
+export function register(app, ctx) {
 
 /**
  * Workbench spec §7 / W17: a python card this host cannot run is flagged ON THE
@@ -27,8 +31,7 @@ async function stampRuntimeMissing(list) {
 
 app.get('/api/scripts', async (req, res) => {
   // listScripts() IS the registry, in the same order, with caseCount stamped
-  // (the list card's case chip). scriptRegistryNow() stays for the graph
-  // routes, which need the raw index for registryPortsFn.
+  // (the list card's case chip).
   res.json({ scripts: await stampRuntimeMissing(await listScripts()) });
 });
 
@@ -53,14 +56,14 @@ app.post('/api/scripts/bench', (req, res) => {
   const body = req.body || {};
   const key = typeof body.key === 'string' ? body.key.trim() : '';
   if (!SCRIPT_KEY_RE.test(key)) return res.status(404).json({ error: 'script not found' });
-  res.json({ benchId: startScriptBench({ ...body, key }) });
+  res.json({ benchId: ctx.startScriptBench({ ...body, key }) });
 });
 
 // Idempotent stop (the /api/agents/generate/stop shape): an unknown or finished
 // bench still answers ok.
 app.post('/api/scripts/bench/stop', (req, res) => {
   const benchId = req.body && typeof req.body.benchId === 'string' ? req.body.benchId : '';
-  const entry = benchId ? runs.get(benchId) : null;
+  const entry = benchId ? ctx.runs.get(benchId) : null;
   if (entry && entry.kind === 'scriptbench' && entry.orch && typeof entry.orch.stop === 'function') {
     try { entry.orch.stop(); } catch { /* best-effort */ }
     entry.status = 'stopped';
@@ -72,7 +75,7 @@ app.post('/api/scripts/bench/stop', (req, res) => {
 // PATH comes from the entry's stored result — never from the URL — so this route
 // cannot be walked; `:port` is only a lookup key into that result.
 app.get('/api/scripts/bench/:benchId/output/:port', async (req, res) => {
-  const entry = runs.get(req.params.benchId);
+  const entry = ctx.runs.get(req.params.benchId);
   if (!entry || entry.kind !== 'scriptbench' || !entry.result) return res.status(404).json({ error: 'bench not found' });
   if (!PORT_ID_RE.test(req.params.port)) return res.status(404).json({ error: 'output not found' });
   const caseId = typeof req.query.caseId === 'string' ? req.query.caseId : '';
@@ -123,7 +126,7 @@ app.get('/api/scripts/:key', async (req, res) => {
 const scriptError = (res, err) => {
   const code = err && err.code;
   return res
-    .status(agentErrorStatus(code))
+    .status(ctx.agentErrorStatus(code))
     .json({ error: STORE_ERROR_CODES.has(code) && err.message ? err.message : `the script store failed (${code || 'unknown error'})` });
 };
 
@@ -131,7 +134,7 @@ app.post('/api/scripts', async (req, res) => {
   const body = req.body || {};
   try {
     const created = await createScript({ meta: body.meta, source: body.source, sourceWin32: body.sourceWin32, by: 'ui' });
-    emitChanged('scripts-changed', 'created');
+    ctx.emitChanged('scripts-changed', 'created');
     res.status(201).json(created);
   } catch (err) {
     scriptError(res, err);
@@ -144,7 +147,7 @@ app.put('/api/scripts/:key', async (req, res) => {
   const body = req.body || {};
   try {
     const updated = await updateScript(key, { meta: body.meta, source: body.source, sourceWin32: body.sourceWin32, by: 'ui' });
-    emitChanged('scripts-changed', 'updated');
+    ctx.emitChanged('scripts-changed', 'updated');
     res.json(updated);
   } catch (err) {
     scriptError(res, err);
@@ -156,7 +159,7 @@ app.delete('/api/scripts/:key', async (req, res) => {
   if (!SCRIPT_KEY_RE.test(key)) return res.status(404).json({ error: 'script not found' });
   try {
     const r = await deleteScript(key);
-    emitChanged('scripts-changed', 'deleted');
+    ctx.emitChanged('scripts-changed', 'deleted');
     res.json(r);
   } catch (err) {
     scriptError(res, err);
@@ -170,7 +173,7 @@ app.post('/api/scripts/:key/duplicate', async (req, res) => {
   if (!newKey) return badRequest(res, 'newKey is required');
   try {
     const copy = await duplicateScript(key, newKey, 'ui');
-    emitChanged('scripts-changed', 'created');
+    ctx.emitChanged('scripts-changed', 'created');
     res.status(201).json(copy);
   } catch (err) {
     scriptError(res, err);
@@ -186,7 +189,7 @@ app.put('/api/scripts/:key/cases', async (req, res) => {
     // W18: for a built-in or plugin key this lands in the user layer as an
     // overlay — a tests file with no meta beside it.
     const r = await writeCases(key, cases);
-    emitChanged('scripts-changed', 'cases');
+    ctx.emitChanged('scripts-changed', 'cases');
     res.json(r);
   } catch (err) {
     scriptError(res, err);

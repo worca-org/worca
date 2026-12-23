@@ -2,7 +2,7 @@
 // (state.projects x state.branches), which repo a PR route acts on, the rollup that
 // the pipelines row's single pr_* columns carry (stats count a run once), and the
 // marker-delimited "related PRs" block cross-linked into every sibling PR body.
-// Leaf module: no imports, so artifacts.mjs and ui/server.mjs can both use it.
+// Leaf module: no imports, so the run store and the server can both use it.
 
 /** Files a member changed. `'D'` rows already count inside filesChanged (results.mjs bucketFiles). */
 export const changedFileCount = (s) => (s ? (s.filesNew | 0) + (s.filesChanged | 0) : 0);

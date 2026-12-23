@@ -1,5 +1,6 @@
 // src/shared/away-mode/labels.mjs — the plain words for every Away mode setting and state.
-// Zero imports: served to the browser at /src/shared. Copy: plans/away-mode-wording.md §3.
+// Served to the browser at /src/shared. Copy: plans/away-mode-wording.md §3.
+import { HARNESS_EFFORTS } from '../connections.mjs';
 
 export const KIND_LABELS = Object.freeze({
   clarify: 'Clarifying questions before planning',
@@ -30,8 +31,7 @@ const PLAN_ASKS = Object.freeze({
   requirements: 'Requirements', attached: 'Attached requirements', outline: 'Slice outline', plan: 'Plan approval', concern: 'Plan concern',
 });
 /** The answers list's caption for one stored answer: the Shaper stop it answered, else its kind (kindShort). */
-// Slice 12 (D17): `criteria` (live flag AND a marked feature) names the Shaper's own items; attached ones stay. The
-// module keeps zero imports, so the name is written here (stored-words.mjs NEW_WORDS.name holds the same words).
+// Slice 12 (D17): `criteria` (live flag AND a marked feature) names the Shaper's own items; attached ones stay.
 export const askShort = (d, { criteria = false } = {}) => (d && d.kind === 'plan'
   && (criteria && d.meta?.ask === 'requirements' ? 'Story criteria' : PLAN_ASKS[d.meta?.ask])) || kindShort(d && d.kind);
 
@@ -130,8 +130,8 @@ export const FIELD_LABELS = Object.freeze({
   deciderEffort: { label: 'Effort', hint: 'How hard that model thinks while it weighs the options. Higher costs more. Not set = medium.' },
 });
 
-/** The "Decided by" effort choices: model-env.mjs EFFORTS (test/night-decider-model.test.mjs pins them equal). */
-export const DECIDER_EFFORTS = Object.freeze(['medium', 'high', 'xhigh', 'max']);
+/** The "Decided by" effort choices: Claude Code's. */
+export const DECIDER_EFFORTS = HARNESS_EFFORTS.claude;
 /** The words around the "Decided by" picker and the answers list. */
 export const DECIDER_WORDS = Object.freeze({
   sameAsRun: 'Same as the run',          // deciderModel not set: the run's model
@@ -154,7 +154,7 @@ const NO_REVIEW = Object.freeze({ rule: 'rule', weights: "agent's pick", default
  *  - a pause (strategy 'guardrail'), a review stored before its cost was kept, or one whose call never
  *    reached the API: [] (nothing invented).
  *  `modelLabel(id)` → the catalog label (or null); a review with no model ran on the CLI's default.
- *  `fmtFloor(floorUsd)` → '≥$x' or '' (the app passes Task 6's floorText; this module keeps zero imports).
+ *  `fmtFloor(floorUsd)` → '≥$x' or '' (the app passes its floorText).
  *  @returns {string[]} */
 export function awayAskCaption(d, { fmtUsd, modelLabel = () => null, fmtFloor = () => '' } = {}) {
   const rec = d && typeof d === 'object' ? d : {};

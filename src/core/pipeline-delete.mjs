@@ -15,23 +15,26 @@
 
 import { rm, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, isAbsolute } from 'node:path';
+import { basename, dirname, join, isAbsolute, resolve } from 'node:path';
 
 import { projectKey, projectStorePath } from './store.mjs';
-import {
-  listArtifacts, readPipelineByKey, persistPrState, retainedWorkFor, checkoutRecordsFor, branchRecordsOf,
-  recordArtifact, appendAudit, appendAuditById, findRunDir, readMemberPrStates, persistMemberPrState, folderApplyRetainFor, projectDirOfRow,
-  execEnvOfRow,
-} from './artifacts.mjs';
+import { listArtifacts, recordArtifact } from './runs/artifact-index.mjs';
+import { readPipelineByKey } from './runs/run-lookup.mjs';
+import { persistPrState, appendAuditById, readMemberPrStates, persistMemberPrState } from './runs/run-record.mjs';
+import { retainedWorkFor, checkoutRecordsFor, branchRecordsOf, folderApplyRetainFor, cameBackFor, execEnvOfRow, outOfSight } from './runs/run-state.mjs';
+import { branchHoldsOthersWork, branchNeeded, keepsSource } from './runs/branch-keep.mjs';
+import { findPipelineRowById, findRunDir, projectDirOfRow } from './runs/run-rows.mjs';
+import { claimForArchive, dropArchiveClaim } from './runs/run-ownership.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';
 import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { worcaHome } from './projects.mjs';
 import { removeFolderTree } from './real-folder.mjs';
 import { getDb, tx } from './db.mjs';
-import { injectedRecordsOf } from './mount-folder.mjs';
+import { injectedRecordsOf, openCheckout } from './mount-folder.mjs';
 import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks, deleteBranchIfAt } from './worktree.mjs';
-import { updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
+import { holderText, removingWorktreesIn } from './worktree-registry.mjs';
+import { canon, keepSavedPatches, membersOfRow, patchDirFor, uncommittedCheckoutsOf, updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
 import { MEMORY_RULES_REL } from './memory-sync.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import {
@@ -73,19 +76,15 @@ export async function refreshFinalPrs(row, state) {
   }
 }
 
-// Statuses for which deletion is refused (the entry is or may be live).
-// Run on the source branch (branch.sameAsSource): archive never `git branch -D`s
-//  (a) a same-branch run's own source, whatever its record says (D1: its `feature` is its hidden branch), nor
-//  (b) a branch ANOTHER live (non-archived) same-branch run in the same project committed onto — a chain
-//      after a normal run, or a "Run branches" source pick: after its merge back that run's work lives ONLY there.
-const keepsSource = (br, name) => !!br && br.sameAsSource === true && name === br.source;
-// ponytail: a LIKE prefilter + JS check per archive; index a sameAsSource column if archives ever get hot.
-function heldBySameSourceRun(rowId, pk, name) {
-  const rows = getDb().prepare(`SELECT id, target, project_key, branch, workspace_meta FROM pipelines
-    WHERE archived_at IS NULL AND id != ? AND (branch LIKE '%sameAsSource%' OR workspace_meta LIKE '%sameAsSource%')`).all(rowId);
-  const holder = rows.find((r) => branchRecordsOf(r).some(([k, b]) => k === pk && keepsSource(b, name)));
-  return holder ? holder.id : null;
-}
+/** The run's own checkout folder once it is gone, so git forgets it and lets go of the branch. Null for one that a person may
+ *  have work in: gone from there it may only have been moved, with commits of theirs on the branch. */
+const goneCheckoutOf = (br) => (br?.worktreeDir && !br.checkout && !br.commitFailed ? br.worktreeDir : null);
+/** Whether archive may delete the run's branch at all, by the run's own record: its name, or null. An archive that deleted it
+ *  has said so (archiveBranch): whatever has that name since is not this run's. */
+const ownBranchOf = (br) => { const name = liveFeature(br); return name && !keepsSource(br, name) && !br.archiveBranch?.gone ? name : null; };
+/** The copies that could not be seen when the run was archived, nor now, and whose list of changes the run's own folder
+ *  holds: when one comes back, Apply and Discard of the restored run need that list. Delete keeps nothing. */
+const waitsForCopy = (row) => branchRecordsOf(row).filter(([, br]) => br?.unseenAtArchive && br.copyDir && br.changes?.state === 'pending' && outOfSight(row, br)).map(([, br]) => br.copyDir);
 
 function err(message, code) { return Object.assign(new Error(message), { code }); }
 
@@ -122,6 +121,25 @@ function artifactAbsPath(relPath, pipelineDir, storeRootDir) {
   return join(pipelineDir, rel);
 }
 
+/** The checkouts run.json says are still retained, [{ projectKey, worktreeDir }]. An agent can write that file, so nothing else
+ *  is taken from it, and a folder counts only where Worca makes the run's checkouts, with no link on the way. */
+async function retainedInManifest(row, manifest) {
+  const out = [];
+  const own = membersOfRow(row);
+  const repos = [worcaHome(), canon(worcaHome())].map((home) => join(home, 'runs', row.id, 'repos'));
+  for (const m of Array.isArray(manifest?.retain?.members) ? manifest.retain.members : []) {
+    if (typeof m?.worktreeDir !== 'string' || !isAbsolute(m.worktreeDir)) continue;
+    const dir = resolve(m.worktreeDir);
+    const at = (p) => p && (resolve(p) === dir || join(canon(dirname(p)), basename(p)) === dir);
+    if (!repos.includes(dirname(dir)) && !own.some((o) => at(o.br?.worktreeDir) || at(o.projectDir && join(o.projectDir, '.worca-cc', 'worktrees', row.id)))) continue;
+    const folder = await openCheckout(dir);
+    if (!folder) continue;
+    await folder.close();
+    out.push({ projectKey: m.projectKey ?? null, worktreeDir: dir });
+  }
+  return out;
+}
+
 /** P5: archivePipeline refuses this row for retained work — the DB records, or run.json's retain block (written before
  *  teardown's last-chance DB stamp). The DELETE route closes a run's terminals only when the archive will go ahead. */
 export async function archiveKeepsWork(row) {
@@ -129,17 +147,20 @@ export async function archiveKeepsWork(row) {
   if (retainedWorkFor(row) || checkoutRecordsFor(row)) return true;
   const runRoot = join(worcaHome(), 'runs', row.id);
   if (!existsSync(runRoot)) return false;
-  const members = (await readRunManifest(runRoot))?.retain?.members;
-  return Array.isArray(members) && members.some((m) => m?.worktreeDir && existsSync(m.worktreeDir));
+  return (await retainedInManifest(row, await readRunManifest(runRoot))).length > 0;
 }
 
 /**
- * @param {{ projectDir?:string, key?:string, workspaceKey?:string, id:string }} args
+ * @param {{ projectDir?:string, key?:string, workspaceKey?:string, id:string, forGood?:boolean }} args  `forGood`: for Delete (purgePipeline)
  * @returns {Promise<null | { ok, id, archived, pipelineDir, planFiles, reviewFiles, branch, worktree, warnings }
  *                        | { ok, id, alreadyArchived, warnings }>}
  *          null => no pipeline with that id (404). Throws err(code:'RUNNING'|'BAD_REQUEST') for guards.
  *          An already-archived row short-circuits to { alreadyArchived: true } — the FS was
- *          reclaimed by the first call, so a second pass has nothing to do (idempotent).
+ *          reclaimed by the first call, so a second pass has nothing to do (idempotent). One whose
+ *          archive was cut short (the server stopped in it) still has files: this call finishes it.
+ *
+ * Call it inside `withRunLock(id)`: it looks at the run, waits for the forge, and then removes, so a Check out, an Apply
+ * or a Restore in between would lose files, and an archive still at work would read as one that was cut short.
  *
  * When `workspaceKey` is set the pipeline lives in the workspace store
  * (store/workspaces/<workspaceKey>/); branch/worktree cleanup iterates the
@@ -148,7 +169,7 @@ export async function archiveKeepsWork(row) {
  * single scalar `state.branch`. The state is reconstructed from the DB row by the
  * same reader history uses. Result warnings[] aggregates per-project failures.
  */
-export async function archivePipeline({ projectDir = null, key = null, workspaceKey = null, id, by = null } = {}) {
+export async function archivePipeline({ projectDir = null, key = null, workspaceKey = null, id, by = null, forGood = false } = {}) {
   if (!id || typeof id !== 'string') throw err('id is required', 'BAD_REQUEST');
 
   // Resolve the store key ONCE so the run dir and the shared plan/review files are
@@ -162,25 +183,34 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
 
   const row = lookupRow(storeKey, id);
   if (!row) return null;
+  const cannot = forGood ? 'cannot delete' : 'cannot archive';
   if (LIVE_SET.has(String(row.status || '').toLowerCase())) {
     throw err('cannot delete a running pipeline', 'RUNNING');
   }
+  // The real on-disk run dir (markdown + extras live here). Resolve by the -<id> suffix.
+  const storeRootDir = projectStorePath(storeKey);
+  const pipelinesDir = join(storeRootDir, 'pipelines');
+  const runDir = await findRunDir(pipelinesDir, row.id);
+  const runRoot = join(worcaHome(), 'runs', row.id);
   // Idempotent: the first archive already reclaimed the FS. Re-running the unlink /
   // worktree / rm passes would only produce noise (and warnings) over gone paths.
-  if (row.archived_at) {
+  // The stamp alone does not say so: it is written before anything goes. The run's folder goes after everything else on
+  // the disk, and its artifact rows after that.
+  if (row.archived_at && (!runDir || (!forGood && waitsForCopy(row).length)) && !existsSync(runRoot) && !(await listArtifacts(row.id)).length) {
     return { ok: true, id: row.id, alreadyArchived: true, warnings: [] };
   }
+  // Archive took the run while none of this could be seen, or it would have refused as below. A copy that came back goes on
+  // the word of the person, who is asked about it.
+  const back = cameBackFor(row);
+  const trees = back?.members.map((m) => m.worktreeDir).filter(Boolean);
+  if (trees?.length) throw err(`${cannot}: ${trees.join(', ')} came back after the run was archived, and may hold work that is nowhere else; ${back.wayOut}`, 'RETAINED_WORKTREE');
   // UI state is advisory. Enforce the no-data-loss rule here as well, because a
   // stale client or a direct API caller could otherwise force-remove the very
   // checkout that was retained after its commit failed.
-  if (retainedWorkFor(row)) {
-    throw err('cannot archive while retained uncommitted work exists; recover it or discard the worktree first', 'RETAINED_WORKTREE');
-  }
-  if (checkoutRecordsFor(row)) throw err('cannot archive while the run is checked out; discard the checkout first', 'RETAINED_WORKTREE');
+  if (retainedWorkFor(row)) throw err(`${cannot} while retained uncommitted work exists; recover it or discard the worktree first`, 'RETAINED_WORKTREE');
+  if (checkoutRecordsFor(row)) throw err(`${cannot} while the run is checked out; discard the checkout first`, 'RETAINED_WORKTREE');
   // The run root is the one thing archive destroys that can still hold retained
-  // checkouts (detached members live at runs/<id>/repos/<key>). Resolve it ONCE,
-  // here, for the guards below AND the 2b) removal further down.
-  const runRoot = join(worcaHome(), 'runs', row.id);
+  // checkouts (detached members live at runs/<id>/repos/<key>).
   // Fail CLOSED on unreadable retention metadata — but ONLY while the run root
   // still exists. With it gone, archive's per-member cleanup is already a no-op
   // for an unparseable column (rowToState yields branches:{} / a null branch), so
@@ -197,7 +227,7 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   const metaUnreadable = row.target === 'workspace' ? unreadable(row.workspace_meta) : unreadable(row.branch);
   if (metaUnreadable && existsSync(runRoot)) {
     throw err(
-      `cannot archive: retention metadata is unreadable, so retained uncommitted work inside ${runRoot} cannot be ruled out; inspect and remove that run root, then archive again`,
+      `${cannot}: retention metadata is unreadable, so retained uncommitted work inside ${runRoot} cannot be ruled out; inspect and remove that run root, then try again`,
       'RETAINED_WORKTREE',
     );
   }
@@ -205,22 +235,16 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   // is written earlier. Trust either representation (the sweep already does).
   if (existsSync(runRoot)) {
     const guardManifest = await readRunManifest(runRoot);
-    const members = Array.isArray(guardManifest?.retain?.members) ? guardManifest.retain.members : [];
-    if (members.some((m) => m?.worktreeDir && existsSync(m.worktreeDir))) {
+    if ((await retainedInManifest(row, guardManifest)).length) {
       if (guardManifest.retain.reason === RETAIN_REASONS.CHECKOUT) {
-        throw err('cannot archive while the run is checked out; discard the checkout first', 'RETAINED_WORKTREE');
+        throw err(`${cannot} while the run is checked out; discard the checkout first`, 'RETAINED_WORKTREE');
       }
-      throw err('cannot archive while retained uncommitted work exists; recover it or discard the worktree first', 'RETAINED_WORKTREE');
+      throw err(`${cannot} while retained uncommitted work exists; recover it or discard the worktree first`, 'RETAINED_WORKTREE');
     }
   }
 
   // Reconstruct state (branch/branches/projects) via the same reader history uses.
   const { state } = (await readPipelineByKey(storeKey, row.id)) || { state: null };
-
-  // The real on-disk run dir (markdown + extras live here). Resolve by the -<id> suffix.
-  const storeRootDir = projectStorePath(storeKey);
-  const pipelinesDir = join(storeRootDir, 'pipelines');
-  const runDir = await findRunDir(pipelinesDir, row.id);
 
   const report = {
     ok: true, id: row.id, archived: true, pipelineDir: runDir,
@@ -231,15 +255,77 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   }
 
   // Final PR observation (spec §6.8.3); workspace runs per member — see refreshFinalPrs.
-  // A merge after archive is never observed — accepted. A workflow-test try never had a pull request: no forge call.
+  // A merge after archive is never observed — accepted. A workflow-test try never had a pull request: no forge call. An
+  // archive that was cut short had looked already.
   try {
-    if (!row.is_test) await refreshFinalPrs(row, state);
+    if (!row.is_test && !row.archived_at) await refreshFinalPrs(row, state);
   } catch (e) {
     // Named `e`, not `err`: `err` is this module's error-factory helper and a catch
     // parameter would shadow it for the whole block.
     report.warnings.push(`pr refresh failed: ${e?.message || e}`);
   }
 
+  // Where each branch is now. An archive that is finished later goes by this and not by the name alone: that can be a newer
+  // run's by then, or have a commit nobody asked to delete.
+  const targets = reclaimTargets(row, state, projectDir).filter((t) => t.projectDir);
+  const tips = new Map();
+  for (const t of row.archived_at ? [] : targets) {
+    const name = ownBranchOf(t.br);
+    const tip = name && !t.br.archiveBranch ? await commitOf(t.projectDir, `refs/heads/${name}`) : null;
+    if (tip) tips.set(t.key, tip);
+  }
+
+  // Nothing is gone yet, and the looks above can take seconds: a resume may have taken the run meanwhile. An archive that is
+  // being finished has its claim already, and keeps it whatever happens now.
+  const claim = row.archived_at ? null : claimForArchive(row.id);
+  if (!claim && !row.archived_at) {
+    if (findPipelineRowById(row.id)?.archived_at) return { ok: true, id: row.id, alreadyArchived: true, warnings: [] };
+    throw err('cannot delete a running pipeline', 'RUNNING');
+  }
+  try {
+    updateBranchRecords(row.id, [...tips.keys()], (br, k) => { br.archiveBranch = { tip: tips.get(k) }; });
+    if (claim) {   // for the next start, when it is there again (cameBackFor)
+      const unseen = new Set(branchRecordsOf(row).filter(([, br]) => outOfSight(row, br)).map(([k]) => k));
+      const keys = branchRecordsOf(row).filter(([k, br]) => unseen.has(k) || br?.unseenAtArchive).map(([k]) => k);
+      updateBranchRecords(row.id, keys, (br, k) => { if (unseen.has(k)) br.unseenAtArchive = true; else delete br.unseenAtArchive; });
+    }
+    for (const t of targets) if (tips.has(t.key)) t.br.archiveBranch = { tip: tips.get(t.key) };
+    const waiting = forGood ? [] : waitsForCopy(findPipelineRowById(row.id));
+    return await reclaimArchived({ row, state, report, targets, runDir, runRoot, storeRootDir, pipelinesDir, waiting, by });
+  } catch (e) {
+    if (claim) {
+      updateBranchRecords(row.id, [...tips.keys()], (br) => { if (!br.archiveBranch?.gone) delete br.archiveBranch; });
+      dropArchiveClaim(row.id, claim);
+    }
+    throw e;
+  }
+}
+
+/** The repositories an archived run worked in: [{ key, projectDir, br, label }], `label` what its warnings start with. */
+function reclaimTargets(row, state, projectDir) {
+  if (state?.target === 'workspace') {
+    // Per-project: iterate state.branches keyed by projectKey, cleaning each
+    // member's worktree+branch in its OWN repo (state.projects[].projectDir).
+    const branches = state.branches && typeof state.branches === 'object' ? state.branches : {};
+    const dirByKey = new Map((Array.isArray(state.projects) ? state.projects : []).map((p) => [p.projectKey, p.projectDir]));
+    return Object.entries(branches).map(([key, br]) => ({ key, br, projectDir: dirByKey.get(key) || null, label: `${key}: ` }));
+  }
+  // 3a (final review round 2): a test try's branch and checkout live in Worca's copy; never the caller's folder.
+  const dir = row.is_test ? projectDirOfRow(row) : (state?.projectDir || projectDir || null);
+  return [{ key: row.project_key, br: state?.branch, projectDir: dir, label: '' }];
+}
+
+/** What a run's archive takes off the disk, once the run is the archive's (claimForArchive). It can start over what an
+ *  earlier one, cut short, left: a part that is gone already is no work. @returns {Promise<object>} `report` */
+async function reclaimArchived({ row, state, report, targets, runDir, runRoot, storeRootDir, pipelinesDir, waiting, by }) {
+  // Before anything goes: a patch of work that was discarded can be all that is left of it.
+  const patches = await keepSavedPatches(row, runDir);
+  if (patches) {
+    report.warnings.push(`its saved patches are kept in ${patches}`);
+    appendAuditById(row.id, `Kept the run's saved patches in \`${patches}\`.`, { actor: by });
+  }
+  // The copies that hold the only version of the run's changes: said in the audit below, once they are gone.
+  const unapplied = new Set((folderApplyRetainFor(row)?.members || []).map((m) => m.projectKey));
   // 1) Unlink the EXACT indexed markdown (no baseName-derivation). Pipeline-local
   //    artifacts (prompt/extras/checklist/webui) live INSIDE runDir and are cleared
   //    by the removal of runDir below; only the shared store-rooted plan/review md need an
@@ -257,65 +343,56 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
 
   // 2) Local branch(es) + worktree(s) (remote untouched). Best-effort. Reads the
   //    reconstructed state (branch / branches / projects from the row's JSON columns).
-  if (workspaceKey || state?.target === 'workspace') {
-    // Per-project: iterate state.branches keyed by projectKey, cleaning each
-    // member's worktree+branch in its OWN repo (state.projects[].projectDir).
-    const branches = state?.branches && typeof state.branches === 'object' ? state.branches : {};
-    const projects = Array.isArray(state?.projects) ? state.projects : [];
-    const dirByKey = new Map(projects.map((p) => [p.projectKey, p.projectDir]));
-    for (const [pk, br] of Object.entries(branches)) {
-      const repoDir = dirByKey.get(pk) || null;
-      const feature = liveFeature(br);          // 07-3 C14: a dropped name may be a newer run's branch
-      const wt = br?.worktreeDir || null;
-      if (!repoDir || (!feature && !wt)) continue;
-      const liveWt = wt && existsSync(wt) ? wt : null;
-      const heldBy = feature && !keepsSource(br, feature) ? heldBySameSourceRun(row.id, pk, feature) : null;
-      if (heldBy) report.warnings.push(`${pk}: kept ${feature}: run ${heldBy} committed onto it (run on the source branch)`);
-      const liveBranch = feature && !keepsSource(br, feature) && !heldBy && (await branchExists(repoDir, feature)) ? feature : null;
-      if (!liveWt && !liveBranch) continue;
-      const res = await removeWorktree({ projectDir: repoDir, worktreeDir: liveWt, branch: liveBranch, force: true });
-      for (const stp of res.steps.filter((x) => !x.ok)) {
-        report.warnings.push(`${pk}: ${stp.step}: ${stp.stderr || 'failed'}`);
-      }
-    }
-  } else {
-    // 3a (final review round 2): a test try's branch and checkout live in Worca's copy; never the caller's folder.
-    const repoDir = row.is_test ? projectDirOfRow(row) : (state?.projectDir || projectDir || null);
-    const feature = liveFeature(state?.branch);   // 07-3 C14: a dropped name may be a newer run's branch
-    const wt = state?.branch?.worktreeDir || null;
-    if (repoDir && (feature || wt)) {
+  const warn = (t, res) => { for (const stp of res.steps.filter((x) => !x.ok)) report.warnings.push(`${t.label}${stp.step}: ${stp.stderr || 'failed'}`); };
+  const branches = [];
+  await removingWorktreesIn(runRoot, targets.map((t) => t.projectDir), async () => {
+    for (const t of targets) {
+      const wt = t.br?.worktreeDir || null;
       const liveWt = wt && existsSync(wt) ? wt : null;                 // skip already-removed worktrees
-      const heldBy = feature && !keepsSource(state?.branch, feature) ? heldBySameSourceRun(row.id, row.project_key, feature) : null;
-      if (heldBy) report.warnings.push(`kept ${feature}: run ${heldBy} committed onto it (run on the source branch)`);
-      const liveBranch = feature && !keepsSource(state?.branch, feature) && !heldBy && (await branchExists(repoDir, feature)) ? feature : null; // skip merged/deleted
-      if (liveWt || liveBranch) {
-        const res = await removeWorktree({ projectDir: repoDir, worktreeDir: liveWt, branch: liveBranch, force: true });
-        report.branch = liveBranch;
-        report.worktree = liveWt;
-        for (const stp of res.steps.filter((x) => !x.ok)) {
-          report.warnings.push(`${stp.step}: ${stp.stderr || 'failed'}`);
-        }
-      }
+      const feature = liveFeature(t.br);        // 07-3 C14: a dropped name may be a newer run's branch
+      const there = feature && (await branchExists(t.projectDir, feature));   // skip merged/deleted
+      const branch = there ? ownBranchOf(t.br) : null;
+      if (branch) branches.push({ t, branch });
+      else if (there && t.br.archiveBranch?.gone) report.warnings.push(`${t.label}kept ${feature}: it was made again after an archive of this run had deleted it; delete it yourself when nothing needs it`);
+      if (liveWt || branch) warn(t, await removeWorktree({ projectDir: t.projectDir, worktreeDir: liveWt ?? goneCheckoutOf(t.br), force: true }));
+      if (state?.target !== 'workspace') report.worktree = liveWt;
     }
-  }
 
-  // 2b) The detached run root, under the same §8.13 assertions rmGuarded enforces
-  //     everywhere (`<worcaHome>/runs/` prefix + basename === pipelineId). Without
-  //     this, archiving a paused or interrupted detached run from the UI would leave
-  //     the generated CLAUDE.md, mcp.json, run.json, the workspace skill mount and
-  //     the emptied repos/ shell on disk permanently. Archiving KEEPS the pipelines
-  //     row, so the boot sweep can still resolve this id — but the run root is gone
-  //     and unreclaimable-by-id later, so it must be removed here, not deferred.
-  //     A legacy run simply has no such dir, so this is a no-op there.
-  if (existsSync(runRoot)) {
-    const res = await rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id });
-    if (res.removed) report.runRoot = runRoot;
-    else report.warnings.push(`run-root: ${res.reason || 'removal refused'}`);
+    // 2b) The detached run root, under the same §8.13 assertions rmGuarded enforces
+    //     everywhere (`<worcaHome>/runs/` prefix + basename === pipelineId). Without
+    //     this, archiving a paused or interrupted detached run from the UI would leave
+    //     the generated CLAUDE.md, mcp.json, run.json, the workspace skill mount and
+    //     the emptied repos/ shell on disk permanently. Archiving KEEPS the pipelines
+    //     row, so the boot sweep can still resolve this id — but the run root is gone
+    //     and unreclaimable-by-id later, so it must be removed here, not deferred.
+    //     A legacy run simply has no such dir, so this is a no-op there.
+    if (existsSync(runRoot)) {
+      const res = await rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id });
+      if (res.removed) report.runRoot = runRoot;
+      else if (existsSync(runRoot)) report.warnings.push(`run-root: ${res.reason || 'removal refused'}`);
+    }
+  });
+  // 2c) The branches last: a worktree an agent made anywhere in the run root can hold one, and git keeps it until then. The
+  //     removal can take minutes, so what is known of a branch is asked for only now, and again right before it goes.
+  for (const { t, branch } of branches) {
+    const tip = t.br.archiveBranch?.tip;
+    const keep = () => branchNeeded(row, t, branch);
+    const byHand = 'delete it yourself when nothing needs it';
+    const why = await keep() || (tip ? await branchHoldsOthersWork(row, t, branch, tip) : `the archive stopped before it noted what the branch was at; ${byHand}`);
+    const res = why ? { reason: 'needed', why } : await deleteBranchIfAt({ projectDir: t.projectDir, branch, sha: tip, keep });
+    if (res.deleted) {
+      updateBranchRecords(row.id, [t.key], (br) => { br.archiveBranch = { ...br.archiveBranch, gone: true }; });
+      if (state?.target !== 'workspace') report.branch = branch;
+    } else if (res.reason === 'needed') report.warnings.push(`${t.label}kept ${branch}: ${res.why}`);
+    else if (res.reason === 'moved' || res.reason === 'unknown-base') report.warnings.push(`${t.label}kept ${branch}: it has moved since the run was archived; ${byHand}`);
+    else if (res.reason === 'checked-out') report.warnings.push(`${t.label}branch-delete: git keeps ${branch} for its checkout in ${holderText(res.holder)}`);
+    else if (res.reason !== 'missing') report.warnings.push(`${t.label}branch-delete: ${res.stderr || 'failed'}`);
   }
 
   // 3) The run folder itself (prompt.md, pipeline.md header, extras/, any
   //    pipeline-local md). Everything else lives inside it.
-  if (runDir) {
+  if (runDir && waiting.length) report.warnings.push(`kept the list of its changes: ${waiting.join(', ')} cannot be found now; if it comes back, restore the run to apply or discard them`);
+  else if (runDir) {
     await removeFolderTree(join(worcaHome(), 'store'), runDir).catch((e) => {
       if (e?.code !== 'ENOTDIR') throw e;
       report.warnings.push(`run folder: ${e.message}; what is left of it stays`);   // an agent's link: never followed
@@ -323,14 +400,22 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   }
 
   // 4) Soft delete: the run's statistical record is permanent (spec §6.7). The
-  //    FS was reclaimed above; the row now only carries history. The artifacts
+  //    FS was reclaimed above; the row, stamped archived_at by the claim, now only carries history. The artifacts
   //    INDEX rows are deleted explicitly — their files were just unlinked, and
   //    the CASCADE that used to clear them no longer fires (no row DELETE).
   //    pipeline_steps and the other children stay: stats fallback sums need them.
   // P1 (P1b S17, P5 S8): archiving a PENDING Folder run is Discard + archive — its copy went with the run root above,
   // the folder is never touched. The audit lands after the tx: appendAuditById opens its own tx(), and a nested one
   // throws (swallowed), so inside this tx it would silently never land.
+  // A copy whose changes were never listed has no record to settle, and goes with a line of its own. One that was out of sight
+  // has not gone: its changes still wait.
   const folderDiscarded = [];
+  const neverListed = [];
+  const settle = (key, rec, dir, discard) => {
+    if (rec?.unseenAtArchive && !unapplied.has(key)) return;
+    if (rec?.changes?.state === 'pending') { discard(); folderDiscarded.push(dir); }
+    else if (unapplied.has(key)) neverListed.push(dir);
+  };
   tx(() => {
     if (row.target === 'workspace') {
       // P5: every pending Folder member (workspace_meta.projects[i].workMode), whatever the run's own mode
@@ -338,17 +423,16 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
       const discardedAt = new Date().toISOString();
       for (const p of Array.isArray(wm?.projects) ? wm.projects : []) {
         const rec = p?.workMode === 'folder' ? wm.branches?.[p.projectKey] : null;
-        if (rec?.changes?.state !== 'pending') continue;
-        writeChangesRecordInTx(row.id, { state: 'discarded', discardedAt }, { memberKey: p.projectKey });
-        folderDiscarded.push(rec.realDir || p.projectDir || '');
+        settle(p?.projectKey, rec, rec?.realDir || p?.projectDir || '', () => {
+          writeChangesRecordInTx(row.id, { state: 'discarded', discardedAt }, { memberKey: p.projectKey });
+        });
       }
     } else if (workModeOfRow(row) === 'folder') {
       const cur = parseJson(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(row.id)?.branch);
-      if (cur?.changes?.state === 'pending') {
+      settle(row.project_key, cur, cur?.realDir || state?.projectDir || '', () => {
         getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?')
           .run(JSON.stringify({ ...cur, changes: { ...cur.changes, state: 'discarded', discardedAt: new Date().toISOString() } }), row.id);
-        folderDiscarded.push(cur.realDir || state?.projectDir || '');
-      }
+      });
     }
     getDb().prepare('DELETE FROM artifacts WHERE pipeline_id = ?').run(row.id);
     // The run dir (and with it diff-patch.patch) was just removed, so nothing could
@@ -357,10 +441,10 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
     // pipelines cascade cannot do it, because the pipelines row is never DELETEd
     // (see this file's header).
     deleteCommentsForRun(row.id);
-    getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?')
-      .run(new Date().toISOString(), row.id);
   });
-  for (const dir of folderDiscarded) appendAuditById(row.id, `Discarded the run's changes (archived)${byActor(by)}; \`${dir}\` was not touched.`, { actor: by });
+  const left = existsSync(runRoot);   // the warning above says why
+  for (const dir of folderDiscarded) appendAuditById(row.id, `Discarded the run's changes (archived)${byActor(by)}; \`${dir}\` was not touched.${left ? ' Its copy could not all be deleted.' : ''}`, { actor: by });
+  for (const dir of neverListed) appendAuditById(row.id, `${left ? 'Could not delete all of' : 'Deleted'} the run's copy with changes that were never listed (archived)${byActor(by)}; \`${dir}\` was not touched.`, { actor: by });
 
   return report;
 }
@@ -505,13 +589,15 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
   }
   // The run root goes only once nothing is retained AND the rescue above ran. Discard refuses a missing
   // pipeline directory before getting here; Apply tolerates one, so it keeps the run root and says why.
-  // P5: a mixed workspace's pending Folder member lives in the same run root: keep it until that member is applied or discarded
-  const folderPending = !!folderApplyRetainFor(row);
-  if (existsSync(runRoot) && report.remaining === 0 && runDir && !folderPending) {
-    const removal = await rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id });
+  // P5: a mixed workspace's pending Folder member lives in the same run root: keep it until that member is applied or discarded.
+  // So does a checkout whose work nobody committed (the server stopped before the run could)
+  const pending = !!folderApplyRetainFor(row) || (await uncommittedCheckoutsOf(findPipelineRowById(row.id))).length > 0;
+  if (existsSync(runRoot) && report.remaining === 0 && runDir && !pending) {
+    const removal = await removingWorktreesIn(runRoot, reclaimTargets(row, state).map((t) => t.projectDir),
+      () => rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id }));
     if (removal.removed) report.runRoot = runRoot;
     else report.warnings.push(`run-root: ${removal.reason || 'removal refused'}`);
-  } else if (existsSync(runRoot) && report.remaining === 0 && !folderPending) {
+  } else if (existsSync(runRoot) && report.remaining === 0 && !pending) {
     report.warnings.push('run-root kept: the pipeline directory to rescue it into is missing');
   }
 }
@@ -543,8 +629,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
     // (archive refuses it; this is the only exit). existsSync keeps it
     // self-clearing, same contract as retainedWorkFor.
     const manifest = await readRunManifest(runRoot);
-    const live = (Array.isArray(manifest?.retain?.members) ? manifest.retain.members : [])
-      .filter((m) => m?.worktreeDir && existsSync(m.worktreeDir));
+    const live = await retainedInManifest(row, manifest);
     if (live.length) retained = { reason: manifest.retain.reason || 'unknown', members: live };
   }
   if (!retained) {
@@ -554,10 +639,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
   const { state } = (await readPipelineByKey(storeKey, row.id)) || { state: null };
   if (!state) throw err('pipeline state is unavailable', 'BAD_REQUEST');
   const storeRootDir = projectStorePath(storeKey);
-  const runDir = await findRunDir(join(storeRootDir, 'pipelines'), row.id);
-  if (!runDir) {
-    throw err('cannot discard retained work: the pipeline directory needed for the recovery patch is missing', 'SNAPSHOT_FAILED');
-  }
+  const runDir = await findRunDir(join(storeRootDir, 'pipelines'), row.id);   // null: an archive took it before the work came back
 
   const targets = retainedTargets(state, retained, projectDir);
   if (targets.some((t) => !t.projectDir)) {
@@ -567,12 +649,13 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
   // Snapshot ALL members before deleting ANY member, straight to their final
   // files. This prevents a later snapshot failure from leaving a half-discarded
   // workspace, without ever holding a whole patch in memory.
-  await mkdir(runDir, { recursive: true });
+  const patchDir = runDir || await patchDirFor(row.id);
+  await mkdir(patchDir, { recursive: true });
   const patches = [];
   const lockNotes = [];
   for (const target of targets) {
     const name = retainedWorkPatchName(state.target === 'workspace' ? (target.projectKey || 'member') : null);
-    const snap = await snapshotWorktreePatch(target.worktreeDir, join(runDir, name));
+    const snap = await snapshotWorktreePatch(target.worktreeDir, join(patchDir, name));
     for (const lock of snap.clearedLocks || []) lockNotes.push(staleGitLockNote(lock));
     if (!snap.ok) {
       throw err(
@@ -581,7 +664,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
       );
     }
     if (snap.file) { // a clean tree yields no patch — nothing to record
-      recordArtifact(row.id, 'retained-work-patch', name);
+      if (runDir) recordArtifact(row.id, 'retained-work-patch', name);
       patches.push(snap.file);
     }
   }
@@ -607,7 +690,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
     updateBranchRecords(row.id, dropped, (br) => { br.branchKept = false; br.branchDeleted = { reason: 'unchanged', at }; });
   }
   report.discarded = report.remaining === 0;
-  await appendAudit(runDir,
+  appendAuditById(row.id,
     `Discarded ${report.worktrees.length} retained worktree(s)${byActor(by)} after saving recovery patch(es): ` +
     patches.map((p) => `\`${p}\``).join(', '), { actor: by });
   return report;
@@ -764,14 +847,16 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
 // under the old name — which archive still performs in full.
 /** Delete (runs redesign §3.2): permanent. archivePipeline removes the run's files, worktree and local branch (remote
  *  branches and PRs are never touched); then the row is anonymised in place and stamped deleted_at. The row itself
- *  stays so its cost stays in Statistics, which sums every pipelines row. */
-export async function purgePipeline({ projectDir = null, key = null, workspaceKey = null, id } = {}) {
+ *  stays so its cost stays in Statistics, which sums every pipelines row. Inside `withRunLock(id)`, as archivePipeline. */
+export async function purgePipeline({ projectDir = null, key = null, workspaceKey = null, id, by = null } = {}) {
   const db = getDb();
-  const row = db.prepare('SELECT archived_at, deleted_at FROM pipelines WHERE id = ?').get(String(id));
+  const row = db.prepare('SELECT deleted_at FROM pipelines WHERE id = ?').get(String(id));
   if (!row) throw Object.assign(new Error('pipeline not found'), { code: 'NOT_FOUND' });
   if (row.deleted_at) return { ok: true, id, alreadyDeleted: true, deleted: true, warnings: [] };
-  const report = row.archived_at ? { ok: true, id, warnings: [] } : await archivePipeline({ projectDir, key, workspaceKey, id });
+  // An archived run too: the stamp does not say that its files are gone (archivePipeline), and nothing leads to them after this.
+  const report = await archivePipeline({ projectDir, key, workspaceKey, id, by, forGood: true });
   if (!report) return null;            // archivePipeline found no row for this scope: the bulk wrapper reports "run not found"
+  delete report.alreadyArchived;       // not a no-op: the row is deleted now
   const ts = new Date().toISOString();
   tx(() => {
     db.prepare(`UPDATE pipelines SET title = 'deleted run', prompt = NULL,

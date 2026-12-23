@@ -3,7 +3,7 @@
 // the address (SM63) and focus through re-renders (data-focus-key).
 import { buildCatalog } from './catalog.mjs';
 import { chip } from './kinds.mjs';
-import { LAYER_CLOSED } from './layers.mjs';
+import { LAYER_CLOSED } from '../design-system/layers.mjs';
 import { dialogOpen } from '../modal-guard.mjs';
 import { h } from '../dom.mjs';
 

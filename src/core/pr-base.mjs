@@ -5,7 +5,8 @@
 // started from, the whole stack is merged (run-model.mjs groupModel `landed`), whatever PR the runs before it have or
 // lack. A squash merge leaves no ancestry to prove it, so the PR's base is asked of its host: once per PR, and only for
 // the PR that decides (the last run's, already MERGED, base not read yet). No list read asks for it.
-import { persistPrBase, prTargetsOfRun, readPrState } from './artifacts.mjs';
+import { persistPrBase, readPrState } from './runs/run-record.mjs';
+import { prTargetsOfRun } from './runs/run-history.mjs';
 import { prBaseOf } from './git-info.mjs';
 
 /** How long a failed read waits before the next try (a host's limit window sets its own time). */

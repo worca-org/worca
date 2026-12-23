@@ -128,7 +128,7 @@ function walk(dir, out = []) {
   return out;
 }
 const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
-const FILES = walk(join(ROOT, 'ui/public')).map((p) => ({ rel: relative(ROOT, p).split('\\').join('/'), src: strip(readFileSync(p, 'utf8')) }));
+const FILES = ['ui/public', 'src/shared'].flatMap((dir) => walk(join(ROOT, dir))).map((p) => ({ rel: relative(ROOT, p).split('\\').join('/'), src: strip(readFileSync(p, 'utf8')) }));
 const hits = (re, files = FILES) => files.filter((f) => re.test(f.src)).map((f) => f.rel);
 
 test('scan: plan-check-row is drawn only by ui/public/ask/check-row.mjs', () => {

@@ -250,7 +250,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
 
   function toggleMore(b) {
     if (X.more) { X.more.remove(); X.more = null; b.setAttribute('aria-expanded', 'false'); return; }
-    const m = el(`<div class="pp-more" role="menu">${X.over.map(([k, label, kbd]) => `<button type="button" class="pp-mi" role="menuitem" data-k="${k}">${icon(k, 14)}<span>${esc(label)}</span><kbd>${kbd}</kbd></button>`).join('')}</div>`);
+    const m = el(`<div class="pp-more" role="menu">${X.over.map(([k, label, kbd]) => `<button type="button" class="menu-item pp-mi" role="menuitem" data-k="${k}">${icon(k, 14)}<span>${esc(label)}</span><kbd>${kbd}</kbd></button>`).join('')}</div>`);
     X.bar.appendChild(m);                   // its clicks reach the bar's own handler
     X.more = m;
     b.setAttribute('aria-expanded', 'true');

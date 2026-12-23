@@ -16,7 +16,6 @@ import { projectKey } from '../src/core/store.mjs';
 import { addManualServer, putMember } from '../src/core/mcp/store.mjs';
 import { skillSkipMessage, skillSkipReasonText, skillLayerText } from '../src/core/skills-registry/texts.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
-import * as policyEffective from '../src/core/policy/effective.mjs';
 
 useTempHome(after);
 let srv, base, runs, dir, key, set;
@@ -82,10 +81,7 @@ test('POST /api/mcp/preview: a workspace target unions its members\' set skills,
   await rm(other, { recursive: true, force: true });
 });
 
-// P5 adds the `skills.required` policy field (normalizePolicyDoc drops it as unknown before) and skillDeviations:
-// until it lands no cached policy can require a skill, so this test has nothing to observe.
-const P5 = typeof policyEffective.skillDeviations === 'function';
-test('POST /api/mcp/preview: the Team set\'s required skills come from the cached policy — a missing one is an off-policy deviation', { skip: !P5 && 'needs P5 (skills.required field, skillDeviations)' }, async () => {
+test('POST /api/mcp/preview: the Team set\'s required skills come from the cached policy — a missing one is an off-policy deviation', async () => {
   const other = gitDir('skills-api-team');
   await addProject({ name: 'skills-api-team', path: other });
   const k = projectKey(other);

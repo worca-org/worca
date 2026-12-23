@@ -45,7 +45,7 @@ export const SIDEBAR_CLASSES = Object.freeze([
   'wx-settings-check', 'wx-pin-hint', 'wx-settings-paired',
 ]);
 
-/** ask-panel.mjs ctxRing: a track and a 100-unit arc that starts at 12 o'clock. */
+/** As ask-context-view.mjs ctxRing: a track and a 100-unit arc that starts at 12 o'clock. */
 function ctxRing(doc) {
   const ring = (cls, map) => svgNode(doc, 'circle', { class: cls, cx: 8, cy: 8, r: 6, 'stroke-width': '2.5', ...map });
   const arc = ring('ask-ctx-ring-arc', { pathLength: 100, transform: 'rotate(-90 8 8)', 'stroke-dasharray': '0 100' });
@@ -149,7 +149,7 @@ export function patchScopePill(btn, label, m) {
   btn.title = pinned ? `This chat is pinned to ${m.label}` : NO_PROJECT_TITLE;
 }
 
-/** Ask's openScopePopover body (ask-panel.mjs openScopePopover), sidebar wording: caption "Chat scope", "No project",
+/** Ask's openScopePopover body (chat/scope-menu.mjs openScopePopover), sidebar wording: caption "Chat scope", "No project",
  *  Projects, Workspaces — or the loading / error (+ Retry) / empty (+ Open Worca) lines. */
 export function fillScopePopover(doc, panel, m, { onPick, onRetry, onOpen }) {
   panel.appendChild(make(doc, 'div', 'ask-pop-caption', 'Chat scope'));
@@ -483,7 +483,7 @@ export function buildFileChip(doc, f, onRemove) {
   return chip;
 }
 
-/** Same as ask-panel.mjs renderAnswerInto: live rows read model.live().text, md vs plain classes. */
+/** Same as chat/transcript.mjs renderAnswerInto: live rows read model.live().text, md vs plain classes. */
 export function renderAnswerInto(div, text, renderer, { live = false } = {}) {
   const out = renderer.render(text);
   if (out.kind === 'md') {
@@ -506,7 +506,7 @@ export function buildAttachmentPill(doc, b) {
 }
 
 /**
- * One transcript row, ask-panel.mjs buildMessage minus the activity/thinking rows and live cards.
+ * One transcript row, chat/transcript.mjs buildMessage minus the activity/thinking rows and live cards.
  * @param {{text:(row)=>string, live:(row)=>boolean, renderer:object, sentQuote?:object|null, openInWorca:()=>void}} o
  * → { el, answer } (answer: the .ask-answer element to patch on ask-delta, or null)
  */
@@ -554,7 +554,7 @@ export function buildRow(doc, row, { text, live, renderer, sentQuote = null, ope
     }
   }
   if (row.status === 'error') {
-    // As ask-panel.mjs buildMessage's error tail (minus the signed-out "Sign in…" link, which needs the app): a CLASSIFIED notice is the
+    // As chat/transcript.mjs buildMessage's error tail (minus the signed-out "Sign in…" link, which needs the app): a CLASSIFIED notice is the
     // explanation and suppresses the raw line; otherwise errorMessage, else the generic line only when no notice exists.
     const classified = (row.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || b.codexSetup));
     if (!classified) {

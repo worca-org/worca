@@ -7,6 +7,11 @@ import { button, h } from '../dom.mjs';
 
 export const SEND_FAILED = 'Could not send your answer. Try again.';
 
+/** What a send that did not land says: a refusal (its reason, a string), or `{ lost: reason }` when no reply came, so
+ *  the answer may have arrived. '' for anything else. */
+export const notSentText = (out) => (out && typeof out.lost === 'string' ? `It may not have been sent: ${out.lost}`
+  : (typeof out === 'string' && out ? `Not sent: ${out}` : ''));
+
 /** The card's head: the title, then the kind chip when there is one. */
 export function cardHead(doc, title, chip) {
   const head = h(doc, 'div', 'ask-mcard-head step-head');
@@ -29,7 +34,7 @@ export function answerSender(deps, err, { after = () => {} } = {}) {
     return new Promise((resolve) => resolve(deps.submit(payload)))
       .then((out) => {
         // a 422 has already painted its field errors through setErrors (err is showing): keep them
-        if (out !== true && err.hidden) show(typeof out === 'string' && out ? `Not sent: ${out}` : SEND_FAILED);
+        if (out !== true && err.hidden) show(notSentText(out) || SEND_FAILED);
         if (out !== true) refocus();
         return out === true;
       }, () => { if (err.hidden) show(SEND_FAILED); refocus(); return false; })

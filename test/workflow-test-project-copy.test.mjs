@@ -4,7 +4,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -15,6 +15,8 @@ import { uncommittedPatch } from '../src/core/git-info.mjs';
 import * as copy from '../src/core/workflow-tests/project-copy.mjs';
 import { guardedGitEnv } from '../src/core/git-guard.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
+import { checkRows } from './helpers/rows.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const commit = (cwd, msg) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', msg);
@@ -574,6 +576,89 @@ test('round 5: a locked try checkout and a checkout added outside the run folder
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/try-r5000005'), undefined, 'the leftover branch went');
 });
 
+/** A try's checkout that its try left behind: `project` is what the next try's start takes, `entry` its registration in the copy. */
+async function leftCheckout(id) {
+  const p = await copy.pinStart({ key, name: 'real', projectDir: real });
+  const dir = join(wh, 'workflow-tests', 'repos', key);
+  const run = join(realpathSync(wh), 'runs', id);
+  const wt = join(wh, 'runs', id, 'repos', key);
+  mkdirSync(dirname(wt), { recursive: true });
+  git(dir, 'worktree', 'add', '-q', '-b', `worca-cc/try-${id}`, '--', wt, p.startCommit);
+  return { dir, run, wt, entry: git(wt, 'rev-parse', '--absolute-git-dir'), branch: `worca-cc/try-${id}`,
+    project: { key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt } };
+}
+const nextTry = async (t) => { try { await copy.ensureStartCommit({ key, projectDir: real, project: t.project }); } finally { copy.releaseCopy(key); } };
+
+test('the copy\'s clean-up never deletes another run\'s files, whatever a registration says its folder is', async () => {
+  const variants = {
+    'the registration names another run\'s checkout': (t, other) => writeFileSync(join(t.entry, 'gitdir'), `${join(other, 'repos', 'm', '.git')}\n`),
+    'the registration names another run\'s whole folder': (t, other) => writeFileSync(join(t.entry, 'gitdir'), `${join(other, '.git')}\n`),
+    'a link to another run\'s checkout at its own path': (t, other) => { rmSync(t.wt, { recursive: true }); symlinkSync(join(other, 'repos', 'm'), t.wt, process.platform === 'win32' ? 'junction' : undefined); },
+    'a link to another run\'s folder above it': (t, other) => { rmSync(t.run, { recursive: true }); mkdirSync(dirname(t.run), { recursive: true }); symlinkSync(other, t.run, process.platform === 'win32' ? 'junction' : undefined); },
+  };
+  let n = 0;
+  await checkRows(Object.entries(variants).flatMap(([name, plant]) => Object.entries({ 'the next try starts': nextTry, 'the server starts': () => copy.sweepTestCopies() })
+    .map(([when, clean]) => ({ name: `${name}, ${when}`, run: async () => {
+      const t = await leftCheckout(`ab00000${++n}`);
+      const other = join(realpathSync(wh), 'runs', `cd00000${n}`);
+      mkdirSync(join(other, 'repos'), { recursive: true });
+      git(real, 'worktree', 'add', '-q', '-b', `worca-cc/other-${n}`, join(other, 'repos', 'm'));
+      // The link at the checkout's own path: the name below it is the copy's, so the folder has to be there for it.
+      if (name.includes('above')) mkdirSync(join(other, 'repos', key));
+      writeFileSync(join(other, 'run.json'), '{}');
+      writeFileSync(join(other, 'repos', 'm', 'mine.txt'), 'not committed\n');
+      plant(t, other);
+      await clean(t);
+      assert.deepEqual([existsSync(join(other, 'run.json')), readFileSync(join(other, 'repos', 'm', 'mine.txt'), 'utf8')], [true, 'not committed\n']);
+      assert.equal(existsSync(t.entry), false, 'the registration goes');
+      assert.equal(git(t.dir, 'worktree', 'list', '--porcelain').includes(`branch refs/heads/${t.branch}`), false);
+    } }))));
+});
+
+test('a leftover checkout goes with its registration; a link put above it, or in place of the registrations, during a removal is not followed', { skip: process.platform === 'win32' }, async () => {
+  /** Where a call acts: on Linux worca goes through the handle of an open folder. */
+  const placeOf = (p) => { const m = /^(\/proc\/self\/fd\/\d+)(.*)$/.exec(String(p)); return m ? `${readlinkSync(m[1])}${m[2]}` : String(p).startsWith(wh) ? realpathSync(wh) + String(p).slice(wh.length) : String(p); };
+  /** Swaps `dir` for a link to a folder with the same names below it (`sub`) at the `nth` look or removal at or below it. */
+  const plantAt = (dir, sub, { below = dir, nth = 1 } = {}) => {
+    const other = realpathSync(tmpDir('wftcopy-other-')); dirs.push(other);
+    mkdirSync(join(other, sub), { recursive: true }); writeFileSync(join(other, sub, 'keep.txt'), 'theirs\n');
+    let done = false;
+    const plant = (p) => { const at = placeOf(p); if (done || !at.startsWith(below) || at.endsWith('locked') || (nth -= 1) > 0) return; done = true; renameSync(dir, `${dir}-away`); symlinkSync(other, dir); };
+    const undo = ['rm', 'lstat'].map((fn) => patchFs(fn, (orig) => async (p, ...a) => { plant(p); return orig(p, ...a); }));
+    return { other, assertKept: () => { assert.deepEqual([done, existsSync(join(other, sub, 'keep.txt'))], [true, true]); }, restore: () => undo.reverse().forEach((f) => f()) };
+  };
+  await checkRows([
+    { name: 'nothing planted', run: async () => {
+      const t = await leftCheckout('ee000001');
+      await nextTry(t);
+      assert.deepEqual([existsSync(t.wt), existsSync(t.entry)], [false, false]);
+    } },
+    { name: 'above the checkout, at the try\'s own end', run: async () => {
+      const t = await leftCheckout('ee000002');
+      const trap = plantAt(t.run, join('repos', key));
+      try { await copy.removeTryCheckout({ copyDir: t.dir, worktreeDir: t.wt, branch: t.branch, pipelineId: 'ee000002' }); } finally { trap.restore(); }
+      trap.assertKept();
+    } },
+    { name: 'above the checkout, as the next try starts', run: async () => {
+      for (let nth = 1; nth <= 6; nth++) {   // before it is known to be the copy's own, and after
+        const t = await leftCheckout(`ee00003${nth}`);
+        const trap = plantAt(t.run, join('repos', key), { nth });
+        try { await nextTry(t); } finally { trap.restore(); }
+        trap.assertKept();
+      }
+    } },
+    { name: 'in place of the copy\'s registrations', run: async () => {
+      const t = await leftCheckout('ee000004');
+      writeFileSync(join(t.entry, 'gitdir'), '');                  // unknown: the registration only
+      const wts = dirname(t.entry); const id = t.entry.slice(wts.length + 1);
+      const trap = plantAt(wts, id, { below: realpathSync(t.entry) });
+      writeFileSync(join(trap.other, id, 'gitdir'), `${join(real, '.git')}\n`);   // git's own prune would take one that is not in use
+      try { await nextTry(t); } catch { /* the reset may say no */ } finally { trap.restore(); }
+      trap.assertKept();
+    } },
+  ]);
+});
+
 test('round 5: removing a locked checkout of the copy unlocks it first, so no registration is left behind', async () => {
   const { removeWorktree } = await import('../src/core/worktree.mjs');
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
@@ -606,6 +691,20 @@ test('round 5: a try that has not settled keeps its registration even before its
 const runRow = (id, k, status = 'running') => getDb().prepare('INSERT INTO pipelines (id, project_key, status, is_test) VALUES (?, ?, ?, 1)').run(id, k, status);
 const startOf = (p) => ({ key, startSha: p.startSha, startCommit: p.startCommit, startAt: p.startAt });
 const registered = (dir) => git(dir, 'worktree', 'list', '--porcelain').split(/\r?\n/).filter((l) => l.startsWith('worktree ')).length;
+
+test('with Worca\'s home below a folder with an accent as Finder writes it, a leftover checkout still goes, at the try\'s own end and as the next one starts', { skip: process.platform !== 'darwin' && 'only macOS has two spellings of one name' }, async () => {
+  const parent = tmpDir('worca-cc-wftaccent-'); dirs.push(parent);
+  const accented = join(parent, 'Mu\u0308ller');   // decomposed, while git writes the composed form
+  mkdirSync(accented);
+  _resetForTests(); process.env.WORCA_HOME = accented; wh = worcaHome();
+  const next = await leftCheckout('ac000001');
+  assert.equal(realpathSync(next.wt).normalize('NFC') === realpathSync(next.wt), false, 'the two spellings differ here');
+  await nextTry(next);
+  assert.deepEqual([existsSync(next.wt), existsSync(next.entry)], [false, false]);
+  const own = await leftCheckout('ac000002');
+  assert.deepEqual(await copy.removeTryCheckout({ copyDir: own.dir, worktreeDir: own.wt, branch: own.branch, pipelineId: 'ac000002' }), { removed: true, error: null });
+  assert.deepEqual([existsSync(own.wt), registered(own.dir)], [false, 1]);
+});
 
 test('round 6: with Worca\'s home behind a link, a running try\'s checkout survives another try\'s start', async () => {
   const realHome = tmpDir('worca-cc-wftrealhome-');
@@ -908,3 +1007,12 @@ test('U-T1 (F1): Windows stress: three tries start at once while the others read
       }
     } finally { copy.releaseCopy(key); }
   });
+
+test('a broken copy goes through its open folder, never by a recursive rm of its path: a try\'s process may still write in it', { skip: process.platform === 'win32' }, async () => {
+  const dir = join(wh, 'workflow-tests', 'repos', key);
+  mkdirSync(join(dir, '.git', 'deep'), { recursive: true }); writeFileSync(join(dir, '.git', 'deep', 'x'), 'x');
+  const byPath = [];
+  const restore = patchFs('rm', (orig) => async (p, o) => { if (o?.recursive && String(p) === dir) byPath.push(String(p)); return orig(p, o); });
+  try { assert.equal((await copy.ensureTestCopy(key, { projectDir: real })).created, true); } finally { restore(); }
+  assert.deepEqual(byPath, []);
+});

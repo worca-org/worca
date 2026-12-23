@@ -4,7 +4,8 @@
 // and in this chat's reach. Any run of the install is in a chat's reach (get_run's rule), unless it is deleted or a
 // test try; an attachment only in its own chat. An id of the wrong form is simply not there (D5: bind_missing). A
 // button's proposal is checked as the tool checks it, with no turn: checkThreadProposal (S9), `turn: null`.
-import { findPipelineRowById, resolveIndexedArtifactFileForRow } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
+import { resolveIndexedArtifactFileForRow } from '../runs/artifact-index.mjs';
 import { getAttachment } from '../ask/store.mjs';
 import { checkThreadProposal } from '../ask/proposal-check.mjs';
 import { readRunSequence } from '../run-sequences.mjs';

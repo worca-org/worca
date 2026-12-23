@@ -739,7 +739,7 @@ test('form: the id suggested through a provider is written with no input event, 
   const save = ed.querySelector('.mv-save');
   assert.equal(save.disabled, true, 'no id yet');
   ed.querySelector('.mv-conn-model').value = 'gpt-x';
-  applyConnectionModeIn(ed);   // app.js onModelsConnChange, on the field's change
+  applyConnectionModeIn(ed);   // models/model-dialog.mjs onModelsConnChange, on the field's change
   assert.equal(ed.querySelector('.mv-id').value, 'copilot-gpt-x');
   assert.equal(save.disabled, false);
 });

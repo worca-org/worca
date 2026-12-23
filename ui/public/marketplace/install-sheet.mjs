@@ -1,7 +1,8 @@
 // ui/public/marketplace/install-sheet.mjs — the plugin sheet in install mode (marketplace P4): Review → Install → Set up →
 // Done for one CatalogItem, on P3's shared sheet host (createSheet). Errors stay inside the sheet; every dependency is
 // injected (CONTRACT §3.5), so the tests drive it with a fake page and api.
-import { createSheet } from './layers.mjs';
+import { failedTitle } from '../action-errors.mjs';
+import { createSheet } from '../design-system/layers.mjs';
 import { withButton, fieldError, clearFieldErrors } from '../feedback.mjs';
 import { setupSections, renderSetupFields, collectSetupFields, flagMissing } from './setup-fields.mjs';
 import { renderSheetHead, renderReview, renderSetupStep, renderDone, errorWash } from './install-view.mjs';
@@ -227,7 +228,7 @@ export function createInstallSheet({ doc, win, page, deps }) {
       for (const c of list(inventory(it).chatChannels)) {
         if (!live(e)) return { ok: false };
         const r = await deps.api('POST', '/api/chat/test', { plugin: it.name, channelId: c.id });
-        if (!r?.ok) return fail('Test message not sent', r?.data?.error || `The server answered ${r?.status}.`);
+        if (!r?.ok) return fail(failedTitle(r?.status, 'Test message not sent', 'The test message may not have been sent'), r?.data?.error || `The server answered ${r?.status}.`);
         const failed = list(r.data?.results).filter((x) => !x?.ok);
         if (failed.length) return fail(`Delivery failed for ${failed.map((f) => f.chatId).join(', ')}`, failed[0].error?.message || failed[0].error?.kind || '');
       }

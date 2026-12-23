@@ -12,7 +12,7 @@ import { createThread, updateThread, appendMessage } from '../src/core/ask/store
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { buildRestoredPrompt } from '../src/core/ask/prompt.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

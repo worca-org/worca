@@ -81,8 +81,25 @@ example, you can't stop a run that already finished. **Cancel** ends the selecti
 ## Archive
 
 **Archive** moves a finished run out of the list without deleting it. Pick it in the row's **⋯** menu, the bar or with
-**E**. The toast says `Archived 2 runs` and offers **Undo**. If an archived run was interrupted and could still resume,
-Worca asks first, because it can't be resumed afterwards.
+**E**. The toast says `Archived 2 runs` and offers **Undo**. Worca asks first in four cases, and the confirm opens
+on **Cancel**:
+- a run was interrupted and could still resume: it can't be resumed afterwards;
+- a run in a Folder project has changes you didn't apply to your folder: they are deleted for good;
+- a run with No project has files that are only in its own folder, because Worca stopped before it could save them with
+  the run: they are deleted for good;
+- a run in a Git project has changes that were never committed, because Worca stopped before it could commit them: they
+  are deleted for good. Only the run's own page asks this; the bar and **E** skip such a run and say so.
+
+A run with such changes or files that the confirm didn't name, because it ended after you were asked, is skipped. The
+toast names it, and anything Worca left in place, such as a branch that has moved since, that another run works on or is
+going to use, or that has commits which are on no other branch and which no run is known to have made.
+
+Worca never deletes a checkout, a Folder copy or files that were out of its sight when you archived the run, for example
+because you had moved them or their disk was not there. If they come back, they stay in the run's folder until you choose
+**Restore**. Then you can discard the checkout, or apply or discard the changes of the copy.
+
+**Undo** brings back the run in the list, not its files. The local branch and the checkout of a run in a Git project stay
+removed too; its remote branch and pull request are never touched.
 
 To see archived runs, choose **Show › Archived** in the View menu. There **Restore** (or **E**) brings a run back.
 **Delete** is a different, permanent action (Advanced and up): it removes the run's record, files and local branches, and

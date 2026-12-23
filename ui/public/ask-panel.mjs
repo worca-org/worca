@@ -3,39 +3,36 @@
 // file even though app.js is re-imported with a cache-buster, so module scope
 // holds no state. All markup is built with DOM APIs and textContent — no
 // innerHTML for content anywhere in this file (the markdown renderer owns the
-// only sanitized-HTML path).
+// only sanitized-HTML path). The parts that keep state of their own live in chat/ and
+// share one ctx (see "the parts that keep state of their own"): scroll-pin, mcp-picker,
+// scope-menu, model-menu, queue, stream and transcript.
+import { failedTitle, UNREACHABLE_DETAIL } from './action-errors.mjs';
 import { browserTimeZone } from './schedule-sheet.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { chooseSyncRefusal } from './branch-sync.mjs';
 import { relTime } from '../../src/shared/format.mjs';
-import { plural } from '../../src/shared/text.mjs';
 import { createThreadModel } from './ask-model.mjs';
 import { fmtBytes } from './run-telemetry-view.mjs';
 import { credentialBadge } from './credential-badges.mjs';
 import { createMarkdownRenderer } from './ask-markdown.mjs';
 import { createRefChips } from './ask-ref-chips.mjs';
 import { createFileLinks } from './ask-file-links.mjs';
-import { createDotOrbs, turnPhase } from './dot-orb.mjs';
+import { createDotOrbs } from './dot-orb.mjs';
 import { renderAutoProposal, AUTO_PROPOSAL_ORDER_CARD } from './auto-proposal.mjs';
 import { PROGRESS_CARD_TYPE } from './ask-run-card.mjs';
-import { buildRunLineCard } from './chat/run-line-row.mjs';
 import { createRunReads } from './chat/run-source.mjs';
-import { createCommandCard, createCommandGroup, COMMAND_CARD_TYPE } from './ask-command-card.mjs';
-import { commandRuns } from './ask-command-group.mjs';
-import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
+import { COMMAND_CARD_TYPE } from './ask-command-card.mjs';
+import { buildTrace, scheduleTrace } from './auto-build.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
-import { runsOn, modelGroups, connectionOf, connectionLabel, HARNESS_EFFORTS } from '../../src/shared/connections.mjs';
-import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
-import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from './ask-engine.mjs';
-import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
+import { chatSpawnsAgents, isEngineSetupNotice } from './ask-engine.mjs';
+import { formatQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, canReadFile, carriesFiles, checkAttachment, createPasteNamer, pastedFiles, sameFile } from './attach-files.mjs';
 import { addedExtrasName } from '../../src/shared/extras-names.mjs';
-import { notify, dismissSubject, chatSubject } from './feedback.mjs';
+import { notify, chatSubject } from './feedback.mjs';
 import { DESIGN_GONE } from './tool-design.mjs';
 import { currentLevel, levelShows } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
-import { CARD_ICO, CHANGE_CARD_BUILDERS, CHANGE_CARD_TYPES } from './chat/change-cards.mjs';
+import { CARD_ICO } from './chat/change-cards.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
 import { flagOn, onFlagChange } from './flags.mjs';
 import { createAttachStore } from './requirements-attach/store.mjs';
@@ -45,52 +42,43 @@ import { renderAttachedCards, pullLabel } from './requirements-attach/cards.mjs'
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
 import { guardScopeChange } from './requirements-attach/scope-guard.mjs';
 import { revalidate } from './requirements-attach/revalidate.mjs';
-import { renderSentFeatureCard } from './requirements-attach/sent-card.mjs';
 import { createDocumentModal } from './feature-pull/modal.mjs';
 import { mountChatsColumn } from './chats-column.mjs';
 import { CHATS_PAGE } from './chats-list.mjs';
 import { chatPageKeyAction, keyHint, isMac, LIST_FIELD } from './list-keys.mjs';
 import { openKeysSheet } from './keys-sheet.mjs';
 import { gitOn } from './git-gate.mjs';
-import { chatMark, platformName } from './chat-origin.mjs';
+import { chatMark } from './chat-origin.mjs';
 import { RUN_QUESTION_TYPE } from '../../src/shared/run-question.mjs';
 import { CARD_TYPES } from '../../src/shared/chat-card-types.mjs';
-import { isSilentRunReply } from '../../src/shared/run-replies.mjs';
 import { postRunStart } from './chat/run-start.mjs';
 import { RUN_PROPOSAL_BUILDER, createCardHolds, buildRunProposalCard } from './chat/run-proposal-card.mjs';
 import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
+import { createScrollPin } from './chat/scroll-pin.mjs';
+import { createMcpPicker } from './chat/mcp-picker.mjs';
+import { createScopeMenu } from './chat/scope-menu.mjs';
+import { createModelMenu } from './chat/model-menu.mjs';
+import { createQueue, QUEUE_MAX } from './chat/queue.mjs';
+import { createStream } from './chat/stream.mjs';
+import { createTranscript } from './chat/transcript.mjs';
 import { echoAttachments } from './chat/surface-client.mjs';
 import { closedProposal } from '../../src/shared/old-shaper-card.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
-import { icon, ICONS as ICON_NAMES, strokeSvg } from './icons.mjs';
-import { appendDraftText, buildQuoteChip, checkMark, coerceEffort, iconButton, sizeInput } from './ask/composer-parts.mjs';
+import { icon, strokeSvg } from './icons.mjs';
+import { appendDraftText, buildQuoteChip, checkMark, iconButton, sizeInput } from './ask/composer-parts.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { createAskComposerCards, ASK_COMPOSER_CARD_TYPES } from './ask-composer-cards.mjs';
-import { cardKit, scriptApprovalCardView } from './workflows/card-views.mjs';
 import { jsonFetch, jsonResult, refusalText } from './http.mjs';
-import {
-  fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT, kTok,
-  fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd,
-} from './ask-meter.mjs';
-import { renderContextDetails, ctxRing, paintCtxRing, validContexts, fmtElapsed } from './ask-context-view.mjs';
-import { HARNESS_MARKS, markTile } from './models/brand-marks.mjs';
-import { splitModels } from './models/model-family.mjs';
+import { CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT, kTok, fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd } from './ask-meter.mjs';
+import { renderContextDetails, ctxRing, paintCtxRing, validContexts } from './ask-context-view.mjs';
 export {
   fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT,
   fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd,
 } from './ask-meter.mjs';
 
-/**
- * Cold-start pick, used ONLY until GET /api/ask/models resolves — and afterwards
- * only if that payload carries no `default` (older stubs / a 500). The authoritative
- * default is ASK_LIMITS.defaultModel/defaultEffort, shipped as `catalog.default`
- * and already validated against the live catalog by src/core/ask/models.mjs.
- */
-const FALLBACK_PICK = Object.freeze({ model: 'claude-opus-5-5', effort: 'high' });
 /** The composer's resting placeholder; an add-on's setPlaceholder(null) comes back to it (worca Chat CONTRACT §2). */
 const INPUT_PLACEHOLDER = 'Ask about any run, agent, or project…';
-const QUEUE_MAX = 3;            // messages a chat may stack while a reply runs (client-side: the server runs one turn per chat)
 
 const ICONS = {
   plus: 'M12 5v14M5 12h14',
@@ -100,8 +88,6 @@ const ICONS = {
   mic: ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M19 11a7 7 0 0 1-14 0', 'M12 18v3'],
   voiceTalk: ['M7.9 20A9 9 0 1 0 4 16.1L2 22z', 'M8 10h8M8 14h5'],           // chat bubble with text lines: speak in, read the reply
   voiceHandsFree: ['M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4'],               // waveform: a live conversation
-  pencil: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'],
-  check: 'M5 13l4 4L19 7',
   pin: ['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'],
   search: ['M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0', 'M20 20l-4.5-4.5'],    // the Workflows Library's search glyph
   expand: ['M14 4h6v6', 'M10 20H4v-6', 'M20 4l-6.5 6.5', 'M4 20l6.5-6.5'],      // Open in Chat (the side column's head)
@@ -122,43 +108,6 @@ export function fmtAgents(n) {
  *  unreadable stamp, so threadMeter leaves the date out. Callers pass the injected now(). */
 export const fmtStarted = (iso, now = Date.now()) => relTime(iso, { now, empty: null });
 
-function mmss(ms) {
-  const s = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-}
-/** A tool row's args: the persisted input as JSON, or the preview of one the server clipped (events.mjs clipJson caps
- *  both at limits.blockIoMaxChars). Never cut here: the row's CSS clamps it to two lines and the hover holds it all. */
-function toolArgs(input) {
-  if (input && input._truncated === true) return String(input.preview ?? '');
-  if (input == null) return '';
-  try { return JSON.stringify(input); } catch { return String(input); }
-}
-
-const SCRIPT_TOOL_NAMES = new Set(['list_scripts', 'get_script', 'save_script', 'test_script']);
-const SCRIPT_APPROVAL_TYPE = 'script-approval';   // G6: src/core/ask/script-approval.mjs
-
-/**
- * The script tools' thread line (scripts-workbench-design.md §9.3): the key instead of a JSON
- * blob, plus what came back once the call finished. `block.script` is stamped by the reducer
- * (events.mjs#scriptToolKey at the call, #scriptResultNote at the result) and persisted with the
- * block, so the line survives a reload and a clipped input. The row already names the tool (test_script), so
- * this is its args: the key and the outcome. null for every other tool — those show their input.
- * @returns {{target: string}|null}  e.g. { target: 'runTests → blocking, exit 1' }
- */
-export function scriptToolLine(short, block = {}) {
-  if (!SCRIPT_TOOL_NAMES.has(short)) return null;
-  const s = block.script && typeof block.script === 'object' ? block.script : null;
-  const key = typeof s?.key === 'string' && s.key ? s.key
-    : (block.input && typeof block.input.key === 'string' ? block.input.key : '');
-  const bits = [];
-  if (s) {
-    if (typeof s.saved === 'string' && s.saved) bits.push(s.saved);
-    if (typeof s.status === 'string' && s.status) bits.push(s.status);
-    if (Number.isInteger(s.exitCode)) bits.push(`exit ${s.exitCode}`);
-  }
-  return { target: [key, bits.length ? `→ ${bits.join(', ')}` : ''].filter(Boolean).join(' ') };
-}
-
 /**
  * Where the chip picker's panel sits inside the sheet (sheet-relative px, from
  * sheet-relative chip edges). Every other .ask-pop is CSS-anchored (the header
@@ -178,10 +127,6 @@ export function chipPickerTop({ top, bottom, panelH, sheetH, gap = 6 }) {
   return Math.max(0, t);
 }
 
-/** Out-of-turn / other-thread frames that can move a History row's dots: a run a
- *  chat follows changed (tracking) or a turn started/ended there (thinking). */
-// worca Chat: a followed run's question notice (ask-message) can turn a dot amber; a new title renames a row.
-const THREADS_REFRESH_FRAMES = new Set(['ask-run-status', 'ask-start', 'ask-done', 'ask-error', 'ask-message', 'ask-title']);
 const THREADS_REFRESH_MS = 250;
 /** How long revealCard waits for a card whose frame has not been painted yet (plan 02 C7, 02-4). */
 const REVEAL_WAIT_MS = 5000;
@@ -191,7 +136,6 @@ const HISTORY_KEY = 'worca-cc.chat.history';
 const HISTORY_OVERLAY_BELOW = 1100;
 
 export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null, chatWidgets = null }) {
-  const homePick = browserPick();         // hoisted declaration (defined below)
   const st = {
     open: false,
     threadId: null,
@@ -199,27 +143,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     designId: null,           // the design the slot shows (the chat's active design; a chat can hold several)
     designs: [],              // the chat's designs {id, title, kind}, oldest first: the head's switch lists them
     designGen: 0,             // a design refresh's ticket: only the newest answer paints (refreshDesign, loadThread)
+    loadGen: 0,               // a chat load's ticket: every load, new chat and send that makes one bumps it, and only the newest load paints
     designMount: 0,           // a ticket per mount: a replaced studio's late setComposer is ignored
     focusChains: new Map(),   // chat id → its focus PATCH chain in flight (focusDesign): { want, refresh, promise }
     listDesigns: false,       // View › Show › Designs is on: the chats list holds only chats with a design (onDesignsView)
     ext: null,                // the composer's extension (setComposerExt): a view's own controls (a design chat's)
     lentTips: [],             // [{btn, title}]: the ext's buttons whose title became a tip while lent (setComposerExt gives it back)
     model: null,              // createThreadModel for the active thread (Task 4+)
-    picker: homePick.picker,
-    // D11 provenance, tracked per slot: only a MODEL the user actually picked
-    // outranks the backend default. An effort-only record leaves the model slot
-    // unclaimed, so a later change to ASK_LIMITS.defaultModel still reaches here.
-    pickerFromStore: homePick.pickerFromStore,
-    effortFromStore: homePick.effortFromStore,
-    // The picker shows the open thread's own last pick (its row's model/effort).
-    // It outranks the backend default like a stored pick, but it is the chat's,
-    // not the browser's: nothing sourced from a thread reaches worca-cc.ask.model.
-    pickerFromThread: false,
-    // The model was chosen in the picker during this chat (setPickerModel): it outranks the Ask-engine default
-    // that a stored pick yields to. Cleared whenever the picker is re-seeded from the browser or a thread.
-    pickerExplicit: false,
-    catalog: null,
-    markFailed: new Set(),    // engines whose harness mark file failed to load: the model button names them in text (L1)
+    picker: null,             // { model, effort } the next message runs on; the model menu (chat/model-menu.mjs) sets it as it is made
     // #397: the thread's project/workspace scope. pinned:false = No project: no page target rides along (CONTRACT §4).
     // label caches the display name once resolved.
     scope: { pinned: false, projectKey: null, workspaceId: null, label: null },
@@ -238,19 +169,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     popover: null,           // {panel, trigger, onClose, build, refreshOn, refresh}
     contexts: [],             // the open chat's topics (thread.contexts), shown in the context popover
     threadsRefresh: null,     // the debounce timer behind the History popover's ask-run-status refetch
-    expandedAgents: new Set(),
-    expandedActivity: new Set(), // assistant message ids whose activity body (tool rows, sub-agents) the user opened
     worktrees: [],            // P4 §10: the chat's open worktrees (snapshot-fed)
     // MCP registry §9.4: the chat's picker choices (held here, sent with every message, PATCHed between turns),
     // the last POST /api/ask/mcp-preview body and whether it failed; gen drops a stale response, render repaints
     // an open picker, saving chains the PATCHes so they land in toggle order.
     mcp: { off: { sets: [], members: [] }, preview: null, failed: false, gen: 0, queued: false, render: null, saving: Promise.resolve() },
     commands: new Map(),      // blockId → command card handle (ask-command-card.mjs)
-    commandFrames: new Map(), // blockId → the last ask-command view that arrived before its card was built
-    commandsOpen: new Set(),  // blockIds whose output the user unfolded (the card's toggle; outlives a rebuild of the card)
-    commandsRowOpen: new Map(),  // blockId → the person's open choice on a summary row (#911); absent = none
-    commandsGroupOpen: new Map(),  // a group's first blockId → the person's recorded fold (#911)
-    commandGroupOf: new Map(),   // blockId → its group { ids, box, live } (#911), for the head's live total
     moments: null,         // the moment track beside the conversation (chat/moments.mjs)
     widgets: null,         // the chat's widgets beside the conversation (chatWidgets.mount, chat/widgets-column.mjs)
     revealCard: null,      // { id, at } a card revealCard waits for until a flush paints it (02-4); a newer call replaces it
@@ -258,11 +182,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     pinned: true,
     leftAt: null,          // #958: { threadId, top, pinned } recorded when the page hides; read on the next show
     restoreTop: null,      // #958: a scrollTop the next applyPin() writes back (a same-chat return, unpinned)
-    scrollIntentAt: null,  // #958: now() of the last wheel / touch / press / key on the transcript
     scrollSeen: null,      // #958: the transcript's last known scrollTop (its last scroll event or our last write), so
                            // a reader's scroll reads as up or down; null = unknown (the page hid), today's rule applies
-    scrollHeld: false,     // #958: a press on the transcript (its scrollbar) is held until pointerup
-    cardMemo: null,        // #958: card id → element built in the current renderTranscript pass (one build per card)
     wantThread: undefined,    // the chat the page shows or is loading: an id, null = home (a new chat), undefined = none yet
     threadLoad: null,         // the last switchThread's load (a promise): Pinpoint's send waits on a chat still loading
     unread: false,            // what onUnread was last told (the Chat row's dot)
@@ -273,13 +194,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     pendingFiles: [],
     quote: null,          // Pinpoint (#669): {text, src?, code?} sent above the next message as a blockquote
     sending: false,
-    switching: false,
     subscribedFor: null,
-    elapsedTimer: null,
-    elapsedStart: null,
-    flushArmed: false,
-    resyncing: false,
-    firstOpenDone: false,
     destroyed: false,
     voice: null,              // the voice controller (ask-voice.mjs), made on first mic use — docs/speech.md
     // A voice merge (docs/speech.md): the last voice send the server took ({threadId, userMessageId}), and the one-shot
@@ -290,20 +205,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     voiceSwallowClick: false, // the click that ends a long-press must not also start dictation
     voiceNote: '',            // the voice state the input's placeholder shows ('' = voice off or failed): see updateSuggestion
     voiceSaid: 'off',         // the last voice state painted: each state is announced once, when it changes
-    lastAnswerRender: 0,
     rowEls: null,
     seenRows: new Set(),      // #959: message ids this page has shown, in ANY chat (ids are unique): only a row never shown rises — see renderTranscript
     cardEls: null,
     cardOptions: null,
-    catalogLoading: null,
-    mdKicked: false,
     answerPending: null,
-    rowPending: null,
-    runTick: null,            // the run lines' one-second tick (chat flow C18)
     runPoked: false,
     addons: [],               // worca Chat CONTRACT §2: the mounted composer add-ons, [{ id, handle }] in registration order
     queues: new Map(),        // threadId → {items:[{key,text,quote,files}], paused, draining}: messages sent while a reply ran
-    queueEdit: null,          // {id, item, li, ta}: the queued card whose text is being edited in place (one at a time)
     stopBy: null,             // who asked the live turn to stop: 'button' pauses the queue, 'voice' (barge-in) lets it send
     stopAfterSend: false,     // voice asked to stop while the send POST was out: stop that turn as soon as the 202 lands
     echo: null,               // the composer's send while its POST is out: {sendId, quoted, requirements, cleared}; its echo clears the composer
@@ -344,47 +253,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   const orbs = createDotOrbs({ doc, win });   // the live turn's orb (ensureThinking), the Workflows chat's dot sphere
 
   // ---- storage --------------------------------------------------------------
-  /**
-   * The stored pick, or null when nothing usable is stored. `model` is null for an
-   * EFFORT-ONLY record — the user moved the effort while the model was still the
-   * backend default, so there is no model choice to honour (D11). `effort` is always
-   * a string. A legacy record (always `{model,effort}`) reads back unchanged.
-   */
-  function readStoredModel() {
-    try {
-      const raw = storage.getItem('worca-cc.ask.model');
-      const v = raw ? JSON.parse(raw) : null;
-      if (v && typeof v.effort === 'string') {
-        return { model: typeof v.model === 'string' && v.model ? v.model : null, effort: v.effort };
-      }
-    } catch { /* storage unavailable */ }
-    return null;                                    // no stored pick — the catalog decides (D5/D6/D11)
-  }
-  /** The browser-level pick — what a new chat starts with: the stored record over the cold-start literal, with each slot's provenance. */
-  function browserPick() {
-    const stored = readStoredModel();
-    return {
-      picker: {
-        model: stored && stored.model ? stored.model : FALLBACK_PICK.model,
-        effort: stored ? stored.effort : FALLBACK_PICK.effort,
-      },
-      pickerFromStore: !!(stored && stored.model),
-      effortFromStore: stored !== null,
-    };
-  }
-  function storeModel() {
-    // Provenance travels with the record: writing st.picker.model when the user never
-    // chose one would pin the cold-start literal (or a default they merely saw), and
-    // the backend would be authoritative exactly once per browser. A thread's model
-    // is not the user's browser-level choice either: an effort picked on it leaves
-    // the record's model slot as it was.
-    const model = st.pickerFromThread
-      ? (readStoredModel() || { model: null }).model
-      : (st.pickerFromStore ? st.picker.model : null);
-    if (st.storeOtherEngine && !st.pickerFromStore) return;   // the stored pair is the other engine's: kept whole
-    const rec = { model, effort: st.picker.effort };
-    try { storage.setItem('worca-cc.ask.model', JSON.stringify(rec)); } catch { /* ignore */ }
-  }
   function readStoredThread() { try { return storage.getItem('worca-cc.ask.thread') || null; } catch { return null; } }
   function storeThread(id) {
     try {
@@ -776,7 +644,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   /** A reply is running in the open chat — streaming, or loaded but not yet adopted (inFlight). */
   function turnBusy() { return !!(st.model && (st.model.live() || st.model.inFlight())); }
-  function queueOf(id) { return id ? st.queues.get(id) || null : null; }
   function motionOk() {
     try { return !(win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { return true; }
   }
@@ -1131,7 +998,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         try {
           r = await fetch('/api/ask/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
         } catch { r = null; }
-        if (!r || (r.status !== 201 && !r.ok)) { setComposerMsg('could not create the thread'); return false; }
+        if (!r) { setComposerMsg(`The chat may not have been created. ${UNREACHABLE_DETAIL}`); return false; }
+        if (r.status !== 201 && !r.ok) { setComposerMsg('could not create the thread'); return false; }
         const body = await r.json();
         // The user moved while the chat was being created (Back to a chat, a History pick): nothing is sent, the draft
         // stays — the swap below would otherwise drop that load and rewrite its address. The chat just made stays
@@ -1144,7 +1012,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           return false;
         }
         id = body.thread.id;
-        loadGen += 1;                     // a pending loadThread() must not replace this fresh model
+        st.loadGen += 1;                  // a pending loadThread() must not replace this fresh model
         st.threadId = id;
         drafts.move(NEW_CHAT, id);        // New chat's draft follows the chat it creates
         st.draftFor = id;
@@ -1204,7 +1072,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
             res = await fetch(`/api/ask/threads/${id}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           }
         }
-      } catch { setComposerMsg('network error: the message was not sent'); return false; }
+      } catch {
+        setComposerMsg("The message may not have been sent. Worca's server could not be reached. Once the connection is back, check the chat before you send it again.");
+        return false;
+      }
       const accepted = !!res && res.status === 202;
       // The user may have clicked New chat or switched threads during the POST: the
       // message is on the server and arrives with its thread; touching the composer
@@ -1249,7 +1120,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (st.stopAfterSend) stopTurn();
       st.askedIn.add(id);                            // its replies may light the Chat row's dot, even after a switch
       // No provisional title from the prompt: the header keeps "New chat" until
-      // the ask-title frame lands (ask-model marks title dirty, flushExtra repaints).
+      // the ask-title frame lands (ask-model marks title dirty, the next flush repaints).
       // A drained queue item leaves the composer alone: it holds whatever the user is typing now. So does a send whose
       // echo already cleared it: the composer may hold the next message by now.
       // A next chat still loading owns the composer already.
@@ -1458,329 +1329,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!panel) return;
     panel.setAttribute('aria-label', p.caption);
     trigger.setAttribute('aria-expanded', 'true');
-  }
-
-  // ---- the queue (messages sent while a reply runs; max 3, oldest first, per chat) --------------------------------
-  /** The composer's draft joins the open chat's queue: text, quote and files are snapshotted and the composer clears. */
-  function enqueueDraft(draft) {
-    const id = st.threadId;
-    if (!id) return false;
-    let q = st.queues.get(id);
-    if (!q) { q = { items: [], paused: false, draining: false }; st.queues.set(id, q); }
-    if (q.items.length >= QUEUE_MAX) {
-      announce(`Queue full: ${QUEUE_MAX} messages wait for this reply`);
-      renderQueue();
-      return false;
-    }
-    // Ask worca beside the page: the page it was typed on rides with it — the person may be elsewhere when it sends.
-    const item = { key: `q${++queueSeq}`, text: draft.text, quote: draft.quote || null, files: draft.files.slice(), requirements: (draft.requirements || []).slice(), features: (draft.features || []).map((f) => ({ ...f })), page: draft.page || pageContext(),
-      ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
-      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}) };
-    q.items.push(item);
-    if (st.draftFor === id) {
-      el.input.value = '';
-      st.hist = { idx: -1, draft: '' };
-      dropAttached(item.requirements);               // the features travel with the queued text, like the input
-      fitInput();                                    // a programmatic clear fires no input event
-      st.pendingFiles = [];
-      if (st.quote === draft.quote) st.quote = null;
-      renderChips();
-    } else settleSentElsewhere(id, draft.text);      // a "turn in flight" answer while the next chat loads
-    renderQueue();
-    announce(`Queued: ${q.items.length} of ${QUEUE_MAX}, sends when the reply finishes`);
-    return 'queued';
-  }
-
-  /** Send the oldest item of the open chat's queue (one per finished reply). */
-  async function drainQueue() {
-    const id = st.threadId;
-    const q = queueOf(id);
-    if (!q) return;
-    // A finish seen while an item's POST is out (its turn ran and ended before the 202): drain again after it.
-    if (q.draining) { q.again = true; return; }
-    if (q.paused || !q.items.length || st.destroyed) return;
-    if (st.sending || turnBusy()) return;            // the next ask-done drains
-    const item = q.items[0];
-    if (st.queueEdit && st.queueEdit.item === item) return;   // it waits: saving or cancelling the edit drains
-    q.draining = true;
-    q.again = false;
-    renderQueue();
-    announce('Sending the next queued message');
-    let r = false;
-    try { r = await sendMessage(item); } catch { r = false; }
-    q.draining = false;
-    if (st.destroyed) return;
-    if (r === true) {
-      removeQueued(id, item, { sent: true });
-      if (q.again && id === st.threadId) { q.again = false; drainQueue(); }
-    } else if (r !== 'busy' && q.items.includes(item)) {
-      pauseQueue(id);                                // the composer line says why
-      if (item.requirements && item.requirements.length) void recheckQueuedFeatures(item);
-    }
-    else if (id === st.threadId) renderQueue();
-  }
-
-  function pauseQueue(id = st.threadId) {
-    const q = queueOf(id);
-    if (!q || !q.items.length || q.paused) return;
-    q.paused = true;
-    if (id === st.threadId) { renderQueue(); announce('Queue paused'); }
-  }
-
-  function resumeQueue() {
-    const q = queueOf(st.threadId);
-    if (!q) return;
-    q.paused = false;
-    const hadFocus = doc.activeElement === el.queueResume;
-    renderQueue();
-    if (hadFocus) focusComposer();                    // the button hides itself: focus must not fall to the page
-    announce('Queue resumed');
-    drainQueue();                                     // sends now when idle; else the next clean finish sends
-  }
-
-  function removeQueued(id, item, { sent = false, silent = false } = {}) {
-    const q = queueOf(id);
-    if (!q) return;
-    const i = q.items.indexOf(item);
-    if (i < 0) return;
-    q.items.splice(i, 1);
-    if (!q.items.length) st.queues.delete(id);
-    if (id === st.threadId) renderQueue({ leaving: item.key, sent });
-    if (!silent && id === st.threadId) announce(sent ? 'Queued message sent' : 'Removed from the queue');
-  }
-
-  /** The pencil or a card's text: the text turns into a textarea in place — the item keeps its place, files and quote.
-   *  Not the item being sent. */
-  function startQueueEdit(item) {
-    const id = st.threadId;
-    const q = queueOf(id);
-    if (!q || !q.items.includes(item) || (q.draining && q.items[0] === item)) return;
-    if (st.queueEdit) {
-      if (st.queueEdit.item === item) { st.queueEdit.ta.focus(); return; }
-      endQueueEdit(true, { refocus: false });
-    }
-    const li = [...el.queueList.children].find((c) => c.dataset.key === item.key);
-    if (!li) return;
-    const ta = make('textarea', 'ask-queue-edit');
-    ta.rows = 1;
-    ta.value = item.text;
-    ta.addEventListener('input', () => sizeInput(ta));
-    ta.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); endQueueEdit(true); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endQueueEdit(false); }
-    });
-    // Leaving the field keeps a change (and drops an unchanged edit); Save and Escape got there first otherwise.
-    ta.addEventListener('blur', () => { if (st.queueEdit && st.queueEdit.ta === ta) endQueueEdit(true, { refocus: false }); });
-    st.queueEdit = { id, item, li, ta };
-    li.classList.add('is-editing');
-    li.querySelector('.ask-queue-text').after(ta);
-    renderQueue();
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
-    sizeInput(ta);
-  }
-
-  /** Drop the open edit's field; with `save` its text becomes the item's (non-empty only). Paints nothing.
-   *  @returns {'saved'|'emptied'|'same'|'gone'} */
-  function closeQueueEdit(save) {
-    const ed = st.queueEdit;
-    st.queueEdit = null;
-    ed.ta.remove();
-    ed.li.classList.remove('is-editing');
-    const q = queueOf(ed.id);
-    if (!q || !q.items.includes(ed.item)) return 'gone';
-    const text = ed.ta.value.trim();
-    if (!save || text === ed.item.text) return 'same';
-    if (!text) return 'emptied';
-    ed.item.text = text;
-    return 'saved';
-  }
-
-  /** Save (Enter, ✓, blur with a change) or cancel (Escape, blur without one). Saving empty text removes the item,
-   *  like ×. Focus goes back to the card's text; a first item the edit held back drains now if the chat is idle. */
-  function endQueueEdit(save, { refocus = true } = {}) {
-    const ed = st.queueEdit;
-    if (!ed) return;
-    const how = closeQueueEdit(save);
-    const open = ed.id === st.threadId;
-    if (how === 'emptied') {
-      if (refocus && open) removeQueuedByUser(ed.item); else removeQueued(ed.id, ed.item);
-    } else if (open) {
-      renderQueue();
-      if (how === 'saved') announce('Queued message updated');
-      if (refocus && ed.li.isConnected) ed.li.querySelector('.ask-queue-text').focus();
-    }
-    const q = queueOf(ed.id);
-    if (open && how !== 'emptied' && q && q.items[0] === ed.item && !q.draining) drainQueue();
-  }
-
-  function queueExcerpt(text) { const line = String(text).split('\n').find((l) => l.trim()) || ''; return line.trim(); }
-
-  /** A new card: its parts are built once; fillQueueCard keeps text, position and state current.
-   *  Only a new card plays the entry animation — a kept card must not, or it hides the FLIP shift. */
-  function queueCard(item) {
-    const li = make('li', 'ask-queue-item is-entering');
-    li.dataset.key = item.key;
-    li.setAttribute('data-ask-queue-item', '');
-    li.addEventListener('animationend', () => li.classList.remove('is-entering'), { once: true });
-    const txt = make('button', 'ask-queue-text', queueExcerpt(item.text));
-    txt.type = 'button';
-    txt.title = 'Edit this message';
-    txt.addEventListener('click', () => startQueueEdit(item));
-    li.appendChild(txt);
-    const extras = [];
-    if (item.files.length) extras.push(`${item.files.length} file${item.files.length === 1 ? '' : 's'}`);
-    if (item.quote) extras.push('quote');
-    if (extras.length) li.appendChild(make('span', 'ask-queue-meta', extras.join(' · ')));
-    const feats = make('div', 'ask-chips ask-queue-features');
-    feats.setAttribute('data-ask-queue-features', '');
-    feats.hidden = true;
-    li.appendChild(feats);
-    // The pencil turns into ✓ (Save) while the card is edited.
-    const pen = make('button', 'ask-queue-pen');
-    pen.type = 'button';
-    pen.addEventListener('mousedown', (e) => { if (li.classList.contains('is-editing')) e.preventDefault(); });   // keep the field's focus: no blur-save first
-    pen.addEventListener('click', () => { if (st.queueEdit && st.queueEdit.item === item) endQueueEdit(true); else startQueueEdit(item); });
-    li.appendChild(pen);
-    const x = make('button', 'btn btn-sm btn-quiet btn-icon ask-queue-x');
-    x.type = 'button';
-    x.setAttribute('aria-label', 'Remove from the queue');
-    x.append(icon(doc, 'x', 14));
-    x.addEventListener('click', () => removeQueuedByUser(item));
-    li.appendChild(x);
-    return li;
-  }
-
-  function fillQueueCard(li, item, pos, total, q) {
-    const sending = q.draining && q.items[0] === item;
-    li.classList.toggle('is-sending', sending);
-    const editing = !!st.queueEdit && st.queueEdit.item === item;
-    const txt = li.querySelector('.ask-queue-text');
-    const pen = li.querySelector('.ask-queue-pen');
-    const x = li.querySelector('.ask-queue-x');
-    txt.disabled = sending;
-    pen.disabled = sending;
-    x.disabled = sending;
-    const feats = li.querySelector('.ask-queue-features');
-    if (feats) {
-      const shown = requirementsOn() ? (item.features || []) : [];
-      renderAttachedCards(feats, shown, { onRemove: (seq) => removeQueuedFeature(item, seq), flagOn: requirementsOn });
-      feats.hidden = !shown.length;
-    }
-    txt.textContent = queueExcerpt(item.text);
-    txt.setAttribute('aria-label', `Queued message ${pos} of ${total}${pos === 1 ? ', sends next' : ''}: ${queueExcerpt(item.text)}. Edit`);
-    if (pen.dataset.mode !== (editing ? 'save' : 'edit')) {
-      pen.dataset.mode = editing ? 'save' : 'edit';
-      pen.replaceChildren(lineIcon(editing ? ICONS.check : ICONS.pencil, 13, 2));
-    }
-    pen.setAttribute('aria-label', `${editing ? 'Save' : 'Edit'} queued message ${pos}`);
-    pen.title = editing ? 'Save' : 'Edit';
-    if (editing) st.queueEdit.ta.setAttribute('aria-label', `Edit queued message ${pos}`);
-    x.setAttribute('aria-label', `Remove queued message ${pos}`);
-  }
-
-  /** × on a queued message's feature card: the message keeps its text and loses that feature (a refused one can be cleared). */
-  function removeQueuedFeature(item, seq) {
-    item.requirements = (item.requirements || []).filter((r) => r.seq !== seq);
-    item.features = (item.features || []).filter((f) => f.seq !== seq);
-    renderQueue();
-  }
-  /** A queued message the server refused for its features: read their statuses afresh so the cards say why. */
-  async function recheckQueuedFeatures(item) {
-    if (!item.features || !item.features.length) return;
-    const tmp = createAttachStore({ storage: null, key: 'queued' });
-    tmp.add(item.features);
-    await revalidate(tmp, resolveFetch, attachScope(), requirementsOn).catch(() => null);
-    const by = new Map(tmp.get().items.map((i) => [i.seq, i]));
-    item.features = item.features.map((f) => by.get(f.seq) || f);
-    renderQueue();
-  }
-
-  /** × on a card: the item leaves and focus goes to a neighbour card (or the input), not to the page body. */
-  function removeQueuedByUser(item) {
-    const shown = [...el.queueList.children];
-    const at = shown.findIndex((li) => li.dataset.key === item.key);
-    removeQueued(st.threadId, item);
-    const left = [...el.queueList.children];
-    const next = left[Math.min(at, left.length - 1)];
-    if (next) next.querySelector('.ask-queue-text').focus();
-    else focusComposer();
-  }
-
-  /** Repaint the open chat's queue, keyed by item: shown cards are kept and updated, new ones created. `leaving`: the
-   *  key of a card just sent or removed — its clone slides out while the rest shift (FLIP). Motion is skipped under
-   *  prefers-reduced-motion; the data is already final either way. */
-  function renderQueue({ leaving = null, sent = false } = {}) {
-    if (!el.queue) return;
-    const q = queueOf(st.threadId);
-    const items = q ? q.items : [];
-    const shown = [...el.queueList.children];
-    const hadFocus = el.queueList.contains(doc.activeElement);
-    const motion = motionOk() && shown.length > 0;
-    const before = motion ? new Map(shown.map((li) => [li.dataset.key, li.getBoundingClientRect()])) : null;
-    if (motion && leaving) {
-      const old = shown.find((li) => li.dataset.key === leaving);
-      if (old) spawnQueueGhost(old, sent);
-    }
-    const kept = new Map(shown.map((li) => [li.dataset.key, li]));
-    // Newest on top, oldest last — next to the input box it will be sent from.
-    const want = items.map((it, i) => {
-      const li = kept.get(it.key) || queueCard(it);
-      fillQueueCard(li, it, i + 1, items.length, q);
-      return li;
-    }).reverse();
-    // A card edited in another chat, or whose item went away, keeps a non-empty change and closes its field.
-    if (st.queueEdit && !want.includes(st.queueEdit.li)) closeQueueEdit(true);
-    for (const li of shown) if (!want.includes(li)) li.remove();
-    // Insert only what is not already in place: moving a kept card would restart its animations and drop its focus.
-    want.forEach((li, i) => { if (el.queueList.children[i] !== li) el.queueList.insertBefore(li, el.queueList.children[i] || null); });
-    el.queue.hidden = !items.length;
-    // A focused card that left (sent or removed) or turned to sending: focus goes to the input, not the page.
-    const at = doc.activeElement;
-    if (hadFocus && (!el.queueList.contains(at) || at.disabled)) focusComposer();
-    const paused = !!q && q.paused;
-    el.queueResume.hidden = !paused;
-    el.queueNote.textContent = paused ? 'Queue paused'
-      : items.length >= QUEUE_MAX ? 'Queue full: sends when the reply finishes'
-        : 'Sends when the reply finishes';
-    if (before) {
-      for (const li of el.queueList.children) {
-        const was = before.get(li.dataset.key);
-        if (!was) continue;
-        const dy = was.top - li.getBoundingClientRect().top;
-        if (!dy) continue;
-        li.style.transition = 'none';
-        li.style.transform = `translateY(${dy}px)`;
-        void li.offsetHeight;                        // commit the start position before the transition runs
-        li.style.transition = '';
-        li.style.transform = '';
-      }
-    }
-    updateSendStop();
-  }
-
-  function spawnQueueGhost(li, sent) {
-    const host = el.queue.parentNode;
-    if (!host) return;
-    const box = host.getBoundingClientRect();
-    const r = li.getBoundingClientRect();
-    const ghost = li.cloneNode(true);
-    ghost.classList.remove('is-entering');           // its entry animation would outrank the exit one
-    ghost.classList.add('ask-queue-ghost');
-    if (sent) ghost.classList.add('is-sent');
-    ghost.removeAttribute('data-ask-queue-item');
-    ghost.setAttribute('data-ask-queue-ghost', '');
-    ghost.setAttribute('aria-hidden', 'true');
-    ghost.inert = true;
-    ghost.style.top = `${r.top - box.top}px`;
-    ghost.style.left = `${r.left - box.left}px`;
-    ghost.style.width = `${r.width}px`;
-    host.appendChild(ghost);
-    const done = () => ghost.remove();
-    ghost.addEventListener('animationend', done, { once: true });
-    const t = setTimeout(done, 400);                 // backstop: no animationend (hidden tab, reduced motion set late)
-    if (t && typeof t.unref === 'function') t.unref();
   }
 
   // ---- Requirements attach (the Chat composer): the store, the card strip, the `#` popover, the scope guard ------------
@@ -2543,7 +2091,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  leaves the design that shows and says why. */
   async function switchTo(threadId, designId) {
     const r = await focusDesign(threadId, designId);
-    if (!r.ok && r.code !== 'NOT_HERE') notify({ tone: 'err', title: 'Could not switch the design', detail: r.error || 'network error', key: `ask-design-${threadId}` }, { doc });
+    if (!r.ok && r.code !== 'NOT_HERE') notify({ tone: 'err', title: failedTitle(r.error, 'Could not switch the design', 'The design may not have been switched'), detail: r.error, key: `ask-design-${threadId}` }, { doc });
     return r;
   }
   /** Make design `designId` chat `threadId`'s active one on the server (the Design tab in front, the head's switch), and
@@ -2581,7 +2129,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           syncDesign({ ...body.thread, id: threadId });
           return { ok: true };
         }
-        return { ok: false, code: body && body.code, error: (body && typeof body.error === 'string' && body.error) || 'network error' };
+        return { ok: false, code: body && body.code, error: (body && typeof body.error === 'string' && body.error) || (res ? `HTTP ${res.status}` : UNREACHABLE_DETAIL) };
       } finally {
         st.focusChains.delete(threadId);   // a later focus of this chat joined this record, so it is still this one
         if (rec.refresh) void refreshDesign(threadId);
@@ -2895,7 +2443,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // The composer's own popovers ride the composer (it moves between the hero slot and the dock); every other one
     // (a card's chip picker, the @-popover, the History popover) is anchored to the conversation column.
     (el.composer && el.composer.contains(trigger) ? el.composer : el.sheet).appendChild(panel);
-    // refreshOn(dirty) → true re-runs build() on that flush (flushExtra), so an
+    // refreshOn(dirty) → true re-runs build() on that flush (chat/stream.mjs), so an
     // OPEN popover follows the live meters / worktrees instead of freezing at open.
     // refresh(panel) is the server-fed twin: scheduleThreadsRefresh calls it
     // (debounced) on out-of-turn frames the model never sees.
@@ -3075,7 +2623,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!title || title === r.title) return;
     const res = await fetch(`/api/ask/threads/${encodeURIComponent(r.id)}`, { method: 'PATCH',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }) }).catch(() => null);
-    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '', subject: chatSubject(r.id) }, { doc }); return; }
+    if (!res || !res.ok) {
+      notify({ tone: 'err', title: res ? 'Could not rename the chat' : 'The chat may not have been renamed',
+        detail: res ? (await res.json().catch(() => ({}))).error || '' : UNREACHABLE_DETAIL, subject: chatSubject(r.id) }, { doc });
+      return;
+    }
     if (r.id === st.threadId) paintTitle(title);
     loadHistory();
   }
@@ -3184,780 +2736,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (chatsCol) chatsCol.paintCurrent();
   }
 
-  // ---- catalog + picker (D8) ------------------------------------------------
-  function catalogEntry(id) { return st.catalog ? st.catalog.models.find((m) => m && m.id === id) || null : null; }
-  /** The engine this chat runs on now (D12; #943 lets the person move it), or null for a chat without a turn yet. */
-  function activeEngine() {
-    const thread = st.model && typeof st.model.thread === 'function' ? st.model.thread() : null;
-    return chatEngineOf(st.model ? st.model.messages() : [], st.picker.model, st.catalog, thread && thread.engine);
-  }
-  /** The engine the next message will run on: the chat's, else the picked model's. */
-  function pickerEngine() { return activeEngine() || engineOfEntry(catalogEntry(st.picker.model)); }
-  /** pickerGroups' options now: an engine whose CLI is not installed here is shown only to the chat already on it. */
-  function groupOpts() { return { active: activeEngine(), notReady: st.catalog && st.catalog.notReady, current: st.picker.model }; }
-
-  function updatePickerButton() {
-    if (!el.modelBtnLabel) return;
-    const btn = el.modelBtnLabel.parentNode;
-    // No engine in the picker has a model a chat can take, some not being installed here: the button asks for a harness
-    // to be set up, and its menu lists them. No model, effort or mark: none of them would run.
-    if (needsHarness(st.catalog, st.catalog && st.catalog.models, groupOpts())) {
-      el.modelBtnLabel.textContent = SET_UP_HARNESS;
-      el.modelBtnEffort.textContent = '';
-      el.modelBtnEffort.hidden = true;
-      el.modelBtnEngine.textContent = '';
-      el.modelBtnEngine.hidden = true;
-      if (el.modelBtnMark) { el.modelBtnMark.remove(); el.modelBtnMark = null; }
-      if (btn) {
-        delete btn.dataset.engine;
-        btn.dataset.setup = '';
-        const name = `${SET_UP_HARNESS}: no harness on this machine can run a chat yet`;
-        btn.setAttribute('aria-label', name);
-        setTip(btn, name);
-      }
-      if (el.fitBar) el.fitBar();
-      return;
-    }
-    const entry = catalogEntry(st.picker.model);
-    // A chat on an engine whose CLI is not installed here keeps its model, flagged: its next turn says why it cannot run.
-    const notReady = engineNotReady(st.catalog, pickerEngine());
-    // A '⚠' after the label flags an unverified cost, a missing secret or an engine not installed here.
-    const flagged = !!notReady || (!!entry && (entry.costUnreliable === true
-      || (Array.isArray(entry.secretsMissing) && entry.secretsMissing.length > 0)));
-    el.modelBtnLabel.textContent = (entry ? entry.label : st.picker.model) + (flagged ? ' ⚠' : '');
-    // A model that takes no reasoning effort shows none (the bridge leaves it out).
-    el.modelBtnEffort.textContent = entry && entry.noEffort ? '' : st.picker.effort;
-    el.modelBtnEffort.hidden = !!(entry && entry.noEffort);
-    // #943: the button names the engine the next message runs on. Its harness mark leads the button and stands for the
-    // engine word (R2, L1); an engine with no mark, or whose mark file failed to load, keeps today's word, shown
-    // whenever the catalog offers more than one engine (the extension's button says the same).
-    const eng = pickerEngine();
-    const hasMark = Object.hasOwn(HARNESS_MARKS, eng) && !st.markFailed.has(eng);
-    if (el.modelBtnMark && (!hasMark || el.modelBtnMarkEngine !== eng)) { el.modelBtnMark.remove(); el.modelBtnMark = null; }
-    if (hasMark && !el.modelBtnMark && btn) {
-      const mark = markTile(doc, { kind: 'harness', key: eng, size: 'sm' });
-      mark.querySelector('img').addEventListener('error', () => {   // never a broken image box
-        st.markFailed.add(eng);
-        mark.remove();
-        if (el.modelBtnMark === mark) el.modelBtnMark = null;
-        updatePickerButton();
-      });
-      btn.prepend(mark);
-      el.modelBtnMark = mark;
-      el.modelBtnMarkEngine = eng;
-    }
-    const engName = hasMark ? '' : pickerEngineName(st.catalog ? st.catalog.models : [], eng, groupOpts());
-    el.modelBtnEngine.textContent = engName;
-    el.modelBtnEngine.hidden = !engName;
-    // One accessible name, which is also the tip. It names the connection too: the same model can come from the
-    // Copilot CLI or from GitHub Copilot through the bridge (and from a GHE.com tenant).
-    const effort = entry && entry.noEffort ? '' : ` · ${st.picker.effort}`;
-    const via = entry && connectionOf(entry).kind === 'provider' ? ` · ${connectionLabel(entry)}` : '';
-    if (btn) {
-      btn.dataset.engine = eng;
-      delete btn.dataset.setup;
-      const name = `${pickerEngineLabel(eng)} · ${el.modelBtnLabel.textContent}${effort}${via}${notReady ? ` · ${notReady}` : ''}`;
-      btn.setAttribute('aria-label', name);
-      setTip(btn, name);
-    }
-    if (el.fitBar) el.fitBar();
-  }
-
-  /** The backend's D8 default, or the cold-start literal for a payload without one. */
-  function catalogDefault() {
-    const d = st.catalog && st.catalog.default;
-    if (d && typeof d.model === 'string' && typeof d.effort === 'string') return { model: d.model, effort: d.effort };
-    return { ...FALLBACK_PICK };
-  }
-
-  function applyCatalogToPicker() {
-    const list = st.catalog && Array.isArray(st.catalog.models) ? st.catalog.models : [];
-    // A thread's model the catalog no longer has (a removed user model) falls back
-    // to the browser-level pick, then the backend default. The thread is not
-    // patched: its next send stores whatever is used.
-    if (st.pickerFromThread && list.length && !catalogEntry(st.picker.model)) { restoreBrowserPick(); return; }
-    const fallback = catalogDefault();
-    // Each slot is decided by its own provenance: a stored MODEL outranks the backend
-    // default, and a stored EFFORT survives even when the model comes from the default.
-    // (effortFromStore ⊇ pickerFromStore — a stored model always carries its effort.)
-    // A thread's pick claims both slots.
-    // D12/D17: a new chat starts on the user's Ask engine; a stored pick of the OTHER engine does not override it.
-    const askEngine = st.catalog && ASK_CHAT_ENGINES.includes(st.catalog.askEngine) ? st.catalog.askEngine : 'claude';
-    // A stored pick on an engine whose CLI is not installed here does not fit either: the catalog leaves that engine out.
-    const storeFits = st.pickerFromStore && (st.pickerExplicit || !catalogEntry(st.picker.model) || engineOfEntry(catalogEntry(st.picker.model)) === askEngine)
-      && !engineNotReady(st.catalog, engineOfEntry(catalogEntry(st.picker.model)));
-    if (st.pickerFromStore && !storeFits && !st.pickerFromThread) {
-      // The stored pick is the other engine's: this chat claims neither its model nor its effort (the Ask slot's pair
-      // applies), and nothing short of an explicit model choice writes over it (storeModel).
-      st.pickerFromStore = false;
-      st.effortFromStore = false;
-      st.storeOtherEngine = true;
-    }
-    const wanted = {
-      model: st.pickerFromThread || storeFits ? st.picker.model : fallback.model,
-      effort: st.pickerFromThread || st.effortFromStore ? st.picker.effort : fallback.effort,
-    };
-    const wantedEntry = catalogEntry(wanted.model);
-    if (!wantedEntry && list.length) st.pickerExplicit = false;   // the picked model left the catalog: the fallback below is not a user pick
-    // Unknown stored/default id -> the backend default -> the first model we do
-    // have that is not a hidden built-in (#422; a hidden id is still a valid pick).
-    const entry = wantedEntry || catalogEntry(fallback.model) || list.find((m) => m && !m.hidden && !m.needsSignIn && !engineNotReady(st.catalog, engineOfEntry(m))) || list[0] || null;
-    if (!entry) { updatePickerButton(); return; }  // empty catalog: keep what we have
-    const effort = wantedEntry ? wanted.effort : fallback.effort;
-    const next = { model: entry.id, effort: coerceEffort(entry, effort) };
-    const changed = next.model !== st.picker.model || next.effort !== st.picker.effort;
-    if (next.model !== st.picker.model) scheduleMcpRefresh();   // MCP registry §9.4: the model sets the §5.6 tool-name limit
-    st.picker = next;
-    // D11: persist ONLY a repair of a pick the user actually made. Writing the
-    // backend default here would make it authoritative exactly once, ever — and a
-    // thread's pick is never the browser's.
-    if (changed && storeFits && !st.pickerFromThread) storeModel();
-    updatePickerButton();
-  }
-
-  /** Back to the browser-level pick (new chat, a thread with no model of its own). */
-  function restoreBrowserPick() {
-    const home = browserPick();
-    st.picker = home.picker;
-    st.pickerFromStore = home.pickerFromStore;
-    st.effortFromStore = home.effortFromStore;
-    st.storeOtherEngine = false;
-    st.pickerFromThread = false;
-    st.pickerExplicit = false;
-    if (st.catalog) applyCatalogToPicker();
-    else updatePickerButton();
-  }
-
-  /** A thread SWITCH shows that thread's last model/effort; a row without one gets the browser-level pick. */
-  function applyThreadPick(thread) {
-    const t = thread && typeof thread === 'object' ? thread : null;
-    if (!t || typeof t.model !== 'string' || !t.model || typeof t.effort !== 'string' || !t.effort) { restoreBrowserPick(); return; }
-    st.picker = { model: t.model, effort: t.effort };
-    st.pickerFromThread = true;
-    st.pickerExplicit = false;
-    if (st.catalog) applyCatalogToPicker();   // effort coerced against the entry; a dropped model falls back
-    else updatePickerButton();               // the raw id shows until the catalog lands
-  }
-
-  /** Keep the pick on the open thread, so switching away and back finds it before any send. */
-  function persistThreadPick() {
-    const id = st.threadId;
-    if (!id) return;                           // a brand-new chat: the first send stores it
-    const body = JSON.stringify({ model: st.picker.model, effort: st.picker.effort });
-    Promise.resolve()
-      .then(() => fetch(`/api/ask/threads/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }))
-      .catch(() => { /* the next message stores the pick anyway */ });
-  }
-
-  // fresh: fetch again even with a catalog in hand. Models imported (or keys set on the key
-  // page) after the first load reach the menu when it next opens, without a page reload.
-  function loadCatalog({ fresh = false } = {}) {
-    if (st.catalog && !fresh) return Promise.resolve(st.catalog);
-    if (st.catalogLoading) return st.catalogLoading;
-    st.catalogLoading = Promise.resolve()
-      .then(() => fetch('/api/ask/models'))
-      .then((r) => (r && r.ok ? r.json() : null))
-      .catch(() => null)
-      .then((body) => {
-        st.catalogLoading = null;
-        if (body && Array.isArray(body.models)) { st.catalog = body; applyCatalogToPicker(); }
-        return st.catalog;
-      });
-    return st.catalogLoading;
-  }
-
-  /** restore: false when the route names the chat (app.js always routes) — the stored pointer is for a bare open(). */
-  function ensureFirstOpen({ restore = true } = {}) {
-    if (st.firstOpenDone) return;
-    st.firstOpenDone = true;
-    loadCatalog();
-    const stored = restore ? readStoredThread() : null;
-    if (stored && !st.threadId) switchThread(stored);
-  }
-
-  const splitCatalog = (list) => splitModels(list, { current: st.picker.model });
-
-  function setPickerModel(id) {
-    st.picker = { model: id, effort: coerceEffort(catalogEntry(id), st.picker.effort) };
-    st.pickerFromStore = true;                      // an explicit model choice claims the slot (D11)
-    st.effortFromStore = true;
-    st.storeOtherEngine = false;
-    st.pickerFromThread = false;                    // the user's own pick now, not the thread's
-    st.pickerExplicit = true;
-    storeModel();
-    rememberEnginePick(storage, pickerEngine(), st.picker);   // #943: this browser's last pick on this engine
-    persistThreadPick();
-    updatePickerButton();
-    scheduleMcpRefresh();                           // the model sets the §5.6 tool-name limit
-    closePopover({ focusTrigger: false });
-    focusComposer();
-  }
-
-  function setPickerEffort(effort) {
-    st.picker = { ...st.picker, effort };
-    st.effortFromStore = true;                      // the effort only — the model slot is untouched (D11)
-    storeModel();
-    rememberEnginePick(storage, pickerEngine(), st.picker);   // #943: this browser's last pick on this engine
-    persistThreadPick();
-    updatePickerButton();
-    closePopover({ focusTrigger: false });
-    focusComposer();
-  }
-
-  // ---- engine switch (#943) ---------------------------------------------------
-  /** A model row's click: a model of the chat's engine (or any, before its first reply) is a pick; another engine's
-   *  model moves the chat there, after the server's preview and the person's confirm. */
-  function pickModelRow(m, engine) {
-    const active = activeEngine();
-    if (!active || engine === active) { setPickerModel(m.id); return; }
-    closePopover({ focusTrigger: false });
-    void switchEngine(m, engine);
-  }
-
-  /** Models just added from the picker's Add model (app.js addModelOn): the first of `ids` a chat on `engine` can take
-   *  becomes the pick, as a click on its row would (a chat on another engine asks before it moves). Resolves whether
-   *  one was picked. */
-  async function pickAddedModel(ids, engine) {
-    const want = (Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x).map((x) => x.toLowerCase());
-    if (!want.length || st.destroyed) return false;
-    const cat = await loadCatalog({ fresh: true });
-    if (st.destroyed || !cat || !Array.isArray(cat.models)) return false;
-    const takes = (m) => m && typeof m.id === 'string' && !m.needsSignIn && (!engine || runsOn(m, engine));
-    const m = want.map((id) => cat.models.find((x) => takes(x) && x.id.toLowerCase() === id)).find(Boolean);
-    if (!m) return false;
-    pickModelRow(m, engine || engineOfEntry(m));
-    return true;
-  }
-
-  async function postEngine(id, body) {
-    const res = await fetch(`/api/ask/threads/${id}/engine`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      // The refusal's code and setup link ride along: the toast offers the next step (askEnginePreflight).
-      const { code = null, docsUrl = null, setupLabel = null } = data || {};
-      throw Object.assign(new Error((data && data.error) || `request failed (${res.status})`), { code, docsUrl, setupLabel });
-    }
-    return data;
-  }
-
-  async function switchEngine(m, engine) {
-    const id = st.threadId;
-    if (!id || st.switching) return;
-    // Never mid-reply: the server refuses it too (TURN_IN_FLIGHT). A row can be enabled still when the menu opened
-    // before the reply began, so say why nothing happens.
-    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
-    if (turnBusy()) { busyNote(); return; }
-    st.switching = true;
-    try {
-      const effort = switchEffort(m, engine, readEnginePicks(storage), st.catalog && st.catalog.defaults);
-      const plan = await postEngine(id, { engine, model: m.id, effort, dryRun: true });
-      if (st.threadId !== id || st.destroyed) return;
-      const ok = await confirm(engineSwitchConfirm(plan, m.label || m.id, { noEffort: !!m.noEffort }));
-      if (!ok || st.threadId !== id || st.destroyed) { focusComposer(); return; }
-      if (turnBusy()) { busyNote(); focusComposer(); return; }   // a reply began while the confirm was open: the server would refuse
-      const done = await postEngine(id, { engine, model: plan.model, effort: plan.effort, dropTurns: plan.transcript.droppedTurns });
-      rememberEnginePick(storage, engine, done.engineSwitch);
-      // The same frames the server broadcast, applied now: this tab need not wait for the socket (a repeat is a no-op).
-      pushServerFrame({ type: 'ask-message', threadId: id, message: done.message });
-      pushServerFrame({ type: 'ask-engine', threadId: id, ...done.engineSwitch, ...(done.thread && done.thread.totals ? { threadTotals: done.thread.totals } : {}) });
-      focusComposer();
-    } catch (e) {
-      // The next step, when there is one: a new preview (more turns now drop), or the engine's setup page.
-      const again = !!e && e.code === 'confirm-dropped-turns';
-      const action = again ? { label: 'Review again', run: () => { void switchEngine(m, engine); } }
-        : e && e.docsUrl ? { label: e.setupLabel || 'Set up', run: () => { try { win.open(e.docsUrl, '_blank', 'noopener'); } catch { /* blocked */ } } }
-          : null;
-      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
-      focusComposer();
-    } finally {
-      st.switching = false;
-    }
-  }
-
-  /** The open chat moved to another engine (this tab's switch, or another tab's ask-engine frame): the picker shows the
-   *  new pair as the thread's own. */
-  function applyEnginePick(frame) {
-    if (frame.threadId !== st.threadId || typeof frame.model !== 'string' || typeof frame.effort !== 'string') return;
-    st.picker = { model: frame.model, effort: frame.effort };
-    st.pickerFromThread = true;
-    st.pickerExplicit = false;
-    updatePickerButton();
-    scheduleMcpRefresh();
-  }
-
-  function openModelPopover(trigger) {
-    const panel = openPopover({ panelClass: 'ask-pop-model', trigger, build: () => {} });
-    if (!panel) return;
-    const focusFirst = () => { const f = menuItems(panel)[0]; if (f) { f.tabIndex = 0; try { f.focus(); } catch { /* ignore */ } } };
-    const tag = (text, variant, title) => {
-      const t = make('span', variant ? `ask-model-tag ${variant}` : 'ask-model-tag', text);
-      if (title) t.title = title;
-      return t;
-    };
-    // The harness mark the model button leads with, before an engine's name in the menu (its heading, its row in
-    // another engine's list, its More harnesses row). An engine with no mark, or whose mark file failed to load, keeps
-    // its name alone: never a broken image box.
-    const withMark = (node, engine) => {
-      if (!Object.hasOwn(HARNESS_MARKS, engine) || st.markFailed.has(engine)) return node;
-      const mark = markTile(doc, { kind: 'harness', key: engine, size: 'sm' });
-      mark.querySelector('img').addEventListener('error', () => { st.markFailed.add(engine); mark.remove(); });
-      node.prepend(mark);
-      return node;
-    };
-    const modelItem = (m, engine) => {
-      const active = activeEngine();
-      const moves = !!active && !!engine && engine !== active;   // #943: this row moves the chat to another engine
-      const item = menuItem('ask-model-item', () => pickModelRow(m, engine || engineOfEntry(m)));
-      if (moves) {
-        item.dataset.engine = engine;
-        if (turnBusy() || st.switching) { item.disabled = true; item.title = 'Wait for this reply to finish before switching engines.'; }
-      }
-      // The row carries NO provenance: a plugin name is arbitrary text and an origin
-      // badge starved the label in a 292px panel. Where a model comes from is the
-      // Models view's job; here the name is the thing being picked.
-      item.appendChild(make('span', 'ask-model-name', m.label || m.id));
-      // The STATUS badges stay — they are warnings, not provenance.
-      if (m.costUnreliable) {
-        item.appendChild(tag('⚠cost', 'is-warn',
-          'This model reported no cost while consuming tokens. Chat spend may not count toward the budget.'));
-      }
-      if (Array.isArray(m.secretsMissing) && m.secretsMissing.length) {
-        item.appendChild(tag('secret not set', 'is-err',
-          `${m.secretsMissing.join(', ')} is not set. Configure it in the ${m.plugin ? `“${m.plugin}” ` : ''}plugin's Model secrets, or this model will fail.`));
-      }
-      if (m.needsSignIn) {
-        item.appendChild(tag('needs sign-in', 'is-err', m.signInMessage || 'The provider behind this model is not usable yet. See Models › Providers.'));
-      }
-      const notReady = engineNotReady(st.catalog, engine || engineOfEntry(m));
-      if (notReady) item.appendChild(tag('not installed', 'is-warn', notReady));   // amber: a warning, as ⚠cost
-      if (moves && (readEnginePicks(storage)[engine] || {}).model === m.id) item.appendChild(tag('last used', null, 'The model you last used on this engine.'));
-      // Credential broker: whether the signed-in person has the key this model spends from.
-      const cb = credentialBadge(m.id);
-      if (cb) item.appendChild(tag(cb.text, cb.missing ? 'is-err' : 'is-key', cb.title));
-      if (m.id === st.picker.model && !moves) item.appendChild(checkMark(doc));   // #943: never on the same model in another engine's section
-      return item;
-    };
-    // Inside an engine's section the models group by connection, like every model picker (modelGroups); a sub-heading
-    // when the section holds more than one connection, or when its one connection is a provider (GitHub Copilot through
-    // the bridge must never pass for the Copilot CLI's own models).
-    const appendByConnection = (models, engine) => {
-      const groups = modelGroups(models, { engine });
-      for (const c of groups) {
-        if (groups.length > 1 || connectionOf(c.models[0]).kind === 'provider') panel.appendChild(make('div', 'ask-pop-subgroup', c.label));
-        for (const m of c.models) panel.appendChild(modelItem(m, engine));
-      }
-    };
-    // A model the engine's chat cannot take (catalog `unavailable`: OpenCode Zen's free models): greyed out, its reason
-    // visible under the name, so a model the Models page lists is never just missing here. It picks nothing.
-    const appendUnavailable = (engine) => {
-      for (const m of unavailableModels(st.catalog, engine)) {
-        const item = menuItem('ask-model-item is-unavailable', null);
-        item.disabled = true;
-        item.setAttribute('data-ask-unavailable', m.id);
-        item.title = m.reason;
-        // The name and its tag on one line; the reason in a few words under them, the whole one in the tip.
-        const head = make('span', 'ask-model-head');
-        head.append(make('span', 'ask-model-name', m.label || m.id), tag('not for chat'));
-        item.append(head, make('span', 'ask-model-why', m.short || m.reason));
-        panel.appendChild(item);
-      }
-    };
-    // #943: another engine's section leads with the model last used there (else its default), in BOTH panes, so the
-    // main/more split is the same and no model falls between them.
-    const sectionSplit = (g, active) => {
-      const lead = active && g.engine !== active ? engineLead(g.models, readEnginePicks(storage)[g.engine], ((st.catalog && st.catalog.defaults) || {})[g.engine]) : null;
-      return splitCatalog(lead ? [lead, ...g.models.filter((x) => x !== lead)] : g.models);
-    };
-    const sectionsNow = () => pickerGroups(st.catalog ? st.catalog.models : [], groupOpts());
-    // The engine the main pane lists: the chat's, else the picked model's, else the first with models.
-    const shownEngine = () => {
-      const sections = sectionsNow();
-      const want = pickerEngine();
-      return (sections.find((x) => x.engine === want) || sections[0] || {}).engine || null;
-    };
-    const moreModelsRow = (engine) => {
-      const moreRow = menuItem('ask-more-models', () => renderPane(`more:${engine}`));
-      moreRow.setAttribute('data-ask-more-models', '');
-      moreRow.appendChild(make('span', null, 'More models'));
-      moreRow.appendChild(make('span', 'ask-pop-row-chev', '›'));
-      return moreRow;
-    };
-    // A harness not installed here opens its setup dialog (Connect <engine>: how to install it and sign it in, and Check
-    // again), the same for every engine; a host with no dialog (the extension, a bare panel) opens its setup docs in a new
-    // tab; with neither, a disabled row with the reason. The reason is the row's tip, and a quiet "not installed" sits
-    // where a row's value goes. `lead`: the row that leads that engine's own section (only a chat already on it has one),
-    // not dimmed, its "not installed" amber as the chat's own model row.
-    const setupRow = (h, { lead = false } = {}) => {
-      const dialog = typeof openEngineSetup === 'function';
-      const open = dialog ? () => { closePopover(); openEngineSetup(h.engine); }
-        : h.docsUrl ? () => { closePopover(); try { win.open(h.docsUrl, '_blank', 'noopener'); } catch { /* blocked */ } } : null;
-      const row = menuItem(lead ? 'ask-harness-row ask-setup-lead' : 'ask-harness-row is-missing', open);
-      row.setAttribute('data-ask-harness', h.engine);
-      row.setAttribute(lead ? 'data-ask-setup-lead' : 'data-ask-harness-missing', '');
-      if (!open) row.disabled = true;
-      row.title = !open ? h.reason : `${h.reason} ${dialog ? `Opens Connect ${pickerEngineLabel(h.engine)}.` : 'Opens its setup docs.'}`;
-      row.appendChild(make('span', null, lead ? `Set up ${pickerEngineLabel(h.engine)}` : h.label));
-      if (!lead) withMark(row, h.engine);
-      row.appendChild(make('span', 'ask-pop-row-value', 'not installed'));
-      if (open) row.appendChild(make('span', 'ask-pop-row-chev', dialog ? '›' : '↗'));   // › a dialog here, ↗ a new tab
-      return row;
-    };
-    const leadWithSetup = (g) => {
-      const h = g.notReady ? notInstalledHarnesses(st.catalog).find((x) => x.engine === g.engine) : null;
-      if (!h) return;
-      panel.appendChild(setupRow(h, { lead: true }));
-      panel.appendChild(make('div', 'ask-pop-divider'));
-    };
-    // The chat engines with no model yet sit behind one row, so the menu grows by one line however many there are.
-    // Without a host that can open Add model (the extension, a bare panel) there is nowhere to lead, so no row. An engine
-    // not installed here is not one (catalog.notReady): those are listed below them, each opening its setup, so a
-    // machine with no other engine installed still has a way on. One a chat is already on has its own section instead.
-    const harnessesNow = () => (typeof openAddModel === 'function' ? moreHarnesses(st.catalog ? st.catalog.models : [], st.catalog && st.catalog.notReady) : []);
-    const missingNow = () => notInstalledHarnesses(st.catalog, sectionsNow().map((g) => g.engine));
-    const anyHarnessNow = () => harnessesNow().length > 0 || missingNow().length > 0;
-    // Each installed engine with no model yet leaves the chat for Models › Add model with that harness picked; below them,
-    // the ones not installed here.
-    const appendHarnessRows = () => {
-      const installed = harnessesNow();
-      for (const h of installed) {
-        const row = menuItem('ask-harness-row', () => { closePopover(); openAddModel(h.engine); });
-        row.setAttribute('data-ask-harness', h.engine);
-        row.title = `Set up ${h.label} in Models`;
-        row.appendChild(make('span', null, h.label));
-        withMark(row, h.engine);
-        row.appendChild(make('span', 'ask-pop-row-chev', '›'));
-        panel.appendChild(row);
-        appendUnavailable(h.engine);
-      }
-      const missing = missingNow();
-      if (installed.length && missing.length) panel.appendChild(make('div', 'ask-pop-divider'));
-      for (const h of missing) panel.appendChild(setupRow(h));
-    };
-    let shownPane = 'main';
-    let effortPaneKey = '';   // the model + effort list the effort pane was painted from
-    const effortKeyNow = () => { const e = catalogEntry(st.picker.model); return `${st.picker.model}:${e && Array.isArray(e.efforts) ? e.efforts.join() : ''}`; };
-    const renderPane = (pane) => {
-      shownPane = pane;
-      if (pane === 'effort') effortPaneKey = effortKeyNow();
-      panel.replaceChildren();
-      if (pane === 'effort') {
-        const back = menuItem('ask-pane-back', () => renderPane('main'));
-        back.setAttribute('data-ask-pane-back', '');
-        back.appendChild(make('span', null, '‹ Effort'));
-        panel.appendChild(back);
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        const entry = catalogEntry(st.picker.model);
-        for (const eff of entry && Array.isArray(entry.efforts) ? entry.efforts : HARNESS_EFFORTS.claude) {
-          const item = menuItem('ask-effort-item', () => setPickerEffort(eff));
-          item.appendChild(make('span', 'ask-model-name', eff));
-          if (eff === st.picker.effort) item.appendChild(checkMark(doc));
-          panel.appendChild(item);
-        }
-      } else if (pane === 'harnesses') {
-        // Each row leaves the chat for Models › Add model with that harness picked; a chat moves there once it has a model.
-        const back = menuItem('ask-pane-back', () => renderPane('main'));
-        back.setAttribute('data-ask-pane-back', '');
-        back.appendChild(make('span', null, '‹ More harnesses'));
-        panel.appendChild(back);
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        appendHarnessRows();
-      } else if (pane.startsWith('more:') || pane.startsWith('engine:')) {
-        // 'engine:<name>': another engine's main list, led by the model last used there (else its default), so a pick
-        // moves the chat after a confirm; 'more:<name>': that engine's more models, back to the list it came from.
-        const more = pane.startsWith('more:');
-        const engine = pane.slice(pane.indexOf(':') + 1);
-        const g = sectionsNow().find((x) => x.engine === engine);
-        const home = engine === shownEngine() ? 'main' : `engine:${engine}`;
-        const back = menuItem('ask-pane-back', () => renderPane(more ? home : 'main'));
-        back.setAttribute('data-ask-pane-back', '');
-        back.appendChild(make('span', null, more && home === 'main' ? '‹ Models' : `‹ ${g ? g.label : 'Models'}`));
-        panel.appendChild(back);
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        if (g) {
-          if (!more) leadWithSetup(g);
-          const split = sectionSplit(g, activeEngine());
-          appendByConnection(more ? split.rest : split.primary, g.engine);
-          if (!more) appendUnavailable(g.engine);
-          if (!more && split.rest.length) {
-            panel.appendChild(make('div', 'ask-pop-divider'));
-            panel.appendChild(moreModelsRow(engine));
-          }
-        }
-      } else if (needsHarness(st.catalog, st.catalog && st.catalog.models, groupOpts())) {
-        // No engine has a model a chat can take (the model button says "Set up a harness"): the harnesses to set up are
-        // the whole menu.
-        appendHarnessRows();
-        if (!panel.childElementCount) panel.appendChild(make('div', 'ask-pop-empty', 'No harness on this machine can run a chat yet.'));
-      } else {
-        // D12 / #943: the shown engine's models under its name (the chat's own is marked); every other engine is one
-        // row that opens its own list, so the menu stays short however many engines have models.
-        const sections = sectionsNow();
-        const shown = shownEngine();
-        const g = sections.find((x) => x.engine === shown);
-        let hasMore = false;
-        // A new chat whose engine has no model (catalog.default null: Claude Code signed out, the Everyday role empty):
-        // the line naming the role to set leads the menu. A chat with a reply keeps its own model.
-        const refused = activeEngine() ? null : engineRefusalText(st.catalog, shown || pickerEngine());
-        if (refused) {
-          const line = make('div', 'ask-pop-empty', refused);
-          line.setAttribute('data-ask-refusal', '');
-          panel.appendChild(line);
-        }
-        if (g) {
-          if (sections.length > 1) panel.appendChild(withMark(make('div', 'ask-pop-group', g.label), g.engine));
-          leadWithSetup(g);
-          const split = sectionSplit(g, activeEngine());
-          appendByConnection(split.primary, g.engine);
-          appendUnavailable(g.engine);
-          hasMore = split.rest.length > 0;
-        }
-        const others = sections.filter((x) => x !== g);
-        if (others.length || anyHarnessNow()) panel.appendChild(make('div', 'ask-pop-divider'));
-        for (const o of others) {
-          const engineRow = menuItem('ask-engine-row', () => renderPane(`engine:${o.engine}`));
-          engineRow.setAttribute('data-ask-engine-group', o.engine);
-          engineRow.appendChild(make('span', null, o.label));
-          withMark(engineRow, o.engine);
-          engineRow.appendChild(make('span', 'ask-pop-row-chev', '›'));
-          panel.appendChild(engineRow);
-        }
-        if (anyHarnessNow()) {
-          const harnessRow = menuItem('ask-more-harnesses', () => renderPane('harnesses'));
-          harnessRow.setAttribute('data-ask-more-harnesses', '');
-          harnessRow.appendChild(make('span', null, 'More harnesses'));
-          harnessRow.appendChild(make('span', 'ask-pop-row-chev', '›'));
-          panel.appendChild(harnessRow);
-        }
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        const noEffort = !!catalogEntry(st.picker.model)?.noEffort;
-        const effortRow = menuItem('ask-effort-row', noEffort ? null : () => renderPane('effort'));
-        effortRow.setAttribute('data-ask-effort-row', '');
-        effortRow.appendChild(make('span', null, 'Effort'));
-        if (noEffort) {
-          // The model's provider refused a reasoning effort; worca leaves it out of the request.
-          effortRow.disabled = true;
-          effortRow.title = 'This model takes no reasoning effort, so none is sent.';
-          effortRow.appendChild(make('span', 'ask-pop-row-value', 'not supported'));
-        } else {
-          effortRow.appendChild(make('span', 'ask-pop-row-value', st.picker.effort));
-          effortRow.appendChild(make('span', 'ask-pop-row-chev', '›'));
-        }
-        panel.appendChild(effortRow);
-        if (hasMore) panel.appendChild(moreModelsRow(shown));
-      }
-      focusFirst();
-    };
-    // What we have paints at once; the refetch repaints the main pane if it is still showing.
-    const had = st.catalog;
-    loadCatalog({ fresh: true }).then((c) => {
-      if (c === had || !st.popover || st.popover.panel !== panel) return;
-      // The effort pane repaints only when the refresh changed what it lists (a dropped model fell back): a repaint moves focus.
-      if (shownPane === 'main' || shownPane === 'harnesses' || (shownPane === 'effort' && effortKeyNow() !== effortPaneKey)) renderPane(shownPane);
-    });
-    renderPane('main');
-  }
-
-  // ---- MCP picker (MCP registry §9.4) -----------------------------------------
-  const MCP_ROUTE_LABEL = { pinned: 'pinned', page: 'this page', worktree: 'open worktree' };
-  const mcpOffOf = (v) => ({
-    sets: v && Array.isArray(v.sets) ? [...v.sets] : [],
-    members: v && Array.isArray(v.members) ? [...v.members] : [],
-  });
-
-  /** One POST /api/ask/mcp-preview per tick, whatever asked for it; only while the sheet is open. */
-  function scheduleMcpRefresh() {
-    if (st.mcp.queued || st.destroyed || !st.open) return;
-    st.mcp.queued = true;
-    Promise.resolve().then(refreshMcp);
-  }
-
-  async function refreshMcp() {
-    st.mcp.queued = false;
-    const gen = ++st.mcp.gen;
-    const body = {
-      context: scopedContext(pageContext()),
-      mcpOff: st.mcp.off,                       // the client holds the choices: they override the stored ones
-      ...(st.picker.model ? { model: st.picker.model } : {}),
-      ...(st.threadId ? { threadId: st.threadId } : {}),
-    };
-    let data = null;
-    try {
-      const r = await fetch('/api/ask/mcp-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      data = r && r.ok ? await r.json() : null;
-    } catch { data = null; }
-    if (gen !== st.mcp.gen || st.destroyed) return;
-    st.mcp.failed = !(data && Array.isArray(data.sets));
-    st.mcp.preview = st.mcp.failed ? null : data;
-    const p = st.mcp.preview;
-    // A failed preview leaves the chip as it was (the open picker says so): the user can reopen it to retry.
-    // Every chat starts the sets' MCP servers its engine can attach, and their skills.
-    if (p) el.mcpBtn.hidden = !p.sets.some((x) => x.members > 0 || (x.skills || 0) > 0);
-    const n = p ? p.started + ((p.skills && p.skills.started) || 0) : 0;
-    el.mcpBtnLabel.textContent = p ? String(n) : '?';
-    const name = p ? `Sets for this chat: ${n} start next turn` : 'Sets for this chat';
-    el.mcpBtn.setAttribute('aria-label', name);
-    setTip(el.mcpBtn, name);
-    if (el.fitBar) el.fitBar();
-    if (st.mcp.render) st.mcp.render();
-  }
-
-  /** Save the choices: every message carries them; once a thread exists they are also PATCHed (card-event turns and
-   *  reloads read the stored value) — one PATCH at a time, in toggle order, since two in flight can land out of order. */
-  function patchMcpOff(tid, value) {
-    const body = JSON.stringify({ mcpOff: value });
-    st.mcp.saving = st.mcp.saving
-      .then(() => fetch(`/api/ask/threads/${tid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }))
-      .catch(() => { /* the picker keeps the choice; the next message carries it */ });
-  }
-  function setMcpOff(next) {
-    st.mcp.off = next;
-    if (st.threadId) patchMcpOff(st.threadId, next);
-    if (st.mcp.render) st.mcp.render();          // the switch moves now; the counts follow the preview
-    scheduleMcpRefresh();
-  }
-  const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-
-  function mcpSwitch(on, label, onToggle, focusKey) {
-    const b = make('button', `switch ask-mcp-switch${on ? ' on' : ''}`);
-    b.dataset.mcpKey = focusKey;
-    b.type = 'button';
-    b.setAttribute('role', 'menuitemcheckbox');
-    b.setAttribute('aria-checked', String(on));
-    b.setAttribute('aria-label', label);
-    b.tabIndex = -1;
-    b.addEventListener('click', onToggle);
-    return b;
-  }
-
-  function mcpManageItem(text, hash) {
-    const item = menuItem('ask-mcp-manage', () => {
-      closePopover({ focusTrigger: false });        // the route hides the page; the picker goes first
-      goToPage(hash);
-    });
-    item.dataset.mcpKey = 'manage';                 // a re-render keeps focus on the footer too
-    item.appendChild(make('span', null, text));
-    return item;
-  }
-
-  /** Skills registry §6.8: a level-1 set row's small line — "2 servers · 1 skill · pinned". */
-  function setSummary(x) {
-    const route = x.routes[0]?.route;               // the resolver sorts a set's routes by rank
-    return [x.members ? plural(x.members, 'server') : '', x.skills ? plural(x.skills, 'skill') : '',
-      x.group === 'set' && route ? MCP_ROUTE_LABEL[route] || route : ''].filter(Boolean).join(' · ');
-  }
-  /** One level-2 membership: a live switch (started, or switched off in this chat), else a disabled row with its reason
-   *  (§5.7 wording: choices muted, problems amber). `key` is the membership key mcpOff.members holds. */
-  function pickerMember(panel, set, setOff, { name, key, skip, why, problem }) {
-    if (skip && skip.reason !== 'chat-off') {
-      const item = menuItem(`ask-mcp-member is-skipped${problem ? ' is-problem' : ''}`);
-      item.disabled = true;
-      item.appendChild(make('span', 'ask-model-name', name));
-      item.appendChild(make('span', 'ask-pop-row-value', why));
-      panel.appendChild(item);
-      return;
-    }
-    const row = make('div', 'ask-mcp-row');
-    row.setAttribute('role', 'none');
-    row.appendChild(make('span', 'ask-mcp-copy', name));
-    const sw = mcpSwitch(!setOff && !st.mcp.off.members.includes(key), name,
-      () => setMcpOff({ ...st.mcp.off, members: toggle(st.mcp.off.members, key) }), `member:${key}`);
-    if (setOff) { sw.disabled = true; sw.title = `${set.name} is off in this chat`; }   // the whole set is off
-    row.appendChild(sw);
-    panel.appendChild(row);
-  }
-  // Switches first, then the disabled rows (Appendix B 10, P4); by the name each shows.
-  const memberOrder = (a, b) => (Number(!!a.skip && a.skip.reason !== 'chat-off') - Number(!!b.skip && b.skip.reason !== 'chat-off'))
-    || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  const layerLine = (sk) => `skills from sets not loaded: ${sk.layer.text || sk.layer.blocked}`;
-
-  function openMcpPopover(trigger) {
-    const panel = openPopover({ panelClass: 'ask-pop-mcp', trigger, build: () => {}, onClose: () => { st.mcp.render = null; } });
-    if (!panel) return;
-    let pane = null;                                // null = level 1; else the set id drilled into
-    let first = true;
-    const render = (focusKey = null) => {
-      const p = st.mcp.preview || { sets: [], copies: [], skipped: [] };
-      const sk = p.skills || { mounted: [], skipped: [], started: 0, layer: { blocked: null, text: null } };
-      // A re-render (a toggle, a preview landing) keeps keyboard focus on the same control.
-      const keep = focusKey ?? (panel.contains(doc.activeElement) ? doc.activeElement.dataset.mcpKey || '' : null);
-      panel.replaceChildren();
-      const set = pane ? p.sets.find((x) => x.id === pane) : null;
-      if (pane && set) {
-        // Level 2: one row per membership of the set; a skipped one is a disabled row with its reason.
-        const back = menuItem('ask-pane-back', () => { const from = pane; pane = null; render(`drill:${from}`); });
-        back.setAttribute('data-ask-pane-back', '');
-        back.appendChild(make('span', null, `‹ ${set.name}`));
-        panel.appendChild(back);
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        const setOff = st.mcp.off.sets.includes(set.id);
-        const servers = [
-          ...p.copies.filter((c) => c.setId === set.id).map((c) => {
-            const note = mcpCopyNote(p, c);                                     // §4.4 name provisional, §5.6 withheld tools
-            return { name: note ? `${c.name} · ${note}` : c.name, key: `${set.id}|${c.serverId}`, skip: null };
-          }),
-          ...p.skipped.filter((x) => x.setId === set.id).map((x) => {
-            const v = mcpSkipView(x);                                           // §5.7 in the New Pipeline picker's wording
-            return { name: v.name, key: `${set.id}|${x.serverId}`, skip: x, why: v.why, problem: v.problem };
-          }),
-        ].sort(memberOrder);
-        // Skills registry §6.8: then the set's skills; a blocked layer (§2b-14) lists none — one muted line, P4's rule.
-        const blocked = !!(sk.layer && sk.layer.blocked);
-        const skills = blocked ? [] : [
-          ...sk.mounted.filter((m) => m.setId === set.id).map((m) => ({ name: m.qualifiedName, key: `${set.id}|${m.id}`, skip: null })),
-          ...sk.skipped.filter((x) => x.setId === set.id).map((x) => {
-            const v = skillSkipView(x);                                         // P4's New Pipeline wording (needs-consent: "off — …")
-            return { name: v.name, key: `${set.id}|${x.skillId}`, skip: x, why: v.why, problem: x.problem === true };
-          }),
-        ].sort(memberOrder);
-        const hasSkills = skills.length > 0 || (blocked && (set.skills || 0) > 0);
-        if (hasSkills && servers.length) panel.appendChild(make('div', 'ask-pop-caption', 'Servers'));
-        for (const m of servers) pickerMember(panel, set, setOff, m);
-        if (hasSkills) {
-          panel.appendChild(make('div', 'ask-pop-caption', 'Skills'));
-          if (blocked) panel.appendChild(make('div', 'ask-pop-empty', layerLine(sk)));
-          for (const m of skills) pickerMember(panel, set, setOff, m);
-        }
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        panel.appendChild(mcpManageItem(`Manage in Connectors › ${set.name}`, `#connectors/sets/${encodeURIComponent(set.id)}`));
-      } else {
-        pane = null;
-        // Level 1: one row per set in play, in the resolver's picker order (General, user sets by rank, Team).
-        for (const x of p.sets) {
-          const row = make('div', 'ask-mcp-row');
-          row.setAttribute('role', 'none');
-          row.appendChild(mcpSwitch(!st.mcp.off.sets.includes(x.id), x.name,
-            () => setMcpOff({ ...st.mcp.off, sets: toggle(st.mcp.off.sets, x.id) }), `set:${x.id}`));
-          const drill = menuItem('ask-mcp-set', () => { pane = x.id; render(); });
-          drill.dataset.mcpKey = `drill:${x.id}`;
-          const name = make('span', 'ask-model-name', x.name);
-          const summary = setSummary(x);
-          if (summary) name.appendChild(make('small', null, summary));
-          drill.appendChild(name);
-          drill.appendChild(make('span', 'ask-pop-row-value', `${x.started + (x.startedSkills || 0)}/${x.members + (x.skills || 0)}`));
-          drill.appendChild(make('span', 'ask-pop-row-chev', '›'));
-          row.appendChild(drill);
-          panel.appendChild(row);
-        }
-        // Before the first preview lands, or when it failed: say so rather than show an empty menu.
-        if (!p.sets.length) panel.appendChild(make('div', 'ask-pop-empty', st.mcp.failed ? 'Could not load the sets. Reopen to retry.' : !st.mcp.preview ? 'Loading…' : 'No sets in play.'));
-        // Skills registry §4.1: a host whose Claude Code refuses --plugin-dir mounts no skill — one muted line.
-        if (sk.layer && sk.layer.blocked) panel.appendChild(make('div', 'ask-pop-empty', layerLine(sk)));
-        panel.appendChild(make('div', 'ask-pop-divider'));
-        panel.appendChild(mcpManageItem('Manage on the Connectors page', '#connectors'));
-      }
-      if (first || keep !== null) {
-        const items = menuItems(panel);
-        const f = items.find((x) => keep && x.dataset.mcpKey === keep) || items[0];
-        if (f) { f.tabIndex = 0; try { f.focus(); } catch { /* ignore */ } }
-      }
-      first = false;
-    };
-    st.mcp.render = render;
-    render();
-    scheduleMcpRefresh();
-  }
-
-  // ---- scope selector (#397) ------------------------------------------------
+  // ---- the page beside the chat (its scope menu: chat/scope-menu.mjs) -------
   /** Ask worca beside the page: what a message (and the MCP preview) says about the page — the page context minus the
    *  chips the person left out (ask-page-chips.mjs withoutChips), read at send time. */
   function pageContext() {
@@ -4012,227 +2791,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return c;
   }
 
-  /** Per-field merge: the page context's TARGET keys never ride (CONTRACT §4); view/run/diff-file context still
-   *  follow the page. A pin adds its one key. No project sends pinned:false and no page target, so the server never
-   *  resurrects a stale thread pin over an explicit choice. */
-  function scopedContext(page) {
-    const ctx = { ...page };
-    delete ctx.projectDir;
-    delete ctx.projectKey;
-    delete ctx.workspaceId;
-    delete ctx.projectSource;                     // the fallback tag goes with the target keys (MCP registry §9.1)
-    if (!st.scope.pinned) return { ...ctx, pinned: false };
-    ctx.pinned = true;
-    if (st.scope.projectKey) ctx.projectKey = st.scope.projectKey;
-    else if (st.scope.workspaceId) ctx.workspaceId = st.scope.workspaceId;
-    return ctx;
-  }
-
-  function updateScopeButton() {
-    if (!el.scopeLabel) return;
-    const label = st.scope.pinned
-      ? (st.scope.label || st.scope.projectKey || st.scope.workspaceId)
-      : NO_PROJECT_LABEL;
-    el.scopeLabel.textContent = label;
-    el.scopeBtn.setAttribute('aria-label', `Chat scope: ${label}`);
-    setTip(el.scopeBtn, `Chat scope: ${label}`);
-    const kind = scopeKind(st.scope);
-    const drawn = kind === 'none' ? 'unset' : kind;   // the bar's no-project icon is the dashed folder
-    if (drawn !== el.scopeIcoKind) {
-      const ico = scopeIcon(doc, drawn, 16);
-      el.scopeIco.replaceWith(ico);
-      el.scopeIco = ico;
-      el.scopeIcoKind = drawn;
-    }
-    el.scopeBtn.classList.toggle('is-pinned', st.scope.pinned);
-    el.scopeBtn.classList.toggle('is-bare', !st.scope.pinned);
-    if (el.fitBar) el.fitBar();
-    onToolScope();
-    if (st.ext && typeof st.ext.onScope === 'function') { try { st.ext.onScope(scopeProjectKey()); } catch { /* the view's own trouble */ } }
-  }
-
-  /** A pick in the scope pill is the person's: a new chat stops following the page (Ask worca beside the page, L3). */
-  function pickScope(next) {
-    const same = !!next.pinned === st.scope.pinned && (next.projectKey || null) === st.scope.projectKey && (next.workspaceId || null) === st.scope.workspaceId;
-    if (same) { applyPickedScope(next); return; }
-    closePopover({ focusTrigger: false });
-    void guardedScope(() => applyPickedScope(next), next);
-  }
-  function applyPickedScope(next) {
-    st.scopeFollowsPage = false;
-    setScope(next);
-  }
-  /** `persist:false` sends no PATCH (the server stored it already); `focus:false` neither closes popovers nor focuses
-   *  the composer (the panel API and server switches never move the focus). */
-  function setScope(next, { persist = true, focus = true } = {}) {
-    st.scope = {
-      pinned: !!next.pinned,
-      projectKey: next.projectKey || null,
-      workspaceId: next.workspaceId || null,
-      label: next.label || null,
-    };
-    updateScopeButton();
-    scheduleMcpRefresh();
-    void recheckAttached();          // the features are read against the new scope: foreign ones become wrong_scope
-    if (focus) {
-      closePopover({ focusTrigger: false });
-      focusComposer();
-    }
-    // Persist on the thread so the pin survives reload with no message sent. A
-    // brand-new chat has no row yet — the first message's context (pinned:true)
-    // persists it then instead.
-    if (!persist || !st.threadId) return;
-    const id = st.threadId;
-    const scope = st.scope.pinned
-      ? (st.scope.projectKey ? { pinned: true, projectKey: st.scope.projectKey } : { pinned: true, workspaceId: st.scope.workspaceId })
-      : { pinned: false };
-    // SEAMS S39: a PATCH refused while a reply runs (409 TURN_IN_FLIGHT) keeps the pick: a resync of this chat does not
-    // undo it, and the next send carries it (a message's explicit pinned is authoritative, P4a S4).
-    Promise.resolve()
-      .then(() => fetch(`/api/ask/threads/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) }))
-      .then((r) => {
-        if (r && r.ok) { if (st.scopeHeld === id) st.scopeHeld = null; return; }
-        if (r && r.status === 409) return r.json().then((b) => { if (b && b.code === 'TURN_IN_FLIGHT' && st.threadId === id) st.scopeHeld = id; }, () => {});
-      })
-      .catch(() => { /* the next message carries the scope in its context anyway */ });
-  }
-
-  /** The panel API's and the card ctx's setScope (CONTRACT §4): `{ pinned:false }` | `{ pinned:true, projectKey,
-   *  label? }` | `{ pinned:true, workspaceId, label? }`. PATCHes an existing chat and never moves the focus; false (and
-   *  nothing changes) for any other shape, or after destroy(). */
-  function setScopeFromApi(scope) {
-    if (st.destroyed || !scope || typeof scope !== 'object' || typeof scope.pinned !== 'boolean') return false;
-    const next = scopeFromContext(scope);
-    if (scope.pinned === true && !next.pinned) return false;
-    const label = typeof scope.label === 'string' && scope.label ? scope.label : null;
-    st.scopeFollowsPage = false;                  // a scope app.js set (a project just added) is a pick too
-    setScope({ ...next, label }, { focus: false });
-    if (next.pinned && !label) resolveScopeLabel();
-    return true;
-  }
-
-  /** Restore the selector from a stored thread context (loadThread / reopen). */
-  function applyThreadScope(context) {
-    // S41: the stored context reads as the server reads it (a row without pinned names its scope by key).
-    st.scope = { ...scopeFromContext(context), label: null };
-    updateScopeButton();          // the raw key shows until the name resolves
-    if (st.scope.pinned) resolveScopeLabel();
-    void recheckAttached();
-  }
-
-  /** A scope the server already stored (an ask-scope frame, a send's 202 after a link switched the chat): the pill
-   *  follows with no PATCH, so the next send keeps it. */
-  function applyServerScope(scope, rawLabel) {
-    const label = typeof rawLabel === 'string' && rawLabel ? rawLabel : null;
-    st.scopeHeld = null;                                    // S39: the server's switch wins over a held pick
-    setScope({ ...scopeFromContext(scope), label }, { persist: false, focus: false });
-    if (st.scope.pinned && !label) resolveScopeLabel();
-  }
-
-  function resolveScopeLabel() {
-    const want = { projectKey: st.scope.projectKey, workspaceId: st.scope.workspaceId };
-    loadCardOptions().then((opts) => {
-      if (st.destroyed || !st.scope.pinned) return;
-      if (st.scope.projectKey !== want.projectKey || st.scope.workspaceId !== want.workspaceId) return;
-      const p = want.projectKey ? opts.projects.find((x) => x && x.key === want.projectKey) : null;
-      const w = want.workspaceId ? opts.workspaces.find((x) => x && x.id === want.workspaceId) : null;
-      st.scope.label = (p && p.name) || (w && (w.name || w.id)) || null;
-      updateScopeButton();
-    });
-  }
-
-  function openScopePopover(trigger) {
-    const caption = (text) => {
-      const c = make('div', 'ask-pop-caption', text);
-      c.setAttribute('role', 'presentation');
-      return c;
-    };
-    const divider = () => {
-      const d = make('div', 'ask-pop-divider');
-      d.setAttribute('role', 'separator');
-      return d;
-    };
-    const panel = openPopover({
-      panelClass: 'ask-pop-scope',
-      trigger,
-      onClose: () => trigger.setAttribute('aria-expanded', 'false'),
-      build: (p) => { p.appendChild(caption('Chat scope')); },
-    });
-    if (!panel) return;
-    panel.setAttribute('aria-label', 'Chat scope');
-    trigger.setAttribute('aria-expanded', 'true');
-    loadCardOptions().then((opts) => {
-      if (!st.popover || st.popover.panel !== panel) return;
-      // A radio row: the line icon, the text, then the fixed check slot, ✓ on the pick only, so the chips line up on
-      // every row (aria-checked carries the pick for screen readers).
-      const radio = (cls, on, kids, onPick) => {
-        const it = menuItem(`ask-scope-item ${cls}`, onPick);
-        it.setAttribute('role', 'menuitemradio');
-        it.setAttribute('aria-checked', on ? 'true' : 'false');
-        for (const k of kids) it.appendChild(k);
-        const slot = make('span', 'ask-scope-check');
-        slot.setAttribute('aria-hidden', 'true');
-        if (on) {
-          const check = checkMark(doc);
-          check.setAttribute('aria-hidden', 'true');
-          slot.appendChild(check);
-        }
-        it.appendChild(slot);
-        return it;
-      };
-      // The name (and its kind chip, when it has one) on one line, an optional sub-line under it.
-      const col = (name, chip, sub) => {
-        const c = make('span', 'ask-scope-col');
-        const line = make('span', 'ask-scope-line');
-        line.appendChild(make('span', 'ask-model-name', name));
-        if (chip) line.appendChild(chip);
-        c.appendChild(line);
-        if (sub) c.appendChild(make('span', 'ask-scope-sub', sub));
-        return c;
-      };
-      panel.appendChild(radio('ask-scope-none', !st.scope.pinned,
-        [scopeIcon(doc, 'none', 14), make('span', 'ask-model-name', NO_PROJECT_LABEL)],
-        () => pickScope({ pinned: false })));
-      const projects = opts.projects.filter((p) => p && p.key);
-      if (projects.length) {
-        panel.appendChild(divider());
-        panel.appendChild(caption('Projects'));
-        for (const p of projects) {
-          const it = radio('ask-scope-proj', st.scope.pinned && st.scope.projectKey === p.key, [
-            scopeIcon(doc, 'project', 14),
-            col(p.exists === false ? `${p.name} (missing)` : p.name, kindChip(doc, projectKind(p)), p.displayPath || p.path),
-          ], () => pickScope({ pinned: true, projectKey: p.key, label: p.name }));
-          if (p.path) it.title = p.path;          // the absolute path; the sub-line shows displayPath (S22), as text only
-          panel.appendChild(it);
-        }
-      }
-      const workspaces = opts.workspaces.filter((w) => w && w.id);
-      if (workspaces.length) {
-        panel.appendChild(divider());
-        panel.appendChild(caption('Workspaces'));
-        for (const w of workspaces) {
-          panel.appendChild(radio('ask-scope-ws', st.scope.pinned && st.scope.workspaceId === w.id, [
-            scopeIcon(doc, 'workspace', 14),
-            col(w.name || w.id, null, null),
-          ], () => pickScope({ pinned: true, workspaceId: w.id, label: w.name || w.id })));
-        }
-      }
-      // Add project… opens the app's Add project dialog (chatDeps.openAddProject, read at call time; SEAMS S19).
-      if (chatDeps && typeof chatDeps.openAddProject === 'function') {
-        panel.appendChild(divider());
-        const add = menuItem('ask-scope-item ask-scope-add', () => {
-          closePopover({ focusTrigger: false });
-          chatDep('openAddProject');
-        });
-        add.appendChild(scopeIcon(doc, 'add', 14));
-        add.appendChild(make('span', 'ask-model-name', 'Add project…'));
-        panel.appendChild(add);
-      }
-      const first = menuItems(panel)[0];
-      if (first) { first.tabIndex = 0; try { first.focus(); } catch { /* ignore */ } }
-    });
-  }
-
   // ---- worktrees (P4 §10) ---------------------------------------------------
   function setWorktrees(list) {
     const ids = (l) => l.map((w) => w && w.worktreeId).join(',');
@@ -4260,19 +2818,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       });
   }
 
-  /** DELETE `url`; a refusal or a network failure raises an error toast in this panel's own
+  /** DELETE `url`; a refusal (`title`) or a network failure (`lost`) raises an error toast in this panel's own
    *  document (#555). Returns true only when the server accepted it. */
-  async function deleteOrReport(url, title, key, subject = null) {
-    let detail = '';
-    try {
-      const res = await fetch(url, { method: 'DELETE' });
-      if (res.ok) return true;
-      const data = await res.json().catch(() => ({}));
-      detail = (data && data.error) || `request failed (${res.status})`;
-    } catch (e) {
-      detail = (e && e.message) || 'network error';
-    }
-    notify({ tone: 'err', title, detail, key, subject }, { doc });
+  async function deleteOrReport(url, title, lost, key, subject = null) {
+    const { ok, status, data } = await jsonResult('DELETE', url, null, { fetch });
+    if (ok) return true;
+    notify({ tone: 'err', title: failedTitle(status, title, lost), detail: status ? data.error || `request failed (${status})` : refusalText(0), key, subject }, { doc });
     return false;
   }
 
@@ -4284,7 +2835,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) return;
-    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`, chatSubject(st.threadId));
+    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', 'The worktree may not have been removed', `ask-wt-del-${w.worktreeId}`, chatSubject(st.threadId));
     await refreshWorktrees();   // the refetch shows the truth either way
   }
 
@@ -4358,7 +2909,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function newThread({ focus = true } = {}) {
     stopVoice();
     st.voiceSent = null;                // a merge never replaces a message of another chat
-    loadGen += 1;                       // a load still in flight must not resurrect the old thread
+    st.loadGen += 1;                    // a load still in flight must not resurrect the old thread
     st.threadId = null;
     st.wantThread = null;               // home: a new chat
     swapDraft(NEW_CHAT);
@@ -4405,7 +2956,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) { back(); return; }
-    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`, chatSubject(t.id)))) { back(); return; }
+    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', 'The chat may not have been deleted', `ask-thread-del-${t.id}`, chatSubject(t.id)))) { back(); return; }
     if (readStoredThread() === t.id) storeThread(null);
     st.askedIn.delete(t.id);                         // a stopped turn's late reply never lights the Chat row for it
     if (st.unread && st.unreadThread === t.id) setUnread(false);   // the dot never points at a chat that is gone (as ask-history-cleared)
@@ -4423,8 +2974,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } else back();
   }
 
-  // ---- stubs the later tasks replace wholesale ------------------------------
-  // ---- transcript (spec §10.5) ---------------------------------------------
+  // ---- what a message is made of: its files, notices and dividers (chat/transcript.mjs places them) ---------------
   function buildAttachmentPill(b) {
     // #398: an image attachment renders as a thumbnail served by the download
     // route (sniff-verified mime, inline disposition); everything else keeps the
@@ -4574,7 +3124,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   // ---- Workflow card (spec §8.3, mockup 2026-09-05 §A-§C, plan PD4/PD7/PD12-15) ---------------------------------
   const TUNABLE_KEYS = ['model', 'effort', 'fanOut', 'askQuestions'];
-  /** The answer's `nodes`: a DIFF against the proposal (the qpanel's rule, app.js renderWorkflowBody). */
+  /** The answer's `nodes`: a DIFF against the proposal (the qpanel's rule, runs/question-panel.mjs renderWorkflowBody). */
   function diffNodes(base, edits) {
     const nodes = {};
     for (const [id, sel] of Object.entries(edits || {})) {
@@ -4753,7 +3303,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         for (const m of models) {
           const item = menuItem(`ask-model-item${m.id === cur().model ? ' on' : ''}`, () => {
             const list = effortsOf(m.id);
-            const keep = list.includes(cur().effort) ? cur().effort : (list[1] || list[0] || '');   // the qpanel's rule (app.js buildTunablesTable)
+            const keep = list.includes(cur().effort) ? cur().effort : (list[1] || list[0] || '');   // the qpanel's rule (runs/question-panel.mjs buildTunablesTable)
             set({ model: m.id, effort: keep });
             closePopover({ focusTrigger: true });
           });
@@ -4821,12 +3371,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return out;
   }
 
-  // ---- card cache: ONE element per card id, rebuilt only on a STATE change (V7 for run cards; every state for
-  // workflow cards AND run progress cards, whose graph mount + ResizeObserver must not be re-created on each
-  // streaming re-render, PD15 / D10).
-  /** A block that renders as the live run progress card: a track_run card, or a run proposal the user started.
-   *  A `failed` proposal WITH a runId is a run that errored after launch — still the card; without one it is a
-   *  rejected proposal and stays the stub. */
   // ---- extension cards (worca Chat CONTRACT §2, ui/public/chat/extensions.mjs) --------------------------------
   /** Call a chatDeps member at CALL time: app.js passes one mutable object and later plans reassign its members
    *  (P5 openArtifact, P2 openShipIt), so a card built before a swap reaches the new function. */
@@ -4992,7 +3536,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     let res;
     try {
       res = await fetch('/api/run-sequences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    } catch (err) { return { ok: false, error: 'network error', cause: err }; }
+    } catch (err) { return { ok: false, status: 0, error: UNREACHABLE_DETAIL, cause: err }; }
     let out = null;
     try { out = await res.json(); } catch { out = null; }
     if (res.ok) return { ok: true, id: out && out.id };
@@ -5111,6 +3655,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return handle && handle.statesInPlace === true ? blockRev(block) : cardRev(block);
   }
 
+  /** A block that renders as the live run progress card: a track_run card, or a run proposal the user started.
+   *  A `failed` proposal WITH a runId is a run that errored after launch — still the card; without one it is a
+   *  rejected proposal and stays the stub. */
   function isProgressBlock(block) {
     const card = block.card || {};
     if (card.type === PROGRESS_CARD_TYPE) return true;
@@ -5118,1423 +3665,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (ASK_COMPOSER_CARD_TYPES.includes(card.type)) return false;   // Ask's draft / graph cards are never run cards
     if (CARD_TYPES.has(card.type) || card.type === COMMAND_CARD_TYPE || card.type === 'workflow' || card.type === 'run-sequence') return false;
     return block.state === 'started' || (block.state === 'failed' && !!block.runId);
-  }
-  // #958: one build per card per reconcile. renderTranscript asks for a card twice (is it away? then the tail paint);
-  // a card the cache never keeps (a terminal proposal) or a stale one must not be built, and disposed, twice.
-  function buildCard(block) {
-    if (!st.cardMemo) return buildCardNow(block);
-    if (!st.cardMemo.has(block.id)) st.cardMemo.set(block.id, buildCardNow(block));
-    return st.cardMemo.get(block.id);
-  }
-  function buildCardNow(block) {
-    if (!st.cardEls) st.cardEls = new Map();
-    const cached = st.cardEls.get(block.id);
-    // CONTRACT §2: a registered builder wins. The built-ins' cache rule: reused while the state holds, rebuilt (the old
-    // entry disposed) when it changes. A registered card's payload may also change while its state holds (P2's
-    // pull-request card fills `card.result`): the handle's blockChanged(block) absorbs it when the handle has one, else
-    // the card is rebuilt. A builder that throws falls back to the built-in card; the entry keeps the builder
-    // (`custom`) and the payload (`rev`), so the fallback is not retried on every render.
-    const custom = registeredCardBuilder(block);
-    // A handle with statesInPlace (plan 05, C10) takes a state change through blockChanged too, so its element and the
-    // focus stay; its revision covers the block, not only its card (Δ2).
-    const inPlace = !!(custom && cached && cached.custom === custom && cached.handle && cached.handle.statesInPlace === true);
-    const rev = custom ? registeredRev(block, inPlace ? cached.handle : null) : '';
-    if (custom && cached && cached.custom === custom && (cached.state === block.state || inPlace)) {
-      if (cached.rev === rev) return cached.el;
-      if (cached.handle && typeof cached.handle.blockChanged === 'function') {
-        let kept = false;
-        try { cached.handle.blockChanged(block); kept = true; } catch (err) { console.warn('[worca] a chat card update failed', err); }
-        if (kept) { cached.state = block.state; cached.rev = rev; return cached.el; }
-      }
-    }
-    if (custom) {
-      let made = null;
-      try { made = custom(block, cardCtx); } catch (err) { console.warn('[worca] a chat card builder failed', err); }
-      if (made && made.el) {
-        if (cached) disposeCardEntry(cached);
-        st.cardEls.set(block.id, { el: made.el, state: block.state, rev: registeredRev(block, made.handle), custom, handle: made.handle || null, dispose: made.dispose || null, animate: !!made.animate, cancelAnim: null, lastW: -1 });
-        if (made.handle && typeof made.handle.tick === 'function') ensureRunTick();
-        return made.el;
-      }
-    }
-    const isWorkflow = !!(block.card && block.card.type === 'workflow');
-    const changeCard = block.card && CHANGE_CARD_TYPES.includes(block.card.type) ? CHANGE_CARD_BUILDERS[block.card.type] : null;
-    const isCommand = !!(block.card && block.card.type === COMMAND_CARD_TYPE);
-    const isComposer = !!(block.card && ASK_COMPOSER_CARD_TYPES.includes(block.card.type));
-    const isScriptApproval = !!(block.card && block.card.type === SCRIPT_APPROVAL_TYPE);
-    const isProgress = isProgressBlock(block);
-    // #911: a command card is built in the mode the gate gives; a changed mode rebuilds it (the dispose below clears its ticker).
-    const sumStale = isCommand && cached && cached.sum !== summariesOn();
-    // Ask's draft cards also change with the cards AROUND them (a newer draft of the key replaces one): rebuilt when
-    // what they show changes, not only their state.
-    const view = isComposer ? composerCards().view(block) : '';
-    if (cached && !sumStale && cached.state === block.state && (cached.view || '') === view && (isWorkflow || changeCard || isCommand || isComposer || isScriptApproval || isProgress || block.state === 'proposed')) return cached.el;
-    if (cached) disposeCardEntry(cached);
-    const built = isWorkflow ? buildWorkflowCard(block, cached)
-      : changeCard ? changeCard(block, cardCtx)
-      : isCommand ? buildCommandCard(block)
-      : isComposer ? composerCards().render(block)
-      : isScriptApproval ? buildScriptApprovalCard(block)
-      : isProgress ? buildProgressCard(block)
-        : closedProposal(block.card) ? { el: make('div', 'ask-card-stub', closedProposalLine(block.card)) }
-        : { el: make('div', 'ask-card-stub', (block.card && (block.card.summary || block.card.title)) || 'Card unavailable') };
-    st.cardEls.set(block.id, { el: built.el, state: block.state, view, rev, custom: custom || null, handle: built.handle || null, dispose: built.dispose || null, animate: !!built.animate, cancelAnim: null, lastW: -1, sum: summariesOn() });
-    if (built.handle && typeof built.handle.tick === 'function') ensureRunTick();
-    return built.el;
-  }
-  function disposeCardEntry(c) {
-    try { if (c.cancelAnim) c.cancelAnim(); } catch { /* ignore */ }
-    try { if (c.dispose) c.dispose(); } catch { /* a dead mount never breaks a render */ }
-  }
-  /** Drop cached card elements whose block is gone (keep = the live ids), or every one. */
-  function pruneCardEls(keep = null) {
-    if (!st.cardEls) return;
-    for (const [id, c] of st.cardEls) {
-      if (keep && keep.has(id)) continue;
-      disposeCardEntry(c);
-      st.cardEls.delete(id);
-    }
-  }
-  /** After a flush: measure the attached graph hosts once per width (jsdom: 0 ⇒ the 702 default) and start a pending build animation.
-   *  A width change DURING a build lands it first (v5): view.relayout re-creates the wire paths, which would drop their `is-hid`
-   *  mid-choreography (measured) — so cancel() (which lands everything) runs before the relayout. A canvas well
-   *  (`handle.well`) never moves a node or rewrites a wire on relayout: its build keeps running. */
-  function relayoutCards() {
-    if (!st.cardEls) return;
-    for (const c of st.cardEls.values()) {
-      if (!c.handle || !c.el.isConnected) continue;
-      // A built-in handle measures its graph host; an extension card's handle (CONTRACT §2) has no `parts` — its element then.
-      const w = (c.handle.parts ? (c.handle.parts.graph && c.handle.parts.graph.clientWidth) : c.el.clientWidth) || 0;
-      if (w !== c.lastW) {
-        if (c.cancelAnim && !c.handle.well) { try { c.cancelAnim(); } catch { /* ignore */ } c.cancelAnim = null; }
-        c.lastW = w;
-        if (typeof c.handle.relayout === 'function') c.handle.relayout(w);
-      }
-      // A canvas well's description footers fill in once the library behind them loads (ask-composer-cards describe):
-      // text only — the footer heights are fixed, so no card moves and a running build keeps its hidden wires.
-      if (st.composerCards && typeof c.handle.setDescriptions === 'function' && c.descAt !== st.composerCards.describedAt()) {
-        c.descAt = st.composerCards.describedAt();
-        c.handle.setDescriptions(st.composerCards.describe);
-      }
-      if (c.animate) { c.animate = false; c.cancelAnim = playAssembly(c.handle, { win, onDone: () => { c.cancelAnim = null; } }); }
-    }
-  }
-
-  /** True while a card whose graph well shows description footers is in the column (relayoutCards fills them in). */
-  function describedGraphShowing() {
-    if (!st.cardEls) return false;
-    for (const c of st.cardEls.values()) if (c.handle && typeof c.handle.setDescriptions === 'function' && c.el.isConnected) return true;
-    return false;
-  }
-
-  /** G6: the card that asks before a draft script runs or a saved one is replaced (workflows/card-views.mjs, shared with
-   *  the Workflows chat). Its click runs or saves on the server and starts the event turn. */
-  function buildScriptApprovalCard(block) {
-    const { h, button } = cardKit(doc, { onChange: () => scheduleFlush() });
-    const wrap = make('div', 'ask-ccard');
-    wrap.dataset.cardId = block.id;
-    wrap.appendChild(scriptApprovalCardView(block, { h, button, onAnswer: async (body) => {
-      try { await postCardJson(block, body); return ''; }
-      catch (err) { return err && err.message === 'turn in flight' ? 'Chat is still replying. Try again once the answer lands.' : (err && err.message) || 'failed'; }
-    } }));
-    return { el: wrap };
-  }
-
-  // ---- command cards (ui/public/ask-command-card.mjs; Ask agent mode, #574) ------------------------------------------
-  /** The gate (#911): the Labs flag and the person's Settings › Chat switch. */
-  function summariesOn() { return flagOn('commandSummaries', doc) && summariseCommands() !== false; }
-  function stopCommand(sid) {
-    return Promise.resolve().then(() => fetch(`/api/terminal/sessions/${encodeURIComponent(sid)}/stop`, { method: 'POST' }))
-      .catch(() => { /* the next frame says what happened */ });
-  }
-  /** One command Ask ran: hydrated once over REST (a reload, a finished block), then live from ask-command frames. */
-  function buildCommandCard(block) {
-    const card = block.card || {};
-    const blockId = String(card.blockId || '');
-    const sum = summariesOn();
-    const handle = createCommandCard({ doc, card, summarise: sum, onStop: stopCommand, onShow: (sid) => showTerminal(sid), expanded: st.commandsOpen.has(blockId), keepInPlace, onToggle: (open) => {
-      if (open) st.commandsOpen.add(blockId); else st.commandsOpen.delete(blockId);
-    },
-    rowOpen: st.commandsRowOpen.has(blockId) ? st.commandsRowOpen.get(blockId) : undefined,
-    onRowToggle: (open) => { st.commandsRowOpen.set(blockId, open); },
-    onTick: () => { const g = st.commandGroupOf.get(blockId); if (g) paintGroupHead(g); } });
-    st.commands.set(blockId, handle);
-    commandCardOf.set(handle, card);
-    const early = st.commandFrames.get(blockId);
-    if (early) {
-      st.commandFrames.delete(blockId);
-      handle.update(early);
-      emitWatch('commands');                                     // the buffered frame's emit could not see this card
-    }
-    const tid = st.threadId;
-    if (!early && tid) {
-      fetch(`/api/ask/threads/${tid}/commands/${encodeURIComponent(blockId)}`)
-        .then((r) => (r && r.ok ? r.json() : null))
-        .catch(() => null)
-        .then((view) => {
-          if (st.destroyed || st.commands.get(blockId) !== handle) return;
-          // A `running` reply may be older than a frame that already landed (even the final one): it only fills an empty card.
-          if (view && typeof view.status === 'string') { if (!handle.view || view.status !== 'running') handle.update(view); }
-          else if (!handle.view) handle.update({ status: 'done', exitCode: null, tail: '' });   // 404/403: the command, an `ended` pill
-          // #911: a reloaded group's words, total and fold (a failure opens it) come from these views too.
-          const g = st.commandGroupOf.get(blockId);
-          if (g) paintGroupHead(g);
-          emitWatch('commands');                                   // a quiet running command sends no frame after a reload
-        });
-    }
-    // No `handle` here: relayoutCards() measures a graph on cached handles, and this card has none.
-    return { el: handle.el, dispose: () => { if (st.commands.get(blockId) === handle) st.commands.delete(blockId); handle.destroy(); } };
-  }
-  /** An ask-command frame: the card's live state. Never a row change, so it never reaches the model. */
-  function applyCommandFrame(view) {
-    if (!view || typeof view.blockId !== 'string') return;
-    const handle = st.commands.get(view.blockId);
-    if (handle) {
-      handle.update(view);
-      const g = st.commandGroupOf.get(view.blockId);
-      if (g) paintGroupHead(g);
-      emitWatch('commands');                                     // after the update: a listener reads runningCommands() now
-      return;
-    }
-    st.commandFrames.set(view.blockId, view);                  // the turn's card block and the first frames race
-    if (st.commandFrames.size > 50) st.commandFrames.delete(st.commandFrames.keys().next().value);
-    emitWatch('commands');
-  }
-
-  /** #911: the group head's words, live total and fold. */
-  function paintGroupHead(g) {
-    const handles = g.ids.map((id) => st.commands.get(id) || {});
-    const run = handles.find((x) => x.view && x.view.status === 'running');
-    g.box.update(handles.map((x) => x.view || null), { live: g.live(), current: run ? run.text || '' : '' });
-  }
-  /** #911: the flag or the person's switch changed: rebuild the command cards in the other mode. */
-  function refreshCommandCards() { if (st.model) { renderTranscript(); scheduleFlush(); } }
-
-  // ---- run lines (chat flow C18: chat/run-line-row.mjs; the panel's one-second tick, the run links) ------------------
-  const RUN_TICK_MS = 1000;
-
-  /** A `progress` block where no builder is registered (the panel harness): the run's one line, as the app draws it.
-   *  Stop reaches the host's run controls (chatDeps.runControls, read at build time). */
-  function buildProgressCard(block) {
-    const controls = chatDeps && chatDeps.runControls && typeof chatDeps.runControls === 'object' ? chatDeps.runControls : null;
-    return buildRunLineCard(block, cardCtx, { controls, runStore, ...(typeof now === 'function' ? { now } : {}) });
-  }
-  /** The cached cards whose handle takes the panel's run tick (a run's line: the proposal card's, a sequence's, a
-   *  progress block's), on screen. */
-  function tickedCards() {
-    const out = [];
-    if (!st.cardEls) return out;
-    for (const c of st.cardEls.values()) if (c.handle && typeof c.handle.tick === 'function') out.push(c);
-    return out;
-  }
-  /** The chat's run links moved (a first `state` reveals the pipeline id; a resume moves the live id), or the chat was
-   *  loaded again (`reread`: a thread load, a reconnect, the page shown again): every run line takes them. */
-  function repaintProgressCards({ hydrate = false } = {}) {
-    st.runPoked = false;
-    for (const c of tickedCards()) {
-      if (!c.el.isConnected || typeof c.handle.linkChanged !== 'function') continue;
-      try { c.handle.linkChanged(hydrate); } catch (err) { console.warn('[worca] a run line failed to repaint', err); }
-    }
-  }
-  /** The one-second tick of every run line (the row owns no timer): started when a card that takes it is built, ended
-   *  when none is left. */
-  function ensureRunTick() {
-    if (st.runTick || st.destroyed) return;
-    // Bare setInterval, unref'd — the startElapsed() precedent (a jsdom window timer has no unref()).
-    st.runTick = setInterval(onRunTick, RUN_TICK_MS);
-    if (st.runTick && typeof st.runTick.unref === 'function') st.runTick.unref();
-  }
-  function onRunTick() {
-    const cards = st.destroyed ? [] : tickedCards();
-    if (!cards.length) { if (st.runTick) { clearInterval(st.runTick); st.runTick = null; } return; }
-    if (!st.open) return;                                       // the tick idles behind a closed panel; openPage() catches up
-    for (const c of cards) {
-      // A page hidden by app.js (the `.hidden` class) or a hidden host: no clock to move, no run to read.
-      if (!c.el.isConnected || c.el.closest('.hidden, [hidden]')) continue;
-      try { c.handle.tick(); } catch (err) { console.warn('[worca] a run line tick failed', err); }
-    }
-  }
-
-  /** A tool row's name and args. Worca's own tools drop their `mcp__worca__` prefix (list_projects), built-ins keep
-   *  their name (Read, Grep). The special cases keep their own args: a registry copy's tool (MCP registry §9.7) is
-   *  named `<copy> · <tool>`; a set skill (skills registry §4.4) shows its qualified name (and its args); a script
-   *  tool (§9.3) its key and outcome — its input is a whole program, so the JSON is worth nothing there. */
-  function toolLine(block) {
-    const mcp = parseMcpToolName(block.name);
-    if (mcp && mcp.server !== 'worca') return { name: `${mcp.server} · ${mcp.tool}`, args: toolArgs(block.input), mcp: true };
-    if (block.name === 'Skill' && block.input && typeof block.input.skill === 'string') {
-      const args = typeof block.input.args === 'string' && block.input.args ? block.input.args : '';
-      return { name: block.name, args: args ? `${block.input.skill} · ${args}` : block.input.skill, mcp: false };
-    }
-    const short = String(block.name || '').replace(/^mcp__worca__/, '');
-    const script = scriptToolLine(short, block);
-    return { name: short, args: script ? script.target : toolArgs(block.input), mcp: false };
-  }
-
-  function toolRow(block) {
-    const rowEl = make('div', 'ask-tool-row');
-    rowEl.dataset.minLevel = 'advanced';            // what the assistant ran, step by step
-    rowEl.appendChild(make('span', `ask-tool-dot${block.status === 'running' ? ' is-running' : block.status === 'error' ? ' is-error' : ''}`));
-    // The name and the args flow as one text, clamped to two lines by CSS (.ask-tool-target); the hover holds it all.
-    const { name, args, mcp } = toolLine(block);
-    const text = make('span', 'ask-tool-target');
-    text.appendChild(make('span', mcp ? 'ask-tool-name ask-tool-mcp' : 'ask-tool-name', name));
-    if (args) text.append(' ', make('span', 'ask-tool-args', args));
-    text.title = args ? `${name} ${args}` : name;
-    rowEl.appendChild(text);
-    const note = block.status === 'error' ? 'error' : block.status === 'running' ? '…' : fmtElapsed(block.durationMs);
-    rowEl.appendChild(make('span', 'ask-tool-note', note || ''));
-    return rowEl;
-  }
-
-  function agentRow(block) {
-    const wrap = make('div', 'ask-agent');
-    const rowEl = make('button', 'ask-agent-row');
-    rowEl.type = 'button';
-    rowEl.appendChild(make('span', `ask-dot${block.status === 'running' ? ' ask-dot-run' : block.status === 'done' ? ' ask-dot-done' : ''}`));
-    rowEl.appendChild(make('span', 'ask-agent-name', block.label || block.type || 'agent'));
-    rowEl.appendChild(make('span', 'ask-agent-model', block.model || ''));
-    const fillEl = make('span', 'ask-agent-tokens', fmtCtx(block.ctx, block.ctxWindow) || fmtTokens(block.tokens) || '');
-    const level = ctxLevel(block.ctx, block.ctxWindow);             // null without a window: no colour, as before
-    if (level === 'warn' || level === 'high') fillEl.classList.add(`is-ctx-${level}`);
-    const fillTitle = Number.isInteger(block.ctxWindow) ? ctxTitle(block.ctx, block.ctxWindow) : null;
-    if (fillTitle) fillEl.title = fillTitle;
-    rowEl.appendChild(fillEl);
-    rowEl.appendChild(make('span', 'ask-agent-cost', Number.isFinite(block.costUsd) ? `≈${fmtUsd(block.costUsd)}` : ''));
-    rowEl.appendChild(make('span', `ask-agent-status${block.status === 'done' ? ' is-done' : ''}`, block.status || ''));
-    rowEl.addEventListener('click', () => {
-      if (st.expandedAgents.has(block.id)) st.expandedAgents.delete(block.id);
-      else st.expandedAgents.add(block.id);
-      const found = st.model && findRowOfBlock(block.id);
-      if (found) refreshRow(found);
-    });
-    wrap.appendChild(rowEl);
-    if (st.expandedAgents.has(block.id)) {
-      const log = make('div', 'ask-agent-log');
-      const head = make('div', 'ask-agent-log-head');
-      head.appendChild(make('span', null, [block.model, fmtCtx(block.ctx, block.ctxWindow) || fmtTokens(block.tokens), Number.isFinite(block.costUsd) ? `≈${fmtUsd(block.costUsd)}` : null].filter(Boolean).join(' · ')));
-      head.appendChild(make('span', 'ask-agent-log-type', block.type || ''));
-      log.appendChild(head);
-      const body = make('div', 'ask-agent-log-body');
-      for (const line of Array.isArray(block.log) ? block.log : []) {
-        const l = make('div', 'ask-agent-log-line');
-        l.appendChild(make('span', 'ask-agent-log-t', mmss(line.t)));
-        l.appendChild(make('span', 'ask-agent-log-text', line.text || ''));
-        body.appendChild(l);
-      }
-      log.appendChild(body);
-      wrap.appendChild(log);
-    }
-    return wrap;
-  }
-
-  function findRowOfBlock(blockId) {
-    for (const row of st.model.messages()) {
-      if ((row.blocks || []).some((b) => b && b.id === blockId)) return row;
-    }
-    return null;
-  }
-
-  function refreshRow(row) {
-    const entry = st.rowEls && st.rowEls.get(row.id);
-    if (entry) entry.update(row);
-  }
-
-  /**
-   * Plan 06 C14 (D17): a woken turn's reply that said nothing is not drawn; its cost stays in the chat's totals. Only
-   * an assistant row is touched (a quiet user row hides itself in buildMessage). `prev` is the row before it. A row
-   * turns `done` only through a structural repaint (ask-model finalizeDone, upsertRow), so renderTranscript's row
-   * loop, which also refreshes a kept row in place, is the one caller.
-   */
-  function paintRunReply(row, prev) {
-    if (!row || row.role !== 'assistant') return;
-    const entry = st.rowEls.get(row.id);
-    const silent = isSilentRunReply(row, prev);
-    if (entry && entry.el.hidden !== silent) entry.el.hidden = silent;
-  }
-
-  const isLiveRow = (row) => !!(row && st.model && st.model.live() && st.model.live().messageId === row.id);
-
-  /**
-   * The block above the answer: one head line (`Done · 7.4s · 19.8k ctx · $0.05`) over a body holding the tool rows
-   * and the sub-agent section. The body is collapsed by default in every state, live turns included, so nothing
-   * jumps when a turn lands; an open body keeps updating live. The head is a button (aria-expanded, a chevron) only
-   * while the body holds rows the current mode shows — tool rows are Advanced, sub-agents Expert (docs/ui-levels.md)
-   * — so a Simple user never gets a toggle that opens nothing. What is open is panel state (st.expandedActivity, by
-   * message id, like st.expandedAgents): it outlives the per-frame sync and a structural repaint.
-   *
-   * `update(row)` patches it IN PLACE: the head is re-stated, a tool/agent row
-   * already on screen is replaced by its own fresh node, and a new one is
-   * appended into its group. Nothing outside `.ask-activity` is touched, so an
-   * ask-label or ask-block frame can no longer re-create the message around the
-   * text being read (which replayed the entry animation on every frame of a turn).
-   */
-  function buildActivity(row) {
-    const activity = make('div', 'ask-activity');
-    let head = make('div', 'ask-activity-head');
-    const body = make('div', 'ask-activity-body');
-    body.hidden = true;
-    activity.append(head, body);
-    let cur = row;
-    const toolEls = new Map();     // block id → the row currently rendered for it
-    const agentEls = new Map();
-    let agents = null;             // the .ask-agents section, once the row has one
-    let agentsCount = null;
-
-    function renderHead(r, canOpen) {
-      const stopped = r.status === 'stopped' || r.status === 'error';
-      // A turn still running that no frame has made live yet (a chat loaded mid-turn, before the subscribe replay
-      // adopts it) is in progress too: its unfinished row has no duration or cost, and "Done" would be a lie.
-      const inFlight = st.model && st.model.inFlight();
-      const isLive = isLiveRow(r) || (!stopped && (r.status === 'streaming' || !!(inFlight && inFlight.messageId === r.id)));
-      const parts = [];
-      // The head names its state in one word — Thinking, Done, or Stopped after —
-      // and nothing more while the turn is live: the orb row at the bottom of the
-      // message owns the elapsed and the meter, and printing either set twice is
-      // the noise this replaced. A turn that ended badly says so instead of Done;
-      // nothing else marks a stop. A turn that ended before any result, or within
-      // a few ms (a signed-out CLI answers in ~20 ms), has no duration worth
-      // printing: plain Stopped, never a dangling "Stopped after" or "Stopped
-      // after 0.0s". The rest follows on the same line, dot-separated.
-      if (isLive) parts.push(make('span', 'ask-activity-label', 'Thinking'));
-      else {
-        const shown = fmtElapsed(r.durationMs);
-        const elapsed = shown && shown !== '0.0s' ? shown : '';
-        const meter = [fmtCtx(r.usage && r.usage.ctx), fmtUsd(r.costUsd)].filter(Boolean).join(' · ');
-        parts.push(make('span', 'ask-activity-label', stopped ? (elapsed ? 'Stopped after' : 'Stopped') : 'Done'));
-        if (elapsed) parts.push(stopped ? ' ' : ' · ');
-        parts.push(make('span', 'ask-activity-elapsed', elapsed));
-        if (meter) parts.push(' · ');
-        parts.push(make('span', 'ask-activity-meter', meter));
-      }
-      if (canOpen) {
-        const chev = make('span', 'ask-activity-chev', '›');
-        chev.setAttribute('aria-hidden', 'true');
-        parts.push(chev);
-      }
-      head.replaceChildren(...parts);
-    }
-
-    function toggle() {
-      if (st.expandedActivity.has(cur.id)) st.expandedActivity.delete(cur.id);
-      else st.expandedActivity.add(cur.id);
-      keepInPlace(head, () => sync(cur));
-    }
-
-    /** Re-render the tracked rows of one kind against `blocks`, in order, inside `host` before `before`. */
-    function syncRows(blocks, els, build, host, before) {
-      const keep = new Set();
-      for (const b of blocks) {
-        const fresh = build(b);
-        const prev = els.get(b.id);
-        if (prev) prev.replaceWith(fresh);      // a block upserts by id: same slot, new node
-        else host.insertBefore(fresh, before);
-        els.set(b.id, fresh);
-        keep.add(b.id);
-      }
-      for (const [id, node] of els) if (!keep.has(id)) { node.remove(); els.delete(id); }
-    }
-
-    function sync(r) {
-      cur = r;
-      const blocks = Array.isArray(r.blocks) ? r.blocks : [];
-      const toolBlocks = blocks.filter((b) => b && b.kind === 'tool');
-      const agentBlocks = blocks.filter((b) => b && b.kind === 'agent');
-      if (agentBlocks.length && !agents) {
-        agents = make('div', 'ask-agents');
-        agents.dataset.minLevel = 'expert';           // per-agent logs (docs/ui-levels.md)
-        const cap = make('div', 'ask-agents-cap');
-        cap.appendChild(make('span', null, 'Sub-agents'));
-        agentsCount = make('span', 'ask-agents-count', '');
-        cap.appendChild(agentsCount);
-        agents.appendChild(cap);
-        body.appendChild(agents);
-      }
-      // Tool rows go before the sub-agent section, so a tool that lands after the
-      // first agent still slots into its own group.
-      syncRows(toolBlocks, toolEls, toolRow, body, agents);
-      if (agents) {
-        agentsCount.textContent = String(agentBlocks.length);
-        syncRows(agentBlocks, agentEls, agentRow, agents, null);
-        if (!agentBlocks.length) { agents.remove(); agents = null; agentsCount = null; }
-      }
-      const level = currentLevel(doc);
-      const canOpen = (toolBlocks.length > 0 && levelShows(level, 'advanced')) || (agentBlocks.length > 0 && levelShows(level, 'expert'));
-      const open = canOpen && st.expandedActivity.has(r.id);
-      if (head.tagName !== (canOpen ? 'BUTTON' : 'DIV')) {
-        // Rare (the first row lands, the mode changes): the head becomes a button or stops being one.
-        const next = make(canOpen ? 'button' : 'div', 'ask-activity-head');
-        if (canOpen) { next.type = 'button'; next.addEventListener('click', toggle); }
-        head.replaceWith(next);
-        head = next;
-      }
-      if (canOpen) head.setAttribute('aria-expanded', String(open));
-      renderHead(r, canOpen);
-      body.hidden = !open;
-    }
-
-    sync(row);
-    return { el: activity, update: sync };
-  }
-
-  // The ONE orb: created on first live turn and re-parented into each live row a
-  // STRUCTURAL repaint rebuilds (a tool block no longer rebuilds the row — see
-  // buildMessage's patch path). Rebuilding it per row would restart the canvas
-  // and the sphere would visibly snap back mid-turn.
-  function ensureThinking() {
-    if (el.thinking) return el.thinking;
-    el.orb = orbs.create(28, 'ask-orb');
-    const wrap = make('div', 'ask-thinking');
-    wrap.appendChild(el.orb);
-    el.thinkingLabel = make('span', 'ask-thinking-label');
-    wrap.appendChild(el.thinkingLabel);
-    const meter = make('span', 'ask-thinking-meter');
-    el.thinkingElapsed = make('span', 'ask-thinking-elapsed');
-    el.thinkingUsage = make('span', 'ask-thinking-usage');
-    meter.appendChild(el.thinkingElapsed);
-    meter.appendChild(el.thinkingUsage);
-    wrap.appendChild(meter);
-    el.thinking = wrap;
-    return wrap;
-  }
-
-  function updateThinking() {
-    const live = st.model && st.model.live();
-    if (!live || !el.thinking) return;
-    el.thinkingLabel.textContent = `${live.label || 'Thinking'}…`;
-    // ask-usage marks only `meters` dirty, so the row is NOT rebuilt when the
-    // numbers move — this runs every flush instead (updateLiveElapsed).
-    const rest = [fmtCtx(live.usage && live.usage.ctx), fmtUsd(live.costUsd)].filter(Boolean).join(' · ');
-    el.thinkingUsage.textContent = rest ? ` · ${rest}` : '';
-    // Thinking · a tool or sub-agent running · writing, as in the Workflows chat. Only once the row is in the page:
-    // the orb reads its colour from the canvas's computed `color` (.dot-orb in style.css). A row renderTail builds
-    // detached gets its phase at the end of the same flush (updateLiveElapsed).
-    const row = rowOf(live.messageId);
-    if (el.orb.isConnected) orbs.set(el.orb, turnPhase(live, row && row.blocks));
-  }
-
-  /** A card that sits inside the answer where it happened (textAt: the answer's length then — a command card), in block order. */
-  function inlineCards(row) {
-    return (row.blocks || []).filter((b) => b && b.kind === 'card' && Number.isFinite(b.textAt));
-  }
-  /** The answer cut at each inline card's offset: one more piece than there are cards (clamped, never backwards). */
-  function answerPieces(text, cards) {
-    const pieces = [];
-    let at = 0;
-    for (const b of cards) {
-      const cut = Math.min(text.length, Math.max(at, b.textAt));
-      pieces.push(text.slice(at, cut));
-      at = cut;
-    }
-    pieces.push(text.slice(at));
-    return pieces;
-  }
-  /** Render the answer into its pieces: `divs[0]` before the first inline card, `divs[i]` after card i. */
-  function renderAnswerInto(divs, row) {
-    const isLive = !!(st.model && st.model.live() && st.model.live().messageId === row.id);
-    const full = isLive ? st.model.live().text : row.text || '';
-    const pieces = answerPieces(full, inlineCards(row).slice(0, divs.length - 1));
-    divs.forEach((div, i) => {
-      renderAnswerPiece(div, pieces[i] || '', isLive);
-      if (i > 0) div.hidden = !(pieces[i] || '').trim();      // no empty gap between two cards, or after the last
-    });
-  }
-  function renderAnswerPiece(div, text, isLive) {
-    // Seed the size ladder's clock here, not only in renderAnswerFor: a
-    // structural flush repaints answers through renderTranscript (reconciled), which never
-    // passes through renderAnswerFor — left at 0, the ladder's wait would be
-    // permanently over and the ladder dead.
-    st.lastAnswerRender = now();
-    if (!renderer.isReady() && !renderer.isFailed() && !st.mdKicked) {
-      st.mdKicked = true;
-      renderer.ensure().then((ok) => { if (ok && !st.destroyed) rerenderAnswers(); });
-    }
-    const out = renderer.render(text);
-    if (out.kind === 'md') {
-      div.classList.add('ask-md');
-      div.classList.remove('ask-answer-plain');
-      div.replaceChildren(out.frag);
-      refChips.decorate(div, { live: isLive });
-      fileLinks.decorate(div, { live: isLive });
-      if (!isLive) renderer.highlight(div); // fire-and-forget; §10.5: highlight on done
-    } else {
-      div.classList.add('ask-answer-plain');
-      div.classList.remove('ask-md');
-      div.textContent = text;
-    }
-  }
-
-  function rerenderAnswers() {
-    if (!st.rowEls) return;
-    for (const entry of st.rowEls.values()) { if (entry.renderAnswer) entry.renderAnswer(); }
-    rebuildFilesCards();
-    scheduleFlush();
-  }
-  /** The chat links setting changed (issue 1064): every files card on screen is built again in place, since its icons
-   *  (Open in panel or Quick look) follow the setting. */
-  function rebuildFilesCards() {
-    if (!st.cardEls || !st.model) return;
-    for (const row of st.model.messages()) {
-      for (const b of row.blocks || []) {
-        if (!b || b.kind !== 'card' || !b.card || b.card.type !== 'files') continue;
-        const c = st.cardEls.get(b.id);
-        if (!c || !c.el || !c.el.isConnected) continue;
-        const old = c.el;
-        st.cardEls.delete(b.id);
-        const el = buildCardNow(b);
-        if (el && el !== old) { old.replaceWith(el); disposeCardEntry(c); }
-        else st.cardEls.set(b.id, c);
-      }
-    }
-  }
-
-  /**
-   * What the region BELOW the answer is made of — the notices, the cards, the
-   * error line and whether the orb row belongs here. Rebuilding that region on
-   * every frame would re-insert the cards inside the message, and a re-inserted
-   * element replays its OWN entry animation (.ask-wfcard/.ask-rc all
-   * carry wr-rise), so it is rebuilt only when this string changes.
-   */
-  function tailSignature(row) {
-    const parts = [];
-    for (const b of row.blocks || []) {
-      if (!b) continue;
-      if (b.kind === 'notice') parts.push(`n:${b.id ?? ''}:${b.text || ''}:${b.href || ''}`);
-      else if (b.kind === 'card') parts.push(`c:${b.id}:${b.state || ''}:${(b.card && b.card.type) || ''}:${b.runId || ''}:${b.error || ''}:${registeredCardBuilder(b) ? registeredRev(b, st.cardEls && st.cardEls.get(b.id) ? st.cardEls.get(b.id).handle : null) : ''}`);
-    }
-    parts.push(`r:${row.status || ''}:${row.errorMessage || ''}:${row.errorCode || ''}:${isLiveRow(row) ? 1 : 0}`);
-    parts.push(`s:${summariesOn() ? 1 : 0}`);   // #911: a mode change rebuilds the command cards
-    return parts.join('|');
-  }
-
-  /** What an assistant row's answer shows: the live text while it streams, else its status and stored text. */
-  function answerKeyOf(r) {
-    const live = st.model && st.model.live();
-    return live && live.messageId === r.id ? `l:${live.text}` : `d:${r.status || ''}:${r.text || ''}`;
-  }
-  /** #958: a user/system row's content, to tell a resync's same row from a changed one (null: treat as changed). */
-  function shownKeyOf(r) { try { return JSON.stringify(r); } catch { return null; } }
-
-  /** Freeform chat (discord-chat 0.4.0): a user row's chat-context block — the message it replied to, the channel's
-   *  recent history and the files left out — as a collapsed <details>. Quoted text is DATA: text nodes only. */
-  function buildChatContext(b) {
-    const box = make('details', 'ask-user-context');
-    const parts = [];
-    if (b.replyTo && typeof b.replyTo.author === 'string') parts.push(`reply to ${b.replyTo.author}`);
-    const history = Array.isArray(b.history) ? b.history : [];
-    if (history.length) parts.push(`${history.length} earlier message${history.length === 1 ? '' : 's'}`);
-    const own = Array.isArray(b.files) ? b.files.filter((f) => f && typeof f.name === 'string') : [];
-    if (own.length) parts.push(`${own.length} file${own.length === 1 ? '' : 's'} not saved`);
-    const where = platformName(b.platform) || 'chat';
-    box.appendChild(make('summary', 'ask-user-context-h', `Context from ${where}${parts.length ? `: ${parts.join(', ')}` : ''}`));
-    const fileLine = (f) => make('div', 'ask-user-context-f', f.note ? `${f.name}: ${String(f.note)}` : f.name);
-    const quote = (q) => {
-      if (!q || typeof q !== 'object') return;
-      const row = make('div', 'ask-user-context-q');
-      const when = typeof q.at === 'string' && Number.isFinite(Date.parse(q.at)) ? new Date(q.at).toLocaleString() : '';
-      const head = make('div', 'ask-user-context-by', `${String(q.author || '')}${when ? ` · ${when}` : ''}`);
-      if (typeof q.link === 'string' && q.link.startsWith('https://')) {
-        const a = make('a', 'ask-user-context-link', 'Open');
-        a.href = q.link;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        head.append(' · ', a);
-      }
-      row.appendChild(head);
-      if (typeof q.text === 'string' && q.text) row.appendChild(make('div', 'ask-user-context-t', q.text));
-      for (const f of Array.isArray(q.files) ? q.files : []) if (f && typeof f.name === 'string') row.appendChild(fileLine(f));
-      box.appendChild(row);
-    };
-    quote(b.replyTo);
-    for (const q of history) quote(q);
-    for (const f of own) box.appendChild(fileLine(f));
-    for (const n of Array.isArray(b.notes) ? b.notes : []) if (typeof n === 'string' && n) box.appendChild(make('div', 'ask-user-context-f', n));
-    return box;
-  }
-
-  function buildMessage(row) {
-    const wrap = make('div', `ask-msg ask-msg-${row.role}`);
-    // The model REPLACES a row object on upsert (ask-model upsertRow), so every
-    // closure below reads the latest one through this, never the captured `row`.
-    let cur = row;
-    let patch = null;   // the in-place update for an assistant row; null ⇒ update() rebuilds
-    let relevel = null; // re-decides the activity's toggle after a mode change (assistant rows only)
-    let renderAnswer = null;
-    let retail = null;     // #958: forgets the tail signature, so the next patch re-renders the tail (assistant rows)
-    let answerKey = null;  // #958: answerKeyOf() of the answer on screen (assistant rows)
-    const shownKey = row.role === 'user' || row.role === 'system' ? shownKeyOf(row) : null;
-    if (row.role === 'user') {
-      // PD6: a synthetic row (a workflow-card event) is a notice, never a bubble — its text is the model-facing event line.
-      const synthetic = (row.blocks || []).filter((b) => b && b.kind === 'notice' && b.synthetic);
-      if (synthetic.length) {
-        // S39: a quiet notice (a scope switch's event turn) shows nothing — the divider and the answered card say it.
-        for (const b of synthetic) if (!b.quiet) wrap.appendChild(buildNotice(b));
-        if (synthetic.every((b) => b.quiet)) wrap.hidden = true;
-      } else {
-        // Pinpoint (#669): a message that opens with a blockquote shows it as a quote card above the bubble.
-        const { quote, rest } = parseQuotedMessage(row.text || '');
-        if (quote) {
-          const card = make('div', 'ask-user-quote');
-          card.append(make('div', 'ask-user-quote-h', quote.src ? `From ${quote.src}` : 'Quoted'), make('div', 'ask-user-quote-t', quote.text));
-          wrap.appendChild(card);
-        }
-        // Freeform chat: the quoted reply / history a chat message brought, collapsed above the person's own words.
-        const chatCtx = (row.blocks || []).find((b) => b && b.kind === 'chat-context');
-        if (chatCtx) wrap.appendChild(buildChatContext(chatCtx));
-        const bubbleText = quote ? rest : (row.text || '');
-        // A chat message with only a reply or files has no words of its own: no empty bubble under its context.
-        if (bubbleText || (!quote && !chatCtx)) wrap.appendChild(make('div', 'ask-user-bubble', bubbleText));
-        const atts = (row.blocks || []).filter((b) => b && b.kind === 'attachment');
-        if (atts.length) {
-          const pills = make('div', 'extras-pills ask-user-pills');
-          for (const b of atts) pills.appendChild(buildAttachmentPill(b));
-          wrap.appendChild(pills);
-        }
-        // Requirements attach: each attached feature as a card; click opens its frozen snapshot in place.
-        const feats = (row.blocks || []).filter((b) => b && b.kind === 'feature' && Number.isInteger(b.seq));
-        if (feats.length) {
-          const cards = make('div', 'ask-user-features');
-          for (const b of feats) cards.appendChild(renderSentFeatureCard(doc, b, { fetchJson: resolveFetch, flagOn: requirementsOn, renderMarkdown: renderFeatureMarkdown }));
-          wrap.appendChild(cards);
-        }
-        // Ask worca beside the page: where the message was sent ("on Run · Diff"), from the server's where block.
-        const where = (row.blocks || []).find((b) => b && b.kind === 'where' && typeof b.label === 'string' && b.label);
-        if (where) {
-          const cap = make('div', 'ask-user-where');
-          if (typeof where.icon === 'string' && Object.hasOwn(ICON_NAMES, where.icon)) cap.appendChild(icon(doc, where.icon, 12));
-          cap.appendChild(make('span', null, `on ${where.label}`));
-          wrap.appendChild(cap);
-        }
-      }
-    } else if (row.role === 'system') {
-      // Notices and dividers — and a card worca posted out of turn (a PR fix run's progress card, ui/server.mjs askPrFixRun).
-      const shown = (row.blocks || []).filter((b) => b && (b.kind === 'notice' || b.kind === 'divider' || b.kind === 'card'));
-      if (shown.length) for (const b of shown) wrap.appendChild(b.kind === 'card' ? buildCard(b) : b.kind === 'divider' ? buildDivider(b) : buildNotice(b));
-      else wrap.appendChild(buildNotice({ text: row.text }));
-    } else {
-      const activity = buildActivity(row);
-      wrap.appendChild(activity.el);
-      const answer = make('div', 'ask-answer');
-      wrap.appendChild(answer);
-      // Inline cards (a command card) sit between answer pieces, in the order they happened: [card, piece] per card.
-      let inline = [];
-      const answerDivs = () => [answer, ...inline.map((x) => x.piece)];
-      const groups = new Map();   // #911: a group's first blockId → its box in this message
-      /** #911: consecutive command cards with only blank text between them sit in one group box (summary mode only). */
-      const paintGroups = () => {
-        const cards = inlineCards(cur);
-        // Most streamed tokens land in a message with no command card: stop before any work (renderAnswer runs per token).
-        if (!cards.some((b) => b.card && b.card.type === COMMAND_CARD_TYPE)) return;
-        const handles = cards.map((b) => (b.card && b.card.type === COMMAND_CARD_TYPE ? st.commands.get(String(b.card.blockId || '')) : null));
-        for (const b of cards) if (b.card && b.card.blockId) st.commandGroupOf.delete(String(b.card.blockId));
-        const live = () => !!(st.model && st.model.live() && st.model.live().messageId === cur.id);
-        const runs = summariesOn() ? commandRuns(handles.map(Boolean), answerPieces(live() ? st.model.live().text : cur.text || '', cards)) : [];
-        // The first renderAnswer runs before renderTail builds `inline`, and a patch can run while `inline` still holds
-        // the previous card list: move elements only when `inline` is exactly these cards.
-        const placed = inline.length === cards.length && cards.every((b, i) => inline[i].id === b.id);
-        const grouped = new Set();
-        const kept = new Set();
-        for (const [a, z] of runs) {
-          const members = cards.slice(a, z + 1).map((b) => b.card);
-          const ids = members.map((c) => String(c.blockId));
-          let box = groups.get(ids[0]);
-          if (!box) {
-            box = createCommandGroup({ doc, keepInPlace, choice: st.commandsGroupOpen.get(ids[0]),
-              onToggle: (open) => { st.commandsGroupOpen.set(ids[0], open); },
-              onStop: () => { for (const c of members) if (((st.commands.get(String(c.blockId)) || {}).view || {}).status === 'running') stopCommand(c.sessionId); } });
-            groups.set(ids[0], box);
-          }
-          kept.add(ids[0]);
-          const g = { ids, box, live };
-          for (const id of ids) st.commandGroupOf.set(id, g);
-          if (placed) {
-            // The box stands where the first card stood; only an out-of-place element moves (keeps scroll, no re-animation).
-            if (box.el.nextSibling !== inline[a].piece) inline[a].piece.before(box.el);
-            let prev = null;
-            for (let i = a; i <= z; i += 1) {
-              const want = prev ? prev.nextSibling : box.body.firstChild;
-              if (inline[i].card !== want) box.body.insertBefore(inline[i].card, want);
-              prev = inline[i].card;
-              grouped.add(i);
-            }
-          }
-          paintGroupHead(g);
-        }
-        // A card in no group goes back before its answer piece; a box with no group goes away.
-        if (placed) cards.forEach((b, i) => { if (!grouped.has(i) && inline[i].card.parentNode !== wrap) inline[i].piece.before(inline[i].card); });
-        for (const [id, box] of groups) if (!kept.has(id)) { box.el.remove(); groups.delete(id); }
-      };
-      renderAnswer = () => { answerKey = answerKeyOf(cur); renderAnswerInto(answerDivs(), cur); paintGroups(); };
-      renderAnswer();
-      let tailSig = null;
-      retail = () => { tailSig = null; };
-      const renderTail = () => {
-        const sig = tailSignature(cur);
-        if (sig === tailSig) return;
-        tailSig = sig;
-        const cards = inlineCards(cur);
-        // The cards this message already shows, in order, stay where they are: a new card (the next command of a
-        // stack) only adds its own element. Rebuilding them all re-inserted every row and group, so each new command
-        // replayed the rows' entrance and flashed the group head.
-        let keep = 0;
-        while (keep < inline.length && keep < cards.length && cards[keep].id === inline[keep].id) keep += 1;
-        // Kept in place: a card swaps its element only when buildCard hands back a new one. #958: the old element
-        // may already be detached (a command card's dispose removes it), and the same element may sit in a gone
-        // row: in both cases the card goes back before its answer piece.
-        for (let i = 0; i < keep; i += 1) {
-          const cardEl = buildCard(cards[i], cur);
-          if (cardEl !== inline[i].card || !wrap.contains(cardEl)) {
-            if (cardEl !== inline[i].card) inline[i].card.remove();
-            inline[i].piece.before(cardEl);
-            inline[i].card = cardEl;
-          }
-        }
-        const last = keep ? inline[keep - 1].piece : answer;
-        while (wrap.lastChild && wrap.lastChild !== last) wrap.removeChild(wrap.lastChild);
-        if (keep !== inline.length || keep !== cards.length) {
-          inline = inline.slice(0, keep).concat(cards.slice(keep).map((b) => {
-            const card = buildCard(b, cur);
-            const piece = make('div', 'ask-answer');
-            wrap.append(card, piece);
-            return { id: b.id, card, piece };
-          }));
-          renderAnswer();
-        }
-        paintGroups();
-        for (const b of cur.blocks || []) {
-          if (!b) continue;
-          if (b.kind === 'notice') wrap.appendChild(buildNotice(b));
-          else if (b.kind === 'card' && !Number.isFinite(b.textAt)) wrap.appendChild(buildCard(b, cur));
-        }
-        if (cur.status === 'error') {
-          if (cur.errorCode === 'claude-signed-out' && typeof openEngineSetup === 'function') {
-            // The CLI's raw "Not logged in" → one line whose link opens Connect Claude Code.
-            const line = make('div', 'ask-error-line', "Claude Code isn't signed in. ");
-            const link = make('a', '', 'Sign in…');
-            link.href = '#';
-            link.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup('claude'); });
-            line.appendChild(link);
-            wrap.appendChild(line);
-          } else {
-            // A classified notice (errorClass on the block) IS the explanation —
-            // it renders the human line and, at expert, the raw detail in its
-            // own expander. The raw line here is only for the unclassified case.
-            const classified = (cur.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || isEngineSetupNotice(b)));
-            if (!classified) {
-              const explained = (cur.blocks || []).some((b) => b && b.kind === 'notice');
-              if (cur.errorMessage) wrap.appendChild(make('div', 'ask-error-line', cur.errorMessage));
-              else if (!explained) wrap.appendChild(make('div', 'ask-error-line', 'This turn ended with an error.'));
-            }
-          }
-        }
-        if (isLiveRow(cur)) {
-          wrap.appendChild(ensureThinking());   // last child: the bottom of the message
-          el.elapsed = el.thinkingElapsed;      // the ONE live elapsed node
-          // Also the adoption path: a thread whose ask-start the ring buffer
-          // already evicted goes live without ever passing through startElapsed();
-          // the orb's phase comes from the live turn here, not from a start call.
-          updateThinking();
-        }
-      };
-      renderTail();
-      // The answer is deliberately NOT re-rendered here: its text only ever moves
-      // on `dirty.answer` (renderAnswerFor) or with `dirty.structure`, and
-      // replacing its subtree per tool row is exactly what defeated the browser's
-      // scroll anchoring mid-turn.
-      patch = (row2) => { cur = row2; activity.update(row2); renderTail(); };
-      relevel = () => activity.update(cur);
-    }
-    // #958: a card the row should hold but no longer does. buildCard hands back the cached element (its cache rule
-    // still runs: a stale card is rebuilt, once per pass through st.cardMemo) or a fresh one; either one outside
-    // `wrap` means the row must be painted again. A user row renders no cards, so it never asks.
-    const cardsAway = (r) => r.role !== 'user' && (r.blocks || []).some((b) => {
-      if (!b || b.kind !== 'card' || b.id == null) return false;
-      const c = buildCard(b);
-      return !!c && !wrap.contains(c);
-    });
-    const entry = {
-      el: wrap,
-      renderAnswer,
-      relevel,
-      update(row2) {
-        // An assistant row is PATCHED. Rebuilding it handed the column a brand-new
-        // `.ask-msg` on every ask-label and every ask-block frame, so the whole
-        // message — entry animation, answer subtree and cards — was re-created
-        // under the text being read. A user/system row carries nothing live and
-        // changes only through a structural repaint (reconciled: refresh), so it still rebuilds.
-        if (patch) { patch(row2); return; }
-        const fresh = buildMessage(row2);
-        wrap.replaceWith(fresh.el);
-        st.rowEls.set(row2.id, fresh);
-      },
-      /**
-       * #958: a structural flush refreshes a row it keeps instead of building it again. The element stays in the
-       * column, so the scroll position has nothing to clamp against and a focused control inside stays put.
-       */
-      refresh(row2) {
-        if (patch) {
-          if (cardsAway(row2)) retail();
-          patch(row2);
-          if (answerKey !== answerKeyOf(row2)) renderAnswer();
-          return;
-        }
-        const k = shownKeyOf(row2);
-        if (k != null && k === shownKey && !cardsAway(row2)) return;
-        entry.update(row2);
-      },
-    };
-    return entry;
-  }
-
-  function renderTranscript() {
-    // A card element outlives its row entry (it is cached by card id): drop — and dispose — the ones no row carries any more.
-    const keep = new Set();
-    if (st.model) for (const row of st.model.messages()) for (const b of row.blocks || []) if (b && b.kind === 'card' && b.id != null) keep.add(b.id);
-    pruneCardEls(keep);
-    const prev = st.rowEls || new Map();
-    st.rowEls = new Map();
-    const col = el.transcriptCol;
-    if (!st.model) { col.replaceChildren(); syncView(); return; }
-    // #958: reconcile by message id. ask-start, ask-done, every ask-message and a resync used to empty the column and
-    // build every row again: a focused control lost the focus, and a card laying out mid-rebuild clamped the scroll
-    // position to the partial column. A kept row stays connected and is refreshed in place; new rows are built, gone
-    // ones removed, and only a row out of order moves.
-    const rows = st.model.messages();
-    const ids = new Set(rows.map((r) => r.id));
-    st.cardMemo = new Map();
-    try {
-      for (const [id, entry] of prev) if (!ids.has(id)) entry.el.remove();
-      let before = null;
-      for (const row of rows) {
-        const kept = prev.get(row.id);
-        if (kept) {
-          kept.refresh(row);                         // a rebuilt user/system row (update) stores its fresh entry itself
-          if (!st.rowEls.has(row.id)) st.rowEls.set(row.id, kept);
-        } else st.rowEls.set(row.id, buildMessage(row));
-        paintRunReply(row, before);                  // plan 06 C14: a silent woken reply is not drawn
-        before = row;
-        // The entry animation belongs to a message this transcript has never shown (a row update() rebuilt too). The
-        // ledger is written at the END of a flush, not here: see flush().
-        if (!st.seenRows.has(row.id)) st.rowEls.get(row.id).el.setAttribute('data-ask-enter', '');
-      }
-    } finally { st.cardMemo = null; }
-    let at = col.firstChild;
-    for (const row of rows) {
-      const node = st.rowEls.get(row.id).el;
-      if (node === at) at = at.nextSibling;
-      else col.insertBefore(node, at);
-    }
-    while (at) { const next = at.nextSibling; at.remove(); at = next; }   // only row elements live in the column
-    syncView();                                      // home ↔ thread: the composer follows the first message
-  }
-
-  // Bumped by every loadThread()/newThread()/thread creation: whichever GET resolves
-  // LAST used to win unconditionally, so a slow old thread load overwrote a newer
-  // switch (review of PR #376). A load whose generation is stale returns null.
-  let loadGen = 0;
-  let queueSeq = 0;   // the queue items' keys (a card's identity across repaints, for its exit and FLIP shift)
-  async function loadThread(id) {
-    const gen = ++loadGen;
-    ++st.designGen;   // a design refresh asked before this load never paints over its newer answer
-    let res = null;
-    try { res = await fetch(`/api/ask/threads/${id}`); } catch { if (gen === loadGen) abandonWant(id); return null; }
-    if (gen !== loadGen || st.destroyed) return null;
-    if (!res || !res.ok) {
-      if (res && res.status === 404 && readStoredThread() === id) storeThread(null);
-      // A routed chat that is gone (a stale link, deleted elsewhere): home, and the address says so. Any other
-      // failure (a 500, a proxy error) keeps the chat on screen and gives the want back (abandonWant).
-      if (res && res.status === 404 && st.wantThread === id) { forgetDrafts([id]); newThread({ focus: st.host !== 'dock' }); route(null, { replace: true }); }
-      else abandonWant(id);
-      return null;
-    }
-    let snap = null;
-    try { snap = await res.json(); } catch { if (gen === loadGen) abandonWant(id); return null; }
-    if (gen !== loadGen || st.destroyed) return null;
-    // #959: a switch keeps the rise ledger: message ids are unique across chats, so a chat shown before rises in only
-    // its new rows, and one never shown rises in whole. A resync or a reconnect re-loads the SAME thread and keeps it
-    // too: those repaint rows the user is already reading, mid-turn.
-    const switched = st.threadId !== id;
-    if (switched) { stopVoice(); st.voiceSent = null; st.revealCard = null; }   // 02-4 Δ1: a reveal is its own chat's
-    st.threadId = id;
-    onToolScope();
-    if (st.open && st.unread && st.unreadThread === id) setUnread(false);   // the dot's chat is on screen now
-    // #943: the engine this tab last knew. activeEngine, not thread.engine: a chat begun in this tab was loaded from
-    // the create answer, whose engine is null until a reload.
-    const wasEngine = !switched && st.model ? activeEngine() : null;
-    st.model = createThreadModel({ threadId: id });
-    st.model.load(snap);
-    proposalHolds.serverCopy((cardId) => Boolean(st.model.findCard(cardId)));   // a resync is the server's copy (issue 6)
-    syncDesign(snap.thread ? { ...snap.thread, id } : null);
-    if (switched) { st.hist = { idx: -1, draft: '' }; st.suggestDismissed = null; }
-    // A queue whose reply ended while this chat was not open (or while frames were missed) waits for Resume queue.
-    const q = queueOf(id);
-    if (q && q.items.length && !snap.inFlight && !q.draining) q.paused = true;
-    renderQueue();
-    paintTitle((snap.thread && snap.thread.title) || 'New chat');
-    if (switched) st.scopeHeld = null;    // S39: a held pick belongs to the chat it was made in
-    // #397: restore the pin — S39: a resync of the same chat does not undo a held pick (the stored row is older).
-    if (switched || st.scopeHeld !== id) applyThreadScope(snap.thread && snap.thread.context);
-    setContexts(snap.thread && snap.thread.contexts);
-    // The picker follows the chat — on a SWITCH only: a resync of the same thread
-    // would otherwise clobber a pick the user just made (its PATCH may not have landed).
-    // #943: and on a resync that finds the chat on another engine (moved in another tab while this one was offline):
-    // the old pick would only be refused.
-    const nowEngine = snap.thread && snap.thread.engine;
-    if (switched || (wasEngine && nowEngine && nowEngine !== wasEngine)) applyThreadPick(snap.thread);
-    if (switched) st.mcp.off = mcpOffOf(snap.thread && snap.thread.mcpOff);   // §9.4: the chat's own choices
-    scheduleMcpRefresh();
-    renderTranscript();
-    updateMeters();
-    // P4: the count rides the snapshot loadThread ALREADY fetched — no extra GET.
-    // The model owns the list (load() seeded it). It belongs here, not in
-    // switchThread: resync()/onHello() come through loadThread too.
-    setWorktrees(st.model.worktrees());
-    // #958: a SWITCH opens at the bottom; a resync or reconnect of the same chat keeps the reader where they are.
-    if (switched) { st.pinned = true; st.restoreTop = null; }
-    scheduleFlush();
-    stopElapsed();      // a mid-stream thread switch must not leave the old
-    updateSendStop();   // turn's timer or stop button behind (V3/D2 reset)
-    // Forced: the model above is fresh (no live turn), so the server must replay the running job into it — also when
-    // this socket subscribed to the chat before (a switch A → B → A, a resync), or the row never goes live again.
-    if (snap.inFlight) { subscribe(id, { force: true }); startElapsed(); }
-    repaintProgressCards({ hydrate: true });   // thread load + reconnect (onHello → resync → loadThread): re-resolve + re-hydrate every card
-    if (switched) emitWatch('thread');
-    else st.widgets?.reload();                       // a reconnect's resync emits no watch: a signal lost offline is caught up
-    return snap;
-  }
-
-  function switchThread(id) {
-    if (!id) return Promise.resolve(null);
-    st.wantThread = id;
-    storeThread(id);
-    swapDraft(id);
-    syncView();                                      // a chat that loads is a thread already: no home flash
-    st.threadLoad = loadThread(id);                  // sendQuoted waits on it
-    return st.threadLoad;
-  }
-  /** A switch to `id` failed for a reason other than "gone" (offline, a 500): the page still shows the chat it showed,
-   *  so the want, the stored pointer and the address go back to it — and a later pick of `id` tries again (showThread
-   *  would otherwise skip it as "already loading"). */
-  function abandonWant(id) {
-    if (st.destroyed || st.wantThread !== id || st.threadId === id) return;
-    st.wantThread = st.threadId;                     // null = home
-    storeThread(st.threadId);
-    swapDraft(draftKeyNow());
-    syncView();
-    route(st.threadId, { replace: true });
-    // A reconnect or a seq gap during the switch skipped this chat's resync — or started one whose load the switch
-    // then dropped as stale (loadGen): that one runs again once it settles.
-    if (st.resyncing) st.resyncAgain = true;
-    else resync();
-  }
-  // ---- live streaming (spec §10.8) -----------------------------------------
-  function rowOf(id) {
-    if (!st.model) return null;
-    for (const r of st.model.messages()) if (r && r.id === id) return r;
-    return null;
-  }
-
-  function hasSelectionInside(entry) {
-    let sel = null;
-    try { sel = win.getSelection ? win.getSelection() : null; } catch { return false; }
-    if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
-    return containsNode(entry.el, sel.anchorNode) || containsNode(entry.el, sel.focusNode);
-  }
-
-  // Streaming answers re-parse the whole accumulated text (spec §10.5); the
-  // ladder bounds the cost: up to 8,000 characters every flush, above that at
-  // most one render per 100 ms, above 32,000 one per 250 ms (measured ≈50 ms/64 KB
-  // under jsdom), >200 KB the renderer itself falls back to plain. A live
-  // selection inside the answer defers the render to the next flush (§10.8).
-  const renderWait = (length) => (length > 32_000 ? 250 : length > 8_000 ? 100 : 0);
-  function renderAnswerFor(id) {
-    const entry = st.rowEls && st.rowEls.get(id);
-    const row = rowOf(id);
-    if (!row) return;
-    if (!entry || !entry.renderAnswer) { refreshRow(row); return; }
-    const live = st.model.live();
-    const isLive = !!(live && live.messageId === id);
-    if (isLive) {
-      const wait = renderWait(live.text.length);
-      if (wait && now() - st.lastAnswerRender < wait) { st.answerPending = id; scheduleFlush(); return; }
-      if (hasSelectionInside(entry)) { st.answerPending = id; scheduleFlush(); return; }
-    }
-    st.lastAnswerRender = now();
-    entry.renderAnswer();
-  }
-
-  function startElapsed(startedAtMs) {
-    st.elapsedStart = Number.isFinite(startedAtMs) ? startedAtMs : now();
-    if (st.elapsedTimer) clearInterval(st.elapsedTimer);
-    // Bare setInterval on purpose (app.js's _timerTick precedent): in a browser
-    // it IS window.setInterval; under node:test this module resolves it to
-    // Node's global, whose Timeout can be unref'd — jsdom's window.setInterval
-    // returns a bare number with no unref(), and a leaked 1s tick would hold
-    // the event loop open for every turn a test leaves streaming.
-    st.elapsedTimer = setInterval(() => scheduleFlush(), 1000);
-    if (st.elapsedTimer && typeof st.elapsedTimer.unref === 'function') st.elapsedTimer.unref();
-  }
-  function stopElapsed() {
-    if (st.elapsedTimer) { clearInterval(st.elapsedTimer); st.elapsedTimer = null; }
-    st.elapsedStart = null;
-    // The orb row is simply not rebuilt into a finished message, so the node is
-    // left detached: back at rest here, the orb eases to a stop (a detached one
-    // soon drops out of dot-orb's shared loop) and the next turn picks it up.
-    if (el.orb) orbs.set(el.orb, 'rest');
-  }
-  function updateLiveElapsed() {
-    if (st.elapsedStart != null && el.elapsed && st.model && st.model.live()) {
-      el.elapsed.textContent = fmtElapsed(now() - st.elapsedStart);
-    }
-    updateThinking();
-  }
-
-  function afterFrame(frame) {
-    if (frame.type === 'ask-start') { st.stopBy = null; startElapsed(Date.parse(frame.startedAt)); updateSendStop(); }
-    // Stop still hidden is the "not adopted yet" signal: Send may stand beside Stop mid-reply (the queue).
-    else if (typeof frame.seq === 'number' && frame.type !== 'ask-done' && frame.type !== 'ask-error' && st.model && st.model.live() && el.stop && el.stop.hidden) {
-      // A JOB frame ADOPTED mid-turn (no ask-start seen — the ring buffer evicted
-      // it, or a broadcast delta beat the subscribe replay): the turn is live now,
-      // so the composer must show Stop and the timer must run (review of PR #376).
-      // Out-of-turn frames (ask-title — early now — ask-worktrees, ask-message)
-      // never adopt: startElapsed() here would reset the running clock.
-      startElapsed(); updateSendStop();
-    }
-    if (frame.type === 'ask-done' || frame.type === 'ask-error') {
-      stopElapsed(); updateSendStop(); announce('answer finished');
-      if (!st.open) setUnread(true, st.threadId);
-      // Conversation chips: the turn's resolved list rides ask-done (an older server omits it: keep what is shown).
-      if (frame.type === 'ask-done' && Array.isArray(frame.contexts)) setContexts(frame.contexts);
-      // P4: a finished turn may have created/removed/navigated worktrees. This must
-      // NOT live in updateSendStop() — that also runs from loadThread, so a
-      // running→idle latch there fires a SECOND snapshot GET on every resync.
-      refreshWorktrees();
-      // The queue: a clean finish sends the next message; an error or a Stop pauses it (a voice barge-in's stop
-      // does not — the utterance queued behind it is meant to go now).
-      const q = queueOf(st.threadId);
-      if (q && q.items.length) {
-        const status = frame.status || 'done';
-        const clean = frame.type === 'ask-done' && (status === 'done' || (status === 'stopped' && st.stopBy === 'voice'));
-        if (clean) drainQueue(); else pauseQueue();
-      }
-      st.stopBy = null;
-    }
-    else if (frame.type === 'ask-message' && frame.message && (askedNotice(frame.message) || (frame.unread && askedCard(frame.message)))) {
-      announce('run needs an answer');   // the notice of an uncarded run, or the question's own card (review cycle 1, issue 5)
-    }
-    if (frame.type === 'ask-engine') applyEnginePick(frame);   // #943
-  }
-
-  // Settings → "Delete all chat history" broadcast (seq-less, threadId-less): every
-  // row is gone server-side, so a tab still holding st.threadId would keep a dead
-  // chat in memory until its next fetch 404s. Reset exactly like the "+" button.
-  const askedNotice = (m) => typeof m.text === 'string' && /is waiting for your answer/.test(m.text);
-  const askedCard = (m) => Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'card' && b.state === 'proposed'
-    && b.card && b.card.type === RUN_QUESTION_TYPE);
-
-  function onHistoryCleared() {
-    closePopover({ focusTrigger: false });
-    // The Chats column already dropped the rows (chats-column.mjs onFrame) and re-reads the list.
-    if (st.threadId) { newThread({ focus: st.host !== 'dock' }); route(null, { replace: true }); }
-  }
-
-  function pushServerFrame(frame) {
-    if (st.destroyed || !frame) return;
-    // Review cycle 1, issue 6: an accepted press's hold ends with the server's next copy of its card.
-    let text = null;
-    proposalHolds.serverCopy((cardId) => {
-      if (text === null) { try { text = JSON.stringify(frame); } catch { text = ''; } }
-      return text.includes(JSON.stringify(String(cardId)));
-    });
-    // A deleted chat takes its toasts with it, in every tab; a clear that names none removed every chat's.
-    if (frame.type === 'ask-thread-deleted' || frame.type === 'ask-history-cleared') {
-      const ids = Array.isArray(frame.threadIds) ? frame.threadIds.map(chatSubject) : null;
-      if (ids) dismissSubject(ids, { doc });
-      else if (frame.type === 'ask-history-cleared') dismissSubject((s) => s.startsWith(chatSubject('')), { doc });
-      if (frame.type === 'ask-thread-deleted') return;
-    }
-    if (chatsCol) chatsCol.onFrame(frame);   // #948 s2: before the ask-command branch below returns
-    if (frame.type === 'ask-history-cleared') {
-      // The chats it removed (every one when it names none) leave the "asked in" set, and a Chat row dot lit for one
-      // of them goes out: the Chat row never routes to a deleted chat.
-      const gone = Array.isArray(frame.threadIds) ? frame.threadIds : [...st.askedIn];
-      for (const id of gone) st.askedIn.delete(id);
-      // …and so do their queues (every one when it names none).
-      if (Array.isArray(frame.threadIds)) for (const id of frame.threadIds) st.queues.delete(id);
-      else st.queues.clear();
-      forgetDrafts(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and their drafts
-      dropRecent(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and the side column's Recent chats
-      onChatsClosed(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and their tool tabs (null: every chat's)
-      if (st.unread && (!Array.isArray(frame.threadIds) || frame.threadIds.includes(st.unreadThread))) setUnread(false);
-      // A shared deployment's clear names the threads it removed: only a tab showing one of them resets.
-      if (Array.isArray(frame.threadIds) && !frame.threadIds.includes(st.threadId)) { scheduleThreadsRefresh(); return; }
-      onHistoryCleared();
-      return;
-    }
-    if (frame.type === 'ask-command') {                         // #574: a command card's live state, this chat only
-      if (frame.threadId !== st.threadId) return;
-      // Only the card: the terminal pane is never opened or switched for Ask's command (its tab waits there).
-      applyCommandFrame(frame.command);
-      return;
-    }
-    if (frame.type === 'ask-command-summary') {                 // #911 slice 2: the helper job's line for one row, in place
-      if (frame.threadId !== st.threadId) return;
-      // flipCard's ask-card / ask-message frame already put it on st.model's block, so a later build paints it too;
-      // this frame repaints the row that is mounted now (buildCard keeps a cached row while mode and state hold).
-      st.commands.get(String(frame.blockId || ''))?.setSummary?.(frame.summary);
-      return;
-    }
-    if (frame.type === 'ask-scope') {                           // Projects, any way P4 (CONTRACT §4): a server-side switch
-      // The open chat's pill follows it with no PATCH (the server stored it), so the next send keeps the new scope.
-      if (frame.threadId === st.threadId && frame.scope && typeof frame.scope === 'object') {
-        applyServerScope(frame.scope, frame.label);
-      }
-      return;
-    }
-    if (frame.type === 'ask-widgets') {                         // plan 02 C7: the chat's widgets changed; no payload
-      if (frame.threadId === threadIdNow()) st.widgets?.onSignal(frame);
-      return;
-    }
-    if (THREADS_REFRESH_FRAMES.has(frame.type)) scheduleThreadsRefresh();
-    // A PR fix run's card landed, or its outcome did (ui/server.mjs askPrFixRun marks the frame unread), in a chat that
-    // is not on screen: the Chat row's dot, as a finished reply lights it. Any chat of this person — worca posted it.
-    if (frame.type === 'ask-message' && frame.unread === true && typeof frame.threadId === 'string'
-      && (!st.open || frame.threadId !== st.threadId)) setUnread(true, frame.threadId);
-    // The Chat row's dot (worca Chat): a reply in ANOTHER chat this tab asked in (the user switched chats before it
-    // landed) ended while Chat was hidden. The open chat's own reply is afterFrame's.
-    if ((frame.type === 'ask-done' || frame.type === 'ask-error') && !st.open && typeof frame.threadId === 'string'
-      && frame.threadId !== st.threadId && st.askedIn.has(frame.threadId)) setUnread(true, frame.threadId);
-    // A reply in a chat that is not open ended: its queue waits for the user (Resume queue) instead of sending unseen.
-    if ((frame.type === 'ask-done' || frame.type === 'ask-error') && typeof frame.threadId === 'string' && frame.threadId !== st.threadId) {
-      const q = queueOf(frame.threadId);
-      if (q && q.items.length) q.paused = true;
-    }
-    // Defence-in-depth: the model's own threadId filter is the real router — this early return only saves an apply() call and cannot be observed from tests (the model would drop the frame identically).
-    if (!st.model || frame.threadId !== st.threadId) return;
-    // The echo of the composer's own send: the message is in, so it leaves the composer as its bubble appears.
-    if (frame.type === 'ask-message' && frame.sendId && st.echo && frame.sendId === st.echo.sendId && !st.echo.cleared) {
-      st.echo.cleared = true;
-      if (st.draftFor === st.echo.owner) clearSentDraft(st.echo.quoted, st.echo.requirements);
-      else settleSentElsewhere(st.echo.owner, st.echo.text);   // the next chat is loading: the composer is its
-      updateSendStop();
-    }
-    const r = st.model.apply(frame);
-    if (r && r.gap) { resync(); return; }
-    if (!r || !r.ok) return;
-    if (st.voice && st.voice.active() && frame.messageId) {
-      const live = st.model && st.model.live();
-      const same = live && live.messageId === frame.messageId;
-      st.voice.onFrame(frame, same ? live.text : null, same ? live.spoken : null);
-    }
-    afterFrame(frame);
-    if (frame.type === 'ask-done' || frame.type === 'ask-message') emitWatch('cards');
-    scheduleFlush();
-  }
-
-  function subscribe(threadId, { force = false } = {}) {
-    if (!threadId) return;
-    if (!force && st.subscribedFor === threadId) return;
-    st.subscribedFor = threadId;
-    sendWs({ type: 'subscribe', threadId });
-  }
-
-  // Re-fetch + resubscribe (spec §10.8: a seq gap or a reconnect re-syncs over
-  // REST — the ring buffer replay then re-plays from seq 1 and the model's seq
-  // dedupe/adoption absorb it). loadThread itself re-subscribes (forced) when the
-  // snapshot still shows a turn in flight. Latched: one resync at a time.
-  function resync() {
-    if (st.resyncing || !st.threadId || st.destroyed) return;
-    // A switch is loading: its own load brings fresh state, and re-loading the chat being left would bump loadGen and
-    // drop the switch (the page would keep the old chat while the address names the new one).
-    if (typeof st.wantThread === 'string' && st.wantThread !== st.threadId) return;
-    st.resyncing = true;
-    const id = st.threadId;
-    Promise.resolve()
-      .then(() => loadThread(id))
-      .catch(() => { /* the thread may be gone; loadThread handled storage */ })
-      .then(() => {
-        st.resyncing = false;
-        if (st.resyncAgain) { st.resyncAgain = false; resync(); }   // abandonWant asked while this one was out
-      });
-  }
-
-  function onHello(list) {
-    if (st.destroyed || !Array.isArray(list)) return;
-    st.subscribedFor = null; // a fresh socket forgot every prior subscribe
-    // A fresh socket may have dropped out-of-turn frames for ANY thread (spec
-    // §11: reconnect = re-subscribe + REST re-sync); re-sync whenever a thread
-    // is active — the latch bounds it to one GET, and resync() re-subscribes
-    // only when the snapshot still shows a turn in flight.
-    if (st.threadId) resync();
-  }
-
-  function flushExtra() {
-    if (!st.model) return;
-    if (st.answerPending) { const pid = st.answerPending; st.answerPending = null; renderAnswerFor(pid); }
-    if (st.rowPending) {
-      const rid = st.rowPending;
-      st.rowPending = null;
-      const held = st.rowEls && st.rowEls.get(rid);
-      if (held && hasSelectionInside(held)) { st.rowPending = rid; scheduleFlush(); }
-      else { const row = rowOf(rid); if (row) refreshRow(row); }
-    }
-    const d = st.model.takeDirty();
-    if (d.suggestion) updateSuggestion();
-    if (d.title) paintTitle(st.model.thread().title || 'New chat');
-    if (d.structure) {
-      renderTranscript();
-    } else {
-      for (const id of d.messages) { const row = rowOf(id); if (row) refreshRow(row); }
-      if (d.label && st.model.live()) {
-        const liveId = st.model.live().messageId;
-        const entry = st.rowEls && st.rowEls.get(liveId);
-        // §10.8: a whole-row rebuild would destroy a live selection — defer it
-        // exactly like a throttled answer render.
-        if (entry && hasSelectionInside(entry)) { st.rowPending = liveId; scheduleFlush(); }
-        else { const row = rowOf(liveId); if (row) refreshRow(row); }
-      }
-      for (const id of d.blocks.keys()) {
-        if (d.messages.has(id)) continue;
-        if (d.label && st.model.live() && st.model.live().messageId === id) continue; // already rebuilt
-        const entry = st.rowEls && st.rowEls.get(id);
-        if (st.model.live() && st.model.live().messageId === id && entry && hasSelectionInside(entry)) { st.rowPending = id; scheduleFlush(); continue; }
-        const row = rowOf(id);
-        if (row) refreshRow(row);
-      }
-      for (const id of d.answer) renderAnswerFor(id);
-    }
-    if (d.meters) updateMeters();
-    if (d.worktrees) setWorktrees(st.model.worktrees());
-    if (d.runLinks) st.runPoked = true;   // D13: a first `state` reveals the pipeline id; a resume moves the runId
-    if (d.meters || d.worktrees) emitWatch('context');
-    if (d.runLinks) emitWatch('links');
-    // An open popover that subscribed to this flush's dirt is rebuilt in place
-    // (same node — never reopened, never refocused). Runs AFTER the mirror and
-    // the meters above: the worktrees build() reads st.worktrees.
-    const pop = st.popover;
-    if (pop && typeof pop.refreshOn === 'function' && pop.refreshOn(d)) rebuildPopover(pop);
-    updateLiveElapsed();
-  }
-
-  // ---- flush + scroll (minimal now; Task 5 extends via flushExtra) ---------
-  function scheduleFlush() {
-    if (st.flushArmed || st.destroyed) return;
-    st.flushArmed = true;
-    raf(() => { st.flushArmed = false; flush(); });
-  }
-
-  function flush() {
-    if (st.destroyed) return;
-    flushExtra();
-    proposalHolds.settleEnding();   // after the cards painted the server's copies (issue 6)
-    if (st.runPoked) repaintProgressCards();
-    relayoutCards();
-    if (st.open) void composerCards().sweep();   // a draft saved through its wizard is recorded saved
-    if (st.open && describedGraphShowing()) void composerCards().describeGraphs();   // the graph wells' description footers
-    applyPin();
-    st.moments?.refresh();
-    updateAddons();                                  // CONTRACT §2: every render hands the add-ons the open chat
-    // A row counts as SHOWN once a flush ends with it in the column. Marking it
-    // inside renderTranscript() would be too early: loadThread paints once and the
-    // structural flush behind it repaints immediately, and the browser only ever
-    // shows the second element — a freshly loaded thread would never rise in.
-    if (st.rowEls) for (const id of st.rowEls.keys()) st.seenRows.add(id);
-    revealWaiting();
-  }
-
-  // #958: only the reader's own scroll UP (wheel, touch, a press on the transcript or its scrollbar, a key on the
-  // transcript) leaves the bottom; a scroll down toward an end the stream keeps moving away follows it. A scroll the browser makes after a layout change (a clamp while a card measures)
-  // is not theirs. Tab, and Enter/Space on a control, count: they can scroll a card control into view.
-  const USER_SCROLL_MS = 600;
-  const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-  function noteScrollIntent() { st.scrollIntentAt = now(); }
-  function onScrollPress() { st.scrollHeld = true; noteScrollIntent(); }
-  function onScrollRelease() { if (st.scrollHeld) { st.scrollHeld = false; noteScrollIntent(); } }
-  function onScrollKey(e) {
-    const tg = e.target;
-    if (tg !== doc.body && !(tg && el.transcript.contains(tg))) return;   // keys in the Chats list or a menu: not ours
-    const field = !!tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName || ''));
-    if (e.key === 'Tab' || (!field && (SCROLL_KEYS.has(e.key) || e.key === 'Enter'))) noteScrollIntent();
-  }
-  function userScrolling() {
-    return st.scrollHeld || (st.scrollIntentAt != null && now() - st.scrollIntentAt < USER_SCROLL_MS);
-  }
-
-  function updatePinFromScroll() {
-    st.moments?.paintCurrent();
-    const t = el.transcript;
-    // The scroll event of our OWN pin write (applyPin, jumpToLatest) can arrive after the column grew again (a card's
-    // graph laying out): that is not the user leaving the bottom — stay pinned and follow. A user scroll up from
-    // there reads below the written position and unpins as before.
-    if (st.pinned && st.pinWrite != null && t.scrollTop >= st.pinWrite) {
-      st.pinWrite = null;
-      applyPin();
-      st.scrollSeen = t.scrollTop;
-      return;
-    }
-    st.pinWrite = null;
-    const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 24;
-    if (!userScrolling()) {                          // #958: not the reader: never unpins; reaching the bottom re-pins
-      if (st.pinned) applyPin();
-      else if (atBottom) { st.pinned = true; if (el.jump) el.jump.hidden = true; }
-      st.scrollSeen = t.scrollTop;
-      return;
-    }
-    // The reader's scroll. Down (more than 1px, for a fractional scrollTop at zoom) while pinned, short of an end the
-    // stream moved further: keep following. Up, or an unknown direction: the bottom decides, as before.
-    const up = st.scrollSeen == null || t.scrollTop < st.scrollSeen - 1;
-    if (st.pinned && !atBottom && !up) {
-      applyPin();
-      if (el.jump) el.jump.hidden = true;
-    } else {
-      st.pinned = atBottom;
-      if (el.jump) el.jump.hidden = st.pinned;
-    }
-    st.scrollSeen = t.scrollTop;
-  }
-
-  function applyPin() {
-    if (!st.open) return;
-    const t = el.transcript;
-    if (st.restoreTop != null && t.clientHeight > 0) {   // #958: a same-chat return, unpinned, once the page has a box
-      const top = st.restoreTop;
-      st.restoreTop = null;
-      if (!st.pinned) { t.scrollTop = top; st.scrollSeen = t.scrollTop; }
-    }
-    if (st.pinned) {
-      // Only when the bottom has actually moved away. flush() runs this on EVERY
-      // rAF of a stream, and an unconditional write re-snapped the scrollport on
-      // each one — which is what turned a growing answer into a twitch.
-      const max = t.scrollHeight - t.clientHeight;
-      if (max > 0 && t.scrollTop < max) { t.scrollTop = t.scrollHeight; st.pinWrite = t.scrollTop; st.scrollSeen = t.scrollTop; }
-    }
-    if (el.jump) el.jump.hidden = st.pinned;
-  }
-
-  /** A user toggle (an activity head, a command's output) opens or closes content below its control. The pin was
-   *  written to follow a growing stream: pinned to the end, applyPin() (the next frame, the column's ResizeObserver)
-   *  would follow the opened body and scroll the clicked control off the top. So the control keeps its place on
-   *  screen, and the pin follows the new geometry, as after a user scroll: a body opened past the end leaves it,
-   *  one closed back at the end pins again. */
-  function keepInPlace(control, change) {
-    const t = el.transcript;
-    const before = control.getBoundingClientRect().top;
-    change();
-    const moved = control.getBoundingClientRect().top - before;
-    if (moved) t.scrollTop += moved;
-    st.scrollSeen = t.scrollTop;   // the toggle's geometry is a fresh baseline, moved or not
-    st.pinWrite = null;
-    st.pinned = t.scrollHeight - t.scrollTop - t.clientHeight < 24;
-    if (el.jump) el.jump.hidden = st.pinned;
-  }
-
-  function jumpToLatest() {
-    st.pinned = true;
-    st.restoreTop = null;
-    el.transcript.scrollTop = el.transcript.scrollHeight;
-    st.pinWrite = el.transcript.scrollTop;
-    st.scrollSeen = st.pinWrite;
-    if (el.jump) el.jump.hidden = true;
   }
 
   // ---- the moment track (chat/moments.mjs) ----------------------------------
@@ -6684,13 +3814,47 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
   }
 
+  // ---- the parts that keep state of their own (chat/) -------------------------
+  // One ctx for all of them: the page they work in, the panel's own state and elements, and the panel's functions they call.
+  const ctx = { doc, win, fetch, now, raf, storage, st, el, confirm, chatDeps, onToolScope, openEngineSetup, openAddModel,
+    make, setTip, goToPage, closePopover, menuItems, openPopover, menuItem, focusComposer, pageContext, scopeProjectKey, recheckAttached,
+    guardedScope, loadCardOptions, chatDep, readStoredThread, turnBusy,
+    resolveFetch, fitInput, lineIcon, renderChips, motionOk, updateSendStop, sendMessage, settleSentElsewhere, requirementsOn, attachScope,
+    dropAttached, announce, sendWs, onChatsClosed, emitWatch, orbs, storeThread, draftKeyNow, forgetDrafts, swapDraft, updateMeters, stopVoice,
+    clearSentDraft, updateSuggestion, setUnread, route, syncView, syncDesign, paintTitle, threadIdNow, dropRecent, rebuildPopover,
+    scheduleThreadsRefresh, setWorktrees, refreshWorktrees, setContexts, newThread, proposalHolds, revealWaiting, composerCards, updateAddons,
+    showTerminal, runStore, summariseCommands, commandCardOf, renderer, refChips, fileLinks, renderFeatureMarkdown, containsNode,
+    buildAttachmentPill, buildNotice, buildDivider, buildWorkflowCard, postCardJson, cardCtx, registeredCardBuilder, closedProposalLine,
+    registeredRev, isProgressBlock,
+    get chatsCol() { return chatsCol; },   // mounted later, and gone with the page
+    // What the parts call of each other, looked up when it is called.
+    applyPin: () => applyPin(), keepInPlace: (control, change) => keepInPlace(control, change), mcpOffOf: (off) => mcpOffOf(off), scheduleMcpRefresh: () => scheduleMcpRefresh(),
+    scopedContext: (page) => scopedContext(page), applyThreadScope: (context) => applyThreadScope(context),
+    applyServerScope: (scope, label) => applyServerScope(scope, label), activeEngine: () => activeEngine(),
+    applyThreadPick: (thread) => applyThreadPick(thread), applyEnginePick: (pick) => applyEnginePick(pick), queueOf: (id) => queueOf(id),
+    drainQueue: () => drainQueue(), pauseQueue: (id) => pauseQueue(id), renderQueue: () => renderQueue(),
+    switchThread: (id) => switchThread(id), pushServerFrame: (frame) => pushServerFrame(frame), scheduleFlush: () => scheduleFlush(),
+    relayoutCards: () => relayoutCards(), describedGraphShowing: () => describedGraphShowing(), applyCommandFrame: (view) => applyCommandFrame(view),
+    repaintProgressCards: (how) => repaintProgressCards(how), refreshRow: (row) => refreshRow(row), updateThinking: () => updateThinking(),
+    renderTranscript: () => renderTranscript(), rowOf: (id) => rowOf(id), hasSelectionInside: (entry) => hasSelectionInside(entry),
+    renderAnswerFor: (id) => renderAnswerFor(id) };
+  const scrollPin = createScrollPin(ctx);
+  const { noteScrollIntent, onScrollPress, updatePinFromScroll, applyPin, keepInPlace, jumpToLatest } = scrollPin;
+  const { mcpOffOf, scheduleMcpRefresh, patchMcpOff, openMcpPopover } = createMcpPicker(ctx);
+  const { scopedContext, applyPickedScope, setScope, setScopeFromApi, applyThreadScope, applyServerScope, resolveScopeLabel, openScopePopover } = createScopeMenu(ctx);
+  const { catalogEntry, activeEngine, pickerEngine, restoreBrowserPick, applyThreadPick, ensureFirstOpen, pickAddedModel, applyEnginePick, openModelPopover } = createModelMenu(ctx);
+  const queue = createQueue(ctx);
+  const { queueOf, enqueueDraft, drainQueue, pauseQueue, resumeQueue, renderQueue } = queue;
+  const stream = createStream(ctx);
+  const { switchThread, stopElapsed, pushServerFrame, subscribe, onHello, scheduleFlush } = stream;
+  const transcript = createTranscript(ctx);
+  const { pruneCardEls, relayoutCards, describedGraphShowing, stopCommand, applyCommandFrame, refreshCommandCards, repaintProgressCards,
+    refreshRow, updateThinking, rerenderAnswers, renderTranscript, rowOf, hasSelectionInside, renderAnswerFor } = transcript;
+
   // ---- mount ----------------------------------------------------------------
   const root = buildRoot();
   const focusKeep = keepFocus(el.transcriptCol, doc);   // #958: every row and card keeps its focused control
-  doc.addEventListener('keydown', onScrollKey, true);
-  doc.addEventListener('pointerup', onScrollRelease, true);
-  doc.addEventListener('pointercancel', onScrollRelease, true);
-  win.addEventListener('blur', onScrollRelease);    // a release outside the window never reaches the document
+  scrollPin.listen();
   mountAddons();
   doc.addEventListener('keydown', onDocKeydown, true);
   doc.addEventListener('keydown', onChatKeys);       // #948 s2: the Chat page keys
@@ -6777,7 +3941,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (el.hash) el.hash.close();
     for (const off of st.attachOffs.splice(0)) { try { off(); } catch { /* teardown never throws */ } }
     if (st.threadsRefresh) { clearTimeout(st.threadsRefresh); st.threadsRefresh = null; }
-    if (st.elapsedTimer) { clearInterval(st.elapsedTimer); st.elapsedTimer = null; }
+    stream.destroy();
     orbs.destroy();
     doc.removeEventListener('keydown', onDocKeydown, true);
     doc.removeEventListener('keydown', onChatKeys);
@@ -6785,10 +3949,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     doc.removeEventListener('pointerdown', onDocPointerdown, true);
     doc.removeEventListener('worca:level', onLevelChange);
     focusKeep.destroy();
-    doc.removeEventListener('keydown', onScrollKey, true);
-    doc.removeEventListener('pointerup', onScrollRelease, true);
-    doc.removeEventListener('pointercancel', onScrollRelease, true);
-    win.removeEventListener('blur', onScrollRelease);
+    scrollPin.destroy();
     win.removeEventListener('resize', onWinResize);
     win.removeEventListener('hashchange', onHashChange);
     win.removeEventListener('pagehide', saveDraft);
@@ -6799,12 +3960,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (dockRo) { dockRo.disconnect(); dockRo = null; }
     if (clearRo) { clearRo.disconnect(); clearRo = null; }
     if (el.scopeRo) { el.scopeRo.disconnect(); el.scopeRo = null; }
-    if (st.runTick) { clearInterval(st.runTick); st.runTick = null; }
+    transcript.destroy();
     refChips.destroy();
     fileLinks.destroy();
     pruneCardEls();                                  // every card graph mount and its ResizeObserver goes with the sheet
     destroyAddons();
-    st.queues.clear();
+    queue.destroy();
     clearTimeout(st.voiceLongPress);
     if (st.voice) { const v = st.voice; st.voice = null; Promise.resolve(v.destroy()).catch(() => {}); }
     root.remove();

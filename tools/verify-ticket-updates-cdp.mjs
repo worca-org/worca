@@ -39,7 +39,7 @@ const { base, load } = await startProofServer({ home, env: { WORCA_FLAGS: 'ticke
       { baseUrl: 'https://acme.atlassian.net', token: 'tok-proof' }, 'acme');
   } });
 const { readTicketUpdates, readPluginState } = await load('src/core/plugin-config.mjs');
-const { createPipeline } = await load('src/core/artifacts.mjs');
+const { createPipeline } = await load('src/core/runs/run-create.mjs');
 const { retryWriteback } = await load('src/core/sources.mjs');
 const { getDb } = await load('src/core/db.mjs');
 log(`server on ${base}`);

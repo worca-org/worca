@@ -27,14 +27,29 @@ export function httpError(res, body = {}) {
 export const bareReason = (text) => (text === UNREACHABLE_DETAIL || text === UNREACHABLE_READ ? UNREACHABLE : String(text ?? '').replace(/\.$/, ''));
 
 // Status 0 is an error http.mjs already worded: read as a network failure, so the sentence is not said twice.
-const isNetwork = (err) => err instanceof TypeError || (err && err.status === 0)
-  || /failed to fetch|networkerror|load failed|network request failed/i.test(String(err && err.message));
+// Any other status is an answer, whatever its words are.
+const isNetwork = (err) => !(err && err.status > 0) && (err instanceof TypeError || (err && err.status === 0)
+  || /failed to fetch|networkerror|load failed|network request failed/i.test(String(err && err.message)));
+
+/** Whether a change got no answer, so that nobody knows if it was made. `why` is the status of the answer (0 for none),
+ *  the error it threw, or the words of that error. A read that got none changed nothing. */
+export const lostAnswer = (why) => (why && typeof why === 'object'
+  ? why.message === UNREACHABLE_DETAIL || (Boolean(isNetwork(why)) && why.message !== UNREACHABLE_READ)
+  : why === 0 || why === UNREACHABLE_DETAIL);
+
+/** The title over a change that failed: `refused` for the server's no, `lost` when no answer came. `why` as in lostAnswer. */
+export const failedTitle = (why, refused = 'Not saved', lost = 'It may not have been saved') => (lostAnswer(why) ? lost : refused);
+
+/** The words of a failed change: never the browser's own "Failed to fetch". */
+export const failureText = (err) => (lostAnswer(err) ? UNREACHABLE_DETAIL : String((err && err.message) || 'Unknown error'));
 
 /** `what` completes "Could not …" ("archive the selected runs"); `err` an Error, a string reason, or anything else.
- *  `next` replaces the next step where the usual one would be false (the archive Undo). */
-export function actionError(what, err, { next = '' } = {}) {
+ *  `lost` is the whole title when no answer came ("The runs may not have been archived"): "Could not" would claim that
+ *  nothing happened. `next` replaces the next step after a refusal, `lostNext` the one after a lost answer. */
+export function actionError(what, err, { lost = 'No answer from Worca', next = '', lostNext = '' } = {}) {
+  if (lostAnswer(err)) return { tone: 'err', title: lost, detail: lostNext ? `${UNREACHABLE}. ${lostNext}` : UNREACHABLE_DETAIL };
   const title = `Could not ${what}`;
-  if (isNetwork(err)) return { tone: 'err', title, detail: next ? `${UNREACHABLE}. ${next}` : err.message === UNREACHABLE_READ ? UNREACHABLE_READ : UNREACHABLE_DETAIL };
+  if (isNetwork(err)) return { tone: 'err', title, detail: UNREACHABLE_READ };
   const msg = String((err && err.message) || err || '').trim().replace(/\.+$/, '');
   const status = err && typeof err === 'object' ? err.status : undefined;
   return { tone: 'err', title, detail: `${msg || 'Unknown error'}. ${next || NEXT[status] || 'Nothing was changed; try again.'}` };

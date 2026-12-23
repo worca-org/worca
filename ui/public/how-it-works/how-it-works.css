@@ -1,7 +1,7 @@
 /* "How it works" (every area): each page's own button, its new mark and the explainer dialog. The walkthrough
    shell shares workspace-guide.css's wg- classes; this file adds only what the area explainers need. */
 /* Above the spotlight tour (.guide-layer 72–73): the dialog can be opened from the tour's own button. */
-#how-it-works-modal.viewer-modal{z-index:75;}
+#how-it-works-modal.viewer-modal{z-index:calc(var(--z-tip) + 5);}
 #how-it-works-modal .wg-card{width:min(640px,100%);}
 /* The "new" mark: the same small round dot and token as the Ask Worca one (.topnav-ask-dot), hidden once the area is seen. */
 .page-howto,.wfv-howto{position:relative;}

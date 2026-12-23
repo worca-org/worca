@@ -8,7 +8,6 @@
 //         │          └───────────────────────────split──────────────────────────────┘ │
 //         └──────────────────────────────────task──────────────────────────────────────┘
 import { deepFreeze } from './builtin-workflows.mjs';
-import { presentationGraphFingerprint } from './presentation-workflow.mjs';
 
 export const SHAPER_WORKFLOW_ID = 'wf_plans';
 
@@ -36,9 +35,6 @@ export const GRAPH_SHAPER_WORKFLOW = deepFreeze({
     { id: 'w7', from: { node: 'n_sweep', port: 'index' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
-
-/** Same structural fingerprint as the Presentation seed: sorted node ids + sorted wire ids. */
-export const shaperGraphFingerprint = presentationGraphFingerprint;
 
 /** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the first shape is the
  *  constant above. When the shape changes, append the OUTGOING fingerprint here and bump SCHEMA_VERSION. */

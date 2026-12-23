@@ -198,7 +198,7 @@ test('the run folder\'s other files are read past no link either: the saved diff
 test('no module reads a file of a finished run with a plain readFile, which follows a link and waits on a pipe', () => {
   const plain = /readFile(?:Sync)?\([^\n]*\b(?:DIFF_PATCH|CHANGES_PATCH|RESULTS|OVERVIEW|RUN_LOG|DIRECTIONS|TRY_SETUP|TRY_EXCLUDES|CONNECTOR_CALLS|TELEMETRY|MANIFEST)_FILE\b/;
   const root = new URL('../', import.meta.url);
-  const found = ['src/', 'ui/routes/'].flatMap((top) => readdirSync(new URL(top, root), { recursive: true })
+  const found = ['src/', 'ui/routes/', 'ui/server/'].flatMap((top) => readdirSync(new URL(top, root), { recursive: true })
     .filter((f) => f.endsWith('.mjs')).map((f) => top + f)).concat('ui/server.mjs')
     .filter((f) => plain.test(readFileSync(new URL(f, root), 'utf8')));
   assert.deepEqual(found, []);

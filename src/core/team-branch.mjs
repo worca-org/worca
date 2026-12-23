@@ -133,6 +133,9 @@ export async function fetchTeamBranch(dir, branch, { timeoutMs = 120_000 } = {})
 }
 
 // ---- worktree ---------------------------------------------------------------------
+/** Remove `dir` as a worktree, and no other: `git worktree prune` also drops a person's own on a disk that is not mounted. */
+const forgetTeamWorktree = (projectDir, dir) => runTeamGit(projectDir, ['worktree', 'remove', '--force', dir]);
+
 /** A detached worktree of `ref` at `dir`: null, or git's stderr. Through guardedWorktreeAdd, hook-free like every call. */
 async function addBranchWorktree(projectDir, dir, ref) {
   if (!gitAvailable()) return GIT_MISSING.message;
@@ -140,19 +143,19 @@ async function addBranchWorktree(projectDir, dir, ref) {
     detach: true, force: true, env: gitBaseEnv(stripHostCredentials(process.env)), configArgs: hookFreeArgs(), timeout: 60_000,
   });
   let r = await add();
-  if (!r.ok) {
+  if (!r.ok && !r.replaced) {
     // A half-created directory from the first attempt makes the retry fail with "already exists".
     await rm(dir, { recursive: true, force: true, maxRetries: 10 });
-    await runTeamGit(projectDir, ['worktree', 'prune']);
+    await forgetTeamWorktree(projectDir, dir);
     r = await add();
   }
   return r.ok ? null : r.stderr;
 }
 
 export async function removeWorktreeDir(dir, projectDir) {
-  if (projectDir) await runTeamGit(projectDir, ['worktree', 'remove', '--force', dir]);
+  if (projectDir) await forgetTeamWorktree(projectDir, dir);
   await rm(dir, { recursive: true, force: true, maxRetries: 10 });
-  if (projectDir) await runTeamGit(projectDir, ['worktree', 'prune']);
+  if (projectDir) await forgetTeamWorktree(projectDir, dir);   // git refuses a broken checkout until its folder is gone
 }
 
 /** The first line for the person, the whole answer beside it. */

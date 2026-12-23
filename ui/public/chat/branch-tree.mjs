@@ -41,7 +41,7 @@ export function openBranchTree({ doc, anchor, local = [], current = null, remote
   closeBranchTree();
   const win = doc.defaultView || globalThis;
   const make = (tag, cls, text) => build(doc, tag, cls, text);
-  const el = make('div', 'menu rpc-tree-pop');
+  const el = make('div', 'menu pop rpc-tree-pop');
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', label);
   el.dataset.canvasKeys = 'off';

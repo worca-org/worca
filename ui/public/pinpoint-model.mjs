@@ -1,6 +1,7 @@
 // pinpoint-model.mjs — pure helpers for Pinpoint (#669): act on selected text in the chat, run artifacts and the
-// Diff tab. DOM-free on purpose (pattern: comment-thread.mjs / diff-view.mjs) so node:test covers them without jsdom;
+// Diff tab. DOM-free on purpose (pattern: comment-thread.mjs) so node:test covers them without jsdom;
 // pinpoint.mjs (the toolbar and popovers), ask-panel.mjs (the quote chip) and app.js import them.
+import { DIRECTION_MAX_CHARS } from '../../src/shared/run-limits.mjs';
 
 /**
  * The toolbar per surface: [key, label, shortcut, showLabel]. '|' is a separator. `artifact` is a plan or review
@@ -24,8 +25,6 @@ export const PENDING_KINDS = Object.freeze({ disagree: 'Disagree', alt: 'Alterna
 export const QUOTE_MAX = 2000;
 /** The text around a quote sent to Explain / Alternatives. */
 export const CONTEXT_MAX = 6000;
-/** Same cap as the server's DIRECTION_MAX_CHARS. */
-export const DIRECTION_MAX = 4000;
 
 export const normText = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
@@ -130,7 +129,7 @@ export function addTrayItem(tray, { kind, quote, at = null, text = '' }) {
 export const removeTrayItem = (tray, n) => ({ items: tray.items.filter((p) => p.n !== n), seq: tray.seq });
 
 /**
- * The run direction "Send back" posts: one line per pending change, quote first. Capped at DIRECTION_MAX — the
+ * The run direction "Send back" posts: one line per pending change, quote first. Capped at DIRECTION_MAX_CHARS — the
  * quotes shrink before any item is dropped, and a cut list says how many it left out.
  */
 export function trayDirection(items, file) {
@@ -140,18 +139,18 @@ export function trayDirection(items, file) {
   const line = (p, i, qmax) => `${i + 1}. ${PENDING_KINDS[p.kind]} on “${shortText(p.quote, qmax)}”${p.text ? `: ${normText(p.text)}` : ''}`;
   for (const qmax of [400, 160, 60]) {
     const out = [head, ...list.map((p, i) => line(p, i, qmax))].join('\n');
-    if (out.length <= DIRECTION_MAX) return out;
+    if (out.length <= DIRECTION_MAX_CHARS) return out;
   }
   const kept = [];
   let len = head.length;
   for (let i = 0; i < list.length; i++) {
     const l = line(list[i], i, 60);
-    if (len + l.length + 1 + 40 > DIRECTION_MAX) break;
+    if (len + l.length + 1 + 40 > DIRECTION_MAX_CHARS) break;
     kept.push(l);
     len += l.length + 1;
   }
   const out = [head, ...kept, `(${list.length - kept.length} more not included)`].join('\n');
-  return out.length <= DIRECTION_MAX ? out : out.slice(0, DIRECTION_MAX);
+  return out.length <= DIRECTION_MAX_CHARS ? out : out.slice(0, DIRECTION_MAX_CHARS);
 }
 
 // ---- the Diff tab ------------------------------------------------------------------------------------------------

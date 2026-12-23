@@ -217,6 +217,17 @@ test('a booking that lands after the stop read the run is kept: the stop re-read
   assert.equal(getDb().prepare('SELECT SUM(cost_usd) s FROM pipeline_steps WHERE pipeline_id = ?').get(id).s, 0.3);
 });
 
+test('a stop of a run whose saved point no engine takes leaves no MCP config, with its secrets, in the run folder', async () => {
+  const { dir, id, wt } = await pausedRun();
+  const config = join(wt, '..', '..', 'mcp.json');
+  writeFileSync(config, '{"mcpServers":{"x":{"env":{"TOKEN":"a-secret"}}}}');
+  const { o } = await stopper(dir, id);
+  o._engineRehydrate = async () => { throw new Error('unknown version'); };
+  assert.equal((await o.stopPaused('ada')).status, 'stopped');
+  assert.equal(existsSync(config), false);
+  assert.ok(existsSync(join(wt, 'wip.txt')), 'the checkout stays: nothing committed what is in it');
+});
+
 test('a resume prepared before the stop is refused: the stopped row stays stopped', async () => {
   const { dir, id } = await pausedRun();
   const stale = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id) });
@@ -233,6 +244,11 @@ test('a resume that comes second loses the claim: it rejects with RESUME_CLAIM_L
   const stale = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id) });
   assert.equal(claimForResume(id, { pid: 4242, host: 'winner-host' }), true);
   await assert.rejects(stale.resume(), (e) => /pipeline is "running", not resumable/.test(e.message) && e.code === 'RESUME_CLAIM_LOST' && e.rowStatus === 'running');
+  const other = await pausedRun();
+  const late = await createOrchestratorFor({ projectDir: other.dir, claude: { mock: true }, resume: readPipelineForResume(other.id) });
+  getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), other.id);
+  await assert.rejects(late.resume(), (e) => /pipeline is "archived", not resumable/.test(e.message) && e.code === 'RESUME_CLAIM_LOST');
+  assert.equal(rowOf(other.id).status, 'paused', 'archived while the resume was prepared: nothing of it runs');
   const row = getDb().prepare('SELECT status, owner_pid FROM pipelines WHERE id = ?').get(id);
   assert.equal(row.status, 'running');
   assert.equal(row.owner_pid, 4242);

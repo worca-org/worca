@@ -3,11 +3,11 @@
 // decide eligibility across ALL members (the primary-only survived/branch trap).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
-import { listAllPipelines, enrichPipelinesPr, persistMemberPrState, readMemberPrStates } from '../src/core/artifacts.mjs';
+import { listAllPipelines, enrichPipelinesPr, memberChangeFacts, persistMemberPrState, readMemberPrStates } from '../src/core/artifacts.mjs';
 import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -73,6 +73,24 @@ test('members: frozen results win, live rev-list fills the gaps; primary-only fa
   assert.equal(by['web-00000002'].branch, 'f-web');
   assert.equal(by['web-00000002'].name, 'web');
   assert.equal('pr' in by['web-00000002'], false, 'no withPr -> pr stays undefined (pending)');
+});
+
+test('members: results carried over from a lost checkout are no proof of a change; the branch decides', async () => {
+  const file = join(runDir, 'results.json');
+  const saved = await readFile(file, 'utf8');
+  const results = JSON.parse(saved);
+  results.perProject['web-00000002'].carriedOver = true;
+  results.perProject['doc-00000003'] = { summary: { filesNew: 1 }, carriedOver: true };
+  await writeFile(file, JSON.stringify(results));
+  try {
+    stub();
+    const row = (await listAllPipelines()).find((p) => p.id === runId);
+    const facts = await memberChangeFacts({ target: 'workspace', workspace_meta: null }, M.map((m) => ({ ...m, br: BR[m.projectKey] })), results);
+    for (const [key, affected, frozen] of [['api-00000001', false, true], ['web-00000002', false, false], ['doc-00000003', true, false]]) {
+      const m = row.members.find((x) => x.memberKey === key);
+      assert.deepEqual([m.affected, m.diffFrozen, facts.get(key).affected], [affected, frozen, affected], key);
+    }
+  } finally { await writeFile(file, saved); }
 });
 
 test('lite rows carry no members (no git)', async () => {

@@ -1,6 +1,6 @@
 // ui/public/design/model-pills.mjs
 // The two model pickers of a Design composer (a new design's gear and the chat dock), drawn and worked as the Chat
-// composer's model picker (ask-panel.mjs openModelPopover): a quiet `.ask-model-btn` reading `Lead  Opus 5.5  high ⌄`
+// composer's model picker (chat/model-menu.mjs openModelPopover): a quiet `.ask-model-btn` reading `Lead  Opus 5.5  high ⌄`
 // (the main agent) and `Builders  Sonnet 5.5  medium ⌄` (the agents that build one section each), and an
 // `.ask-pop-model` menu: the engine's models (one per family up front, the rest under More models), `Effort  high ›`
 // opening its own pane, and `More models ›`. Design adds one row, Default: what the agent runs on with no pick of this
@@ -66,7 +66,7 @@ export function effortsFor(model, opts) {
   return m ? m.efforts : opts.efforts;
 }
 
-/** `effort` when `model` takes it, else `high`, else its first; nothing when the model takes no effort (ask-panel.mjs
+/** `effort` when `model` takes it, else `high`, else its first; nothing when the model takes no effort (ask/composer-parts.mjs
  *  coerceEffort): an OpenCode Zen `opencode/*` offers none and its pick must not carry one. */
 export function coerceEffort(model, effort, opts) {
   const list = effortsFor(model, opts);

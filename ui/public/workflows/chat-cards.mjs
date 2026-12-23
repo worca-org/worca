@@ -5,6 +5,7 @@
 // opens as a NEW unsaved workflow (after the discard prompt). A drafted agent/script waits for Save. The
 // proposal card draws no mini graph: the canvas is the preview.
 // The card DOM is workflows/card-views.mjs, shared with Ask Worca.
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { icon } from '../icons.mjs';
 import { cardKit, draftCardView, buildCardView, okChip, scriptApprovalCardView } from './card-views.mjs';
 import { plural } from '../../../src/shared/text.mjs';
@@ -248,7 +249,7 @@ export function createCardController({ doc, composer, sessionId, client, actions
         // G6: test_script with a draft waits on this card; its Run runs it on the server and starts the event turn.
         : t === 'script-approval' ? scriptApprovalCardView(b, { h, button, onAnswer: async (body) => {
           const r = await flip(b.id, body);
-          return r && r.ok ? '' : (r && r.body && r.body.error) || 'failed';
+          return r && r.ok ? '' : r?.status === 0 ? `It may not have been sent. ${UNREACHABLE_DETAIL}` : (r && r.body && r.body.error) || 'failed';
         } })
           : renderDraft(b);
       el.dataset.cardId = b.id;

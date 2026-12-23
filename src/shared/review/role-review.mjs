@@ -9,6 +9,7 @@ import { rolesForRound as engineRolesForRound, roleTaskId } from '../graph/role-
 import { roleCounts } from './findings.mjs';
 import { criteriaList, CRITERIA_MAX_PER_PREFIX } from './coverage.mjs';
 import { ENDED_SET } from '../run-status.mjs';
+import { TERMINAL_ROW } from '../run-steps.mjs';
 import { andList } from '../text.mjs';
 
 export const ROLE_REVIEW_MAX_ROUNDS = 2;
@@ -149,7 +150,6 @@ export function reviewedLine(roleReviews, scope = {}) {
   return `Reviewed by ${n} role${n === 1 ? '' : 's'}${open ? ` · ${open} open` : ''}`;
 }
 
-const TERMINAL = new Set(['done', 'error', 'stopped', 'paused']);
 /** The run-progress stages whose role reviews show live rows: Plan (the plan roles) and Review (the code roles). */
 export const LIVE_ROLE_STAGES = Object.freeze(['plan', 'review']);
 
@@ -167,7 +167,7 @@ function roleContext(run, stage) {
   const fact = r.progressFacts && r.progressFacts.roleReview;
   if (!fact || !fact.nodeId || !LIVE_ROLE_STAGES.includes(stage) || ENDED_SET.has(String(r.status || ''))) return null;
   const steps = Array.isArray(r.steps) ? r.steps : [];
-  const ended = (exec) => steps.some((s) => s && s.executionId === exec && TERMINAL.has(s.status));
+  const ended = (exec) => steps.some((s) => s && s.executionId === exec && TERMINAL_ROW.has(s.status));
   const active = (Array.isArray(r.active) ? r.active : []).filter((a) => a && a.nodeId && !ended(a.executionId));
   const roleExec = (active.find((a) => a.nodeId === fact.nodeId) || {}).executionId || null;
   const rounds = (Array.isArray(r.roleReviews && r.roleReviews.rounds) ? r.roleReviews.rounds : [])
@@ -226,7 +226,7 @@ export function liveRoleRows(run, { stage = null, labels } = {}) {
   const rows = keys.map(({ key, skip }) => {
     if (skip) return { key, label: named(key), state: 'skipped: nothing open', live: false };
     const s = mine(key);
-    if (!s || !TERMINAL.has(s.status)) return { key, label: named(key), state: 'reviewing', live: !!s };
+    if (!s || !TERMINAL_ROW.has(s.status)) return { key, label: named(key), state: 'reviewing', live: !!s };
     return { key, label: named(key), state: 'reviewed', live: false };
   });
   return rows.length ? { rows, refine: '' } : null;

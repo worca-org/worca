@@ -2,7 +2,7 @@
 // user's words (the Settings card's own summary lines), with a run line when asked about a run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { pin as awayPin } from '../src/core/ask/away-proposal.mjs';
 import { createAwayReader } from '../src/core/ask/away-deps.mjs';

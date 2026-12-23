@@ -837,7 +837,7 @@ function renderCardOrPart(m, partName, opts) {
   return renderMessageParts({ ...m, blocks: (m.blocks || []).filter((b) => !(b && b.kind === 'card')) }, opts).find((x) => x.part === partName);
 }
 
-/** An event turn's user row (`synthetic: true` notice block, ui/server.mjs startAskTurn) is shown in worca as a notice
+/** An event turn's user row (`synthetic: true` notice block, ui/server/ask-turns.mjs startAskTurn) is shown in worca as a notice
  *  and here as nothing: it is never a person's message typed in worca. */
 export function isSyntheticUserRow(m) {
   return Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'notice' && b.synthetic === true);

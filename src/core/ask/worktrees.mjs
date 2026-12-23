@@ -13,7 +13,7 @@ import { join, sep } from 'node:path';
 import { readGitPointer } from '../git-pointer.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { listProjects } from '../projects.mjs';
-import { readStoreMeta, findPipelineRowById } from '../artifacts.mjs';
+import { readStoreMeta, findPipelineRowById } from '../runs/run-rows.mjs';
 import { branchExists } from '../git-info.mjs';
 import { liveFeature } from '../workspace-prs.mjs';
 import { createDetachedWorktree, removeWorktree, worktreeHead, isValidSourceRef, runGitCapture } from '../worktree.mjs';

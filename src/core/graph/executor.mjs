@@ -29,7 +29,7 @@
 // without a usable ordinal or without runnable tasks, and a task missing `id` or
 // `file` are all DROPPED rather than thrown on. `phases.length === 0` means "there is
 // nothing to fan out": the consumer then runs ONE ordinary execution with its expands
-// input left UNBOUND. The composite DRIVER is scheduler.mjs; this module owns the
+// input left UNBOUND. The composite DRIVER is dataflow.mjs; this module owns the
 // document — including the prompt block that tells a producer where to write the
 // task files and what the manifest looks like.
 import { join, dirname, relative, basename, isAbsolute, resolve as resolvePath } from 'node:path';
@@ -41,10 +41,11 @@ import {
 } from '../claude-runner.mjs';
 import { writeFileAtomic, writeFileAtomicSync } from '../fs-atomic.mjs';
 import { readRegularText, readRegularTextSync } from '../regular-file.mjs';
-import { planPath, reviewPath, writeStepQuestions, writeClarify, appendAuditById } from '../artifacts.mjs';
+import { planPath, reviewPath } from '../runs/run-create.mjs';
+import { writeStepQuestions, writeClarify, appendAuditById } from '../runs/run-record.mjs';
 import { byActor } from '../identity.mjs';
 import { readReview, classifyAskPayload, readAskFile, safeParseJson } from '../protocol.mjs';
-import { prepareFormAsk, formAnswerValidator, downgradeQuestion, splitSecretAnswers } from '../ask-forms.mjs';
+import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from '../ask-forms.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
@@ -945,49 +946,29 @@ function normalizeAnswers(payload, questions) {
 }
 
 /**
- * Gate 2 for a clarifier's `{form,data}` ask (spec §5). One repair spawn on a
- * refusal — resumed on the SAME session (`sessionId` is the id captured off the
- * FIRST spawn; the repair re-attaches it exactly as _questionsLoop resumes a
- * producer), with formRepairBlock rendering the error list and the schema through
- * runOpts — then a downgrade to one generic free-text question. Never throws. The
- * returned `sessionId` is the repair's own when it reported one, else the first's.
- * @returns {Promise<{ask:object|null, autoValues:object|null, questions:Array, sessionId:string|null}>}
+ * Gate 2 for a clarifier's `{form,data}` ask (spec §5), with its one repair spawn — resumed on
+ * the SAME session (`sessionId` is the id captured off the FIRST spawn; the repair re-attaches it
+ * exactly as _questionsLoop resumes a producer), with formRepairBlock rendering the error list and
+ * the schema through runOpts. The returned `sessionId` is the repair's own when it reported one,
+ * else the first's.
+ * @returns {Promise<{ask:object|null, autoValues:object|null, secrets:object, questions:Array, sessionId:string|null}>}
  */
 async function prepareClarifierForm({ full, meta, node, ordinal, answersPath, payload, warnings, spawn, sessionId: first = null }) {
-  const askId = `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`;
-  let current = payload;
   let sessionId = first || null;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const prepared = await prepareFormAsk({
-      agentMeta: meta,
-      payload: { form: current.form, data: current.data },
-      cwd: full.projectDir,
-      pipelineDir: full.runCtx?.pipelineDir || full.pipelineDir,
-      askId,
-    });
-    if (prepared.ok) return { ask: prepared.ask, autoValues: prepared.autoValues, secrets: prepared.secrets || {}, questions: [], sessionId };
-    const why = prepared.errors.map((e) => `${e.path ? `${e.path}: ` : ''}${e.message}`).join('; ');
-    warnings.push(`${meta.displayName || node.key}: form "${current.form}" was refused: ${why}`);
-    if (attempt === 2) break;
-    const repairCtx = {
-      ...full,
-      resumeSessionId: sessionId || full.resumeSessionId,
-      formRepair: {
-        form: current.form, errors: prepared.errors,
-        schema: meta?.ask?.forms?.[current.form]?.data || null, file: answersPath,
-      },
-    };
-    const again = await spawnAgent(repairCtx, spawn);
-    sessionId = again.sessionId ?? sessionId;
-    const retry = await readAskFile(answersPath);
-    if (retry.kind !== 'form') {
-      return { ask: null, autoValues: null, questions: retry.kind === 'questions' ? retry.questions : [], sessionId };
-    }
-    current = retry;
-  }
-  const title = meta?.ask?.forms?.[current.form]?.title || '';
-  warnings.push(`${meta.displayName || node.key}: form "${current.form}" downgraded to a free-text question after two refusals.`);
-  return { ask: null, autoValues: null, questions: [downgradeQuestion({ form: current.form, title })], sessionId };
+  const who = meta.displayName || node.key;
+  const gate = await prepareFormWithRepair({
+    meta, payload, cwd: full.projectDir, pipelineDir: full.runCtx?.pipelineDir || full.pipelineDir,
+    askId: `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`, file: answersPath,
+    respawn: async (formRepair) => {
+      const again = await spawnAgent({ ...full, resumeSessionId: sessionId || full.resumeSessionId, formRepair }, spawn);
+      sessionId = again.sessionId ?? sessionId;
+    },
+    report: ({ kind, form, why }) => {
+      warnings.push(kind === 'refused' ? `${who}: form "${form}" was refused: ${why}`
+        : `${who}: form "${form}" downgraded to a free-text question after two refusals.`);
+    },
+  });
+  return { ...gate, sessionId };
 }
 
 /**

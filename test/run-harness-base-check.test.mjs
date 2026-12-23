@@ -101,11 +101,13 @@ test('a workspace scan run is never checked', async () => {
   assert.ok(logs.some((t) => /base check skipped/.test(t)), 'the same harness, not a scan, does run the check');
 });
 
-test('a round / resolve run carries its markers on state.branch from the start, before its worktree exists; a plain run has none', () => {
+test('a run says on state.branch from the start, before its worktree exists, which run it is a round of or resolves, and which branch it was told to use', () => {
   const key = 'k';
   const mk = (branch) => engine.create({ projectDir: scratch, prompt: 'x', auto: true, claude: { mock: true }, branch });
   const roundOf = { pipelineId: 'aaaa0001', round: 2, request: 'Resolve conflicts with dev', by: 'resolve' };
   const orch = mk({ source: 'dev', feature: 'feat', resolves: { runId: 'aaaa0001', member: key }, roundOf });
-  assert.deepEqual(orch.state.branch, { resolves: { runId: 'aaaa0001', member: key }, roundOf });
-  assert.equal(mk({ source: 'dev', feature: 'feat' }).state.branch, null);
+  assert.deepEqual(orch.state.branch, { resolves: { runId: 'aaaa0001', member: key }, roundOf, plannedFeature: 'feat', start: { source: 'dev', feature: 'feat' } });
+  assert.deepEqual(mk({ source: 'dev', feature: 'Feat X' }).state.branch, { plannedFeature: 'feat-x', start: { source: 'dev', feature: 'Feat X' } });
+  assert.deepEqual(mk({ source: 'dev' }).state.branch, { start: { source: 'dev' } }, 'no source beside it: that would read as a start that was tried');
+  assert.equal(mk({}).state.branch, null);
 });

@@ -3,7 +3,7 @@
 // tests, the one-test lock — lives in the worca server (src/core/proxy-host.mjs), so the classic MCP child
 // reaches it through the per-turn proxy bridge (POST /api/ask/proxy, loopback only): the URL rides mcpServers.env
 // (WORCA_ASK_PROXY), the token the spawn env (ASK_PROXY_TOKEN), never disk. Relay mode passes in-process deps instead
-// (ui/server.mjs askAgentRelay), where Test is refused: relay mode is agent isolation.
+// (ui/server/ask-tools.mjs askAgentRelay), where Test is refused: relay mode is agent isolation.
 import { networkProxySettings, previewNetworkProxy, networkProxyEnabled } from '../settings.mjs';
 import { loopbackBridge } from './bridge-client.mjs';
 import { createProxyChangeValidator, createProxyFlagValidator, PROXY_LIVE_NOTE } from './proxy-proposal.mjs';

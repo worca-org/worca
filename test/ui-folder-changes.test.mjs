@@ -8,7 +8,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, dragOut, pressEscape } from './helpers/popups.mjs';
 import {
   filesWord, changesCounts, folderDoneWords, applyBarModel, renderCountsNode, renderApplyBar, paintApplyBar,
-  runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD,
+  runChangesUrl, openApplyDialog, discardChanges, hasUnappliedCopy, CHANGE_SIGN, CHANGE_WORD,
 } from '../ui/public/folder-changes.mjs';
 import { dialogOpen } from '../ui/public/modal-guard.mjs';
 import { doneHeadline } from '../ui/public/run-glance.mjs';
@@ -73,6 +73,28 @@ test('applyBarModel: a finished run with changes on its copy; only the state wor
   for (const status of ['running', 'starting', 'paused', 'pausing', 'interrupted']) assert.equal(applyBarModel({ status, changes: PENDING }), null, status);
   assert.equal(applyBarModel({ status: 'done', changes: { state: 'pending', counts: { added: 0 } } }), null, 'nothing changed: nothing to apply');
   assert.equal(applyBarModel({ status: 'done', changes: null }), null);
+});
+
+test('whether Archive takes changes nobody applied: the History row says it, and before that row has loaded the run itself', async () => {
+  const br = (state, copyDir = '/r/copy') => ({ workMode: 'folder', copyDir, ...(state ? { changes: { state } } : {}) });
+  const ws = (a, b) => ({ projects: [{ projectKey: 'a', workMode: 'folder' }, { projectKey: 'b', workMode: 'folder' }, { projectKey: 'c' }], branches: { a, b, c: { feature: 'x' } } });
+  await checkRows([
+    ['the row says yes', [{ id: 'p', status: 'done', unappliedCopy: true }, { branch: br('applied') }], true],
+    ['the row of an ended run says nothing, whatever the run says', [{ id: 'p', status: 'done' }, { branch: br('pending') }], false],
+    ['so does the row of an interrupted run', [{ id: 'p', status: 'interrupted' }, { branch: br('pending') }], false],
+    ['a row read while the run was still going knows nothing of its end', [{ id: 'p', status: 'running' }, { branch: br('pending') }], true],
+    ['it is all there is when no run is known', [{ id: 'p', status: 'running' }, null], false],
+    ['no row and no run', [undefined, null], false],
+    ['a Folder run with pending changes', [undefined, { branch: br('pending') }], true],
+    ['a Folder run whose changes were never listed', [undefined, { branch: br(null) }], true],
+    ['applied', [undefined, { branch: br('applied') }], false],
+    ['discarded', [undefined, { branch: br('discarded') }], false],
+    ['a Folder run without a copy', [undefined, { branch: br(null, null) }], false],
+    ['a Git run', [undefined, { branch: { feature: 'x', copyDir: '/r/copy' } }], false],
+    ['the loaded page knows more than the live run', [undefined, { branch: br('pending'), _rdData: { data: { state: { branch: br('applied') } } } }], false],
+    ['one open member of a workspace run', [undefined, { workMode: 'folder', branch: br('applied'), ...ws(br('applied'), br(null)) }], true],
+    ['a workspace run with every member settled', [undefined, ws(br('applied'), br('discarded'))], false],
+  ].map(([name, args, want]) => ({ name, run: () => assert.equal(hasUnappliedCopy(...args), want) })));
 });
 
 test('the Apply bar: Discard · ink Apply to folder as real buttons; a settled run keeps only its line; no rebuild while unchanged', () => {

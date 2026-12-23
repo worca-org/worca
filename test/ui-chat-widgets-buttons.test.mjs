@@ -217,8 +217,8 @@ test('buttons: busy, refused, network and no answer, with C12\'s words; the butt
   const cases = [
     [() => json(409, { error: 'busy' }), { tone: 'warn', title: 'The chat is replying. Try again in a moment.' }],
     [() => json(409, { error: 'refused', reason: 'the project is gone' }), { tone: 'warn', title: "This can't be started any more: the project is gone" }],
-    [() => { throw new Error('Failed to fetch'); }, { tone: 'err', title: 'Could not press "Build all in a row".', detail: UNREACHABLE_DETAIL }],
-    [() => new Promise(() => {}), { tone: 'err', title: 'Could not press "Build all in a row".', detail: 'No answer' }],
+    [() => { throw new Error('Failed to fetch'); }, { tone: 'err', title: '"Build all in a row" may not have been pressed.', detail: UNREACHABLE_DETAIL }],
+    [() => new Promise(() => {}), { tone: 'err', title: '"Build all in a row" may not have been pressed.', detail: 'Worca did not answer in time. Check what was changed before you try again.' }],
   ];
   for (const [ans, want] of cases) {
     answer = ans;

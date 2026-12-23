@@ -86,6 +86,9 @@ lines; the cap stays 1,000.
 - Markup: `ui/public/FEATURE/PART.html`, named by the first `data-view` id in the block, else its dialog id, else the
   marker's words. A second top-level view in one marker block starts its own part, and `naming.views` files a view
   under another feature (`ui/public/scheduled-runs/schedules.html`).
+- JS: a feature's modules live in `ui/public/FEATURE/`, beside its CSS and markup. The split does not move them, so many
+  still sit directly in `ui/public/`: such a module moves into its folder with the change that reworks it, never in a
+  move of its own. A module several features draw with goes to `ui/public/design-system/`.
 
 A name the rules cannot derive, a name with a number (`chat-2`, `workspaces-two`) or a generic word from
 `naming.generic` (part, document, shared, common, misc, other, utils, this…) makes the namer throw: it is a `--check`
@@ -137,16 +140,22 @@ that the migration commit updates them.
 
 The spike gate (`--check --stats`): at least 95% of the route statements between the static mount and the SPA
 fallback move, and the residual `ui/server.mjs` is at most its ceiling in `tools/split-by-feature/size-caps.json`
-(10,119 lines: the residual on `04370c0f6` merged with dev `c82347c7c`, whose git automations added 113 lines to it,
+(10,119 lines on the day of the split: the residual on `04370c0f6` merged with dev `c82347c7c`, whose git automations added 113 lines to it,
 then 33 more from dev `b76706df6`'s in-place Chat engine switching (#982) and 1 from `405db5a4d` (Settings › My
 credentials); each raise is in `size-caps-raises.json`;
-accepted as is). `--apply` refuses a failed gate; `--dry-run` reports it as a problem and exits 1. Raising the ceiling
+accepted as is; the file has shrunk far below that since, and `size-caps.json` holds its size today). `--apply` refuses a failed gate; `--dry-run` reports it as a problem and exits 1. Raising the ceiling
 is a hand edit in a reviewed PR, and a raise is recorded in `tools/split-by-feature/size-caps-raises.json`
-(`{file, from, to, why}`; a test pins `size-caps.json` to the last raise). The readiness Risks list every raise for the
-owner's sign-off.
+(`{file, from, to, commit, why}`; a test holds each cap at or below the last raise of its file). The readiness Risks list
+every raise for the owner's sign-off.
+
+The caps cover more than `ui/server.mjs`: every code file over 1,000 lines under `src`, `ui` and `tools` has one.
+`test/size-caps.test.mjs` fails on a file over its cap, a capped file that is gone, and a file over 1,000 lines with no
+cap. When a file has shrunk, `node tools/split-by-feature.mjs --write-caps` lowers every cap to the file's size, adds
+the missing ones and drops the ones no longer needed; it never raises one. To let a capped file grow, raise its cap by
+hand and record the raise.
 
 Every guard failure (coverage, size cap, the spike gate, unclassified routes in `test/parity-routes.test.mjs`, the
-direct-read guard in `test/public-assets.test.mjs`, and the two checks in After the split) ends
+direct-read guard in `test/public-assets.test.mjs`, and the checks in After the split) ends
 with `if this branch started before the #919 split: run npm run split:catch-up -- BRANCH`. On a branch that started after
 M, the fix is a feature-map edit instead.
 
@@ -271,7 +280,7 @@ Pass: step 5's diff lists only P's own files, `npm test` has 0 failures outside 
 ## After the split
 
 On the split tree (`ui/public/parts.json` exists), `node tools/split-by-feature.mjs --check` and its test
-(`test/split-by-feature-plan.test.mjs`) catch four old-layout changes that otherwise merge cleanly
+(`test/split-by-feature-plan.test.mjs`) catch six old-layout changes that otherwise merge cleanly
 (`tools/split-by-feature/after-split.mjs`):
 
 - **A movable route left in `ui/server.mjs`.** Between the parts-aware static mount (`servePublic`) and the SPA fallback,
@@ -283,13 +292,25 @@ On the split tree (`ui/public/parts.json` exists), `node tools/split-by-feature.
   `tools/split-by-feature/central-routes.json` (today's ingress, body-limit, git guard and `/vendor` routes, each with
   its reason) fails with the same message plus `(top of ui/server.mjs is for central sign-in and guards only)`. The
   rule is the same for people and AI agents: move the code, never add an exception.
-- **Express 4 path syntax.** On Express 5, a route path in `ui/server.mjs` or `ui/routes/**` written for Express 4 (a bare
-  `*`, `:p?`, `:p(re)` or a reserved character) fails with
+- **A route in a function of `ui/server.mjs`.** The two checks above read top-level statements, so an `app.get(…)` inside a
+  function is seen by neither. It fails with `route GET /api/x (ui/server.mjs:N) is registered inside a function, where no
+  other check sees it: …`. Register the route in its feature's file under `ui/routes/`.
+- **A new export of `ui/server.mjs`.** Nothing under `ui/routes` or `ui/server` imports the server: `ui/server.mjs` makes one
+  context (`ui/server/context.mjs`), puts each shared name on it, and hands it to every route file (`register(app, ctx)`)
+  and every module of `ui/server/` (`create…(ctx)`), which read `ctx.name` when they need it. Besides `app`, `server`,
+  `runs` and `_testing`, the server exports only the names in `tools/split-by-feature/server-exports.json` (tests read
+  them). Any other export fails, and so does a listed name that is no longer exported: the list only loses names.
+- **Express 4 path syntax.** On Express 5, a route path in `ui/server.mjs`, `ui/server/**` or `ui/routes/**` written for
+  Express 4 (a bare `*`, `:p?`, `:p(re)` or a reserved character) fails with
   `route GET /api/x/* (ui/routes/FEATURE/AREA.mjs:N) uses Express 4 path syntax: …; dev is on Express 5` and its Express 5
   spelling (see Express 4 branches after Express 5).
 - **A kept monolith.** `ui/public/style.css` or `ui/public/index.html` next to `ui/public/parts.json`, typically a
   modify/delete conflict resolved by keeping the PR's copy, is not served: the app builds `/style.css` and the page from
   the parts. `--check` and `test/public-assets.test.mjs` fail and name the catch-up command.
+
+A module of `ui/server/` is one `create…(ctx)` function around the code that was moved into it. The body keeps the
+indentation it had in `ui/server.mjs`, as `register(app, ctx)` does in the route files, so `git blame -w -C` still finds
+each line's own commit.
 
 **Reading a catch-up parity warning.** `npm run split:catch-up -- BRANCH` compares dev with the caught-up tree in quick
 parity. When the 3-way apply is clean and the related tests pass, it exits 0 and prints the `To take it:` line. Route,

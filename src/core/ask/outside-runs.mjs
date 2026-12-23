@@ -2,7 +2,7 @@
 // Git event, Watch PR, or a rerun or round of one) counts like the issue itself. The pure judgement is
 // src/shared/chat-run-start.mjs (runRowFromOutside, threadReadOutside); this ties it to the pipelines rows, for the
 // turn, the MCP child's verdict, a widget press, the next turn's outsideBefore and a run event's wake.
-import { findPipelineRowById } from '../artifacts.mjs';
+import { findPipelineRowById } from '../runs/run-rows.mjs';
 import { markReadOutside } from './store.mjs';
 import { runRowFromOutside, threadReadOutside } from '../../shared/chat-run-start.mjs';
 
