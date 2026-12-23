@@ -123,6 +123,7 @@
     "scheduled-runs/schedules-page.css",
     "scheduled-runs/schedule-dialog.css",
     "design-system/link-button.css",
+    "design-system/breadcrumbs.css",
     "ui-levels/interface-mode.css",
     "workflows/node-graph.css",
     "workflows/inspector-panels.css",

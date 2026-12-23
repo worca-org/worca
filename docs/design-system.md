@@ -200,6 +200,15 @@ Watch item and the route's idle `Watching` button. `.info-tip` is a 28px square 
 button outside `.btn` must be a shared control or a row a person opens (checked by the stray audit). The composer's
 disabled Save keeps its ink fill at 70% opacity, not the 45% grey of other disabled buttons, so it still reads as the
 primary.
+Buttons that fetch a file or a path, one word for each job (a `.btn.btn-sm` beside its field):
+- **Browse…** sits right of a path field and opens a picker that fills it (Skills › Import's folder, Workflows ›
+  Export's folder, Settings › Actions' app, New run › Plan's run id and project path).
+- **Load … file… / Load from file…** reads a file from the person's computer into a text box, which stays editable. Name
+  the type when the box expects one (Markdown's *Load .md file…*); say *Load from file…* when it takes several
+  (Plan › Full text's `.md`, `.markdown`, `.txt`).
+- **Choose files…** attaches files to what is being made (New run's Extra files, a feature's Files); nothing is read into a box.
+- A label ends in "…" when the press opens a picker or a dialog before anything happens (*Browse…*, *Choose version…*,
+  *Open…*, *Load from file…*, *Choose files…*): the system's file picker counts. A press that acts at once has none.
 The pill: `.btn.btn-pill` is 40px high, fully round (`--r-pill`), 13px, and replaces the size (no `.btn-sm` or
 `.btn-lg` beside it; `.btn-pill.btn-icon` is a 40px circle). Its padding is 16px with an
 8px gap, on every pill: there is no other step. Two tones colour a pill for the
@@ -684,11 +693,25 @@ dropdowns. A choice inside a sentence is a
 The Requirements pages build their header and file menus as `.menu.hd-menu` and place them through their own
 `.req-menu` wrapper (the open list floats under its trigger, right-aligned); their danger row (Remove) takes
 `--red-ink-strong`, which keeps AA on `--panel` and on the `--red-bg` hover.
+### Breadcrumb
+`.crumbs` with `.crumb` steps (`design-system/breadcrumbs.css`, built by `paintFolderCrumbs` in `ui/public/breadcrumbs.mjs`):
+the folder path a person walks back up, `worca-cc / plans / later`. The row is the 12px meta size; each step above the
+current folder is a text button in `--ink-2` with the `--hover` fill and the `--r-xs` corner on hover, no border; the
+current folder is the same `.crumb` with `aria-current="location"`, in `--ink` at 600, and does not press; `.crumb-sep` is
+the `/` between, hidden from screen readers. The first step is the folder the path starts in (the project's name). A list
+under it may still start with an "Up one folder" row. The Files tab of the tool panel and New run › Plan › Browse… use
+it; a feature places it (its bar's padding and rule) and never restyles a step. Page navigation is not a breadcrumb of
+folders: the run and group pages' `Runs › Run tags` stay links with a chevron (Run header).
+
 ### Row button
 `.row-btn`: a whole divided-list row that a person opens (a Library folder, a Memory row, a keyed project row): full
 width, `--hover` fill and `--r-sm` corner on hover, an inset ring on keyboard focus. Each list keeps its own grid and
 padding. A chevron inside a row is a `.btn-icon` quiet button, not a row. `.row-btn-card` is for a row that is a card's whole
 face (the Schedules page): 68px, 12px 18px, the 12px card corner.
+`.row-btn-file` is a row of a folder listing (the Files tab, New run › Plan › Browse…): 28px, `0 12px`, square, a
+14px folder or file icon, then `.row-btn-name` (cut with "…") and `.row-btn-meta` (the size, 12px `--ink-2`). A row that
+cannot be opened or picked is `disabled`: `--ink-2`, no hover, its reason in the tooltip. An "Up one folder" row (the
+`arrow-up` icon) leads the list below the root.
 ### Cards versus divided rows
 Prefer divided rows (`.drows` / `.drow`): rows split by one `--line`, no box per item. A card (`.card`, 8px corner,
 24px padding) frames one thing you act on; never a card inside a card (checked). A page list may sit on one card
@@ -1167,6 +1190,15 @@ entrance. At 560px and below it fills the screen. The card sets its own width. T
 `confirmModal({ title, message, confirmLabel, danger })` (`ui/public/app.js`): a destructive confirm names what goes;
 only inside a confirm is `.btn-danger` solid red. Footer actions and the head Close are 32px `.btn`; inline field
 buttons stay 28px; the card keeps the shared 24px padding (checked by the theme proof's `dialog-sizes`).
+
+Closing a dialog, one way everywhere:
+- **The head closes with an X**, never the word: `.btn.btn-quiet.btn-icon` holding the `x` icon, with `aria-label="Close"`
+  (`.btn-pill` beside it on a `.dlg-sheet`). Escape and a press on the backdrop do the same. The shared `#plugin-modal`
+  shell, the saved Markdown viewer and Connect <engine> carry it in their markup.
+- **A dialog that asks for something has Cancel in the foot**: a form, a picker, a confirm. Cancel comes before the
+  primary on the right; a picker whose rows pick on a click has Cancel alone.
+- **A dialog that only shows something has no Cancel**: the head X is enough. A foot Close (Keyboard shortcuts, branch
+  sync) is that dialog's one action, not a second way out of a form.
 
 Dialog anatomy (`ui/public/dialog-layout.mjs`): a `.viewer-modal` card that can outgrow the window carries `.dlg` and
 three direct children. `.dlg-head` holds the hero, title and subtitle (and head actions such as Close); `.dlg-body` is

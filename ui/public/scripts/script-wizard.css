@@ -120,6 +120,7 @@
 .apick-run-title,.apick-art-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .apick-run-meta,.apick-art-bytes{font-family:var(--mono);font-size:11px;color:var(--ink-3);flex:0 0 auto;}
 .apick-art-kind{font-size:11px;padding:1px 7px;}
+.apick-crumbs{margin-bottom:6px;}
 .apick-back{align-self:flex-start;}
 .apick-empty{font-size:12px;color:var(--ink-3);padding:6px 0;}
 .apick-err{font-size:12px;color:var(--red-ink);padding:6px 0;}

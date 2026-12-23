@@ -52,15 +52,15 @@ test('Files: lists the folder, opens a sub folder and a file, and goes back thro
   await kind.mount(tab, h.host, h.api);
   await tick();
   assert.equal(h.calls[0], '/api/tools/files?scope=project&projectKey=app-0000aaaa');
-  const rows = [...h.host.querySelectorAll('.tool-files-row')];
-  assert.deepEqual(rows.map((r) => r.querySelector('.tool-files-name').textContent), ['src', 'out']);
+  const rows = [...h.host.querySelectorAll('.row-btn-file')];
+  assert.deepEqual(rows.map((r) => r.querySelector('.row-btn-name').textContent), ['src', 'out']);
   assert.equal(rows[1].disabled, true, 'a link out of the folder cannot be opened');
   rows[0].click();
   await tick();
   assert.equal(tab.state.path, 'src');
   assert.equal(kind.title(tab), 'src');
-  assert.equal(h.host.querySelector('.tool-files-size').textContent, '2.0 KB');
-  h.host.querySelector('.tool-files-row.is-file').click();   // the first row in a sub folder is Up one folder
+  assert.equal(h.host.querySelector('.row-btn-meta').textContent, '2.0 KB');
+  h.host.querySelector('.row-btn-file.is-file').click();   // the first row in a sub folder is Up one folder
   await tick();
   assert.equal(tab.state.file, 'src/a.js');
   await settle(h.host);
@@ -69,7 +69,7 @@ test('Files: lists the folder, opens a sub folder and a file, and goes back thro
   h.host.querySelector('.tool-file-back').click();
   await tick();
   assert.equal(tab.state.file, undefined);
-  h.host.querySelector('.tool-crumb').click();                  // the root crumb
+  h.host.querySelector('.crumb').click();                  // the root crumb
   await tick();
   assert.equal(tab.state.path, undefined);
 });
@@ -144,19 +144,19 @@ test('the keyboard keeps its place: each Files step and Changes Refresh leave th
   h.tabs.set(tab.id, tab);
   await files.mount(tab, h.host, h.api);
   await tick();
-  h.host.querySelector('.tool-files-row.is-dir').focus();
-  h.host.querySelector('.tool-files-row.is-dir').click();
+  h.host.querySelector('.row-btn-file.is-dir').focus();
+  h.host.querySelector('.row-btn-file.is-dir').click();
   assert.ok(inHost(), 'while the folder loads');
   await tick();
   assert.ok(inHost(), 'after opening a folder');
   assert.equal(h.doc.activeElement.textContent, 'Up one folder');
-  h.host.querySelector('.tool-files-row.is-file').click();
+  h.host.querySelector('.row-btn-file.is-file').click();
   await tick();
   assert.ok(inHost(), 'after opening a file');
   h.host.querySelector('.tool-file-back').click();
   await tick();
   assert.ok(inHost(), 'after Back');
-  h.host.querySelector('.tool-crumb:not([aria-current])').click();
+  h.host.querySelector('.crumb:not([aria-current])').click();
   await tick();
   assert.ok(inHost(), 'after a crumb');
   const changes = createChangesKind({ doc: h.doc, fetch: h.fetch, renderDiff: () => {} });

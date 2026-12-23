@@ -166,7 +166,7 @@ be skipped by forgetting it.
 | Preset picker's "Manage presets…" entry | A |
 | "Set in Advanced mode and still applied" note | S |
 | Target switch (No project · Project) | S; its Workspace button A |
-| Task source (Markdown, Plan), source and feature branch; "Run on the source branch" toggle. A plan handed to the form (Rerun, a chat card) keeps the source on screen at every level | A |
+| Task source (Markdown, Plan: From a run and From the project with Browse…, Full text with Load from file…), source and feature branch; "Run on the source branch" toggle. A plan handed to the form (Rerun, a chat card) keeps the source on screen at every level | A |
 | Engine dropdown beside the workflow (greyed-out engines the credential broker refuses) | A; stays visible at every level while a non-Claude engine is picked (rule 2) |
 | Session notice under the Engine dropdown: one line per session of the chosen workflow, how it will run (One session, Labs) | A; stays visible with the Engine dropdown while a non-Claude engine is picked |
 | Runs in (execution environment: Local, E2B sandbox or Local sandbox (Docker)), the chosen sandbox's live status chip (connected · N of cap in use, unreachable, key refused, not set up) and the note when a saved sandbox default does not apply | A; stays visible at every level while a non-Local value is picked (rule 2) |

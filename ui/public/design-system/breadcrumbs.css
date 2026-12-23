@@ -1,0 +1,10 @@
+/* Breadcrumb (docs/design-system.md › Breadcrumb): a folder path a person walks back up. `.crumbs` holds the row at the
+   12px meta size; each step above the current folder is a `.crumb` text button (--ink-2, the --hover fill on hover, no
+   border); the current folder is the same `.crumb` with aria-current and does not press; `.crumb-sep` is the "/" between.
+   Built by paintFolderCrumbs (ui/public/breadcrumbs.mjs). */
+.crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;min-width:0;font-size:var(--fs-meta);}
+.crumb{padding:2px 4px;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-2);font:inherit;cursor:pointer;}
+.crumb:hover{color:var(--ink);background:var(--hover);}
+.crumb:focus-visible{outline:2px solid var(--ink);outline-offset:1px;}
+.crumb[aria-current]{color:var(--ink);font-weight:600;cursor:default;background:none;}
+.crumb-sep{color:var(--ink-2);}

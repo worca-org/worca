@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
   artifactMatches, runRowLabel, renderRunList, renderArtifactList, openArtifactPicker,
-  readInputFile, MAX_INPUT_BYTES,
+  readInputFile, MAX_INPUT_BYTES, openRunPicker, planRunFilter,
 } from '../ui/public/artifact-picker.mjs';
 import { renderBench, createBenchController } from '../ui/public/script-bench-view.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -258,4 +258,65 @@ test('the modal shell`s OWN Close (header button, Escape) settles the picker, an
   assert.equal(await picked, null);
   assert.equal(modal.shell.unhooked, 1, 'no listener left behind for the next open to stack on');
   assert.equal(modal.shell.closed, 1);
+});
+
+// ---- the Plan source's run picker -------------------------------------------
+
+test('planRunFilter keeps ended, same-target runs and drops running and other-project ones', () => {
+  const rows = [
+    { id: 'aaaaaaa1', status: 'done', projectKey: 'worca-0001' },
+    { id: 'aaaaaaa2', status: 'running', projectKey: 'worca-0001' },
+    { id: 'aaaaaaa3', status: 'stopped', projectKey: 'worca-0001' },
+    { id: 'aaaaaaa4', status: 'error', projectKey: 'worca-0001' },
+    { id: 'aaaaaaa5', status: 'done', projectKey: 'other-0002' },
+    { id: 'aaaaaaa6', status: 'done', projectKey: 'workspaces/wks-1', target: 'workspace' },
+    { id: 'aaaaaaa7', status: 'done', projectKey: 'worca-0001', archived_at: '2026-01-01' },
+  ];
+  const project = planRunFilter({ projectKey: 'worca-0001' });
+  assert.deepEqual(rows.filter(project).map((r) => r.id), ['aaaaaaa1', 'aaaaaaa3', 'aaaaaaa4']);
+  const ws = planRunFilter({ workspaceId: 'wks-1' });
+  assert.deepEqual(rows.filter(ws).map((r) => r.id), ['aaaaaaa6']);
+  assert.equal(rows.some(planRunFilter({})), false, 'no target, no run');
+});
+
+test('openRunPicker: a run row settles with its id, the filter applies, Cancel and the shell Close give null once', async () => {
+  const modal = fakeModal();
+  const picked = openRunPicker({ doc, api: fakeApi(), modal, filter: (r) => r.projectKey === 'worca-0001' });
+  await flush();
+  assert.equal(modal.shell.title, 'Pick a run');
+  assert.deepEqual([...modal.shell.body.querySelectorAll('.apick-run')].map((b) => b.dataset.runId), ['b4c2e251', 'a1a1a1a1']);
+  modal.shell.body.querySelector('.apick-run[data-run-id="a1a1a1a1"]').click();
+  assert.equal(await picked, 'a1a1a1a1');
+  assert.equal(modal.shell.closed, 1);
+  assert.equal(modal.shell.unhooked, 1);
+
+  const m2 = fakeModal();
+  const p2 = openRunPicker({ doc, api: fakeApi(), modal: m2 });
+  await flush();
+  m2.click('Cancel');
+  m2.click('Cancel');
+  assert.equal(await p2, null);
+  assert.equal(m2.shell.closed, 1, 'settles once');
+
+  const m3 = fakeModal();
+  const p3 = openRunPicker({ doc, api: fakeApi(), modal: m3 });
+  await flush();
+  m3.shell.closeHook();
+  assert.equal(await p3, null);
+});
+
+test('openRunPicker: nothing left after the filter says so; a failed history shows in place', async () => {
+  const modal = fakeModal();
+  const picked = openRunPicker({ doc, api: fakeApi(), modal, filter: () => false });
+  await flush();
+  assert.match(modal.shell.body.querySelector('.apick-empty').textContent, /No finished runs/);
+  modal.click('Cancel');
+  assert.equal(await picked, null);
+
+  const m2 = fakeModal();
+  const p2 = openRunPicker({ doc, modal: m2, api: fakeApi({ history: async () => ({ ok: false, status: 500, data: { error: 'history unavailable' } }) }) });
+  await flush();
+  assert.equal(m2.shell.body.querySelector('.apick-err').textContent, 'history unavailable');
+  m2.click('Cancel');
+  assert.equal(await p2, null);
 });

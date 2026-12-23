@@ -45,10 +45,10 @@ function bytesOf(n) {
 
 /** Runs grouped by project, in the order /api/history returned them (newest
  *  first). A workspace row prefers the workspace's own name, as History does. */
-export function renderRunList(pipelines, { doc = globalThis.document } = {}) {
+export function renderRunList(pipelines, { doc = globalThis.document, empty = 'No runs yet.' } = {}) {
   const wrap = h(doc, 'div', 'apick');
   const list = Array.isArray(pipelines) ? pipelines : [];
-  if (!list.length) { wrap.appendChild(h(doc, 'div', 'apick-empty', 'No runs yet.')); return wrap; }
+  if (!list.length) { wrap.appendChild(h(doc, 'div', 'apick-empty', empty)); return wrap; }
   const groups = new Map();
   for (const p of list) {
     if (!p || !p.id) continue;
@@ -98,11 +98,13 @@ export function renderArtifactList(artifacts, { doc = globalThis.document, types
 }
 
 /**
- * Open the app's modal shell on the picker. Resolves `{ text, label }` on a pick
- * and `null` on Cancel — exactly once, whatever order the clicks arrive in.
- * `modal` is app.js's `{ open: pluginModal, close: closePluginModal }`.
+ * The modal plumbing every picker shares: one body, a promise that settles ONCE whatever order the clicks arrive in
+ * (Cancel, the shell's own header Close and Escape included, or the caller awaits for ever and the next open stacks a
+ * second body), and an error that sits ABOVE whatever is on screen. `setup({ body, done, fail, failed, settled })`
+ * wires the body's clicks and returns the function that paints the first screen once the dialog is open.
+ * `modal` is app.js's `{ open: pluginModal, close: closePluginModal, onClose }`.
  */
-export function openArtifactPicker({ doc = globalThis.document, api, types = ['md'], modal } = {}) {
+export function openPickerShell({ doc, modal, title, setup }) {
   return new Promise((resolve) => {
     let settled = false;
     const body = h(doc, 'div', 'apick-body');
@@ -123,11 +125,24 @@ export function openArtifactPicker({ doc = globalThis.document, api, types = ['m
       body.prepend(h(doc, 'div', 'apick-err', message));
     };
     const failed = (r) => fail((r && r.data && r.data.error) || `HTTP ${r && r.status}`);
+    const start = setup({ body, done, fail, failed, isSettled: () => settled });
+    if (typeof modal.onClose === 'function') unhook = modal.onClose(() => done(null));
+    modal.open(title, body, [['Cancel', 'btn btn-sm', () => done(null)]]);
+    void start();
+  });
+}
+
+/**
+ * Open the app's modal shell on the picker. Resolves `{ text, label }` on a pick
+ * and `null` on Cancel — exactly once, whatever order the clicks arrive in.
+ */
+export function openArtifactPicker({ doc = globalThis.document, api, types = ['md'], modal } = {}) {
+  return openPickerShell({ doc, modal, title: 'Pick an artifact', setup: ({ body, done, fail, failed, isSettled }) => {
     let runs = [];
 
     async function showRuns() {
       const r = await api.history();
-      if (settled) return;
+      if (isSettled()) return;
       if (!r.ok) return failed(r);
       runs = Array.isArray(r.data.pipelines) ? r.data.pipelines : [];
       body.replaceChildren(renderRunList(runs, { doc }));
@@ -135,7 +150,7 @@ export function openArtifactPicker({ doc = globalThis.document, api, types = ['m
 
     async function showArtifacts(runId) {
       const r = await api.runArtifacts(runId);
-      if (settled) return;
+      if (isSettled()) return;
       if (!r.ok) return failed(r);
       body.replaceChildren(renderArtifactList(r.data.artifacts, { doc, types }));
       body.dataset.runId = runId;
@@ -143,7 +158,7 @@ export function openArtifactPicker({ doc = globalThis.document, api, types = ['m
 
     async function pick(runId, rel) {
       const r = await api.runArtifact(runId, rel);
-      if (settled) return;
+      if (isSettled()) return;
       if (!r.ok) return failed(r);
       const text = String(r.data.text ?? '');
       // The SAME 256 KiB-per-port cap File… enforces (W9). Without it the run would
@@ -162,13 +177,48 @@ export function openArtifactPicker({ doc = globalThis.document, api, types = ['m
       const art = t.closest ? t.closest('.apick-art') : null;
       if (art) void pick(body.dataset.runId, art.dataset.rel);
     });
+    return showRuns;
+  } });
+}
 
-    // EVERY way out settles the promise once — the shell's own header Close and Escape
-    // included, or the caller awaits for ever and the next open stacks a second body.
-    if (typeof modal.onClose === 'function') unhook = modal.onClose(() => done(null));
-    modal.open('Pick an artifact', body, [['Cancel', 'btn btn-sm', () => done(null)]]);
-    void showRuns();
-  });
+const RUN_ENDED = new Set(['done', 'stopped', 'error']);
+const bareWorkspace = (id) => String(id || '').replace(/^workspaces\//, '');
+
+/**
+ * The runs the server takes as a plan (docs/runs.md "Build from a plan"): of the same project, or of the same workspace;
+ * ended (done, stopped or error); not archived. Pass `{ workspaceId }` for a workspace target, else `{ projectKey }`.
+ * With neither, no run passes.
+ */
+export function planRunFilter({ projectKey = '', workspaceId = '' } = {}) {
+  return (run) => {
+    if (!run || !RUN_ENDED.has(run.status) || run.archived_at || run.archived) return false;
+    const inWorkspace = run.target === 'workspace' || !!run.workspaceId;
+    if (workspaceId) return inWorkspace && bareWorkspace(run.workspaceId || run.projectKey) === bareWorkspace(workspaceId);
+    return !!projectKey && !inWorkspace && run.projectKey === projectKey;
+  };
+}
+
+/**
+ * "Browse…" beside a plan's run id: a list of runs, and a click settles with that run's 8-character id (the plan pane's
+ * own file list shows the run's files, so there is no artifact step). Resolves `null` on Cancel or the shell's Close.
+ * `filter(run)` keeps the runs worth offering (planRunFilter).
+ */
+export function openRunPicker({ doc = globalThis.document, api, modal, filter } = {}) {
+  return openPickerShell({ doc, modal, title: 'Pick a run', setup: ({ body, done, failed, isSettled }) => {
+    async function showRuns() {
+      const r = await api.history();
+      if (isSettled()) return;
+      if (!r.ok) return failed(r);
+      const all = Array.isArray(r.data.pipelines) ? r.data.pipelines : [];
+      const runs = typeof filter === 'function' ? all.filter(filter) : all;
+      body.replaceChildren(renderRunList(runs, { doc, empty: 'No finished runs to pick yet.' }));
+    }
+    body.addEventListener('click', (e) => {
+      const run = e.target.closest ? e.target.closest('.apick-run') : null;
+      if (run) done(run.dataset.runId);
+    });
+    return showRuns;
+  } });
 }
 
 /**

@@ -425,6 +425,8 @@ import { guardScopeChange } from './requirements-attach/scope-guard.mjs';
 import { createProjectChange } from './requirements-attach/target-change.mjs';
 import { suggestTitle } from './requirements-attach/title.mjs';
 import { createPlanPane } from './new-run/plan-pane.mjs';
+import { openProjectFilePicker } from './new-run/project-file-picker.mjs';
+import { openRunPicker, planRunFilter } from './artifact-picker.mjs';
 import { workflowPlanRefusal } from '../../src/shared/plan-input.mjs';
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
 import { revalidate as revalidateAttached } from './requirements-attach/revalidate.mjs';
@@ -7450,7 +7452,38 @@ function onError(r, msg) {
 // Form: source toggle, file loading
 // ---------------------------------------------------------------------------
 // The Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the plan is, and the request beside it.
-const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)), onListChange: () => renderExtrasPills() });
+// Browse… beside the run id and the project path: the pickers open in the plugin modal shell, like the script bench's.
+const planPickerModal = { open: pluginModal, close: closePluginModal, onClose: (fn) => onPluginModalDismiss(fn) };
+const planPickerApi = {
+  history: () => scriptsCall('GET', '/api/history'),
+  files: (projectKey, path) => scriptsCall('GET', `/api/tools/files?scope=project&projectKey=${encodeURIComponent(projectKey)}&path=${encodeURIComponent(path)}`),
+};
+/** The project keys a plan file can be read from: the selected project, or a workspace's members. [] with no project. */
+function planBrowseKeys() {
+  if (state.runTarget === 'none') return [];
+  if (state.runTarget === 'workspace') {
+    const ws = state.workspaces.find((w) => w && w.id === state.selectedWorkspaceId);
+    return ws && Array.isArray(ws.projectKeys) ? ws.projectKeys.filter(Boolean) : [];
+  }
+  const key = selectedProjectKey();
+  return key ? [key] : [];
+}
+const planPane = createPlanPane(document, {
+  fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)),
+  onListChange: () => renderExtrasPills(),
+  pickRun: () => {
+    const ws = state.runTarget === 'workspace';
+    return openRunPicker({ doc: document, api: planPickerApi, modal: planPickerModal,
+      filter: planRunFilter(ws ? { workspaceId: state.selectedWorkspaceId } : { projectKey: state.runTarget === 'none' ? '' : selectedProjectKey() }) });
+  },
+  pickProjectFile: () => {
+    const keys = planBrowseKeys();
+    if (!keys.length) return null;
+    return openProjectFilePicker({ doc: document, api: planPickerApi, modal: planPickerModal,
+      ...(state.runTarget === 'workspace' ? { members: keys } : { projectKey: keys[0], projectName: selectedProjectName() }) });
+  },
+  canBrowseFile: () => planBrowseKeys().length > 0,
+});
 if (el.planPane) el.planPane.appendChild(planPane.el);
 const planRequestEl = planPane.el.querySelector('[data-plan-request]');
 
@@ -7483,6 +7516,7 @@ function syncSourceToggle() {
   if (el.planPane) el.planPane.classList.toggle('hidden', plugin || val !== 'plan');
   if (el.pluginSourcePane) el.pluginSourcePane.classList.toggle('hidden', !plugin);
   renderExtrasPills();
+  planPane.refresh();
   void refreshPlanRefusal();
 }
 el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));

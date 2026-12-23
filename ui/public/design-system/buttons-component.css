@@ -111,4 +111,12 @@
 .row-btn:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
 /* .row-btn-card: a row that is a card's whole face (the Schedules page): 68px, 12px 18px, the 12px card corner. */
 .row-btn-card{min-height:68px;padding:12px 18px;border-radius:var(--r-lg);}
+/* .row-btn-file: a row of a folder listing (the Files tab, New run › Plan › Browse…): 28px, 0 12px, square, an icon, then
+   .row-btn-name (cut with "…") and .row-btn-meta (the size, 12px --ink-2). Disabled (an entry that cannot be opened or
+   picked) it is --ink-2 and has no hover. */
+.row-btn-file{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:0;color:var(--ink);font-size:var(--fs-body);line-height:1.3;}
+.row-btn-file:disabled{color:var(--ink-2);cursor:default;}
+.row-btn-file:disabled:hover{background:none;}
+.row-btn-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.row-btn-meta{flex:none;color:var(--ink-2);font-size:var(--fs-meta);}
 

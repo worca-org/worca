@@ -21,6 +21,19 @@ const TITLE_MAX = 80;
 const FIRST_SENTENCE_MAX = 200;
 const HEADING_RE = /^\s{0,3}#{1,6}(\s|$)/;
 
+/** The file types a person picks a plan from on New run: Plan › From the project › Browse… and Full text › Load from
+ *  file…. The server reads any plain text file (a typed path is not held to this); the pickers offer these. */
+export const PLAN_FILE_EXTENSIONS = Object.freeze(['md', 'markdown', 'txt']);
+/** The `accept` of a native file input that loads a plan. */
+export const PLAN_FILE_ACCEPT = `${PLAN_FILE_EXTENSIONS.map((x) => `.${x}`).join(',')},text/markdown,text/plain`;
+/** Whether a file name is one a plan is picked from (PLAN_FILE_EXTENSIONS, any case). */
+export function isPlanFileName(name) {
+  const m = /\.([^./]+)$/.exec(String(name || ''));
+  return !!m && PLAN_FILE_EXTENSIONS.includes(m[1].toLowerCase());
+}
+/** The words for a file that is not one of them. */
+export const PLAN_FILE_TYPES_TEXT = 'Only a .md, .markdown or .txt file can be the plan.';
+
 /** The run's copy of its plan, one of its attached files: `worca-plan-<first 8 of sha256>.md`. */
 export function planCopyName(sha256) {
   return `worca-plan-${String(sha256).slice(0, 8)}.md`;

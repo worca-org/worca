@@ -1,10 +1,10 @@
 // ui/public/new-run/plan-pane.mjs — New run's Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the
 // plan is (a file another run left, a file in the project, or the text pasted) and the request that goes beside it.
 // The form owns the source switch, the workflow check and the submit; this pane only reads and checks what is typed.
-import { RUN_PLAN_ERRORS, RUN_PLAN_MAX_CHARS, RUN_PLAN_PATH_MAX } from '../../../src/shared/plan-input.mjs';
+import { PLAN_FILE_ACCEPT, RUN_PLAN_ERRORS, RUN_PLAN_MAX_CHARS, RUN_PLAN_PATH_MAX } from '../../../src/shared/plan-input.mjs';
 
 const RUN_ID_RE = /^[0-9a-f]{8}$/;
-const MODES = [['run', 'From a run'], ['file', 'From the project'], ['text', 'Paste']];
+const MODES = [['run', 'From a run'], ['file', 'From the project'], ['text', 'Full text']];
 
 /** A path inside the project, as the server's reader takes it: relative, no `..`, no backslash, no NUL (C1). */
 function projectPathOk(p) {
@@ -17,10 +17,14 @@ function projectPathOk(p) {
  * The Plan pane. `artifactsOf(runId)` answers GET /api/runs/:id/artifacts (`{ artifacts: [{ kind, relPath }] }`);
  * without it the pane asks `fetchJson` for that URL. `onListChange()` is called when an arriving run list (or one that
  * cannot be read) changes what `value()` holds; it is not an edit, so no DOM event is fired for it.
+ * `pickRun()` / `pickProjectFile()` are optional: each opens a picker and resolves to a run id / a path in the project,
+ * or null when it is cancelled. With one, its field gets a **Browse…** button that fills the field and fires `input`, as
+ * typing does. `canBrowseFile()` (default: always) says whether there is a project to browse; `refresh()` re-asks it.
  * @returns {{ el: HTMLElement, value(): object|null, request(): string,
- *   set(plan: object|null, show?: { name?: string, runTitle?: string, note?: string }): void, error(): string|null }}
+ *   set(plan: object|null, show?: { name?: string, runTitle?: string, note?: string }): void, error(): string|null,
+ *   refresh(): void }}
  */
-export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange } = {}) {
+export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange, pickRun, pickProjectFile, canBrowseFile } = {}) {
   const listOf = typeof artifactsOf === 'function' ? artifactsOf
     : (id) => fetchJson(`/api/runs/${encodeURIComponent(id)}/artifacts`);
   const make = (tag, props = {}) => Object.assign(doc.createElement(tag), props);
@@ -53,22 +57,52 @@ export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange } = {
   const files = make('div', { className: 'plan-files' });
   files.dataset.planFiles = '';
   const listNote = make('p', { className: 'hint', hidden: true });
+  // Browse… beside a field: layout only (`plan-browse-row`); the button is the library's own.
+  const browseBtn = (kind, title) => {
+    const b = make('button', { type: 'button', className: 'btn btn-sm', textContent: 'Browse…', title });
+    b.dataset.planBrowse = kind;
+    return b;
+  };
+  const withBrowse = (input, btn) => {
+    if (!btn) return input;
+    const row = make('div', { className: 'plan-browse-row' });
+    row.append(input, btn);
+    return row;
+  };
+  const browseRun = typeof pickRun === 'function' ? browseBtn('run', 'Pick one of this project\'s finished runs') : null;
+  const browseFile = typeof pickProjectFile === 'function' ? browseBtn('file', 'Walk the project\'s folders') : null;
+
   const runPart = make('div', { className: 'plan-part' });
   runPart.dataset.planPart = 'run';
-  runPart.append(labelled('Run id', runId), labelled('Plan file', path), files, listNote);
+  runPart.append(labelled('Run id', withBrowse(runId, browseRun)), labelled('Plan file', path), files, listNote);
 
   const file = make('input', { type: 'text', placeholder: 'plans/billing-page.md', spellcheck: false, autocomplete: 'off' });
   file.dataset.planFile = '';
   const filePart = make('div', { className: 'plan-part', hidden: true });
   filePart.dataset.planPart = 'file';
-  filePart.append(labelled('Path in the project', file));
+  const fileHint = make('p', { className: 'hint', hidden: !browseFile,
+    textContent: 'Browse… skips folders that start with a dot, such as .claude/. Type those paths instead.' });
+  filePart.append(labelled('Path in the project', withBrowse(file, browseFile)), fileHint);
 
-  const text = make('textarea', { className: 'textarea', rows: 6 });
+  const text = make('textarea', { className: 'textarea', rows: 6, placeholder: 'Paste the plan, or load a .md file below…' });
   text.dataset.planText = '';
   text.setAttribute('aria-label', 'The plan');
+  // Load from file…: the Markdown source's own row (`.file` with a `.pick` button and a `.state` note). The native picker
+  // reads a local file into the box; the browser never says where it sits, so this is the plan's text, a copy, not a
+  // link to the file ("From the project" is the link).
+  const LOAD_IDLE = 'The run keeps a copy of the text.';
+  const loadInput = make('input', { type: 'file', accept: PLAN_FILE_ACCEPT, hidden: true });
+  loadInput.dataset.planLoadInput = '';
+  const loadBtn = make('button', { type: 'button', className: 'btn btn-sm pick', textContent: 'Load from file…' });
+  loadBtn.dataset.planLoad = '';
+  const loadState = make('span', { className: 'state hint', textContent: LOAD_IDLE });
+  loadState.dataset.planLoadState = '';
+  const loadRow = make('div', { className: 'file' });
+  loadRow.style.marginTop = '11px';
+  loadRow.append(loadBtn, loadState, loadInput);
   const textPart = make('div', { className: 'plan-part', hidden: true });
   textPart.dataset.planPart = 'text';
-  textPart.append(text);
+  textPart.append(text, loadRow);
 
   const request = make('textarea', { className: 'textarea', rows: 2, placeholder: 'Anything to add to the plan, such as what to leave out' });
   request.dataset.planRequest = '';
@@ -140,6 +174,48 @@ export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange } = {
     }
   });
 
+  // A picked value goes in as if typed: the `input` event is what lists a run's files and re-checks the form.
+  let browsing = false;
+  const fire = (input) => input.dispatchEvent(new (doc.defaultView.Event)('input', { bubbles: true }));
+  async function browse(pick, input) {
+    if (browsing) return;
+    browsing = true;
+    paintBrowse();
+    let picked = null;
+    try { picked = await pick(); } catch { picked = null; }
+    browsing = false;
+    paintBrowse();
+    if (typeof picked !== 'string' || !picked) return;
+    input.value = picked;
+    fire(input);
+  }
+  /** Browse… is off while a picker is open, and (project file) while there is no project to walk. */
+  function paintBrowse() {
+    if (browseRun) browseRun.disabled = browsing;
+    if (browseFile) {
+      const can = typeof canBrowseFile !== 'function' || !!canBrowseFile();
+      browseFile.disabled = browsing || !can;
+      browseFile.title = can ? 'Walk the project\'s folders' : 'Pick a project first. A run without one takes a plan only as text.';
+    }
+  }
+  loadBtn.addEventListener('click', () => { loadInput.value = ''; loadInput.click(); });
+  loadInput.addEventListener('change', async () => {
+    const f = loadInput.files && loadInput.files[0];
+    if (!f) return;
+    // A file far over the limit is refused before it is read (a character is at most 4 bytes of UTF-8).
+    if (Number(f.size) > RUN_PLAN_MAX_CHARS * 4) { loadState.textContent = RUN_PLAN_ERRORS.tooBig; return; }
+    let body;
+    try { body = await f.text(); } catch { loadState.textContent = `"${f.name}" could not be read.`; return; }
+    text.value = body;   // over the limit in characters, error() says so like a paste would
+    loadState.textContent = `${f.name} loaded`;
+    fire(text);
+  });
+  if (browseRun) browseRun.addEventListener('click', () => void browse(pickRun, runId));
+  if (browseFile) browseFile.addEventListener('click', () => void browse(pickProjectFile, file));
+  // The project can change while the pane sits there: re-ask before a hand gets to the button.
+  for (const ev of ['pointerover', 'focusin']) el.addEventListener(ev, paintBrowse);
+  paintBrowse();
+
   const pickedPath = () => path.value || (want ? want.path : '');
   const pickedFiles = () => (want ? [...want.files] : [...files.querySelectorAll('input[type="checkbox"]')].filter((b) => b.checked).map((b) => b.value));
 
@@ -174,6 +250,7 @@ export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange } = {
     listNote.hidden = true;
     file.value = '';
     text.value = '';
+    loadState.textContent = LOAD_IDLE;
     const p = plan && typeof plan === 'object' ? plan : null;
     if (p && p.artifact && typeof p.artifact === 'object') {
       setMode('run');
@@ -195,5 +272,5 @@ export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange } = {
   }
 
   setMode('run');
-  return { el, value, request: () => request.value.trim(), set, error };
+  return { el, value, request: () => request.value.trim(), set, error, refresh: paintBrowse };
 }

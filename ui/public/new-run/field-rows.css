@@ -44,3 +44,8 @@
 .field-compact .file .state{font-size:12px;}
 .field-compact .hint{margin-top:5px;font-size:var(--fs-meta);}
 
+/* Plan source: a Browse… button beside the Run id and the project path (layout only). */
+.plan-browse-row{display:flex;align-items:center;gap:8px;}
+.plan-browse-row > input{flex:1;min-width:0;}
+/* Plan › From the project › Browse…: the folder list scrolls inside the dialog (its rows are the library's file row). */
+.plan-file-list{display:flex;flex-direction:column;max-height:420px;overflow:auto;}

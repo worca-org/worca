@@ -859,7 +859,8 @@
           ".rs-session-note",
           ".field-grid-2",
           ".field-compact",
-          ".exec-env-"
+          ".exec-env-",
+          ".plan-"
         ],
         "feature": "new-run",
         "name": "field-rows"

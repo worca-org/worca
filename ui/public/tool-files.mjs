@@ -2,18 +2,16 @@
 // member's, a chat's). One folder level at a time and one file as text; nothing here writes. The server keeps every
 // path inside the folder (src/core/tool-folder.mjs) and resolves the folder from the tab's ids.
 import { icon } from './icons.mjs';
+import { paintFolderCrumbs } from './breadcrumbs.mjs';
 import { scopeQuery } from './tool-tabs.mjs';
 import { previewKindFor } from './artifacts/common.mjs';
 import { loadPreview, NO_PREVIEW } from './artifacts/stage.mjs';
 import { downloadArtifact } from './artifacts/viewer.mjs';
 import { fileViewerUrls } from './chat/files-card.mjs';
 
-export const fmtSize = (n) => {
-  if (!Number.isFinite(n)) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-};
+import { fmtSize } from './file-size.mjs';
+
+export { fmtSize };
 const last = (p) => String(p || '').split('/').filter(Boolean).at(-1) || '';
 
 /** The shared viewer's URL set over the tool folder routes (artifacts/stage.mjs loadPreview). The raw route takes the
@@ -131,7 +129,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
         if (focus) (main.querySelector('.tool-file-back') || main).focus();
       } else {
         main.replaceChildren(listView(out, path, go));
-        if (focus) (main.querySelector('.tool-files-row:not(:disabled)') || main).focus();
+        if (focus) (main.querySelector('.row-btn-file:not(:disabled)') || main).focus();
       }
     } catch (e) {
       if (!live()) return;
@@ -140,20 +138,12 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     }
   }
 
+  /** The bar (`.tool-crumbs`: its padding and rule) holds the library breadcrumb (breadcrumbs.mjs), then the member pick. */
   function paintCrumbs(nav, root, path, go, atFolder) {
-    nav.replaceChildren();
-    const parts = path ? path.split('/') : [];
-    const crumb = (text, rel, current) => {
-      const b = button('tool-crumb', text);
-      if (current) b.setAttribute('aria-current', 'location');
-      else b.addEventListener('click', () => go({ path: rel || undefined, file: undefined, line: undefined, endLine: undefined }));
-      return b;
-    };
-    nav.append(crumb(root?.label || 'Folder', '', atFolder && !parts.length));
-    parts.forEach((seg, i) => {
-      nav.append(make('span', 'tool-crumb-sep', '/'));
-      nav.append(crumb(seg, parts.slice(0, i + 1).join('/'), atFolder && i === parts.length - 1));
-    });
+    const trail = make('span');
+    paintFolderCrumbs(trail, { root: root?.label || 'Folder', path, atFolder,
+      go: (rel) => go({ path: rel || undefined, file: undefined, line: undefined, endLine: undefined }) });
+    nav.replaceChildren(trail);
     if (Array.isArray(root?.members) && root.members.length > 1) {
       const sel = make('select', 'tool-member');
       sel.setAttribute('aria-label', 'Project');
@@ -168,8 +158,8 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     const list = make('ul', 'tool-files-list');
     if (path) {
       const li = make('li', 'tool-files-item');
-      const up = button('tool-files-row is-up');
-      up.append(icon(doc, 'arrow-up', 14), make('span', 'tool-files-name', 'Up one folder'));
+      const up = button('row-btn row-btn-file is-up');
+      up.append(icon(doc, 'arrow-up', 14), make('span', 'row-btn-name', 'Up one folder'));
       up.addEventListener('click', () => go({ path: path.split('/').slice(0, -1).join('/') || undefined }));
       li.append(up);
       list.append(li);
@@ -178,11 +168,11 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
       const isDir = e.type === 'dir' || (e.type === 'link' && e.target === 'dir');
       const isFile = e.type === 'file' || (e.type === 'link' && e.target === 'file');
       const li = make('li', 'tool-files-item');
-      const b = button(`tool-files-row is-${e.type}`);
+      const b = button(`row-btn row-btn-file is-${e.type}`);   // the library's file row (docs/design-system.md › Row button)
       b.disabled = !isDir && !isFile;
       if (e.type === 'link' && !e.target) b.title = 'This link leads outside the folder';
-      b.append(icon(doc, isDir ? 'folder' : 'file', 14), make('span', 'tool-files-name', e.name));
-      if (e.type === 'file' && Number.isFinite(e.size)) b.append(make('span', 'tool-files-size', fmtSize(e.size)));
+      b.append(icon(doc, isDir ? 'folder' : 'file', 14), make('span', 'row-btn-name', e.name));
+      if (e.type === 'file' && Number.isFinite(e.size)) b.append(make('span', 'row-btn-meta', fmtSize(e.size)));
       const rel = path ? `${path}/${e.name}` : e.name;
       b.addEventListener('click', () => go(isDir ? { path: rel, file: undefined, line: undefined, endLine: undefined } : { file: rel, line: undefined, endLine: undefined }));
       li.append(b);
@@ -287,7 +277,7 @@ export function createFilesKind({ doc, fetch, previewDeps = () => ({}) }) {
     shortcut: { code: 'KeyE', key: 'E', ctrl: true, shift: true, label: 'Ctrl+Shift+E' },
     title: (tab) => tab.state.attName || last(tab.state.file) || last(tab.state.path) || 'Files',
     mount: (tab, host, api) => draw(tab, host, api),
-    focus: () => { const h = doc.querySelector('.tool-panel .tool-body[data-kind="files"] .tool-file-stage, .tool-panel .tool-body[data-kind="files"] .tool-files-row:not(:disabled)'); h?.focus(); },
+    focus: () => { const h = doc.querySelector('.tool-panel .tool-body[data-kind="files"] .tool-file-stage, .tool-panel .tool-body[data-kind="files"] .row-btn-file:not(:disabled)'); h?.focus(); },
     unmount: (tab) => { epochs.set(tab.id, (epochs.get(tab.id) || 0) + 1); },
   };
 }

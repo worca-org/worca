@@ -96,7 +96,7 @@ test('board 15: a Files field after Describe it: the drop zone, its limits, the 
   assert.deepEqual(ids, ['req-new-title', 'req-new-desc', 'req-new-files-input', 'req-new-target']);
   assert.equal(text(host.querySelector('.req-new-files > label')), 'Files optional: emails, a spec, screenshots, a mockup');
   assert.equal(zone.firstChild.textContent, 'Drop files here, paste them, or ');
-  assert.equal(zone.querySelector('.link-btn').textContent, 'Choose files');
+  assert.equal(zone.querySelector('.link-btn').textContent, 'Choose files…');
   assert.equal(zone.querySelector('.hint').textContent, 'Text, images and PDF · up to 10 files, 25 MB each');
   assert.equal(host.querySelector('.req-new-files .req-files-privacy').textContent,
     'Worca sends each file to Opus 5.5 to read it. Text is checked for keys and passwords first; images and PDFs go as they are.');
@@ -194,7 +194,7 @@ test('board 15: removing a chip hands the focus to the next chip, then Choose fi
   host.querySelector('.req-new-chip-x').click();
   assert.equal(document.activeElement.getAttribute('aria-label'), 'Remove b.md');
   document.activeElement.click();
-  assert.equal(document.activeElement.textContent, 'Choose files');
+  assert.equal(document.activeElement.textContent, 'Choose files…');
   const input = host.querySelector('#req-new-files-input');
   assert.deepEqual([input.type, input.multiple, input.hidden], ['file', true, true]);
   pick(input, [mkFile('c.md', 'c'), overCap('d.exe')]);

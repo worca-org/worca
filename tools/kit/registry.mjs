@@ -76,10 +76,21 @@ export const COMPONENTS = Object.freeze([
     example: '<button class="{class}"{attrs}>{label}</button>', examples: [], builder: null, audit: audit(['.link-btn', '.linkish']),
   },
   {
+    id: 'breadcrumb', name: 'Breadcrumb', kind: 'control',
+    purpose: 'A folder path walked back up: 12px text steps in --ink-2, the current folder bold and not pressable, "/" between.',
+    css: ['design-system/breadcrumbs.css'], base: ['crumbs', 'crumb'], elements: [],
+    variants: [], sizes: [], shapes: [], tones: [],
+    states: [{ name: 'current', attrs: ['aria-current'] }], parts: ['crumb-sep'], guests: [], hooks: [],
+    example: null,
+    examples: [{ name: 'folder path', html: '<nav class="crumbs" aria-label="Folder"><button class="crumb">worca-cc</button><span class="crumb-sep" aria-hidden="true">/</span><button class="crumb">plans</button><span class="crumb-sep" aria-hidden="true">/</span><button class="crumb" aria-current="location">later</button></nav>' }],
+    builder: { file: 'breadcrumbs.mjs', export: 'paintFolderCrumbs' }, audit: audit(['.crumb'], ['.crumb']),
+  },
+  {
     id: 'row-button', name: 'Row button', kind: 'control',
     purpose: 'A row a person opens: full width inside its divided list, a --hover fill on hover.',
     css: ['design-system/buttons-component.css'], base: ['row-btn'], elements: [],
-    variants: [], sizes: [], shapes: pick([['card', 'row-btn-card']]), tones: [], states: [], parts: [], guests: [], hooks: [],
+    variants: [], sizes: [], shapes: pick([['card', 'row-btn-card'], ['file', 'row-btn-file']]), tones: [],
+    states: [{ name: 'disabled', attrs: ['disabled'], pseudo: ':disabled' }], parts: ['row-btn-name', 'row-btn-meta'], guests: [], hooks: [],
     example: '<button class="{class}"{attrs}>{label}</button>', examples: [], builder: null, audit: audit(['.row-btn'], ['.row-btn']),
   },
   {

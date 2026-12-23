@@ -954,7 +954,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const note = h('p', { class: 'hint req-new-files-note', hidden: true, text: 'Files stay on the feature. Which files go with a run is chosen later, on the feature page.' });
     const actions = h('div', { class: 'actions req-new-actions' });
     const input = h('input', { type: 'file', id: 'req-new-files-input', multiple: true, hidden: true });
-    const choose = h('button', { type: 'button', class: 'link-btn', onclick: () => input.click() }, 'Choose files');
+    const choose = h('button', { type: 'button', class: 'link-btn', onclick: () => input.click() }, 'Choose files…');
     const sync = () => {
       chips.replaceChildren(...picked.map((file) => {
         const kind = kindOfName(file.name);

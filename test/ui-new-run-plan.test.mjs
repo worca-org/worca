@@ -25,7 +25,7 @@ const ARTS = {
     { kind: 'extra', relPath: 'extras/notes.md' },
   ],
 };
-function makePane({ arts = () => ARTS } = {}) {
+function makePane({ arts = () => ARTS, ...hooks } = {}) {
   const window = paneDoc();
   const asked = [];
   const changes = { n: 0 };
@@ -33,6 +33,7 @@ function makePane({ arts = () => ARTS } = {}) {
     onListChange: () => { changes.n++; },
     fetchJson: async () => { throw new Error('the pane reads a run\'s files through artifactsOf'); },
     artifactsOf: async (id) => { asked.push(id); return arts(id); },
+    ...hooks,
   });
   window.document.body.appendChild(pane.el);
   const q = (s) => pane.el.querySelector(s);
@@ -41,10 +42,50 @@ function makePane({ arts = () => ARTS } = {}) {
   return { window, pane, q, mode, type, asked, changes };
 }
 
+test('Browse…: no hooks, no buttons; a picked run id fills the field and lists its files; a cancel changes nothing', async () => {
+  const bare = makePane();
+  assert.equal(bare.pane.el.querySelectorAll('[data-plan-browse]').length, 0);
+
+  let pick = async () => '3f9a1c2e';
+  const { pane, q, mode, type, asked } = makePane({ pickRun: () => pick(), pickProjectFile: async () => 'plans/billing-page.md' });
+  assert.deepEqual([...pane.el.querySelectorAll('[data-plan-browse]')].map((b) => b.dataset.planBrowse), ['run', 'file']);
+  q('[data-plan-browse="run"]').click();
+  await settle();
+  assert.equal(q('[data-plan-run]').value, '3f9a1c2e');
+  assert.deepEqual(asked, ['3f9a1c2e'], 'the run\'s files were listed through the input event');
+  assert.ok(q('[data-plan-path] option[value="p1t1-plan.md"]'));
+
+  pick = async () => null;
+  q('[data-plan-browse="run"]').click();
+  await settle();
+  assert.equal(q('[data-plan-run]').value, '3f9a1c2e', 'a cancelled pick leaves the field as it was');
+  assert.deepEqual(asked, ['3f9a1c2e']);
+
+  mode('file');
+  let inputs = 0;
+  q('[data-plan-file]').addEventListener('input', () => { inputs++; });
+  q('[data-plan-browse="file"]').click();
+  await settle();
+  assert.equal(q('[data-plan-file]').value, 'plans/billing-page.md');
+  assert.equal(inputs, 1, 'an input event, so the form re-checks Start');
+  assert.deepEqual(pane.value(), { file: 'plans/billing-page.md' });
+  type('[data-plan-file]', 'typed/by-hand.md');
+  assert.deepEqual(pane.value(), { file: 'typed/by-hand.md' }, 'typing still works');
+});
+
+test('Browse… for the project file can be switched off (no project) and a throwing pick leaves the fields', async () => {
+  const { q, pane } = makePane({ pickRun: async () => { throw new Error('boom'); }, pickProjectFile: async () => 'x.md', canBrowseFile: () => false });
+  assert.equal(q('[data-plan-browse="file"]').disabled, true);
+  q('[data-plan-browse="run"]').click();
+  await settle();
+  assert.equal(q('[data-plan-run]').value, '');
+  assert.equal(pane.error() !== null, true);
+});
+
 test('the pane gives each of the three forms, and the request apart', async () => {
   const { pane, q, mode, type } = makePane();
   // Its parts, as C11 names them.
-  assert.deepEqual([...pane.el.querySelectorAll('[data-plan-src]')].map((b) => b.textContent), ['From a run', 'From the project', 'Paste']);
+  assert.deepEqual([...pane.el.querySelectorAll('[data-plan-src]')].map((b) => b.textContent), ['From a run', 'From the project', 'Full text']);
   assert.equal(q('[data-plan-file]').placeholder, 'plans/billing-page.md');
   assert.equal(q('[data-plan-request]').placeholder, 'Anything to add to the plan, such as what to leave out');
   assert.match(pane.el.textContent, /Request \(optional\)/);
@@ -69,7 +110,7 @@ test('the pane gives each of the three forms, and the request apart', async () =
   assert.deepEqual(pane.value(), { file: 'plans/billing-page.md' });
   assert.equal(q('[data-plan-src="file"]').getAttribute('aria-pressed'), 'true');
 
-  // Paste: the text itself.
+  // Full text: the text itself.
   mode('text');
   type('[data-plan-text]', '# Billing page\nBuild it.');
   assert.deepEqual(pane.value(), { text: '# Billing page\nBuild it.' });
@@ -450,4 +491,16 @@ test('a prefilled plan whose run list cannot be read keeps notes-2.md and says s
   const r = await prefilledNotes(() => null);
   assert.equal(r.pill(), 'notes-2.md');
   assert.match(r.ctx.doc.querySelector('#plan-pane').textContent, /Could not list the files of run 3f9a1c2e\./);
+});
+
+test('Browse… for the project file follows the project: refresh() and a hover re-ask canBrowseFile', async () => {
+  let project = false;
+  const { q, pane } = makePane({ pickProjectFile: async () => 'x.md', canBrowseFile: () => project });
+  assert.equal(q('[data-plan-browse="file"]').disabled, true);
+  project = true;
+  pane.refresh();
+  assert.equal(q('[data-plan-browse="file"]').disabled, false);
+  project = false;
+  pane.el.dispatchEvent(new (q('[data-plan-browse="file"]').ownerDocument.defaultView.Event)('pointerover', { bubbles: true }));
+  assert.equal(q('[data-plan-browse="file"]').disabled, true);
 });

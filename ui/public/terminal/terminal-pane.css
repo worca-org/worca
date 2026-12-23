@@ -112,21 +112,12 @@ body.tool-maxed .term-resize{display:none;}
 /* Files */
 .tool-files,.tool-changes{display:flex;flex-direction:column;flex:1;min-height:0;}
 .tool-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:var(--fs-meta);}
-.tool-crumb{padding:2px 4px;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-2);font:inherit;cursor:pointer;}
-.tool-crumb:hover{color:var(--ink);background:var(--hover);}
-.tool-crumb[aria-current="location"]{color:var(--ink);font-weight:600;cursor:default;}
-.tool-crumb-sep{color:var(--ink-2);}
 .tool-member{margin-left:auto;}
 .tool-files-main{flex:1;min-height:0;overflow-y:auto;}
 /* A redraw parks the focus on the tool while it loads (tool-files.mjs, tool-changes.mjs): no ring on that holder. */
 .tool-files-main:focus,.tool-changes:focus{outline:none;}
 .tool-files-list{list-style:none;margin:0;padding:4px 0;}
-.tool-files-row{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 12px;border:0;background:none;color:var(--ink);
-  font:13px/1.3 var(--sans);text-align:left;cursor:pointer;}
-.tool-files-row:hover:not(:disabled){background:var(--hover);}
-.tool-files-row:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
-.tool-files-row:disabled{color:var(--ink-2);cursor:default;}
-.tool-files-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* The open file's size in its head (the list rows' size is the library's .row-btn-meta). */
 .tool-files-size{flex:none;color:var(--ink-2);font-size:var(--fs-meta);}
 .tool-file{display:flex;flex-direction:column;min-height:100%;}
 .tool-file-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--line);}
