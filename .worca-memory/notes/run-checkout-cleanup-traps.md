@@ -2,15 +2,15 @@
 name: run-checkout-cleanup-traps
 description: Before changing how a run's checkouts, branches or Folder copies are removed or kept (teardown, Archive, boot sweep, prune) or what results.json says after a ch
 paths: src/core/worktree.mjs, src/core/worktree-registry.mjs, src/core/checkout.mjs, ui/routes/runs/runs.mjs, src/core/pipeline-delete.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/results.mjs, src/core/runs/run-state.mjs, test/worktree.test.mjs, test/run-harness-lost-member.test.mjs
-updated: 2026-12-23T10:14:12.334Z
+updated: 2026-12-23T11:21:55.468Z
 author: Denislav Prinov
 ---
 
-Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with a probe on the checkpoint and on the new tree.
+Found 2026-12-23 in the review of cleanup plan 4 of 4, each proven with a probe.
 
 - **`git worktree prune` acts on the whole repository.** It drops the registration of EVERY worktree whose folder cannot be seen now: a
   person's own on an unmounted disk or in a moved folder too. That registration is the only thing that makes `git branch -D` refuse. A
-  prune before a branch delete therefore loses commits a person made on the run's branch, and Archive calls it a success.
+  prune before a branch delete therefore loses commits a person made on the run's branch.
   - Drop one entry only: `forgetGoneWorktrees(projectDir, { dir, branch })` (`worktree-registry.mjs`). Git's refusal on the branch then becomes
     the warning.
   - **Never do that with `git worktree remove --force <path>`, not even after an `lstat` said "gone".** Git deletes what stands at the
@@ -22,9 +22,15 @@ Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with 
     the removal, drop them after: `removingWorktreesIn(root, projectDirs, remove)`; ones the agent already removed with `rm -rf` count
     too), and a kept checkout deleted by hand (`forgetDeletedCheckouts` before every "who holds this branch" look).
   - **A MOVED checkout looks exactly like a deleted one.** Dropping its entry takes away git's refusal, so the next Archive deletes the
-    branch with the person's commits, 0 warnings (review cycle 3; the cycle 2 review had advised it). Whoever drops an entry checks
-    every later `git branch -D`: Archive keeps the branch while `br.checkout` is set and its folder is gone (`whyKept`). Pin the whole
-    chain (move, Watch PR or merge back, Archive), not the drop alone.
+    branch with the person's commits, 0 warnings. Whoever drops an entry checks
+    every later `git branch -D`, of EVERY run: the archived run's own record (`whyKept`) is not enough, because a second run on the
+    same branch, or the run whose branch the person switched to in that checkout, deletes it (cycle 4). Pin the whole chain (move,
+    Watch PR or merge back, Archive of this run and of the other), not the drop alone.
+  - **"May this branch go?" is asked right before the delete**, over all runs of the project, and the delete names the tip
+    (`update-ref -d <ref> <tip>`). Asked before the run folder is removed, a run that starts in those seconds loses its branch.
+  - Tell a run's own checkout from an agent's worktree by the record (`br.worktreeDir`), never by folder names: `git worktree add
+    ../mine` lands in `repos/` too, and `<home>/runs` can be a link to a folder with another name.
+  - After "something else stands there now", no clean-up by path may follow: `undo` deleted the folder the message said it left alone.
   - **Git's own command checks more than its path.** `git worktree remove` refuses a folder whose `.git` does not name the entry. A
     hand-written removal in its place needs the same check, or a rewritten `gitdir` file sends it into another run's folder
     (`clearCheckouts`, `workflow-tests/project-copy.mjs`). Any git call that overwrites files with `cwd` = a checkout path has the link
@@ -39,7 +45,8 @@ Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with 
 - **"The checkouts stay where they are, and Archive removes them" is true for git checkouts with changes only.** The boot sweep
   (`sweepRunRoots`) removes an ended run's root first. It looks for unsaved work in git checkouts; a Folder copy is kept by
   `folderApplyRetainFor(row)` (`runs/run-state.mjs`) until its changes are applied or discarded, a copy whose changes were never listed
-  included. Every automatic clean-up of a run root must ask it (sweep, daily archive, Discard).
+  included. Every automatic clean-up of a run root must ask it (sweep, daily archive, Discard). A no-project run's kept `work/`
+  (`work_copy_failed`) is in run.json's `retain` only, so `folderApplyRetainFor` does not see it.
 - **"One checkout is gone" and "all are gone" take different code paths**, and all at once is the usual case: a run's checkouts share
   `~/.worca-cc/runs/<id>`. `_buildResults` returns early when no member can be measured, so what comes after that line never sees it.
   Every row about a lost member needs a twin with all members lost, for the resume and for the stop.
@@ -54,6 +61,8 @@ Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with 
     can leave a file too (a read-only folder), so this needs no server stop.
   - A lookup for a sweep needs a third answer beside "status" and "no row": `statusOf` says `'archived'`. Read as missing, a half-removed
     root was renamed to `<id>.orphan-*` by the boot sweep and by `worca doctor` (no run lock), where nothing looks again.
+    But "archived" is no licence to delete without looking: a moved checkout put back, or a `runs` disk that was away during the
+    Archive, brings uncommitted work into that root, and the next boot removed it (cycle 4).
 - **A confirm in the page is not a check.** The bulk route decides again from the state at that moment: a run shown as "Skipped" that ends
   while the dialog is open is archived with its unapplied copy. The page sends the ids the person was warned about (`unapplied`); the
   server refuses the rest (`refuseUntold`), under the lock: outside it, a run whose Apply is still writing reads as unapplied. To test
