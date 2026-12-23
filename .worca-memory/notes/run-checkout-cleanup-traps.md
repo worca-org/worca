@@ -2,11 +2,9 @@
 name: run-checkout-cleanup-traps
 description: Before changing how a run's checkouts, branches or Folder copies are removed or kept (teardown, Archive, boot sweep, prune) or what results.json says after a ch
 paths: src/core/worktree.mjs, src/core/worktree-registry.mjs, src/core/checkout.mjs, ui/routes/runs/runs.mjs, src/core/pipeline-delete.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/results.mjs, src/core/runs/run-state.mjs, src/core/runs/freed-branches.mjs, test/worktree.test.mjs, test/run-harness-lost-member.test.mjs
-updated: 2026-12-23T12:30:11.019Z
+updated: 2026-12-23T13:38:39.205Z
 author: Denislav Prinov
 ---
-
-Found 2026-12-23, each proven with a probe.
 
 - **`git worktree prune` acts on the whole repository.** It drops the registration of EVERY worktree whose folder cannot be seen now: a
   person's own on an unmounted disk or in a moved folder too. That registration is the only thing that makes `git branch -D` refuse. A
@@ -14,8 +12,7 @@ Found 2026-12-23, each proven with a probe.
   - Drop one entry only: `forgetGoneWorktrees(projectDir, { dir, branch })` (`worktree-registry.mjs`). Git's refusal on the branch then becomes
     the warning.
   - **Never do that with `git worktree remove --force <path>`, not even after an `lstat` said "gone".** Git deletes what stands at the
-    path when it runs and follows a link; its only check is a `.git` file there that names the entry, which an agent can copy. A
-    left-over process that flips a link got another folder emptied in 4 of 25 teardowns. Remove the entry itself,
+    path when it runs and follows a link; its only check is a `.git` file there that names the entry, which an agent can copy. Remove the entry itself,
     `<git common dir>/worktrees/<id>`, through an open parent (`removeTreeEntry`); keep it when it holds `locked`. Pin it with a `git`
     stand-in on PATH that plants the link right before the real call.
   - A prune also hid leftovers that now need their own step: worktrees an agent made BELOW the checkout or run root (list them before
@@ -41,19 +38,23 @@ Found 2026-12-23, each proven with a probe.
   - **"The run's own recorded path" is no safe key alone:** Check out puts a PERSON's checkout at the same `br.worktreeDir` and stamps
     `br.checkout`. Archive drops the entry only without that stamp (`goneCheckoutOf`, `pipeline-delete.mjs`).
   - `checkoutRecordsFor` is no guard: it skips a checkout whose folder does not exist.
-  - The test needs a SECOND worktree, renamed away, holding the branch with a commit (`test/helpers/own-worktree.mjs`). A row with
-    only the run's own missing folder is green with the defect.
+  - The test needs a SECOND worktree, renamed away, with a commit on the branch (`test/helpers/own-worktree.mjs`).
 - **"The checkouts stay where they are, and Archive removes them" is true for git checkouts with changes only.** The boot sweep
   (`sweepRunRoots`) removes an ended run's root first. It looks for unsaved work in git checkouts; a Folder copy is kept by
   `folderApplyRetainFor(row)` (`runs/run-state.mjs`) until its changes are applied or discarded, a copy whose changes were never listed
-  included. Every automatic clean-up of a run root must ask it (sweep, daily archive, Discard). It does not see a no-project
-  run's `work/`: ask `unharvestedWorkFor(row)` too.
+  included. It does not see a no-project run's `work/`: ask `unharvestedWorkFor(row)` too.
+- **"Is this work nowhere else?" is asked in five places with five lists:** `sweepRunRoots`, `whyKept` (`run-retention.mjs`),
+  `refuseUntold` (`ui/routes/runs/runs.mjs`), `archivePipeline`, `unappliedCopyFact`. Each review cycle found one that lacked a
+  reason another had. A new reason goes in all five; probe "boot sweep keeps it, then `pruneOldRuns` and bulk Archive".
+- **Walk a way out that a message names to its end.** "Restore, then apply or discard" answered 404 for a Folder copy: Archive had
+  removed its `changes.json` with the store folder.
+- **macOS: git writes worktree paths in NFC, `realpath` gives the form on the disk** (Finder makes NFD). Compare them after
+  `.normalize('NFC')`, or a home with an accent never drops an entry.
 - **"One checkout is gone" and "all are gone" take different code paths**, and all at once is the usual case: a run's checkouts share
   `~/.worca-cc/runs/<id>`. `_buildResults` returns early when no member can be measured, so what comes after that line never sees it.
   Every row about a lost member needs a twin with all members lost.
 - **Every caller that removes a run's files takes `withRunLock(id)`**, the single DELETE route, `POST /api/runs/bulk` and
-  `pruneOldRuns` alike: Check out and Folder Apply hold it. `releaseCheckoutForArchive` stays outside (not re-entrant). To hold the
-  window in a test, hook `fs.promises.readdir` on the store's `pipelines` folder, or `rename` into the person's folder.
+  `pruneOldRuns` alike: Check out and Folder Apply hold it. `releaseCheckoutForArchive` stays outside (not re-entrant).
 - **A stamp written before the work is a claim, not a proof.** With `archived_at` set first, a reader that takes it for "the files are
   gone" (`alreadyArchived`, `purgePipeline`) strands them after a server stop. Look at the disk, or finish the work again.
   - Finishing again must not act by NAME on what the first pass already removed, or a newer run's branch of the same name goes. The
@@ -68,8 +69,7 @@ Found 2026-12-23, each proven with a probe.
   while the dialog is open is archived with its unapplied copy. The page sends the ids the person was warned about (`unapplied`); the
   server refuses the rest (`refuseUntold`), under the lock: outside it, a run whose Apply is still writing reads as unapplied. To test
   the window between two locked steps, hold `withRunLock(id)`, send the request, wait 300 ms, queue your change, let go.
-- **`changes.state === 'pending'` misses the copy that was never listed** (no `changes` record at all). A confirm text, an audit line or
-  a "close the terminals first" that tests `pending` alone is silent about lost work: ask `folderApplyRetainFor(row)` on the server and
+- **`changes.state === 'pending'` misses the copy that was never listed** (no `changes` record at all). Ask `folderApplyRetainFor(row)` on the server and
   `hasUnappliedCopy` (`ui/public/folder-changes.mjs`) in the page.
 - A probe in a bare node script needs `await gitState()` (`src/core/git-available.mjs`) first, or every git call answers
   "git is not installed" and both trees look alike.
