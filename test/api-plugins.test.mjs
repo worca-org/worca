@@ -145,6 +145,34 @@ test('POST /api/plugins/install -> { ok, inventory }; plugin then lists', async 
   assert.equal(p.pinnedSha, repoSha);
 });
 
+test('GET /api/plugins and /api/plugins/:name carry marketplaceState: null while listed, unlisted once the snapshot drops the plugin', async () => {
+  const { marketplacesFile } = await import('../src/core/marketplaces.mjs');
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const { readPluginsLock, writePluginsLock } = await import('../src/core/plugins-lock.mjs');
+  const original = readFileSync(marketplacesFile(), 'utf8');
+  const lockBefore = readPluginsLock();
+  try {
+    writePluginsLock({ ...lockBefore, 'local-src': { ...lockBefore['local-src'], marketplace: Object.keys(JSON.parse(original).marketplaces)[0] } });
+    const one = async () => ({
+      list: (await (await get('/api/plugins')).json()).plugins.find((x) => x.name === 'local-src'),
+      detail: (await (await get('/api/plugins/local-src')).json()).plugin,
+    });
+    const listed = await one();
+    assert.equal(listed.list.marketplaceState, null);
+    assert.equal(listed.detail.marketplaceState, null);
+    const state = JSON.parse(original);
+    for (const m of Object.values(state.marketplaces)) m.plugins = [];
+    writeFileSync(marketplacesFile(), JSON.stringify(state));
+    const gone = await one();
+    assert.equal(gone.list.marketplaceState.state, 'unlisted');
+    assert.equal(gone.detail.marketplaceState.state, 'unlisted');
+    writeFileSync(marketplacesFile(), '{ not json');   // a registry that cannot be read says nothing about any plugin
+    const corrupt = await one();
+    assert.equal(corrupt.list.marketplaceState, null);
+    assert.equal(corrupt.detail.marketplaceState, null);
+  } finally { writeFileSync(marketplacesFile(), original); writePluginsLock(lockBefore); }
+});
+
 test('POST /api/plugins/install refuses a sha that is not a full commit id, and the store survives (G8)', async () => {
   const lock = join(pluginDir('local-src'), '..', 'plugins.lock.json');
   assert.equal(existsSync(lock), true, 'the earlier install wrote the lock');

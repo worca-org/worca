@@ -47,14 +47,8 @@ export function folderCopyLimits(env = process.env) {
     bytes: posInt(env?.WORCA_FOLDER_MAX_BYTES) ?? FOLDER_COPY_LIMITS.bytes };
 }
 
-/** Decimal size label: '5 B', '2.3 MB', '340 MB', '1 GB'. */
-export function sizeLabel(bytes) {
-  const units = ['B', 'kB', 'MB', 'GB'];
-  let v = Math.max(0, Number(bytes) || 0); let i = 0;
-  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
-  const n = v < 10 ? String(Number(v.toFixed(1))) : String(Math.round(v));
-  return `${n} ${units[i]}`;
-}
+import { sizeLabel } from '../shared/size-label.mjs';
+export { sizeLabel };
 
 const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
 const within = (p, root) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);

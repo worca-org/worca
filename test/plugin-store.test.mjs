@@ -869,6 +869,81 @@ test('updatePlugin: swapping an existing `current` link (junction on Windows) le
   assert.equal(existsSync(oldManifest), true, 'old version files survive the swap (target not deleted through the link)');
 });
 
+test('updatePlugin: a branch change written to the lock while the update runs is kept (the stale copy never overwrites ref)', async () => {
+  const name = 'race-plugin';
+  const o = await makeOriginRepo('origin-race', name);
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name, sha: o.sha }, { exec });
+  writeFileSync(join(o.root, 'connector/index.mjs'), 'export default () => ({ v: 3 });\n');
+  await git(o.root, 'add', '-A'); await git(o.root, 'commit', '-qm', 'c3');
+  let release; const gate = new Promise((r) => { release = r; });
+  let reached; const at = new Promise((r) => { reached = r; });
+  const gated = async (cmd, args, opts) => {
+    if (args?.includes('archive')) { reached(); await gate; }   // the export: the update is mid-flight
+    return exec(cmd, args, opts);
+  };
+  const upd = updatePlugin(name, { exec: gated });
+  await at;
+  const lock = readPluginsLock();
+  lock[name] = { ...lock[name], ref: 'next' };   // what setMarketplaceBranch does to every entry of the marketplace
+  writePluginsLock(lock);
+  release();
+  assert.equal((await upd).updated, true);
+  assert.equal(readPluginsLock()[name].ref, 'next', 'the branch change survives the update');
+});
+
+test('updatePlugin: a plugin removed while its update runs is not written back', async () => {
+  const name = 'gone-plugin';
+  const o = await makeOriginRepo('origin-gone', name);
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name, sha: o.sha }, { exec });
+  writeFileSync(join(o.root, 'connector/index.mjs'), 'export default () => ({ v: 4 });\n');
+  await git(o.root, 'add', '-A'); await git(o.root, 'commit', '-qm', 'c4');
+  let release; const gate = new Promise((r) => { release = r; });
+  let reached; const at = new Promise((r) => { reached = r; });
+  const upd = updatePlugin(name, { exec: async (cmd, args, opts) => { if (args?.includes('archive')) { reached(); await gate; } return exec(cmd, args, opts); } });
+  await at;
+  const lock = readPluginsLock();
+  delete lock[name];
+  writePluginsLock(lock);
+  release();
+  await assert.rejects(upd);   // refused by the re-read (or earlier, where the entry is needed)
+  assert.equal(Object.hasOwn(readPluginsLock(), name), false);
+});
+
+test('installPlugin: a second install refused late does not delete the version the first one put live', async () => {
+  const name = 'twice-plugin';
+  const o = await makeOriginRepo('origin-twice', name);
+  const { exec } = makeExec();
+  let release; const gate = new Promise((r) => { release = r; });
+  let reached; const at = new Promise((r) => { reached = r; });
+  const second = installPlugin({ repoUrl: o.root, subdir: '', name, sha: o.sha }, {
+    exec: async (cmd, args, opts) => { if (args?.includes('archive')) { reached(); await gate; } return exec(cmd, args, opts); },
+  });
+  await at;
+  await installPlugin({ repoUrl: o.root, subdir: '', name, sha: o.sha }, { exec });
+  release();
+  await assert.rejects(second, /already installed/);
+  assert.equal(readPluginsLock()[name].pinnedSha, o.sha);
+  assert.equal(existsSync(join(pluginCurrentDir(name), 'worca-cc-plugin.json')), true, 'the live plugin keeps its files');
+});
+
+test('uninstallPlugin: a branch change written to another plugin while it runs is kept', async () => {
+  const other = 'keeper-plugin';
+  const bare = (n) => Object.fromEntries(Object.entries(PLUGIN_FILES(n)).filter(([rel]) => !/^(agents|workflows)\//.test(rel)));
+  for (const n of [other, 'leaver-plugin']) {
+    writeTree(join(scratch, `local-${n}`), bare(n));
+    await linkPlugin(n, join(scratch, `local-${n}`));
+  }
+  const rm = uninstallPlugin('leaver-plugin');   // yields at its first await
+  const lock = readPluginsLock();
+  lock[other] = { ...lock[other], ref: 'next' };
+  writePluginsLock(lock);
+  await rm;
+  assert.equal(readPluginsLock()[other].ref, 'next');
+  assert.equal(Object.hasOwn(readPluginsLock(), 'leaver-plugin'), false);
+});
+
 // ── vault on: plain uninstall keeps data/ and its vault entries; purge and orphan purge release them ─────────
 test('vault on: plain uninstall keeps the entries and a reinstall reads them; purge and purgePluginData leave none', async () => {
   const { fakeVault } = await import('./helpers/vault-on.mjs');
@@ -902,5 +977,21 @@ test('vault on: plain uninstall keeps the entries and a reinstall reads them; pu
     assert.equal(await entries('ghost-vault'), 1);
     await purgePluginData('ghost-vault');
     assert.equal(await entries('ghost-vault'), 0);
+  });
+});
+
+test('vault on: purge also releases an entry a replaced token left marked, and never touches a plugin whose name extends it', async () => {
+  const { fakeVault } = await import('./helpers/vault-on.mjs');
+  const { vaultOn, vaultOf } = fakeVault(scratch);
+  const SCHEMA = [{ key: 'token', secret: true }];
+  const entries = async (name) => (await vaultOf().list()).filter((e) => e.store === 'plugin' && e.field.startsWith(`${name}/`)).length;
+  await vaultOn(async () => {
+    await writePluginConfig('rep-foo', SCHEMA, { token: 'tok-first-0001' });
+    await writePluginConfig('rep-foo', SCHEMA, { token: 'tok-second-0002' });   // the first entry is only marked dropped
+    await writePluginConfig('rep-foo-bar', SCHEMA, { token: 'tok-other-0003' });
+    assert.ok(await entries('rep-foo') >= 1);
+    await purgePluginData('rep-foo');
+    assert.equal(await entries('rep-foo'), 0, 'no entry left, marked or not');
+    assert.equal(await entries('rep-foo-bar'), 1, 'a longer name is not matched');
   });
 });

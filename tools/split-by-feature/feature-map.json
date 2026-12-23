@@ -1243,6 +1243,7 @@
         "^Plugins view",
         "^Plugin provenance",
         "^marketplace P",
+        "^marketplace storage$",
         "^marketplace ticket updates"
       ],
       "html": [

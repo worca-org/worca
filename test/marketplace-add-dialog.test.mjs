@@ -704,3 +704,44 @@ test('frames that change no line leave the progress list in place; Try again pai
   assert.deepEqual(qa('ol.mk-progress > li').map((l) => l.dataset.state), ['current', 'pending', 'pending', 'pending'], 'a new attempt paints its own lines');
   h.dlg.close();
 });
+
+test('branch: folded More options with the hint; the body carries it only when typed; Try again keeps it; Add another clears it; a branch error opens the fold', async () => {
+  const h = harness({ answers: { 'POST /api/marketplaces': ACCEPTED() } });
+  h.dlg.open();
+  const disc = q('.mk-disc');
+  assert.deepEqual([disc.textContent, disc.getAttribute('aria-expanded'), q('#mk-add-more-body').hidden], ['More options', 'false', true]);
+  assert.equal(q('#mk-add-more-body .hint').textContent, 'Leave empty to follow the default branch.');
+  const branch = doc.getElementById('mk-add-branch');
+  type('example/worca-marketplace'); branch.value = ' next '; await submit();
+  assert.deepEqual(h.calls[0][2], { url: 'example/worca-marketplace', progress: true, branch: 'next' });
+  assert.equal(branch.readOnly, true, 'locked while adding');
+  h.dlg.onJob(job({ state: 'error', code: 'UNREACHABLE', error: 'down', resolvedUrl: EXAMPLE.url })); await settle();
+  assert.equal(branch.value.trim(), 'next');
+  q('.mk-add-primary').click(); await settle();
+  assert.equal(h.calls[1][2].branch, 'next', 'Try again carries the branch');
+  h.dlg.onJob(job({ state: 'done', phase: 'saved', resolvedUrl: EXAMPLE.url, sha: EXAMPLE.lastSync.sha, marketplace: ADDED })); await settle();
+  q('.mk-add-secondary').click(); await settle();
+  assert.equal(doc.getElementById('mk-add-branch').value, '', 'Add another clears it');
+  type('example/worca-marketplace'); await submit();
+  assert.ok(!('branch' in h.calls.at(-1)[2]), 'blank branch is left out');
+});
+
+test('branch: an unknown branch fails the first sync (SYNC_FAILED) and opens the fold on the Branch field, not "Can\u2019t reach"', async () => {
+  const h = harness({ answers: { 'POST /api/marketplaces': ACCEPTED() } });
+  h.dlg.open(); type('example/worca-marketplace'); doc.getElementById('mk-add-branch').value = 'nope'; await submit();
+  h.dlg.onJob(job({ id: JOB, state: 'error', code: 'SYNC_FAILED', error: 'branch "nope" not found', resolvedUrl: EXAMPLE.url })); await settle();
+  assert.equal(D().dataset.state, 'idle');
+  assert.equal(q('.mk-disc').getAttribute('aria-expanded'), 'true');
+  const field = doc.getElementById('mk-add-branch').closest('.field');
+  assert.match(field.textContent, /branch "nope" not found/);
+  assert.doesNotMatch(D().textContent, /reach/);
+  assert.equal(doc.activeElement, doc.getElementById('mk-add-branch'));
+  h.dlg.close();
+});
+
+test('branch: a 400 about the branch opens the fold and marks that field', async () => {
+  const h = harness({ answers: { 'POST /api/marketplaces': R(400, { error: 'invalid branch name "a..b"' }) } });
+  h.dlg.open(); type('example/worca-marketplace'); doc.getElementById('mk-add-branch').value = 'a..b'; await submit();
+  assert.equal(q('.mk-disc').getAttribute('aria-expanded'), 'true');
+  assert.ok(doc.getElementById('mk-add-branch').closest('.field').querySelector('.err, .field-error, [role="alert"]'));
+});

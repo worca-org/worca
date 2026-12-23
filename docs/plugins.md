@@ -56,6 +56,24 @@ It works without git too, since it lives on GitHub. To use another marketplace i
 `WORCA_BUILTIN_MARKETPLACE` to a repo URL or a local checkout. Worca follows it at its HEAD, and only committed
 files count.
 
+## Plugins its marketplace no longer lists
+
+An installed plugin the marketplace no longer lists shows **No longer listed** under Installed › Needs attention, with
+**Remove** (and **Remove all N** from two plugins). If the marketplace itself was removed, the plugin's row shows a
+neutral **Marketplace removed** chip; that is informational and not in Needs attention. `worca plugin list` and
+`worca plugin doctor` print the same note, and `worca plugin prune` removes the flagged plugins (data/ is kept unless
+`--purge`; plugins of a removed marketplace only with `--include-orphans`). Nothing is removed automatically, and a
+refresh that failed flags nothing.
+
+## Storage and cleanup
+
+Installed › **Storage** and `worca plugin storage [--json]` list what Worca keeps on disk: marketplace downloads, old
+plugin versions, and the settings and secrets of removed plugins. `worca plugin clean [--dry-run] [--yes]` deletes the
+unused downloads and old versions. Old versions are the manual rollback copy: deleting them removes it. A version a
+run still uses, the current and the pinned version stay. `--leftovers` also deletes the settings and secrets of removed
+plugins (and their vault entries); they cannot be recovered, so it asks first. Cleanup refuses while an install,
+update or marketplace sync is running, and says which.
+
 ## Tasks from your tracker
 
 An installed task source adds its button to New run › **Task source** (Advanced). Search issues or work items,

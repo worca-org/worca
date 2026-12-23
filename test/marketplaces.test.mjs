@@ -145,6 +145,20 @@ test('syncMarketplace: picks up new commits; failure keeps stale snapshot + warn
   assert.match(stale.lastError.message, /does not exist|does not appear to be a git repository/);
 });
 
+test('a failed refresh flags nothing: a plugin still in the stale snapshot stays unflagged after the source breaks', async () => {
+  const { flaggedPlugins } = await import('../src/core/plugin-listing.mjs');
+  const { root } = await makeMarketRepo('m-stale', ['cc']);
+  const entry = await addMarketplace(root);
+  writePluginsLock({ cc: { repo: root, subdir: 'plugins/cc', pinnedSha: 'a'.repeat(40), version: '1.0.0', enabled: true, marketplace: entry.id } });
+  assert.deepEqual(flaggedPlugins(), []);
+  rmSync(root, { recursive: true, force: true });
+  rmSync(repoCacheDir(root), { recursive: true, force: true });
+  const stale = await syncMarketplace(entry.id);
+  assert.ok(stale.lastError, 'the refresh did fail');
+  assert.deepEqual(flaggedPlugins(), [], 'a failed refresh never lists a plugin as retired');
+  assert.deepEqual(flaggedPlugins({ includeOrphans: true }), []);
+});
+
 test('removeMarketplace: entry gone, installed plugins keep the cache; unknown -> NOT_FOUND', async () => {
   const { root } = await makeMarketRepo('m3', ['ee']);
   const entry = await addMarketplace(root);
@@ -660,4 +674,89 @@ test('checkMarketplaceAdd reads a megabyte url in linear time: a long run of tra
   assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
   assert.equal(marketplaceId('https://git.acme.dev/a/b///'), marketplaceId('https://git.acme.dev/a/b'), 'trailing slashes still go');
   assert.match(marketplaceId('https://git.acme.dev/a/b--'), /^git\.acme\.dev-a-b-[0-9a-f]{8}$/, 'trailing dashes still go');
+});
+
+// ── followed branches ─────────────────────────────────────────────────────────────────────────
+async function branchRepo(dirName) {
+  const root = await makeMarketRepo(dirName, ['alpha']);
+  const dir = typeof root === 'string' ? root : root.root;
+  await git(dir, 'checkout', '-q', '-b', 'next');
+  writeTree(dir, { 'plugins/beta/worca-cc-plugin.json': PLUGIN('beta'), 'plugins/beta/index.mjs': 'export default () => ({});\n',
+    'worca-cc-marketplace.json': JSON.stringify({ name: 'm', description: '', plugins: ['plugins/alpha', 'plugins/beta'] }) });
+  await git(dir, 'add', '-A');
+  await git(dir, 'commit', '-qm', 'beta');
+  await git(dir, 'checkout', '-q', 'main');
+  return dir;
+}
+const names = (m) => m.plugins.map((p) => p.name).sort();
+
+test('branch: add with a branch, bad branch leaves no entry, EXISTS text, change and --default move lock refs, failure leaves files identical', async () => {
+  const dir = await branchRepo('branchy');
+  await assert.rejects(addMarketplace(dir, { branch: 'nope' }), { code: 'BAD_REQUEST' });
+  await assert.rejects(addMarketplace(dir, { branch: 'a..b' }), { code: 'BAD_REQUEST' });
+  assert.deepEqual(Object.keys(readMarketplaces().marketplaces), []);
+  assert.ok(!existsSync(repoCacheDir(normalizeMarketplaceUrl(dir))), 'orphan cache dropped');
+
+  const m = await addMarketplace(dir, { branch: 'next' });
+  assert.deepEqual([names(m), m.ref, readMarketplaces().marketplaces[m.id].refChosen], [['alpha', 'beta'], 'next', true]);
+  await assert.rejects(addMarketplace(dir, { branch: 'main' }), (e) => e.code === 'EXISTS' && /worca marketplace branch/.test(e.message));
+  await assert.rejects(addMarketplace(dir), (e) => e.code === 'EXISTS' && !/worca marketplace branch/.test(e.message));
+
+  const { setMarketplaceBranch } = await import('../src/core/marketplaces.mjs');
+  writePluginsLock({ alpha: { repo: m.url, subdir: 'plugins/alpha', pinnedSha: 'a'.repeat(40), marketplace: m.id, ref: 'next' }, own: { linked: true } });
+  const back = await setMarketplaceBranch(m.id, null);
+  assert.deepEqual([names(back), back.ref], [['alpha'], undefined]);
+  const { readPluginsLock } = await import('../src/core/plugins-lock.mjs');
+  assert.equal(readPluginsLock().alpha.ref, undefined, 'lock ref cleared with the default');
+  await setMarketplaceBranch(m.id, 'next');
+  assert.equal(readPluginsLock().alpha.ref, 'next');
+
+  const before = [readFileSync(marketplacesFile(), 'utf8'), readFileSync(join(pluginsRoot(), 'plugins.lock.json'), 'utf8')];
+  await assert.rejects(setMarketplaceBranch(m.id, 'missing'), { code: 'BAD_REQUEST' });
+  await assert.rejects(setMarketplaceBranch('unknown-id', 'next'), { code: 'NOT_FOUND' });
+  assert.deepEqual([readFileSync(marketplacesFile(), 'utf8'), readFileSync(join(pluginsRoot(), 'plugins.lock.json'), 'utf8')], before);
+});
+
+test('branch: no branch follows the checked-out branch of a local folder; detached keeps going with a warning', async () => {
+  const dir = await branchRepo('follow');
+  const m = await addMarketplace(dir);
+  assert.deepEqual(names(m), ['alpha']);
+  await git(dir, 'checkout', '-q', 'next');
+  const again = await syncMarketplace(m.id);
+  assert.deepEqual(names(again), ['alpha', 'beta'], 'the folder switched branch');
+  await git(dir, 'checkout', '-q', '--detach');
+  const det = await syncMarketplace(m.id);
+  assert.ok(det.warnings.some((w) => /detached HEAD\); still following next/.test(w)), det.warnings.join('|'));
+  await git(dir, 'checkout', '-q', 'main');
+  await git(dir, 'branch', '-q', '-D', 'next');
+  const gone = await syncMarketplace(m.id);
+  assert.deepEqual(names(gone), ['alpha'], 'back on the folder\'s own branch');
+});
+
+test('branch: a refresh in flight never overwrites a branch changed meanwhile; reseeding keeps a chosen branch', async () => {
+  const dir = await branchRepo('race');
+  const m = await addMarketplace(dir);
+  const { setMarketplaceBranch } = await import('../src/core/marketplaces.mjs');
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = syncMarketplace(m.id, { exec: async (cmd, args, o) => { if (args.includes('fetch')) await gate; return execFileP(cmd, args, o); } });
+  await new Promise((r) => setTimeout(r, 100));
+  const pending = setMarketplaceBranch(m.id, 'next');
+  release();
+  await Promise.allSettled([slow, pending]);
+  const e = readMarketplaces().marketplaces[m.id];
+  assert.equal(e.ref, 'next');
+  assert.deepEqual(names(e), ['alpha', 'beta']);
+
+  const url = normalizeMarketplaceUrl(dir);
+  const st = readMarketplaces();
+  st.marketplaces[m.id].builtin = true;
+  writeMarketplaces(st);
+  seedBuiltinMarketplace({ source: { url, ref: 'dev' } });
+  assert.equal(readMarketplaces().marketplaces[m.id].ref, 'next', 'a chosen branch survives');
+  const st2 = readMarketplaces();
+  delete st2.marketplaces[m.id].refChosen;
+  writeMarketplaces(st2);
+  seedBuiltinMarketplace({ source: { url, ref: 'dev' } });
+  assert.equal(readMarketplaces().marketplaces[m.id].ref, 'dev', 'an unchosen builtin still moves');
 });

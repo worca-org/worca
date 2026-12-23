@@ -6,9 +6,9 @@ import { createDialog, LAYER_CLOSED } from './layers.mjs';
 import { dialogOpen } from '../modal-guard.mjs';
 import { updatesChip } from './page.mjs';
 import { needsReview } from '../../../src/shared/plugin-access.mjs';
-import { updatable, goesAway, removeChanges, usedByRow, usedByNote, leftoverIconKind, policyItems } from './installed-model.mjs';
+import { updatable, unlisted, goesAway, removeChanges, usedByRow, usedByNote, leftoverIconKind, policyItems } from './installed-model.mjs';
 import { renderInstalledHeader, renderInstalledTab } from './installed-view.mjs';
-import { renderRemoveDialog, renderBlockedDialog, renderPurgeDialog } from './remove-view.mjs';
+import { renderRemoveDialog, renderBlockedDialog, renderPurgeDialog, renderRemoveAllDialog } from './remove-view.mjs';
 
 const enc = encodeURIComponent;
 
@@ -97,6 +97,42 @@ export function createInstalledTab({ doc, win, page, deps }) {
       return { ok: false };
     }, { busy: 'Removing…', done: 'Removed' });
   }
+  // Remove all N: every unlisted plugin, those still in use marked and kept; one DELETE each, one reload at the end.
+  async function openRemoveAll(opener) {
+    const ticket = ++opening;
+    const names = unlisted(page.state.plugins);
+    const entries = await Promise.all(names.map(async (name) => ({ name, blocked: (await refsOf(name)).length > 0 })));
+    if (ticket !== opening) return;
+    openDialog('remove-all', renderRemoveAllDialog(doc, { entries }), { name: null, opener, onRemoved: null, entries });
+  }
+  async function confirmRemoveAll(btn) {
+    const d = dlg;
+    const { entries } = cur;
+    const purge = !!d.body.querySelector('.mk-purge-box')?.checked;
+    await withButton(btn, async () => {
+      busy(d, true);
+      const done = [];
+      const failed = [];
+      for (const e of entries.filter((x) => !x.blocked)) {
+        const r = await deps.api('DELETE', `/api/plugins/${enc(e.name)}${purge ? '?purge=1' : ''}`);
+        if (r.ok) done.push(e.name);
+        else failed.push({ name: e.name, reason: String(r.data?.error || 'Remove failed').split('\n')[0] });
+      }
+      if (done.length) { deps.notify({ tone: 'ok', title: `Removed ${done.length} plugin${done.length === 1 ? '' : 's'}.` }); await changed(); }
+      // Busy until the failures are painted: closing in the reload window would hide the names that failed.
+      busy(d, false);
+      if (!failed.length) { d.close(); refocus(); return { ok: true }; }
+      if (dlg === d) {
+        const left = entries.filter((x) => !done.includes(x.name));
+        cur = { ...cur, entries: left };
+        paint('remove-all', renderRemoveAllDialog(doc, { entries: left, failed, purge }));
+        showError(dlg, `${failed.length} could not be removed.`);
+      } else if (failed.length) {
+        deps.notify({ tone: 'err', title: `${failed.length} could not be removed: ${failed.map((f) => `${f.name} (${f.reason})`).join(', ')}` });
+      }
+      return { ok: false };
+    }, { busy: 'Removing…', done: 'Removed' });
+  }
   function openPurge(name, opener) {
     opening += 1;
     openDialog('purge', renderPurgeDialog(doc, { name, iconKind: leftoverIconKind(page.state.catalog, name) }), { name, opener, onRemoved: null });
@@ -122,6 +158,7 @@ export function createInstalledTab({ doc, win, page, deps }) {
     switch (b.dataset.dlg) {
       case 'close': case 'cancel': case 'open': return dlg.close();   // 'open' is a link: its navigation goes on
       case 'remove': return confirmRemove(b);
+      case 'remove-all': return confirmRemoveAll(b);
       case 'purge': return confirmPurge(b);
       default: return undefined;
     }
@@ -213,6 +250,8 @@ export function createInstalledTab({ doc, win, page, deps }) {
       case 'setup': return page.act('openManage', name, { section: 'settings', opener: t });
       case 'health': return page.act('checkHealth', name);
       case 'purge': return openPurge(name, t);
+      case 'remove': return openRemove(name, { opener: t });
+      case 'remove-all': return openRemoveAll(t);
       case 'policy-update': return updateOne(name, { opener: t });
       case 'policy-install': case 'policy-on': case 'policy-setup': return policyAct(t.dataset.act, name, t);
       default: return undefined;
@@ -228,14 +267,15 @@ export function createInstalledTab({ doc, win, page, deps }) {
     el.replaceChildren(renderInstalledTab(doc, state));
   }
   function header(state, el) {
-    const [refresh, all] = renderInstalledHeader(doc, { updates: updatable(state.plugins).length });
+    const [refresh, all, storage] = renderInstalledHeader(doc, { updates: updatable(state.plugins).length });
     if (state.refreshing) {   // P3's header pattern: keep the focus, refuse the click (not `disabled`)
       refresh.setAttribute('aria-disabled', 'true');
       refresh.setAttribute('aria-busy', 'true');
     }
     refresh.addEventListener('click', () => { if (!state.refreshing) void page.load({ refresh: true }); });
     all?.addEventListener('click', () => page.act('openUpdateReview', undefined, { opener: all }));
-    el.replaceChildren(...[refresh, all].filter(Boolean));
+    storage.addEventListener('click', () => page.act('openStorage', { opener: storage }));
+    el.replaceChildren(...[refresh, all, storage].filter(Boolean));
   }
   page.registerTab('installed', {
     label: 'Installed', render, header,

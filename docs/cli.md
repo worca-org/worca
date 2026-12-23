@@ -68,6 +68,11 @@ worca workflow export wf_my-flow --format plugin --marketplace <id> --dry-run
 
 # marketplaces: a git repo of plugins
 worca marketplace add owner/repo        # or a GitHub URL or a local git path
+worca marketplace add owner/repo --branch next   # follow a branch (default: the source's current default)
+worca marketplace branch <id> <name>             # follow another branch; --default for the default again
+worca plugin prune [--purge] [--include-orphans]  # remove plugins their marketplace no longer lists
+worca plugin storage [--json]                    # what plugins and marketplaces keep on disk
+worca plugin clean [--leftovers] [--dry-run]     # delete unused downloads and old versions
 worca marketplace list                  # ids, and how many plugins each lists
 worca marketplace refresh [id]
 worca marketplace remove <id>           # installed plugins stay

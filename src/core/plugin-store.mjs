@@ -6,6 +6,7 @@
 // no .git. Any failure before the swap+lock lands removes versions/<sha7> and
 // leaves prior state untouched (§6.1 step 4).
 
+import { withPluginActivity } from './plugin-activity.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -37,6 +38,7 @@ import { normalizeScriptMeta, resolvePlatformValue } from '../shared/graph/scrip
 import { pluginModelSecretStatus } from './plugin-models.mjs';
 import { pluginSetupState, pluginHasSettings } from './plugin-setup-state.mjs';
 import { pluginLatest } from './plugin-latest.mjs';
+import { marketplaceStateOf } from './plugin-listing.mjs';
 import { referencedPluginModels } from './config.mjs';
 import { clearBindingsForPlugin } from './source-bindings.mjs';
 import { assignPluginBases, checkMcpStoreWritable, removePluginServers, applyMcpUpdate, mcpServerDelta, removePluginSkills } from './mcp/plugin-lifecycle.mjs';
@@ -432,13 +434,15 @@ export const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * doctor precheck -> atomic symlink swap -> lock entry. sha omitted -> repo HEAD.
  * On ANY failure: versions/<sha7> removed, prior state untouched, error rethrown.
  */
-export async function installPlugin({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
+export const installPlugin = (...args) => withPluginActivity('install', () => installPluginImpl(...args));
+async function installPluginImpl({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
   if (!name) throw new Error('installPlugin: name is required');
-  const lock = readPluginsLock();
-  if (lock[name]) throw new Error(`plugin "${name}" is already installed`);
+  if (readPluginsLock()[name]) throw new Error(`plugin "${name}" is already installed`);
   // A marketplace that tracks a branch (the builtin: dev) pins its tip and records it, so updates follow it.
   // Imported here: marketplaces.mjs reaches this module through plugin-inventory.mjs.
-  const ref = marketplace ? (await import('./marketplaces.mjs')).readMarketplaces().marketplaces[marketplace]?.ref ?? null : null;
+  const mk = marketplace ? await import('./marketplaces.mjs') : null;
+  const refNow = () => mk?.readMarketplaces().marketplaces[marketplace]?.ref ?? null;
+  const ref = refNow();
   const added = await addPluginRepo(repoUrl, { exec, ref }); // clone-or-fetch the cache
   const pin = sha || added.sha;
   const { versionDir, warnings } = await exportVersion(name, pin, { exec, repoUrl, subdir });
@@ -449,6 +453,11 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
     await shareVersionDir(name, versionDir, exec);
     precheck(versionDir, manifest);
     const inventory = buildInstallInventory(versionDir);
+    // Re-read the lock and the branch right before the write (all synchronous from here to writePluginsLock): a
+    // branch change or another install while this one was fetching must not be undone by a stale copy.
+    const lock = readPluginsLock();
+    if (lock[name]) throw new Error(`plugin "${name}" is already installed`);
+    const ref = refNow();
     swapCurrent(name, join('versions', pin.slice(0, 7)));
     lock[name] = {
       repo: repoUrl, subdir, pinnedSha: pin,
@@ -480,7 +489,10 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
     const ignored = ignoredContributions(name, versionDir, workflowSkips ? { workflowSkips } : {});
     return { ok: true, inventory, warnings, ignored };
   } catch (err) {
-    cleanupFailedVersion(name, versionDir, prevCurrent);
+    // A concurrent install of the same plugin may have gone live on this version folder (or another one): its files
+    // and `current` link are not ours to delete.
+    const live = readPluginsLock()[name];
+    if (!live) cleanupFailedVersion(name, versionDir, prevCurrent);
     throw err;
   }
 }
@@ -502,9 +514,9 @@ function stalePreview(name, expectSha, candidateSha) {
  * STALE_PREVIEW before anything is exported — checked before the up-to-date
  * shortcut too, so consent on one commit never confirms another.
  */
-export async function updatePlugin(name, { exec = defaultExec, expectSha = null } = {}) {
-  const lock = readPluginsLock();
-  const entry = lock[name];
+export const updatePlugin = (...args) => withPluginActivity('update', () => updatePluginImpl(...args));
+async function updatePluginImpl(name, { exec = defaultExec, expectSha = null } = {}) {
+  const entry = readPluginsLock()[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
   if (entry.linked) throw new Error(`plugin "${name}" is dev-linked; update the working dir instead`);
   const cand = await fetchCandidate(name, { exec });
@@ -528,9 +540,14 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
     precheck(versionDir, manifest);
     const inventory = buildInstallInventory(versionDir);
     const sha7 = cand.candidateSha.slice(0, 7);
+    // Re-read the lock right before the write (synchronous from here on): a branch change made while this update was
+    // fetching changed `ref` on the entry, and a stale copy would write the old branch back.
+    const lock = readPluginsLock();
+    const fresh = lock[name];
+    if (!fresh || fresh.linked) throw new Error(`plugin "${name}" changed while it was updating; try again`);
     swapCurrent(name, join('versions', sha7));
     lock[name] = {
-      ...entry, pinnedSha: cand.candidateSha,
+      ...fresh, pinnedSha: cand.candidateSha,
       version: manifest.version ?? sha7,
       updatedAt: new Date().toISOString(),
       lockfileHash: sha256File(join(versionDir, 'package-lock.json')),
@@ -554,7 +571,8 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
     const ignored = ignoredContributions(name, versionDir, workflowSkips ? { workflowSkips } : {});
     return { ok: true, updated: true, inventory, warnings, ignored, ...cand };
   } catch (err) {
-    cleanupFailedVersion(name, versionDir, prevCurrent);
+    // Another update to the same candidate may have gone live on this version folder: not ours to delete.
+    if (readPluginsLock()[name]?.pinnedSha !== cand.candidateSha) cleanupFailedVersion(name, versionDir, prevCurrent);
     throw err;
   }
 }
@@ -676,7 +694,8 @@ export function pluginReferences(name) {
  * data/ (config+secrets+state) is KEPT unless { purge: true } — never silently
  * retain secrets without saying so (the returned note names the leftover path).
  */
-export async function uninstallPlugin(name, { purge = false } = {}) {
+export const uninstallPlugin = (...args) => withPluginActivity('remove', () => uninstallPluginImpl(...args));
+async function uninstallPluginImpl(name, { purge = false } = {}) {
   const lock = readPluginsLock();
   const entry = lock[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
@@ -725,10 +744,13 @@ export async function uninstallPlugin(name, { purge = false } = {}) {
   clearBindingsForPlugin(name);
   rmLink(pluginCurrentDir(name)); // symlink in real installs, a plain dir in test fixtures
   rmSync(join(pluginDir(name), 'versions'), { recursive: true, force: true });
-  delete lock[name];
-  writePluginsLock(lock);
+  // Re-read right before the write (synchronous to writePluginsLock): the awaits above yield, and a stale copy
+  // would undo a branch change or an install that landed meanwhile.
+  const freshLock = readPluginsLock();
+  delete freshLock[name];
+  writePluginsLock(freshLock);
   // Drop the bare fetch cache only when no other installed plugin shares the repo.
-  if (entry.repo && !Object.values(lock).some((e) => e && e.repo === entry.repo)) {
+  if (entry.repo && !Object.values(freshLock).some((e) => e && e.repo === entry.repo)) {
     rmSync(repoCacheDir(entry.repo), { recursive: true, force: true });
     removeSnapshotRoot(entry.repo); // the snapshots read without git (P6): renamed aside, then removed
   }
@@ -758,7 +780,8 @@ export function listOrphanPluginData() {
 
 /** Purge an ORPHAN's leftovers (spec §6.3 tail), with the vault entries its secrets held. Installed plugins purge
  *  via uninstallPlugin({purge:true}) — refusing here keeps one purge path each. */
-export async function purgePluginData(name) {
+export const purgePluginData = (...args) => withPluginActivity('remove', () => purgePluginDataImpl(...args));
+async function purgePluginDataImpl(name) {
   if (Object.hasOwn(readPluginsLock(), name)) {   // own keys: "constructor" is a name, not an installed plugin
     throw Object.assign(
       new Error(`plugin "${name}" is still installed; uninstall with purge instead`),
@@ -777,12 +800,18 @@ export async function purgePluginData(name) {
 // Remove a plugin's data (`rm`), then (the vault in use) release every vault entry its secrets.json held: file first,
 // vault second. A failed release never fails the removal (store-vault.mjs logs it; the entry stays an orphan).
 async function removeDataWithSecrets(name, rm) {
-  const { vaultInUse } = await import('./secrets/flag.mjs');
+  const { vaultInUse, vaultFilePresent } = await import('./secrets/flag.mjs');
   const refs = vaultInUse() ? (await import('./plugin-config.mjs')).pluginSecretRefs(name) : [];
   rm();
-  if (!refs.length) return;
+  const owned = vaultFilePresent();
+  if (!refs.length && !owned) return;
   const { releaseStoreRefs } = await import('./secrets/store-vault.mjs');
-  await releaseStoreRefs('plugin', refs, { stillReferenced: () => false });
+  // Also every entry the plugin owns that secrets.json no longer names (a replaced token's marked entry): the trailing
+  // slash keeps `foo` from matching `foo-bar`.
+  await releaseStoreRefs('plugin', refs, {
+    stillReferenced: () => false,
+    ...(owned ? { sweep: (field) => typeof field === 'string' && field.startsWith(`${name}/`) } : {}),
+  });
 }
 
 /** Enable/disable (spec §6.5): lockfile flag only; no file removal. */
@@ -796,7 +825,7 @@ export function setPluginEnabled(name, enabled) {
 
 /** Lock + current-manifest merge for the Plugins view / CLI list. `marketplaces` (readMarketplaces().marketplaces)
  *  fills each row's `latest`; without it (the CLI) `latest` is null. */
-export function listInstalledPlugins({ marketplaces = null } = {}) {
+export function listInstalledPlugins({ marketplaces = null, registry: marketplaceRegistry = null } = {}) {
   const lock = readPluginsLock();
   // ONE registry load for the whole list: it is the only place that knows which
   // sidecars were dropped, and re-scanning per plugin would be N full scans.
@@ -849,6 +878,7 @@ export function listInstalledPlugins({ marketplaces = null } = {}) {
       ref: e.ref ?? null,
       notes,
       latest: pluginLatest(name, e, inv, marketplaces),
+      marketplaceState: marketplaceStateOf(name, e, marketplaceRegistry),
     };
   });
 }
@@ -951,7 +981,8 @@ export async function doctorPlugin(name) {
  * @returns {Promise<{ok:true, name:string, dir:string,
  *   workflows:{imported:string[], skipped:Array<{file:string, errors:string[]}>}}>}
  */
-export async function linkPlugin(name, absDir) {
+export const linkPlugin = (...args) => withPluginActivity('link', () => linkPluginImpl(...args));
+async function linkPluginImpl(name, absDir) {
   const dir = resolve(absDir);
   const v = validatePluginDir(dir);
   if (!v.ok) throw new Error(`cannot link: ${refusalLines(v.problems, '').join('; ')}`);

@@ -128,10 +128,66 @@ export function createMarketplacesTab({ doc, win, deps, page }) {
     dlg.open(opener);
   }
 
+  // ⋯ › Change branch…: a form dialog prefilled with the current branch; empty follows the source's default.
+  function openBranch(m, opener) {
+    const dlg = createDialog({ doc, win, width: 'md', kind: 'form', onClose: () => {
+      (doc.querySelector(`#mk-root button.mk-mkt-more[data-id="${m.id}"]`) || doc.querySelector('#mk-root .mk-head-actions .mk-add-mkt'))?.focus();
+    } });
+    dlg.panel.dataset.kind = 'marketplace-branch';
+    dlg.panel.setAttribute('aria-labelledby', 'mk-br-title');
+    const title = make('h2', 'section-title', `Change branch of ${m.name || m.id}`);
+    title.id = 'mk-br-title';
+    const close = button('btn btn-quiet btn-icon mk-dlg-close');
+    close.setAttribute('aria-label', 'Close');
+    close.append(icon(doc, 'x', 16));
+    close.addEventListener('click', () => dlg.close());
+    const field = make('div', 'field');
+    const label = make('label', null, 'Branch');
+    label.htmlFor = 'mk-br-input';
+    const input = make('input', 'input');
+    input.id = 'mk-br-input';
+    input.type = 'text';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.value = m.ref || '';
+    input.dataset.autofocus = '';
+    const err = make('p', 'hint err mk-dlg-err');
+    err.setAttribute('role', 'alert');
+    err.hidden = true;
+    field.append(label, input, make('p', 'hint', 'Leave empty to follow the default branch.'), err);
+    const cancel = button('btn btn-quiet', 'Cancel');
+    cancel.addEventListener('click', () => dlg.close());
+    const save = button('btn btn-primary mk-confirm', 'Change branch');
+    const hold = (on) => { dlg.setBusy(on); cancel.disabled = on; save.disabled = on; };
+    const go = async () => {
+      if (save.disabled) return;
+      hold(true);
+      let r;
+      try { r = await deps.api('POST', `/api/marketplaces/${enc(m.id)}/branch`, { branch: input.value.trim() || null }); }
+      catch (e) { r = { ok: false, data: { error: e?.message } }; }
+      if (r?.ok) {
+        dlg.close();
+        deps.notify({ tone: 'ok', title: 'Branch changed.' });
+        await page.load();
+        (doc.querySelector(`#mk-root button.mk-mkt-more[data-id="${m.id}"]`) || doc.querySelector('#mk-root .mk-head-actions .mk-add-mkt'))?.focus();
+        return;
+      }
+      hold(false);
+      err.textContent = r?.data?.error || 'could not change the branch';
+      err.hidden = false;
+      input.focus();
+    };
+    save.addEventListener('click', go);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); void go(); } });
+    dlg.replace({ head: [kindTile(doc, 'mkt', { size: 'md' }), title, close], body: field, foot: [cancel, save] });
+    dlg.open(opener);
+  }
+
   function openMore(btn, m) {
     const items = [{ label: 'Copy URL', icon: 'copy', onSelect: () => { void copyUrl(m.url); } }];
     const web = repoWebUrl(m.url);
     if (web) items.push({ label: 'Open repository', icon: 'external', onSelect: () => win.open(web, '_blank', 'noopener') });
+    if (!m.needsGit) items.push({ label: 'Change branch…', icon: 'chevron', onSelect: () => openBranch(m, btn) });
     items.push({ sep: true }, { label: 'Remove…', icon: 'trash', danger: true, onSelect: () => openRemove(m, btn) });
     deps.openMenu({ doc, anchor: btn, align: 'end', label: m.name || m.id, items });   // SM17
   }

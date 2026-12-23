@@ -93,8 +93,8 @@ test('Marketplaces tab: the ⋯ menu (Copy URL, Open repository only with a web 
     { name: 'a GitHub marketplace: Copy URL, Open repository, Remove… (icons, the last one red)', run: async () => {
       const more = doc.querySelector(`.mk-mkt-more[data-id="${EXAMPLE.id}"]`);
       more.click();
-      assert.deepEqual([menuLabels(doc), doc.querySelector('.wfv-menu').getAttribute('aria-label')], [['Copy URL', 'Open repository', 'Remove…'], EXAMPLE.name]);
-      assert.deepEqual([doc.querySelectorAll('.wfv-menu .wfv-menu-ic').length, doc.querySelector('.wfv-menu .is-danger .wfv-menu-l').textContent], [3, 'Remove…']);
+      assert.deepEqual([menuLabels(doc), doc.querySelector('.wfv-menu').getAttribute('aria-label')], [['Copy URL', 'Open repository', 'Change branch…', 'Remove…'], EXAMPLE.name]);
+      assert.deepEqual([doc.querySelectorAll('.wfv-menu .wfv-menu-ic').length, doc.querySelector('.wfv-menu .is-danger .wfv-menu-l').textContent], [4, 'Remove…']);
       pick(doc, 'Copy URL'); await settle();
       assert.deepEqual([copied, lastToast(doc).title], [[EXAMPLE.url], 'URL copied.']);
       more.click(); pick(doc, 'Open repository');
@@ -102,7 +102,7 @@ test('Marketplaces tab: the ⋯ menu (Copy URL, Open repository only with a web 
     } },
     { name: 'a folder marketplace has no Open repository', run: async () => {
       doc.querySelector(`.mk-mkt-more[data-id="${LOCAL.id}"]`).click();
-      assert.deepEqual(menuLabels(doc), ['Copy URL', 'Remove…']);
+      assert.deepEqual(menuLabels(doc), ['Copy URL', 'Change branch…', 'Remove…']);
       doc.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
     } },
     { name: 'Remove… asks in its own md dialog, deletes from it, and confirms with a toast', run: async () => {
@@ -388,8 +388,8 @@ test('Marketplaces tab: the ⋯ menu ends at its button with copy / external / t
   more.click();
   const menu = doc.querySelector('.wfv-menu');
   assert.equal(menu.style.left, '628px', 'align: end (SM17, as P5\'s ⋯ menu)');
-  assert.deepEqual([...menu.children].map((c) => c.className), ['menu-item wfv-menu-item', 'menu-item wfv-menu-item', 'menu-sep wfv-menu-sep', 'menu-item wfv-menu-item is-danger']);
-  assert.deepEqual([...menu.querySelectorAll('.wfv-menu-ic')].map((s) => s.innerHTML), ['copy', 'external', 'trash'].map((n) => iconSvg(n, 16)));
+  assert.deepEqual([...menu.children].map((c) => c.className), ['menu-item wfv-menu-item', 'menu-item wfv-menu-item', 'menu-item wfv-menu-item', 'menu-sep wfv-menu-sep', 'menu-item wfv-menu-item is-danger']);
+  assert.deepEqual([...menu.querySelectorAll('.wfv-menu-ic')].map((s) => s.innerHTML), ['copy', 'external', 'chevron', 'trash'].map((n) => iconSvg(n, 16)));
   pick(doc, 'Remove…'); await settle();
   const err = dialog(doc).querySelector('.mk-dlg-err');
   assert.deepEqual([err.hidden, err.getAttribute('role'), err.textContent], [true, 'alert', '']);
@@ -862,4 +862,28 @@ test('trusted home: a required plugin a marketplace now offers installs once aft
       assert.ok(doc);
     } },
   ]);
+});
+
+test('Change branch…: prefilled form; empty means the default; success toasts and reloads; an error stays in the dialog', async () => {
+  const posted = [];
+  const { window, doc } = await boot({ marketplaces: [OFFICIAL, { ...EXAMPLE, ref: 'next' }], api: (m, p, body) => {
+    if (m === 'POST' && p === `/api/marketplaces/${EXAMPLE.id}/branch`) {
+      posted.push(body);
+      return body.branch === 'nope' ? { status: 400, body: { error: 'branch "nope" not found' } } : { status: 200, body: { ok: true, marketplace: EXAMPLE } };
+    }
+    return undefined;
+  } });
+  await go(window, 'marketplace/marketplaces');
+  doc.querySelector(`.mk-mkt-more[data-id="${EXAMPLE.id}"]`).click(); pick(doc, 'Change branch…'); await settle();
+  const dlg = dialog(doc);
+  assert.equal(dlg.dataset.kind, 'marketplace-branch');
+  const input = dlg.querySelector('#mk-br-input');
+  assert.equal(input.value, 'next');
+  input.value = 'nope'; dlg.querySelector('.mk-confirm').click(); await settle();
+  assert.equal(dlg.querySelector('.mk-dlg-err').textContent, 'branch "nope" not found');
+  assert.ok(dialog(doc), 'stays open');
+  input.value = ''; dlg.querySelector('.mk-confirm').click(); await settle();
+  assert.deepEqual(posted, [{ branch: 'nope' }, { branch: null }]);
+  assert.equal(dialog(doc), null);
+  assert.equal(lastToast(doc).title, 'Branch changed.');
 });

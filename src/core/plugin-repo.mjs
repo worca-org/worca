@@ -7,6 +7,7 @@
 // The cache lives at <pluginsRoot>/.cache/<slug>.git — NEVER on any execution
 // path; exports contain no .git, so repo hooks are inert (spec §8).
 
+import { withPluginActivity } from './plugin-activity.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
@@ -122,9 +123,37 @@ async function gitDir(cache, args, exec) {
   return stdout;
 }
 
-/** Clone the bare cache if absent, else fetch all heads (explicit refspec —
- *  clone --bare configures no fetch refspec). */
-async function ensureCache(repoUrl, exec) {
+/** What a cache follows now, for a warning: its HEAD branch, else the short sha it points at. */
+async function followedText(cache, exec) {
+  try { return (await gitDir(cache, ['symbolic-ref', '-q', '--short', 'HEAD'], exec)).trim() || 'the first branch it cloned'; } catch { /* detached */ }
+  try { return (await gitDir(cache, ['rev-parse', '--short=7', 'HEAD'], exec)).trim(); } catch { return 'the first branch it cloned'; }
+}
+
+/** Point the cache's HEAD at the source's CURRENT default branch (a clone fixes HEAD at clone time). `ls-remote
+ *  --symref origin HEAD` (run with --git-dir on the cache) is read for the line whose ref column is exactly HEAD (a local checkout also prints
+ *  refs/remotes/<x>/HEAD). Returns a warning when the default cannot be known, never throws. */
+async function followDefaultBranch(repoUrl, cache, exec) {
+  const followed = await followedText(cache, exec);
+  let out;
+  try { out = await gitDir(cache, ['ls-remote', '--symref', 'origin', 'HEAD'], exec); }   // through the cache's own origin
+  catch { return `could not ask the source for its default branch; still following ${followed}`; }
+  const m = /^ref:\s+refs\/heads\/(\S+)\tHEAD$/m.exec(String(out ?? ''));
+  if (!m) {
+    return existsSync(repoUrl)
+      ? `the folder has no branch checked out (detached HEAD); still following ${followed}`
+      : `the server does not say its default branch; still following ${followed}`;
+  }
+  const branch = m[1];
+  try { await gitDir(cache, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], exec); }
+  catch { return `the default branch "${branch}" is not downloaded yet; still following ${followed}`; }
+  await gitDir(cache, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], exec);
+  return null;
+}
+
+/** Clone the bare cache if absent, else fetch all heads (explicit refspec — clone --bare configures no fetch
+ *  refspec). With `followHead` (no branch is set) the cache then follows the source's current default branch.
+ *  @returns {Promise<{ cache: string, warning: string|null }>} */
+async function ensureCache(repoUrl, exec, { followHead = false } = {}) {
   const cache = repoCacheDir(repoUrl);
   if (!existsSync(cache)) {
     mkdirSync(dirname(cache), { recursive: true });
@@ -132,13 +161,24 @@ async function ensureCache(repoUrl, exec) {
   } else {
     await gitDir(cache, ['fetch', '--quiet', 'origin', '+refs/heads/*:refs/heads/*', '--prune'], exec);
   }
-  return cache;
+  return { cache, warning: followHead ? await followDefaultBranch(repoUrl, cache, exec) : null };
 }
 
 /** The commit a repo is followed at: its HEAD (the remote's default branch), or the tip of
  *  branch `ref` (a marketplace that tracks one, spec §4.2; recorded in the lock for updates). */
 async function tipSha(cache, ref, exec) {
-  if (!ref) return (await gitDir(cache, ['rev-parse', 'HEAD'], exec)).trim();
+  if (!ref) {
+    try { return (await gitDir(cache, ['rev-parse', 'HEAD'], exec)).trim(); }
+    catch (err) {
+      // HEAD names a branch the source deleted while other branches exist: say so (a source with no commits keeps git's text).
+      let branch = null;
+      let others = '';
+      try { branch = (await gitDir(cache, ['symbolic-ref', '-q', '--short', 'HEAD'], exec)).trim(); } catch { /* detached */ }
+      try { others = (await gitDir(cache, ['for-each-ref', '--count=1', 'refs/heads'], exec)).trim(); } catch { /* none */ }
+      if (branch && others) throw Object.assign(new Error(`the followed branch "${branch}" no longer exists`), { code: 'BRANCH_GONE' });
+      throw err;
+    }
+  }
   const bad = () => new Error(`branch "${ref}" not found`);
   if (!/^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref)) throw bad();
   try { return (await gitDir(cache, ['rev-parse', '--verify', '--quiet', `refs/heads/${ref}^{commit}`], exec)).trim(); } catch { throw bad(); }
@@ -228,17 +268,19 @@ export async function discoverPlugins(allPaths, readText) {
  * @returns {{repoUrl:string, sha:string, discovered:Array<{name,subdir,manifest}>,
  *   warnings:string[], marketplace:{name:string, description:string}|null}}
  */
-export async function addPluginRepo(repoUrl, { exec = defaultExec, ref = null, onProgress = null } = {}) {
+export const addPluginRepo = (...args) => withPluginActivity('sync', () => addPluginRepoImpl(...args));
+async function addPluginRepoImpl(repoUrl, { exec = defaultExec, ref = null, onProgress = null } = {}) {
   // `owner/repo` shorthand -> GitHub URL (spec §4.3) — only when it is not a
   // real local path (local fixture repos in tests stay untouched).
   if (/^[\w.-]+\/[\w.-]+$/.test(repoUrl) && !existsSync(repoUrl)) {
     repoUrl = `https://github.com/${repoUrl}`;
   }
   if (!gitAvailable()) return (await httpsRepo()).addPluginRepoHttps(repoUrl, { ref, onProgress });
-  const cache = await ensureCache(repoUrl, exec);
+  const { cache, warning } = await ensureCache(repoUrl, exec, { followHead: !ref });
   const sha = await tipSha(cache, ref, exec);
   onProgress?.({ phase: 'reading', sha });
-  return { repoUrl, ...(await discoverAtCommit(cache, sha, { exec })) };
+  const found = await discoverAtCommit(cache, sha, { exec });
+  return { repoUrl, ...found, warnings: warning ? [warning, ...found.warnings] : found.warnings };
 }
 
 /** `<sourceId>.<key>` for every secret configSchema field of a manifest. */
@@ -409,11 +451,12 @@ export function finishPreview({ entry, pinnedSha, candidateSha, candidateVersion
  * additionally returns the complete diff text ("full diff on demand").
  * Read-only; performing the update is Task 5's updatePlugin.
  */
-export async function fetchCandidate(name, { exec = defaultExec, fullDiff = false } = {}) {
+export const fetchCandidate = (...args) => withPluginActivity('update', () => fetchCandidateImpl(...args));
+async function fetchCandidateImpl(name, { exec = defaultExec, fullDiff = false } = {}) {
   const entry = readPluginsLock()[name];
   if (!entry || !entry.repo) throw new Error(`plugin "${name}" is not installed from a repo`);
   if (!gitAvailable()) return (await httpsRepo()).fetchCandidateHttps(name, { fullDiff });
-  const cache = await ensureCache(entry.repo, exec);
+  const { cache } = await ensureCache(entry.repo, exec, { followHead: !entry.ref });
   const candidateSha = await tipSha(cache, entry.ref, exec);
   const pinnedSha = entry.pinnedSha;
   let commits = [];
@@ -451,7 +494,7 @@ export async function exportVersion(name, sha, { exec = defaultExec, repoUrl, su
   if (!repo) throw new Error(`plugin "${name}": no repo known (pass { repoUrl } on first install)`);
   const versionDir = pluginVersionDir(name, sha); // refuses a pin that would leave versions/, before any read or write
   if (!gitAvailable()) return (await httpsRepo()).exportVersionHttps(name, sha, { repoUrl: repo, subdir: sub });
-  const cache = existsSync(repoCacheDir(repo)) ? repoCacheDir(repo) : await ensureCache(repo, exec);
+  const cache = existsSync(repoCacheDir(repo)) ? repoCacheDir(repo) : (await ensureCache(repo, exec)).cache;
   rmSync(versionDir, { recursive: true, force: true }); // re-export = fresh dir
   mkdirSync(versionDir, { recursive: true });
   const scratch = await mkdtemp(join(tmpdir(), 'worca-cc-export-'));

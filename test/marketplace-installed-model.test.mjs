@@ -161,3 +161,11 @@ test('leftoverIconKind: a snapshot that still lists the name decides the glyph; 
   assert.equal(leftoverIconKind(undefined, 'telegram-chat'), 'none');
   assert.deepEqual([glyphOf('chatChannels'), glyphOf('mix'), glyphOf('none')], [KINDS.chatChannels.glyph, MIX.glyph, NONE.glyph]);
 });
+
+test('attention: unlisted comes after problems; "marketplace removed" is not in it; unlisted() lists names', async () => {
+  const { unlisted } = await import('../ui/public/marketplace/installed-model.mjs');
+  const gone = (name) => row(name, { marketplaceState: { state: 'unlisted', marketplace: 'm', marketplaceName: 'M' } });
+  const rows = [gone('zz'), row('b', { broken: true }), gone('aa'), row('o', { marketplaceState: { state: 'marketplace-removed', marketplace: 'x', marketplaceName: null } })];
+  assert.deepEqual(attention(rows).map((i) => [i.reason, i.row.name]), [['problem', 'b'], ['unlisted', 'aa'], ['unlisted', 'zz']]);
+  assert.deepEqual(unlisted(rows), ['aa', 'zz']);
+});

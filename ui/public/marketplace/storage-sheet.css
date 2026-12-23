@@ -1,0 +1,6 @@
+/* ── marketplace storage ── */
+/* The Storage sheet: three plain lists and a totals line in the dialog foot. Tokens only. */
+.mk-storage{display:flex;flex-direction:column;gap:16px;}
+.mk-storage-row{display:flex;align-items:center;gap:12px;}
+.mk-storage-row .mk-row-main{flex:1;min-width:0;overflow-wrap:anywhere;}
+.mk-storage-total{margin-right:auto;}

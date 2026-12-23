@@ -76,8 +76,30 @@ Worca refuses a plugin that fails validation, that has a credential in its files
 
 ## Versions and updates
 
-An install is pinned to a commit SHA. A marketplace added by hand follows its default branch. Refresh to pick up new
+An install is pinned to a commit SHA. A marketplace added by hand follows the source's current default branch (see Branches below). Refresh to pick up new
 commits (`worca marketplace refresh`), and only what is committed and pushed counts.
+
+### Branches
+
+A marketplace follows one branch. Add it with `worca marketplace add <url> --branch <name>` (Add marketplace › More
+options › Branch), and switch later with `worca marketplace branch <id> <name>` (⋯ › Change branch…).
+`worca marketplace branch <id> --default` follows the repository's own default branch again; for the built-in
+marketplace that is the repository default, not `dev`. A branch that cannot be read changes nothing. Plugins installed
+from the marketplace move to the new branch, and each update still goes through its preview. A chosen branch survives a
+restart, also on the built-in marketplace.
+
+With no branch set, a marketplace follows the source's *current* default branch: the remote's, or for a local folder
+the branch it has checked out. A detached folder, or a server that does not name its default branch, keeps the last
+branch and shows a warning. Without git only GitHub sources can be read; a followed branch works there, and no branch
+follows GitHub's current default. `worca workflow export --marketplace` opens its pull request against the followed
+branch, else the remote's default.
+
+### Retiring or renaming a plugin
+
+Remove (or rename) a plugin in the marketplace and, after the next refresh, people who installed it see "No longer
+listed" and can remove it (`worca plugin prune`). Their copy keeps working until then. A plugin whose manifest is
+invalid or needs a newer Worca is missing from the snapshot too, and is flagged the same way; the marketplace's
+warnings name the skip.
 
 Set `version` to `x.y.z` in `worca-cc-plugin.json` and bump it for each change. Users are then offered the update.
 Without a `version`, the commit SHA is the version, and no update is named in advance. A re-export through Worca

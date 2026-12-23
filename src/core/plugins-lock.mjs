@@ -8,7 +8,7 @@
 // Sync IO mirrors settings.mjs: reads never throw; write is temp+rename atomic
 // (the settings.mjs:89-92 idiom, sync variant).
 
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { worcaHome } from './projects.mjs';
@@ -45,6 +45,33 @@ export function readPluginsLock() {
   } catch {
     return {};
   }
+}
+
+/** A file that is present but unreadable, corrupt or not an object: nothing may be removed on its say-so. */
+export function stateUnreadable(file) {
+  return Object.assign(new Error(`${file} cannot be read; nothing was removed`), { code: 'STATE_UNREADABLE' });
+}
+
+/** Strict read for code that deletes because an entry is ABSENT. A missing file is empty; a present but corrupt or
+ *  non-object one throws STATE_UNREADABLE; so does a missing lock while a `plugins/<name>/current` exists. */
+export function readPluginsLockStrict() {
+  const file = pluginsLockFile();
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); }
+  catch (err) {
+    if (err?.code !== 'ENOENT') throw stateUnreadable('plugins.lock.json');
+    let installed = false;
+    try {
+      installed = readdirSync(pluginsRoot(), { withFileTypes: true })
+        .some((d) => d.isDirectory() && DIR_NAME_RE.test(d.name) && existsSync(join(pluginsRoot(), d.name, 'current')));
+    } catch { /* no plugins folder: nothing installed */ }
+    if (installed) throw stateUnreadable('plugins.lock.json');
+    return {};
+  }
+  let v;
+  try { v = JSON.parse(raw); } catch { throw stateUnreadable('plugins.lock.json'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw stateUnreadable('plugins.lock.json');
+  return v;
 }
 
 /** Atomic write (temp+rename). Creates the plugins root on first use. */

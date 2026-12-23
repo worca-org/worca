@@ -643,3 +643,116 @@ test('plugin purge deletes a removed plugin\'s leftover data/ — the command th
   assert.match(installed.stdout, /^removed purge-plugin$/m, 'purge of an installed plugin is remove --purge');
   assert.equal(existsSync(pdir), false);
 });
+
+// ── marketplace housekeeping: plugins their marketplace no longer lists ─────────────────────────
+async function seedFlagged(home, { lock, marketplaces }) {
+  const dir = join(home, '.worca-cc', 'plugins');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'plugins.lock.json'), JSON.stringify(lock));
+  await writeFile(join(dir, 'marketplaces.json'), JSON.stringify({ seededBuiltin: true, marketplaces }));
+}
+const synced = (plugins) => ({ id: 'm1', name: 'Mkt', url: 'https://example.com/m', lastSync: { sha: 'a'.repeat(40), at: 'x' }, plugins });
+
+test('plugin list and doctor name a plugin its marketplace no longer lists; doctor exit code is unchanged', async () => {
+  const home = await freshDir('worca-cc-cli-plugin-');
+  await seedFlagged(home, {
+    lock: { gone: { repo: 'r', version: '1.0.0', marketplace: 'm1' }, fine: { repo: 'r', version: '1.0.0' } },
+    marketplaces: { m1: synced([]) },
+  });
+  const list = await run(['plugin', 'list'], { home });
+  assert.equal(list.code, 0, list.stderr);
+  const rows = list.stdout.split('\n');
+  assert.match(rows.find((l) => l.startsWith('gone')), /\tno longer listed by marketplace Mkt$/);
+  assert.doesNotMatch(rows.find((l) => l.startsWith('fine')), /no longer listed/);
+  const before = await run(['plugin', 'doctor', 'fine'], { home });
+  const doc = await run(['plugin', 'doctor', 'gone'], { home });
+  assert.match(doc.stdout, /gone .*no longer listed by marketplace Mkt/);
+  assert.equal(doc.code, before.code, 'the note is not a check');
+});
+
+test('plugin prune: nothing flagged, declined, --yes, orphans only with --include-orphans', async () => {
+  const home = await freshDir('worca-cc-cli-plugin-');
+  await seedFlagged(home, { lock: { a: { repo: 'r', version: '1', marketplace: 'm1' } }, marketplaces: { m1: synced([{ name: 'a' }]) } });
+  const none = await run(['plugin', 'prune'], { home });
+  assert.equal(none.code, 0);
+  assert.match(none.stdout, /Nothing to prune: every plugin is still listed by its marketplace\./);
+
+  await seedFlagged(home, {
+    lock: { a: { repo: 'r', version: '1', marketplace: 'm1' }, b: { repo: 'r', version: '1', marketplace: 'gone' } },
+    marketplaces: { m1: synced([]) },
+  });
+  const declined = await new Promise((res) => {
+    const child = spawn(process.execPath, [CLI, 'plugin', 'prune'], { env: { ...process.env, WORCA_MOCK: '1', WORCA_HOME: home }, cwd: scratchCwd });
+    let stdout = '';
+    child.stdout.on('data', (b) => { stdout += b; });
+    child.on('exit', (code) => res({ code, stdout }));
+    child.stdin.end('n\n');
+  });
+  assert.equal(declined.code, 1);
+  assert.match(declined.stdout, /a\t1\tno longer listed by marketplace Mkt/);
+  assert.doesNotMatch(declined.stdout, /\bb\t/, 'the orphan is not offered');
+  assert.match(declined.stdout, /aborted/);
+  assert.ok(JSON.parse(await readFile(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8')).a, 'declined removes nothing');
+
+  const yes = await run(['plugin', 'prune', '--yes'], { home });
+  assert.equal(yes.code, 0, yes.stderr);
+  assert.match(yes.stdout, /removed a/);
+  const lock = JSON.parse(await readFile(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8'));
+  assert.deepEqual(Object.keys(lock), ['b'], 'the orphan stays');
+  const again = await run(['plugin', 'prune'], { home });
+  assert.match(again.stdout, /Nothing to prune/);
+  assert.match(again.stdout, /--include-orphans/);
+  const orphans = await run(['plugin', 'prune', '--yes', '--include-orphans', '--purge'], { home });
+  assert.equal(orphans.code, 0, orphans.stderr);
+  assert.deepEqual(JSON.parse(await readFile(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8')), {});
+});
+
+test('plugin prune refuses with a corrupt lock and leaves it intact', async () => {
+  const home = await freshDir('worca-cc-cli-plugin-');
+  await mkdir(join(home, '.worca-cc', 'plugins'), { recursive: true });
+  await writeFile(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), '{oops');
+  const r = await run(['plugin', 'prune', '--yes'], { home });
+  assert.notEqual(r.code, 0);
+  assert.match(r.stdout + r.stderr, /plugins\.lock\.json cannot be read; nothing was removed/);
+  assert.equal(await readFile(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8'), '{oops');
+});
+
+test('plugin storage prints the groups; --json is only the report; clean: dry run, declined, --yes, --leftovers', async () => {
+  const home = await freshDir('worca-cc-cli-plugin-');
+  const plug = join(home, '.worca-cc', 'plugins');
+  await seedFlagged(home, { lock: {}, marketplaces: {} });
+  await mkdir(join(plug, '.cache', 'dead-1234.git'), { recursive: true });
+  await writeFile(join(plug, '.cache', 'dead-1234.git', 'config'), '[remote "origin"]\n\turl = https://user:pw123456@example.com/acme/dead\n');
+  await mkdir(join(plug, 'ghost', 'data'), { recursive: true });
+  await writeFile(join(plug, 'ghost', 'data', 'config.json'), '{}');
+  const text = await run(['plugin', 'storage'], { home });
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /Marketplace downloads\n  acme\/dead\t.*\tunused/);
+  assert.match(text.stdout, /Removed plugins[^\n]*\n  ghost\t/);
+  assert.doesNotMatch(text.stdout + text.stderr, /pw123456|dead-1234/);
+  const json = await run(['plugin', 'storage', '--json'], { home });
+  assert.equal(JSON.parse(json.stdout).caches.length, 1);
+
+  const dry = await run(['plugin', 'clean', '--dry-run'], { home });
+  assert.equal(dry.code, 0);
+  assert.match(dry.stdout, /Would free/);
+  assert.ok(existsSync(join(plug, '.cache', 'dead-1234.git')));
+  const declined = await new Promise((res) => {
+    const child = spawn(process.execPath, [CLI, 'plugin', 'clean', '--leftovers'], { env: { ...process.env, WORCA_MOCK: '1', WORCA_HOME: home }, cwd: scratchCwd });
+    let stdout = '';
+    child.stdout.on('data', (b) => { stdout += b; });
+    child.on('exit', (code) => res({ code, stdout }));
+    child.stdin.end('n\n');
+  });
+  assert.equal(declined.code, 1);
+  assert.match(declined.stdout, /They cannot be recovered\./);
+  assert.ok(existsSync(join(plug, 'ghost')));
+  const plain = await run(['plugin', 'clean', '--yes'], { home });
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.ok(!existsSync(join(plug, '.cache', 'dead-1234.git')));
+  assert.ok(existsSync(join(plug, 'ghost')), 'leftovers need --leftovers');
+  const all = await run(['plugin', 'clean', '--yes', '--leftovers'], { home });
+  assert.equal(all.code, 0, all.stderr);
+  assert.ok(!existsSync(join(plug, 'ghost')));
+  assert.match((await run(['plugin', 'clean', '--yes'], { home })).stdout, /Nothing to clean/);
+});

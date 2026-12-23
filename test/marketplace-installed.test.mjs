@@ -64,12 +64,12 @@ test('registers Installed: label, count, the updates chip, the header (refresh +
   assert.deepEqual([tabs.installed.chip(page.state).textContent, tabs.installed.chip(page.state).classList.contains('mk-upd-chip')], ['2 updates', true]);
   assert.equal(tabs.installed.chip({ plugins: [CANVAS[0]] }).textContent, '1 update');
   assert.equal(tabs.installed.chip({ plugins: [CANVAS[1]] }), null);
-  assert.deepEqual([...doc.getElementById('head').children].map((b) => b.getAttribute('aria-label') || b.textContent), ['Refresh marketplaces', 'Update all · 2']);
+  assert.deepEqual([...doc.getElementById('head').children].map((b) => b.getAttribute('aria-label') || b.textContent), ['Refresh marketplaces', 'Update all · 2', 'Storage']);
   click('#head .mk-refresh');
   const all = click('#head .mk-update-all');
   assert.deepEqual(log.loads, [{ refresh: true }]);
   assert.deepEqual(log.acts, [['openUpdateReview', undefined, { opener: all }]]);
-  assert.deepEqual([...doc.getElementById('head').children].map((b) => b.dataset.focusKey), ['refresh', 'update-all'], 'focus survives a header repaint (P3)');
+  assert.deepEqual([...doc.getElementById('head').children].map((b) => b.dataset.focusKey), ['refresh', 'update-all', 'storage'], 'focus survives a header repaint (P3)');
   tabs.installed.header({ ...page.state, refreshing: true }, doc.getElementById('head'), page);
   const busy = doc.querySelector('#head .mk-refresh');
   busy.click();
@@ -540,4 +540,29 @@ test('a preview that lands after a sheet or dialog opened meanwhile hands nothin
   await provided.updateOne('atlassian-mcp');
   await provided.updateOne('slack-chat');
   assert.deepEqual(log.acts.filter((a) => a[0] === 'openUpdateReview').map((a) => a[1][0]), ['github-source', 'atlassian-mcp', 'slack-chat'], 'with nothing open, each hands over');
+});
+
+test('Remove all: lists names, marks a plugin in use as kept, one DELETE each with ?purge=1, one reload; a failure keeps the dialog', async () => {
+  const gone = (name) => row(name, { marketplaceState: { state: 'unlisted', marketplace: 'm', marketplaceName: 'Acme' } });
+  const { doc, log, click } = world({ plugins: [gone('aa'), gone('bb'), gone('cc')], api: {
+    'GET /api/plugins/aa/references': ok({ references: [] }),
+    'GET /api/plugins/bb/references': ok({ references: [sel('x', 1)] }),
+    'GET /api/plugins/cc/references': ok({ references: [] }),
+    'DELETE /api/plugins/aa?purge=1': ok({ ok: true }),
+    'DELETE /api/plugins/cc?purge=1': no(500, { error: 'disk full' }),
+  } });
+  click('button[data-act="remove-all"]');
+  await settle();
+  const dlg = doc.getElementById('mk-dialog');
+  assert.equal(dlg.dataset.kind, 'remove-all');
+  assert.equal(doc.getElementById('mk-dialog-title').textContent, 'Remove 2 plugins?');
+  assert.match(dlg.querySelector('li[data-name="bb"]').textContent, /Still in use, will be kept/);
+  dlg.querySelector('.mk-purge-box').checked = true;
+  dlg.querySelector('[data-dlg="remove-all"]').click();
+  await settle();
+  assert.deepEqual(log.calls.filter((c) => c[0] === 'DELETE').map((c) => c[1]), ['/api/plugins/aa?purge=1', '/api/plugins/cc?purge=1']);
+  assert.equal(log.loads.length, 1, 'one reload');
+  assert.equal(dialogShown(doc), true, 'a partial failure keeps the dialog');
+  assert.match(doc.getElementById('mk-dialog').querySelector('li[data-name="cc"]').textContent, /disk full/);
+  assert.equal(doc.getElementById('mk-dialog').querySelector('li[data-name="aa"]'), null);
 });

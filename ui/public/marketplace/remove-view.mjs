@@ -126,3 +126,35 @@ export function renderPurgeDialog(doc, { name, iconKind }) {
   body.append(h(doc, 'p', null, 'Deletes its config, secrets and state.'), h(doc, 'p', 'mk-meta mk-consequence', 'Cannot be undone.'), err(doc));
   return { head: head(doc, glyphTile(doc, glyphOf(iconKind), 'none', { size: 'md' }), `Purge ${name}?`), body, foot: foot(doc, 'purge', 'Purge') };
 }
+
+/** Remove all N plugins their marketplace no longer lists: every name, those still in use marked and left out of the
+ *  count, one purge box, Cancel / Remove N. `entries`: [{ name, blocked }]. `failed`: [{ name, reason }] after a partial run. */
+export function renderRemoveAllDialog(doc, { entries = [], failed = [], purge = false }) {
+  const body = h(doc, 'div', 'mk-dlg-body');
+  const s = sec(doc, 'mk-dlg-all', 'Plugins their marketplace no longer lists');
+  const ul = h(doc, 'ul', 'mk-list mk-remove-all-list');
+  for (const e of list(entries)) {
+    const li = h(doc, 'li', 'mk-list-row');
+    li.dataset.name = e.name;
+    const why = list(failed).find((f) => f.name === e.name);
+    li.append(h(doc, 'span', 'mk-pname', e.name));
+    if (e.blocked) li.append(chip(doc, 'n', 'Still in use, will be kept'));
+    else if (why) li.append(h(doc, 'span', 'mk-meta err', why.reason));
+    ul.append(li);
+  }
+  s.append(ul);
+  const count = list(entries).filter((e) => !e.blocked).length;
+  const opt = h(doc, 'div', 'mk-purge-opt');
+  const label = h(doc, 'label', 'mk-check');
+  const box = h(doc, 'input', 'mk-purge-box');
+  box.type = 'checkbox';
+  box.checked = !!purge;   // a retry after a partial failure keeps the choice
+  label.append(box, doc.createTextNode('Also delete its config, secrets and state'));
+  opt.append(label, h(doc, 'p', 'mk-meta mk-consequence', 'Cannot be undone.'));
+  body.append(s, opt, err(doc));
+  return {
+    head: head(doc, glyphTile(doc, glyphOf('none'), 'none', { size: 'md' }), `Remove ${count} plugin${count === 1 ? '' : 's'}?`),
+    body,
+    foot: foot(doc, 'remove-all', `Remove ${count}`, count === 0),
+  };
+}

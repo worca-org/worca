@@ -3,7 +3,7 @@
 import { brokerEnabled, brokerInfo } from '../../../src/core/broker-client.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
 import { listPublishTargets } from '../../../src/core/marketplace-publish.mjs';
-import { addMarketplace, checkMarketplaceAdd, listMarketplaces, marketplaceNeedsGit, presentMarketplace, readMarketplaces, redactUserinfo, refreshAllMarketplaces, removeMarketplace, syncMarketplace } from '../../../src/core/marketplaces.mjs';
+import { addMarketplace, checkMarketplaceAdd, listMarketplaces, marketplaceNeedsGit, marketplacesOrNull, presentMarketplace, readMarketplaces, redactUserinfo, refreshAllMarketplaces, removeMarketplace, setMarketplaceBranch, syncMarketplace } from '../../../src/core/marketplaces.mjs';
 import { mcpFootprint, skillFootprint } from '../../../src/core/mcp/plugin-lifecycle.mjs';
 import { readMcpStore } from '../../../src/core/mcp/store.mjs';
 import { retestServers } from '../../../src/core/mcp/test.mjs';
@@ -12,6 +12,7 @@ import { DEFAULT_PROFILE, createProfile, deleteProfile, isValidProfileId, listPr
 import { validatePluginDir } from '../../../src/core/plugin-manifest.mjs';
 import { listPluginModels, modelSecretsSchema } from '../../../src/core/plugin-models.mjs';
 import { fetchCandidate } from '../../../src/core/plugin-repo.mjs';
+import { scanPluginStorage, cleanPluginStorage } from '../../../src/core/plugin-storage.mjs';
 import { COMMIT_SHA_RE, doctorPlugin, installPlugin, installedInventory, linkPlugin, listInstalledPlugins, listOrphanPluginData, pluginReferences, purgePluginData, pythonNoticeFor, setPluginEnabled, uninstallPlugin, updatePlugin } from '../../../src/core/plugin-store.mjs';
 import { readPluginsLock } from '../../../src/core/plugins-lock.mjs';
 import { clearBindingsForProfile } from '../../../src/core/source-bindings.mjs';
@@ -60,6 +61,7 @@ function pluginErrorStatus(code) {
   if (code === 'EXISTS') return 409;
   if (code === 'GIT_MISSING') return 409;
   if (code === 'STALE_PREVIEW') return 409;
+  if (code === 'PLUGINS_BUSY' || code === 'IN_USE' || code === 'STATE_UNREADABLE') return 409;
   if (typeof code === 'string' && code.startsWith('GITHUB_')) return 502;   // P6: GitHub answered (or not) over HTTPS
   return 500;
 }
@@ -75,7 +77,8 @@ function sendPluginError(res, err) {
   if (err?.code === 'EXISTS') return res.status(409).json({ error: message, code: 'EXISTS', ...(err.existing ? { existing: err.existing } : {}) });
   // An fs failure (it has a syscall) names a path in its message: answer its code only.
   if (typeof err?.syscall === 'string') return res.status(500).json({ error: `the plugin data could not be read or saved (${err.code || 'error'})` });
-  res.status(pluginErrorStatus(err && err.code)).json({ error: message, ...(err?.code === 'GIT_MISSING' ? { code: 'GIT_MISSING' } : {}) });
+  const code = err?.code;
+  res.status(pluginErrorStatus(code)).json({ error: message, ...(code === 'GIT_MISSING' || code === 'PLUGINS_BUSY' || code === 'IN_USE' || code === 'STATE_UNREADABLE' ? { code } : {}) });
 }
 
 // The API row: core's installed row plus what only the server knows (the marketplace's name, this host's python
@@ -100,7 +103,7 @@ app.get('/api/plugins', async (req, res) => {
   try {
     const mkts = readMarketplaces().marketplaces;
     res.json({
-      plugins: await pluginApiRows(listInstalledPlugins({ marketplaces: mkts }), mkts),
+      plugins: await pluginApiRows(listInstalledPlugins({ marketplaces: mkts, registry: marketplacesOrNull() }), mkts),
       orphans: listOrphanPluginData(),
     });
   } catch (err) {
@@ -115,7 +118,7 @@ app.get('/api/plugins/:name', async (req, res) => {
   if (!name) return;
   try {
     const mkts = readMarketplaces().marketplaces;
-    const [plugin] = await pluginApiRows(listInstalledPlugins({ marketplaces: mkts }).filter((p) => p.name === name), mkts);
+    const [plugin] = await pluginApiRows(listInstalledPlugins({ marketplaces: mkts, registry: marketplacesOrNull() }).filter((p) => p.name === name), mkts);
     if (!plugin) return res.status(404).json({ error: 'plugin not found' });   // removed since requirePlugin read the lock
     const e = readPluginsLock()[name] || {};
     res.json({
@@ -194,14 +197,17 @@ const MARKET_JOB_KEYS = ['id', 'url', 'state', 'phase', 'resolvedUrl', 'sha', 'd
 const publicMarketJob = (j) => Object.fromEntries(MARKET_JOB_KEYS.map((k) => [k, j[k] ?? null]));
 // A typed url can be megabytes (express.json takes 8 MB): a job keeps, and sends to every tab, at most 2 000 characters of it.
 const jobUrlText = (s) => { const r = redactUserinfo(s); return r.length > 2000 ? `${r.slice(0, 1999)}…` : r; };
-function startMarketplaceAddJob(url, plan) {
+function startMarketplaceAddJob(url, plan, branch = null) {
   for (const rec of MARKET_JOBS.values()) {
-    if (rec.marketId === plan.id && rec.job.state === 'running') return publicMarketJob(rec.job);   // a second click joins
+    if (rec.marketId === plan.id && rec.job.state === 'running') {
+      if ((rec.branch ?? null) !== branch) throw Object.assign(new Error('this marketplace is already being added on another branch'), { code: 'EXISTS' });
+      return publicMarketJob(rec.job);   // a second click joins
+    }
   }
   const job = { id: `mkt_${randomBytes(4).toString('hex')}`, url: jobUrlText(url), state: 'running', phase: 'resolving',
     resolvedUrl: jobUrlText(plan.url), sha: null, done: 0, total: null, plugin: null, error: null, code: null,
     existing: null, marketplace: null, startedAt: new Date().toISOString(), endedAt: null };
-  MARKET_JOBS.set(job.id, { job, marketId: plan.id });
+  MARKET_JOBS.set(job.id, { job, marketId: plan.id, branch });
   const send = () => broadcast({ type: 'marketplace-add-changed', job: publicMarketJob(job) });
   const onProgress = (p) => {
     job.phase = p.phase;
@@ -215,7 +221,7 @@ function startMarketplaceAddJob(url, plan) {
   send();
   setImmediate(async () => {
     try {
-      const entry = await addMarketplace(url, { onProgress });
+      const entry = await addMarketplace(url, { onProgress, ...(branch ? { branch } : {}) });
       Object.assign(job, { state: 'done', phase: 'saved', marketplace: withInstalled([entry])[0] });
       emitPluginsChanged('marketplace-add');
     } catch (err) {
@@ -230,17 +236,22 @@ function startMarketplaceAddJob(url, plan) {
 app.post('/api/marketplaces', async (req, res) => {
   const url = req.body && typeof req.body.url === 'string' ? req.body.url.trim() : '';
   if (!url) return badRequest(res, 'url is required');
+  if (req.body.branch !== undefined && req.body.branch !== null && typeof req.body.branch !== 'string') return badRequest(res, 'branch must be a string');
+  const branch = typeof req.body.branch === 'string' && req.body.branch.trim() ? req.body.branch.trim() : null;
   try {
     if (req.body.progress === true) {
       pruneMarketJobs();
-      const job = startMarketplaceAddJob(url, checkMarketplaceAdd(url));   // a refusal throws here and is answered below, at once
+      const job = startMarketplaceAddJob(url, checkMarketplaceAdd(url, { branch }), branch);   // a refusal throws here and is answered below, at once
       return res.status(202).json({ jobId: job.id, job });
     }
-    const entry = await addMarketplace(url); emitPluginsChanged('marketplace-add'); res.json({ ok: true, marketplace: withInstalled([entry])[0] });
+    const entry = await addMarketplace(url, branch ? { branch } : {}); emitPluginsChanged('marketplace-add'); res.json({ ok: true, marketplace: withInstalled([entry])[0] });
   } catch (err) {
     if (err && err.code === 'PLUGIN_FOLDER') {
       // Not a marketplace but a plugin folder: link it, and SAY that is what happened.
-      try { return res.json({ ok: true, linked: true, plugin: await linkPluginDir(err.dir) }); }
+      try {
+        const plugin = await linkPluginDir(err.dir);
+        return res.json({ ok: true, linked: true, plugin, ...(branch ? { notice: 'That address is a plugin folder, not a marketplace, so the branch was not used.' } : {}) });
+      }
       catch (e) { return sendPluginError(res, e); }
     }
     sendPluginError(res, err);
@@ -266,6 +277,19 @@ app.post('/api/marketplaces/:id/refresh', async (req, res) => {
   if (!id) return;
   try {
     const marketplace = withInstalled([await syncMarketplace(id)])[0]; emitPluginsChanged('marketplace-refresh'); res.json({ ok: true, marketplace });
+  } catch (err) { sendPluginError(res, err); }
+});
+
+// POST /api/marketplaces/:id/branch { branch: string | null } — follow another branch (null: the source's default).
+app.post('/api/marketplaces/:id/branch', async (req, res) => {
+  const id = requireMarketplace(req, res);
+  if (!id) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!Object.hasOwn(b, 'branch') || (b.branch !== null && typeof b.branch !== 'string')) return badRequest(res, 'branch must be a string or null');
+  try {
+    const marketplace = withInstalled([await setMarketplaceBranch(id, b.branch)])[0];
+    emitPluginsChanged('marketplace-refresh');
+    res.json({ ok: true, marketplace });
   } catch (err) { sendPluginError(res, err); }
 });
 
@@ -385,6 +409,32 @@ app.delete('/api/plugins/:name/data', async (req, res) => {
     if (err && /nothing to purge/.test(err.message || '')) return res.status(404).json({ error: err.message });
     sendPluginError(res, err);
   }
+});
+
+// POST /api/plugins/storage — what Worca keeps on disk for plugins and marketplaces (read only).
+app.post('/api/plugins/storage', async (req, res) => {
+  try { res.json(await scanPluginStorage()); } catch (err) { sendPluginError(res, err); }
+});
+
+// POST /api/plugins/storage/clean { caches?, versions?, items?, confirm? } — delete what is not needed.
+// Leftovers (settings and secrets of removed plugins) need `confirm: true`; a refused list deletes nothing.
+app.post('/api/plugins/storage/clean', async (req, res) => {
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const wantLeftovers = Array.isArray(b.items) && b.items.some((i) => i?.kind === 'leftover');
+  // A blanket `leftovers: true` would delete whatever is there at commit time, not what the person confirmed.
+  if (b.leftovers === true) return res.status(400).json({ error: 'leftovers are deleted by id: send items [{ kind: "leftover", id }] for the plugins that were confirmed' });
+  if (!(b.caches === true || b.versions === true || (Array.isArray(b.items) && b.items.length))) {
+    return res.status(400).json({ error: 'nothing selected to clean' });
+  }
+  if (wantLeftovers && b.confirm !== true) return res.status(400).json({ error: 'deleting leftovers needs confirm: true; they cannot be recovered' });
+  try {
+    const out = await cleanPluginStorage({
+      caches: b.caches === true, versions: b.versions === true,
+      ...(Array.isArray(b.items) ? { items: b.items } : (b.items === undefined ? {} : { items: 'bad' })),
+    });
+    if (out.deleted.length) emitPluginsChanged('storage');
+    res.json(out);
+  } catch (err) { sendPluginError(res, err); }
 });
 
 app.post('/api/plugins/:name/doctor', async (req, res) => {

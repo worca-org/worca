@@ -68,3 +68,14 @@ test('the head ends in the How it works slot: on every tab, with no marketplace,
     assert.equal(doc.querySelector('#mk-root > .mk-head').lastElementChild.firstElementChild, btn, 'and a refresh');
   }
 });
+
+test('storage provider: openStorage opens the Storage sheet and reads the report', async () => {
+  const { page, doc, calls } = pageHarness({ trackDom, mount: mountMarketplace,
+    routes: { 'POST /api/plugins/storage': () => ({ ok: true, status: 200, data: { caches: [], versions: [], leftovers: [], vault: { state: 'none', code: null }, totals: { bytes: 0, cleanableBytes: 0, leftoverBytes: 0 } } }) } });
+  await page.load();
+  page.act('openStorage', { opener: null });
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.getElementById('mk-dialog').dataset.kind, 'storage');
+  assert.ok(calls.includes('POST /api/plugins/storage'));
+  doc.querySelector('#mk-dialog .mk-dlg-close').click();
+});

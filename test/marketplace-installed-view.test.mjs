@@ -33,7 +33,8 @@ test('header: Refresh marketplaces (icon), then Update all · n (primary, arrow-
   assert.ok(all.matches('button.btn.btn-primary.mk-update-all'));
   assert.equal(all.textContent, 'Update all · 2');
   assert.ok(all.querySelector('.ic'), 'arrow-up icon');
-  assert.equal(renderInstalledHeader(doc, { updates: 0 }).length, 1);
+  const none = renderInstalledHeader(doc, { updates: 0 });
+  assert.deepEqual([none.length, none[1], none[2].textContent], [3, null, 'Storage'], 'the quiet Storage button is last');
 });
 
 test('All installed: alphabetical calm rows — tile, name button, version, chips, meta (MCP link), switch, ⋯', () => {
@@ -299,4 +300,20 @@ test('style.css P5 block: tokens only; one divider between rows; the name button
   assert.doesNotMatch(block, /(?:^|\n)\.(?:mk-meta|mk-mono|mk-ver|mk-row-main|mk-row-title|mk-list|mk-list-row|mk-sec|mk-link|mk-more|mk-req|mk-disc|mk-notes|mk-chip|mk-empty|mk-count)[{,]/,
     'SM22/SM23/SM26/SM57: P3’s and P4’s classes are reused, not restated');
   assert.ok(BUTTON_SPEC.controls.includes('button.mk-name') && STRAY_SPEC.allow.includes('button.mk-name'), 'the name opens a sheet: a control, not a §1.2 button');
+});
+
+test('unlisted: warn chip, line naming the marketplace, Remove; Remove all N only from two; Marketplace removed chip on All installed', () => {
+  const gone = (name) => row(name, { marketplaceState: { state: 'unlisted', marketplace: 'm', marketplaceName: 'Acme' } });
+  const one = renderAttention(doc, attention([gone('aa')]));
+  assert.equal(one.querySelector('.mk-remove-all'), null);
+  const li = one.querySelector('li[data-reason="unlisted"]');
+  assert.equal(li.querySelector('.badge').textContent, 'No longer listed');
+  assert.equal(li.querySelector('.mk-lines li').textContent, 'Acme no longer lists this plugin.');
+  const btn = li.querySelector('button[data-act="remove"]');
+  assert.equal(btn.textContent, 'Remove');
+  assert.ok(!btn.classList.contains('btn-danger'));
+  const two = renderAttention(doc, attention([gone('aa'), gone('bb')]));
+  assert.equal(two.querySelector('.mk-remove-all[data-act="remove-all"]').textContent, 'Remove all 2');
+  const all = renderAllInstalled(doc, [row('o', { marketplaceState: { state: 'marketplace-removed', marketplace: 'x', marketplaceName: null } })]);
+  assert.equal(all.querySelector('.mk-orphan-chip').textContent, 'Marketplace removed');
 });

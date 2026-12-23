@@ -8,6 +8,7 @@
 // repo/subdir/pinnedSha provenance keeps update/uninstall working after a
 // marketplace is removed (spec §4.5).
 
+import { withPluginActivity } from './plugin-activity.mjs';
 import {
   existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync,
 } from 'node:fs';
@@ -15,6 +16,7 @@ import { join, resolve, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pluginsRoot, readPluginsLock, writePluginsLock } from './plugins-lock.mjs';
+import { checkMarketplacesFile } from './plugin-listing.mjs';
 import { addPluginRepo, repoCacheDir, repoSlug, removeSnapshotRoot } from './plugin-repo.mjs';
 import { inventoryFromCache } from './plugin-inventory.mjs';
 import { gitAvailable, gitMissingError } from './git-available.mjs';
@@ -87,6 +89,18 @@ export function readMarketplaces() {
     }
   } catch { /* fall through */ }
   return { seededBuiltin: false, marketplaces: Object.create(null) };
+}
+
+/** Like readMarketplaces, but a present file that cannot be read throws STATE_UNREADABLE (a missing one is empty). */
+export function readMarketplacesStrict() {
+  checkMarketplacesFile();
+  return readMarketplaces();
+}
+
+/** The registered marketplaces map, or null when the registry file cannot be read (so a corrupt registry never reads
+ *  as "every marketplace was removed"). */
+export function marketplacesOrNull() {
+  try { return readMarketplacesStrict().marketplaces; } catch { return null; }
 }
 
 export function writeMarketplaces(state) {
@@ -201,13 +215,24 @@ async function syncEntry(entry, { exec, onProgress = () => {} } = {}) {
 }
 
 /** EXISTS naming the marketplace the url already is (G5): `existing: { id, name }`, name as readers see it. */
-function existsError(norm, id, entry) {
-  return Object.assign(new Error(`marketplace already added: ${norm}`), { code: 'EXISTS', existing: { id, name: presentMarketplace(entry).name } });
+function existsError(norm, id, entry, branch = null) {
+  const more = branch ? `; to follow another branch: worca marketplace branch ${id} <name>` : '';
+  return Object.assign(new Error(`marketplace already added: ${norm}${more}`), { code: 'EXISTS', existing: { id, name: presentMarketplace(entry).name } });
+}
+
+/** The branch-name rule tipSha applies. */
+const BRANCH_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+function cleanBranch(branch) {
+  if (branch == null || (typeof branch === 'string' && !branch.trim())) return null;
+  const b = typeof branch === 'string' ? branch.trim() : '';
+  if (!BRANCH_RE.test(b)) throw Object.assign(new Error(`invalid branch name "${String(branch).slice(0, 80)}"`), { code: 'BAD_REQUEST' });
+  return b;
 }
 
 /** The refusals an add makes before any git work, in order: BAD_REQUEST, PLUGIN_FOLDER (+ dir), EXISTS (+ existing),
  *  GIT_MISSING. No network, no git. -> { url: <normalized>, id } */
-export function checkMarketplaceAdd(url) {
+export function checkMarketplaceAdd(url, { branch } = {}) {
+  const wanted = cleanBranch(branch);
   const norm = normalizeMarketplaceUrl(url);
   if (!norm) throw Object.assign(new Error('marketplace url is required'), { code: 'BAD_REQUEST' });
   // A plain PLUGIN folder — a worca-cc-plugin.json, no marketplace manifest, and
@@ -225,7 +250,7 @@ export function checkMarketplaceAdd(url) {
   }
   const id = marketplaceId(norm);
   const cur = readMarketplaces().marketplaces[id];
-  if (cur) throw existsError(norm, id, cur); // cheap pre-check: fail before any git work
+  if (cur) throw existsError(norm, id, cur, wanted); // cheap pre-check: fail before any git work
   if (marketplaceNeedsGit(norm)) throw gitMissingError(norm);
   return { url: norm, id };
 }
@@ -237,13 +262,16 @@ export function checkMarketplaceAdd(url) {
  *  removed meanwhile and drop concurrent adds (lost update). `onProgress` hears
  *  resolving, fetching, reading, checking (per plugin) and saved; a listener that
  *  throws never breaks the add. */
-export async function addMarketplace(url, { exec, onProgress } = {}) {
-  const { url: norm, id } = checkMarketplaceAdd(url);
+export const addMarketplace = (...args) => withPluginActivity('sync', () => addMarketplaceImpl(...args));
+async function addMarketplaceImpl(url, { exec, onProgress, branch } = {}) {
+  const wanted = cleanBranch(branch);
+  const { url: norm, id } = checkMarketplaceAdd(url, { branch: wanted });
   const emit = (p) => { try { onProgress?.(p); } catch { /* a listener never breaks the add */ } };
   emit({ phase: 'resolving', resolvedUrl: norm });
   const entry = {
     id, url: norm, name: marketplaceDisplayName(norm), description: '',
     addedAt: new Date().toISOString(), lastSync: null, plugins: [], warnings: [],
+    ...(wanted ? { ref: wanted, refChosen: true } : {}),
   };
   await syncEntry(entry, { exec, onProgress: emit });
   if (!entry.lastSync) {
@@ -253,35 +281,59 @@ export async function addMarketplace(url, { exec, onProgress } = {}) {
     throw Object.assign(new Error(entry.warnings[0] || `could not read ${norm}`), { code: 'BAD_REQUEST', syncError: entry.lastError });
   }
   const state = readMarketplaces(); // B8: LATEST state, not the pre-sync snapshot
-  if (state.marketplaces[id]) throw existsError(norm, id, state.marketplaces[id]);
+  if (state.marketplaces[id]) throw existsError(norm, id, state.marketplaces[id], wanted);
   state.marketplaces[id] = entry;
   writeMarketplaces(state);
   emit({ phase: 'saved' });
   return presentMarketplace(entry);
 }
 
-/** Read-modify-write the LATEST state, one entry only — so a long git sync can't
- *  clobber a concurrent remove/add. Drops the write if the entry vanished. */
-function mutateEntry(id, apply) {
-  const state = readMarketplaces();
-  if (!Object.hasOwn(state.marketplaces, id)) return null;
-  apply(state.marketplaces[id]);
-  writeMarketplaces(state);
-  return state.marketplaces[id];
-}
-
-export async function syncMarketplace(id, { exec } = {}) {
+export const syncMarketplace = (...args) => withPluginActivity('sync', () => syncMarketplaceImpl(...args));
+async function syncMarketplaceImpl(id, { exec } = {}) {
   const cur = readMarketplaces().marketplaces[id];
   if (!cur) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
   if (marketplaceNeedsGit(cur.url)) throw gitMissingError(cur.url);   // a source off GitHub without git: Needs git
   const clone = { ...cur, plugins: [...(cur.plugins || [])], warnings: [...(cur.warnings || [])] };
   await syncEntry(clone, { exec });
-  const saved = mutateEntry(id, (e) => {
-    Object.assign(e, { name: clone.name, description: clone.description, lastSync: clone.lastSync, plugins: clone.plugins, warnings: clone.warnings });
-    if (clone.lastError) e.lastError = clone.lastError; else delete e.lastError;
-  });
-  if (!saved) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
-  return presentMarketplace(saved);
+  // One synchronous read-modify-write: a branch changed meanwhile keeps its own snapshot (the late result is dropped).
+  const state = readMarketplaces();
+  const e = state.marketplaces[id];
+  if (!e) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
+  if ((e.ref ?? null) !== (cur.ref ?? null)) return presentMarketplace(e);
+  Object.assign(e, { name: clone.name, description: clone.description, lastSync: clone.lastSync, plugins: clone.plugins, warnings: clone.warnings });
+  if (clone.lastError) e.lastError = clone.lastError; else delete e.lastError;
+  writeMarketplaces(state);
+  return presentMarketplace(e);
+}
+
+/** Follow `branch` (null = the source's default). The new branch is synced first; only a success is saved, and the
+ *  `ref` of plugins installed from this marketplace moves with it. A failure changes nothing. */
+export const setMarketplaceBranch = (...args) => withPluginActivity('sync', () => setMarketplaceBranchImpl(...args));
+async function setMarketplaceBranchImpl(id, branch, { exec } = {}) {
+  const cur = readMarketplaces().marketplaces[id];
+  if (!cur) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
+  const wanted = cleanBranch(branch);
+  if (marketplaceNeedsGit(cur.url)) throw gitMissingError(cur.url);
+  const clone = { ...cur, plugins: [...(cur.plugins || [])], warnings: [...(cur.warnings || [])] };
+  if (wanted) clone.ref = wanted; else delete clone.ref;
+  await syncEntry(clone, { exec });
+  if (clone.lastError) {
+    throw Object.assign(new Error(clone.lastError.message || 'could not read that branch'), { code: 'BAD_REQUEST', syncError: clone.lastError });
+  }
+  const state = readMarketplaces();
+  const e = state.marketplaces[id];
+  if (!e) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
+  Object.assign(e, { name: clone.name, description: clone.description, lastSync: clone.lastSync, plugins: clone.plugins, warnings: clone.warnings, refChosen: true });
+  if (wanted) e.ref = wanted; else delete e.ref;
+  delete e.lastError;
+  writeMarketplaces(state);
+  const lock = readPluginsLock();
+  let moved = 0;
+  for (const l of Object.values(lock)) {
+    if (l && typeof l === 'object' && l.marketplace === id && l.linked !== true) { if (wanted) l.ref = wanted; else delete l.ref; moved++; }
+  }
+  if (moved) writePluginsLock(lock);
+  return presentMarketplace(e);
 }
 
 /** Sequential, per-entry tolerant: a dead repo (sync warning) AND an entry removed
@@ -374,8 +426,9 @@ export function builtinMarketplaceSource(env = process.env) {
 export function seedBuiltinMarketplace({ source = builtinMarketplaceSource() } = {}) {
   if (!source?.url) return { seeded: false, reason: 'no-source' };
   const state = readMarketplaces();
-  const ref = source.ref ?? null;
   const id = marketplaceId(source.url);
+  const chosen = state.marketplaces[id]?.refChosen === true;   // a branch the person chose survives a restart
+  const ref = chosen ? (state.marketplaces[id].ref ?? null) : (source.ref ?? null);
   const old = Object.values(state.marketplaces).find((m) => m && m.builtin === true);
   if (!old && state.seededBuiltin) return { seeded: false, reason: 'already-seeded' };
   if (old && old.id === id && (old.ref ?? null) === ref) return { seeded: false, reason: 'already-seeded' };

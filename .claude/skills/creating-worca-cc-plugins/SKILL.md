@@ -56,6 +56,8 @@ Reimport upserts: a template file you DELETE keeps its row until the plugin is r
 an agent key that collides with an existing agent, a sidecar that fails the meta v2 gate, a template
 that fails graph validation. If your agent or flow is missing, that line says why.
 
+`plugin list` and `plugin doctor` also append a note when an installed plugin's marketplace no longer lists it (or was removed); `worca plugin prune` removes those. The doctor note is not a check: its exit code is unchanged.
+
 ## Manifest quick reference
 
 Only `name` is required. Unknown fields are warnings (errors under `--strict`).

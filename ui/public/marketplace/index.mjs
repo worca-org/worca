@@ -9,6 +9,7 @@ import { createManageSheet } from './manage-sheet.mjs';
 import { createUpdateReview } from './update-sheet.mjs';
 import { createMarketplacesTab } from './marketplaces-tab.mjs';
 import { createAddMarketplaceDialog } from './add-dialog.mjs';
+import { createStorageSheet } from './storage-sheet.mjs';
 
 export { tabFromParam, tabHash, targetFromParam } from './page.mjs';
 
@@ -29,6 +30,8 @@ export function mountMarketplace({ doc, win, deps }) {
   page.provide('openUpdateReview', (names, opts) => review.open(names, opts));
   const addDialog = createAddMarketplaceDialog({ doc, win, deps, page, focusMarketplace: (id) => marketplaces.focus(id) });
   page.provide('openAddMarketplace', (o) => { addDialog.open(o); });   // undefined: renderNoMarketplaces leaves its form alone (LC-P3-23)
+  const storage = createStorageSheet({ doc, win, page, deps });
+  page.provide('openStorage', (o) => { storage.open(o); });
   page.provide('marketplaceAddChanged', (job) => addDialog.onJob(job));
   return page;
 }

@@ -46,13 +46,25 @@ export function problemsOf(row) {
   return { chips, lines };
 }
 
-/** Needs attention: updates, then needs setup, then problems; alphabetical inside each; one entry per reason. */
+/** A plugin its marketplace snapshot no longer lists (its own marketplace still exists). "Marketplace removed" is
+ *  informational and is not here. */
+export function isUnlisted(row) {
+  return row?.marketplaceState?.state === 'unlisted';
+}
+
+/** The names of the unlisted plugins, alphabetical. */
+export function unlisted(plugins) {
+  return list(plugins).filter((r) => r && isUnlisted(r)).map((r) => r.name).sort((a, b) => String(a).localeCompare(String(b)));
+}
+
+/** Needs attention: updates, then needs setup, then problems, then unlisted; alphabetical inside each; one entry per reason. */
 export function attention(plugins) {
   const rows = list(plugins).filter(Boolean).slice().sort(byName);
   return [
     ...rows.filter((r) => updateOf(r)).map((row) => ({ reason: 'update', row })),
     ...rows.filter((r) => needsSetup(r)).map((row) => ({ reason: 'setup', row })),
     ...rows.filter((r) => problemsOf(r).chips.length).map((row) => ({ reason: 'problem', row })),
+    ...rows.filter((r) => isUnlisted(r)).map((row) => ({ reason: 'unlisted', row })),
   ];
 }
 

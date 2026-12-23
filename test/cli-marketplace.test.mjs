@@ -168,3 +168,49 @@ test('marketplace add / list name a repo without a marketplace manifest by its f
   const list = await run(['marketplace', 'list'], { home });
   assert.ok(list.stdout.split('\n').some((l) => l.startsWith(`${basename(dir)}\t`)), list.stdout);
 });
+
+test('marketplace add --branch, branch <id> <name>, --default, list shows the branch; usage errors exit 2; install pins the followed branch', async () => {
+  const home = tmpDir('worca-cc-cli-mkt-');
+  created.push(home);
+  const dir = await makeMarketRepo();
+  const git = (...args) => execFileP('git', ['-C', dir, ...args]);
+  await git('checkout', '-q', '-b', 'next');
+  await mkdir(join(dir, 'plugins', 'only-next'), { recursive: true });
+  await writeFile(join(dir, 'worca-cc-marketplace.json'), JSON.stringify({ name: 'CLI Market', plugins: ['plugins/cli-demo', 'plugins/only-next'] }));
+  await writeFile(join(dir, 'plugins', 'only-next', 'worca-cc-plugin.json'), JSON.stringify({
+    name: 'only-next', version: '0.2.0',
+    taskSources: [{ id: 'main', displayName: 'N', module: './index.mjs', inputs: [{ key: 'task', type: 'task-browser', label: 'Task' }] }],
+  }));
+  await writeFile(join(dir, 'plugins', 'only-next', 'index.mjs'), 'export default () => ({});\n');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'next');
+  const tip = (await git('rev-parse', 'HEAD')).stdout.trim();
+  await git('checkout', '-q', 'main');
+
+  const bad = await run(['marketplace', 'add', dir, '--branch', 'nope'], { home });
+  assert.equal(bad.code, 1);
+  assert.match((await run(['marketplace', 'list'], { home })).stdout, /^(?![\s\S]*CLI Market)/);
+
+  const add = await run(['marketplace', 'add', dir, '--branch', 'next'], { home });
+  assert.equal(add.code, 0, add.stderr);
+  assert.match(add.stdout, /only-next/);
+  const list = await run(['marketplace', 'list'], { home });
+  assert.match(list.stdout, /CLI Market[^\n]*\tbranch next/);
+  const id = /CLI Market\t(\S+)\t/.exec(list.stdout)[1];
+
+  assert.equal((await run(['marketplace', 'branch', id], { home })).code, 2);
+  assert.equal((await run(['marketplace', 'branch', id, 'x', '--default'], { home })).code, 2);
+
+  const install = await run(['plugin', 'install', 'only-next', '--marketplace', id, '--yes'], { home });
+  assert.equal(install.code, 0, install.stderr + install.stdout);
+  const lock = JSON.parse(readFileSync(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8'));
+  assert.equal(lock['only-next'].pinnedSha, tip);
+  assert.equal(lock['only-next'].ref, 'next');
+
+  const def = await run(['marketplace', 'branch', id, '--default'], { home });
+  assert.equal(def.code, 0, def.stderr);
+  assert.match(def.stdout, /branch \(default\)/);
+  assert.doesNotMatch((await run(['marketplace', 'list'], { home })).stdout, /CLI Market[^\n]*branch next/);
+  const back = await run(['marketplace', 'branch', id, 'next'], { home });
+  assert.match(back.stdout, /branch next/);
+});

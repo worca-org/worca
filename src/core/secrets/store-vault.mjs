@@ -85,7 +85,7 @@ export async function copyStoreRefs(store, items, { home, env, subject = 'The se
  * Remove the vault entries a store write dropped, after that write landed. `dropped` = `[{ ref, field }]` (store
  * `settings` allowed). In ONE vault transaction each reference that `stillReferenced(ref)` (a sync re-read of the
  * owner's files) denies is removed for its own owner; a still-referenced or `cross-owner` one is kept. With `sweep`
- * (the MCP store only, under its lock) every entry of `store` that `stillReferenced` denies is removed too, so earlier
+ * (the MCP store only, under its lock; or a predicate on the owner field: only that owner's entries) every entry of `store` that `stillReferenced` denies is removed too, so earlier
  * failed releases heal. With `graceMs` (the lockless stores: LOCKLESS_GRACE_MS) a denied entry is marked `droppedAt`
  * instead of removed, and every marked entry of `store` on a dropped field is settled too: still referenced (a stale
  * writer wrote it back) clears its mark, marked `graceMs` ago or more removes it; the result then carries `marked`.
@@ -125,6 +125,7 @@ async function releaseOwn(store, dropped, { home, env, stillReferenced = () => f
       if (sweep) {
         for (const e of await tx.list()) {
           if (e.store !== store || stillReferenced(e.ref)) continue;
+          if (typeof sweep === 'function' && !sweep(e.field)) continue;   // one owner's entries only
           if (await tx.remove(e.ref, { store: e.store, field: e.field })) removed++;
         }
       }
@@ -247,14 +248,15 @@ async function settleOnce(h, env, now) {
     const { settingsFile } = await import('../settings.mjs');
     const { storedRef } = await import('../proxy-credentials.mjs');
     const { pluginSecretRefs } = await import('../plugin-config.mjs');
-    const { pluginsRoot } = await import('../plugins-lock.mjs');
+    const { pluginsRoot, DIR_NAME_RE } = await import('../plugins-lock.mjs');
     const readOr = (read, missing) => { try { return read(); } catch (err) { if (err?.code === 'ENOENT') return missing; throw err; } };
     const held = (store) => {
       if (store === 'settings') {
         return new Set(readOr(() => settingsSecretRefs(JSON.parse(readFileSync(settingsFile(), 'utf8'))), []).map((r) => r.ref));
       }
       if (store === 'proxy') return new Set([storedRef(h)].filter(Boolean));
-      const names = readOr(() => readdirSync(pluginsRoot(), { withFileTypes: true }), []).filter((d) => d.isDirectory());
+      // Only plugin folders: `.cache`, `.busy` and the like are not plugins, and pluginSecretRefs throws on them.
+      const names = readOr(() => readdirSync(pluginsRoot(), { withFileTypes: true }), []).filter((d) => d.isDirectory() && DIR_NAME_RE.test(d.name));
       return new Set(names.flatMap((d) => pluginSecretRefs(d.name).map((r) => r.ref)));
     };
     return await settleDroppedRefs(held, { home: h, env, ...(now ? { now } : {}) });
