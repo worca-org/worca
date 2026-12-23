@@ -321,6 +321,7 @@ async function main() {
   const env = { ...process.env, WORCA_HOME: scoped ? testHome : '.worca-cc-test', HOME: home, USERPROFILE: home,
     WORCA_NO_REAL_CLAUDE_LOG: join(testHome, 'real-claude-spawns.log'), // read by the shim and assert-none.mjs
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' ') };
+  delete env.WORCA_SETTINGS_FILE; // a scratch UI's settings override outranks HOME: the suite uses its own temp HOME's file
   delete env.WORCA_HOST_PID; // a test run is never a worca-hosted child
   delete env.WORCA_FLAGS; // feature flags (docs/feature-flags.md): a developer's shell flags never reach the suite
   delete env.WORCA_KIT; // the dev kit (/kit, ?jig=1): a developer's shell value never reaches the suite

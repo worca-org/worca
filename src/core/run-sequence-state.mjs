@@ -8,6 +8,8 @@ const SETTLED = new Set(['done', 'skipped']);
 /** A growing sequence's growth states that stop it once its members are settled (chat flow C15). */
 const GROW_STOPS = new Set(['held', 'failed']);
 
+/** Settled for the line: done or skipped, except a done run that delivered nothing (it stops the sequence). */
+const settledOk = (m) => SETTLED.has(m.state) && !(m.state === 'done' && m.nothingChanged);
 const hasResumePoint = (row) => row.resume_point != null || row.resumePoint != null;
 const gateState = (gate) => (gate && typeof gate === 'object' ? gate.state : gate) || null;
 const byPosition = (members) => [...members].sort((a, b) => a.position - b.position);
@@ -51,12 +53,12 @@ export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = nu
  * or waiting behind a run before it that is bad or gone). Members are `{ position, title, state, run, ticketId, gate }`.
  * A growing sequence (chat flow C15, `grow` = its parsed Grow) whose members are all settled stops at member 1, its
  * planning run, while its growth is `held` or `failed`: the reason is the growth's, the ticket member 1's own.
- * @returns {{ position: number, title: string, reason: 'failed'|'stopped'|'not-started'|'open-plans'|'no-plans'|'too-many'|'refused',
+ * @returns {{ position: number, title: string, reason: 'failed'|'stopped'|'not-started'|'no-changes'|'open-plans'|'no-plans'|'too-many'|'refused',
  *   ticketId: string|null, by?: 'reviewer', reviewReason?: string }|null}
  */
 export function stopOf(members, { grow = null } = {}) {
   const sorted = byPosition(members || []);
-  const first = sorted.find((m) => !SETTLED.has(m.state));
+  const first = sorted.find((m) => !settledOk(m));
   if (!first) {
     if (!grow || !GROW_STOPS.has(grow.state) || !sorted.length) return null;
     return { position: sorted[0].position, title: sorted[0].title, reason: grow.reason || 'refused', ticketId: sorted[0].ticketId || null };
@@ -67,6 +69,7 @@ export function stopOf(members, { grow = null } = {}) {
     return reviewReasonText(first.reviewReason)
       ? { ...at('stopped'), by: 'reviewer', reviewReason: first.reviewReason } : at('stopped');
   }
+  if (first.state === 'done') return at('no-changes');
   if (first.state === 'failed') return at(first.run ? 'failed' : 'not-started');
   if (first.state === 'waiting' && ['bad', 'gone'].includes(gateState(first.gate))) return at('not-started');
   return null;
@@ -78,7 +81,7 @@ export function sequenceStateOf(members, { canceledAt = null, grow = null } = {}
   const ms = members || [];
   if (canceledAt) return 'canceled';
   if (stopOf(ms, { grow })) return 'stopped';
-  if (ms.length && ms.every((m) => SETTLED.has(m.state))) return grow && grow.state === 'pending' ? 'working' : 'done';
+  if (ms.length && ms.every(settledOk)) return grow && grow.state === 'pending' ? 'working' : 'done';
   if (ms.some((m) => m.state === 'needs-you' || m.state === 'paused')) return 'needs-you';
   if (ms.some((m) => m.state === 'working')) return 'working';
   return 'waiting';
@@ -87,7 +90,7 @@ export function sequenceStateOf(members, { canceledAt = null, grow = null } = {}
 /** Every member done or skipped, and nothing left to grow (C15): what "this run sequence is done" means to an answer. */
 export function sequenceSettled(members, grow = null) {
   const ms = members || [];
-  return ms.length > 0 && ms.every((m) => SETTLED.has(m.state)) && (!grow || grow.state === 'done');
+  return ms.length > 0 && ms.every(settledOk) && (!grow || grow.state === 'done');
 }
 
 /** The positions Skip on `position` also skips: every later member that builds on it, directly or through another. */

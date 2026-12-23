@@ -320,6 +320,16 @@ test('same-branch, merged back: the record\'s push state paints both buttons (pu
   ]);
 });
 
+test('a run on its source branch that changed nothing offers no Push', async () => {
+  const row = { ...SAME_MERGED, id: 'pnc', nothingChanged: true };
+  const ctx = await boot({ fetchHandler: sameArms([row], []) });
+  ctx.showDetails(row);
+  await ctx.settle();
+  const doc = ctx.window.document;
+  assert.equal(doc.querySelector('#hist-detail .hd-push').hidden, true);
+  assert.equal(doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]'), null, 'no push cta in the head');
+});
+
 test('same-branch, not merged back: no Push; Create PR lands the work from its own branch; How to merge shows the reason and the manual commands', async () => {
   const ctx = await boot({ fetchHandler: sameArms([SAME_NOT], []) });
   ctx.showDetails(SAME_NOT);

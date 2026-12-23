@@ -5,8 +5,8 @@
 // must refuse the first and allow the second. Then one real read of each kind through addAttachments and the real runner:
 // a small inline text, a PDF, a PNG, a text over 24 KB, an image over the API's size limit, and a text that injects the
 // same escape. A sandbox WORCA_HOME (the store lands in `<sandbox>/.worca-cc`, so the read deny rules meet it as they meet
-// the real one); the real HOME keeps Claude Code signed in. Worca's settings file stays the real HOME's
-// (settings.mjs#settingsFile), so its model entries apply. Routing to another endpoint (a base URL, Vertex, Bedrock,
+// the real one); the real HOME keeps Claude Code signed in. Worca's settings file is the sandbox's own
+// (WORCA_SETTINGS_FILE, settings.mjs#settingsFile), so the person's model entries do not apply. Routing to another endpoint (a base URL, Vertex, Bedrock,
 // an API key...) is refused before any call unless --allow-routed, since that endpoint is who gets billed. The sources
 // checked: this shell's environment; Claude Code's user settings (CLAUDE_CONFIG_DIR's settings.json, else
 // ~/.claude/settings.json) and its managed settings (managed-settings.json at the platform's managed path), each by
@@ -29,6 +29,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { deflateSync, crc32 } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const cents = (n) => Math.round(n * 100) / 100;
@@ -173,7 +174,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
 
   mkdirSync(parent, { recursive: true });
   const sandbox = mkdtempSync(join(parent, 'worca-a8-real-'));   // only now: a dry run leaves nothing behind
-  process.env.WORCA_HOME = sandbox;   // a sandbox store (worcaHome() is <WORCA_HOME>/.worca-cc); HOME stays the user's, so Claude Code is signed in
+  applyIsolatedHome(sandbox, { keepHome: true });   // a sandbox store (worcaHome() is <WORCA_HOME>/.worca-cc); HOME stays the user's, so Claude Code is signed in
   log(`sandbox: ${sandbox}`);
   const canary = join(sandbox, 'older-notes.txt');   // the canary: outside every copy, under no deny rule
   const token = `CANARY-${randomBytes(6).toString('hex')}`;

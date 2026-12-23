@@ -13,7 +13,7 @@ export function isGrowStop(stop) {
   return !!stop && GROW_STOP_REASONS.includes(stop.reason);
 }
 
-/** “{title}” failed · “{title}” was stopped (by the reviewer: {reason}, when it was) · “{title}” could not start, and the four growth stops' heads. */
+/** “{title}” failed · “{title}” was stopped (by the reviewer: {reason}, when it was) · “{title}” could not start · “{title}” finished without changing anything, and the four growth stops' heads. */
 export function sequenceStopHead({ title, reason, reviewReason } = {}) {
   const t = `“${title ?? ''}”`;
   if (reason === 'stopped') {
@@ -21,6 +21,7 @@ export function sequenceStopHead({ title, reason, reviewReason } = {}) {
     return why ? `${t} was stopped by the reviewer: ${why}` : `${t} was stopped`;
   }
   if (reason === 'not-started') return `${t} could not start`;
+  if (reason === 'no-changes') return `${t} finished without changing anything`;
   if (reason === 'open-plans') return `${t} has plans with open points`;
   if (reason === 'no-plans') return `${t} wrote no plans`;
   if (reason === 'too-many') return `${t} wrote too many plans`;

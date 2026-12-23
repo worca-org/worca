@@ -151,6 +151,34 @@ test('v4 — the agents-file floor is 2.1.281 itself; v5: a CLI with no version 
   assert.equal(noHelp.agentsFile, true);
 });
 
+test('the capability probe knows --append-subagent-system-prompt-file (floor 2.1.281)', POSIX_SHIM, async () => {
+  const { probeClaudeCapabilities, CLAUDE_SUBAGENT_PROMPT_FILE_MIN } = await import('../src/core/preflight.mjs');
+  assert.equal(CLAUDE_SUBAGENT_PROMPT_FILE_MIN, '2.1.281');
+  const fake = async (version) => {                                        // null ⇒ `--version` exits 1 (execSafe → null)
+    const d = tmpDir('worca-probe-'); dirs.push(d);
+    const bin = join(d, 'claude');
+    const say = version === null ? 'exit 1' : `printf '%s\\n' ${JSON.stringify(`${version} (Claude Code)`)}`;
+    await writeFile(bin, `#!/bin/sh\ncase "$1" in\n  --version) ${say};;\n  --help) printf '%s\\n' "  --mcp-config <configs...>";;\nesac\nexit 0\n`);
+    await chmod(bin, 0o755);
+    return bin;
+  };
+  assert.equal((await probeClaudeCapabilities(await fake('2.1.346'))).subagentPromptFile, true, 'verified in the shipped binary');
+  assert.equal((await probeClaudeCapabilities(await fake('2.1.281'))).subagentPromptFile, true, 'the floor itself');
+  assert.equal((await probeClaudeCapabilities(await fake('2.1.280'))).subagentPromptFile, false, 'older than the floor');
+  const noVersion = await probeClaudeCapabilities(await fake(null));
+  assert.equal(noVersion.version, null);
+  assert.equal(noVersion.subagentPromptFile, false, 'no version ⇒ no file variant, and the probe never throws');
+  assert.equal((await probeClaudeCapabilities('claude')).subagentPromptFile, true, 'the no-real-claude shim (99.0.0)');
+});
+
+test('the shipped docker CLI is new enough for the file variant', async () => {
+  const { CLAUDE_SUBAGENT_PROMPT_FILE_MIN } = await import('../src/core/preflight.mjs');
+  const { cmpVersions } = await import('../src/core/preflight-node.mjs');
+  const pin = (await readFile(new URL('../docker/CLAUDE_CODE_VERSION', import.meta.url), 'utf8')).trim();
+  assert.equal(typeof CLAUDE_SUBAGENT_PROMPT_FILE_MIN, 'string', 'the floor must exist for this to pin anything');
+  assert.ok(cmpVersions(pin, CLAUDE_SUBAGENT_PROMPT_FILE_MIN) >= 0, `docker pin ${pin} < ${CLAUDE_SUBAGENT_PROMPT_FILE_MIN}`);
+});
+
 test('v5 — only `true` turns a host option on; agentsViaFile with no definitions takes no dir and writes no file', () => {
   const noDir = { dir: () => { throw new Error('no staging dir wanted'); } };
   assert.deepEqual(buildClaudeArgs({ ...BASE, forwardSubagentText: 'true' }), buildClaudeArgs(BASE));

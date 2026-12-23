@@ -1,6 +1,10 @@
 // test/run-sequences.test.mjs — plan 04 C3 (README S16): the run sequence store and prepareRunSequence, tested
 // without the server. The traps first: the first member is a ticket; one card links one ticket; tickets are purged
 // after 30 days; a ticket's files go when its run ends.
+import { AUTOMATION_TEMPLATES } from '../src/core/automation-templates.mjs';
+import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
+import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registry.mjs';
+import { nothingChangedOf } from '../src/shared/graph/writes-project.mjs';
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -11,12 +15,12 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { createPipeline, recordArtifact } from '../src/core/artifacts.mjs';
+import { createPipeline, recordArtifact, listPipelines } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import {
-  getTicket, markTicketFired, purgeScheduler, recordOutcome, runDueTickets, scheduleStageDir,
+  getTicket, predecessorState, markTicketFired, purgeScheduler, recordOutcome, runDueTickets, scheduleStageDir,
 } from '../src/core/scheduler.mjs';
 import {
   SEQUENCE_ID_RE, SEQUENCE_LIMITS, SEQUENCE_TICKET_REFUSAL, newSequenceId, sequenceFilesDir, removeSequenceFiles,
@@ -663,4 +667,73 @@ test('a retried member reads its current run: the old attempt\'s reviewer stop d
   const st = readRunSequence(made.id).stop;
   assert.equal(st.reason, 'stopped');
   assert.equal('by' in st, false); assert.equal('reviewReason' in st, false);
+});
+
+test('a build member that changed nothing holds the next one and stops the sequence; a row without the record lets it start', () => {
+  const two = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
+  seedPipelineRow({ id: 'f0000021', projectKey: KEY, title: 'Roles', status: 'done', startedAt: new Date(T0).toISOString() });
+  markTicketFired(two.members[0].ticketId, { pipelineId: 'f0000021', now: T0 });
+  noteMemberPipeline(two.members[0].ticketId, 'f0000021');
+  assert.equal(readRunSequence(two.id).stop, null, 'an older done row settles');
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000021'").run(JSON.stringify({ nothingChanged: true }));
+  const v = readRunSequence(two.id);
+  assert.equal(v.state, 'stopped');
+  assert.deepEqual(v.stop, { position: 1, title: 'Roles and permissions', reason: 'no-changes', waiting: 1, alsoSkips: ['Invites'] });
+  assert.equal(predecessorState({ kind: 'pipeline', id: 'f0000021' }, { policy: 'hold' }).state, 'bad', 'the gate agrees with the stop');
+});
+
+// What the harness saves on member 1's row for a run of this template that committed nothing.
+const outcomeOfEmptyRun = (key) => {
+  const manifest = buildGraphManifest(AUTOMATION_TEMPLATES[key], loadAgentRegistry(DEFAULT_AGENTS_DIR, { userAgentsDir: null }));
+  const flagged = nothingChangedOf({ manifest, workMode: 'git', records: [{ branchDeleted: { reason: 'unchanged' } }] });
+  return flagged ? { nothingChanged: true } : {};
+};
+const seedFirstMember = (pid, key) => {
+  const made = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
+  seedPipelineRow({ id: pid, projectKey: KEY, title: 'Roles', status: 'done', startedAt: new Date(T0).toISOString() });
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify(outcomeOfEmptyRun(key)), pid);
+  markTicketFired(made.members[0].ticketId, { pipelineId: pid, now: T0 });
+  noteMemberPipeline(made.members[0].ticketId, pid);
+  return made;
+};
+
+test("a sequence 'plan only, then build' goes on to run 2: the plan-only run's saved outcome has no nothingChanged", async () => {
+  const made = seedFirstMember('f0000051', 'planOnly');
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.stop, null);
+  assert.notEqual(seq.state, 'stopped');
+  const started = [];
+  await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t); return { ok: true }; } });
+  assert.equal(started.length, 1, 'member 2 starts');
+});
+
+test('an empty build run still stops the sequence', async () => {
+  const made = seedFirstMember('f0000052', 'fix');
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.state, 'stopped');
+  assert.equal(seq.stop.position, 1);
+  assert.equal(seq.stop.reason, 'no-changes');
+  let started = 0;
+  await runDueTickets({ now: T0 + MIN, start: async () => { started += 1; return { ok: true }; } });
+  assert.equal(started, 0);
+});
+
+test('a growing sequence never flags its planning run as unchanged: growth builds on it whatever it committed', () => {
+  const made = createRunSequence(growInput());
+  seedPipelineRow({ id: 'f0000031', projectKey: KEY, title: 'Plan', status: 'done', startedAt: new Date(T0).toISOString() });
+  markTicketFired(made.members[0].ticketId, { pipelineId: 'f0000031', now: T0 });
+  noteMemberPipeline(made.members[0].ticketId, 'f0000031');
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000031'").run(JSON.stringify({ nothingChanged: true }));
+  assert.equal(readRunSequence(made.id).stop, null);
+  assert.notEqual(readRunSequence(made.id).state, 'stopped');
+});
+
+test('the Runs list row carries nothingChanged from the saved outcome, and only when it is true', async () => {
+  seedPipelineRow({ id: 'f0000041', projectKey: KEY, title: 'Same', status: 'done', startedAt: new Date(T0).toISOString() });
+  seedPipelineRow({ id: 'f0000042', projectKey: KEY, title: 'Built', status: 'done', startedAt: new Date(T0 + 1).toISOString() });
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000041'").run(JSON.stringify({ nothingChanged: true }));
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000042'").run(JSON.stringify({ nothingChanged: false }));
+  const rows = await listPipelines(DIR);
+  assert.equal(rows.find((r) => r.id === 'f0000041').nothingChanged, true);
+  assert.equal('nothingChanged' in rows.find((r) => r.id === 'f0000042'), false);
 });

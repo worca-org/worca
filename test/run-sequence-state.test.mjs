@@ -198,3 +198,15 @@ test('a growing sequence: a planning run that failed is an ordinary stop; one st
   grown[1].state = 'failed';
   assert.deepEqual(stopOf(grown, { grow: GROW('done') }), { position: 2, title: 'Invites', reason: 'failed', ticketId: 't2' });
 });
+
+test('a done member with nothingChanged is the stop: reason no-changes; one without it settles', () => {
+  const ms = withStates('done', 'done', 'waiting', 'waiting').map((m) => (m.position === 2 ? { ...m, nothingChanged: true } : m));
+  assert.deepEqual(stopOf(ms), { position: 2, title: 'Invites', reason: 'no-changes', ticketId: 't2' });
+  assert.equal(sequenceStateOf(ms), 'stopped');
+  const last = withStates('done', 'done', 'done', 'done').map((m) => (m.position === 4 ? { ...m, nothingChanged: true } : m));
+  assert.equal(stopOf(last).position, 4, 'a last member that delivered nothing stops the sequence');
+  assert.equal(sequenceStateOf(last), 'stopped');
+  assert.equal(sequenceSettled(last), false, 'the verbs do not refuse with "sequence is done"');
+  assert.equal(stopOf(withStates('done', 'done', 'done', 'done')), null);
+  assert.equal(sequenceStateOf(withStates('done', 'done', 'done', 'done')), 'done');
+});

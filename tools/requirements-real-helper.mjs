@@ -4,7 +4,7 @@
 // product brief, a file and a pending round, each one real helper call through sendMessage and the real runner. Per call: the cost,
 // the cache reads and writes (D4: whether helper calls of one feature share a prefix), and whether the reply parsed. The figures
 // go into the pull request. A sandbox WORCA_HOME (the store lands in <sandbox>/.worca-cc); the real HOME keeps Claude Code signed
-// in and Worca's settings file (its model entries). Routing to another endpoint (a base URL, Vertex, Bedrock, an API key...) is
+// in; Worca's settings file is the sandbox's own (WORCA_SETTINGS_FILE), so the person's model entries do not apply. Routing to another endpoint (a base URL, Vertex, Bedrock, an API key...) is
 // refused before any call unless --allow-routed, with tools/requirements-real-read.mjs's own checks (imported from there): this
 // shell's environment, Claude Code's user and managed settings, and Worca's model entry. Only key names are printed.
 //
@@ -19,6 +19,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 import { routingKeys, userSettingsRoutingKeys, settingsFileRoutingKeys, managedSettingsPaths } from './requirements-real-read.mjs';
 
 const cents = (n) => Math.round(n * 100) / 100;
@@ -81,7 +82,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
   const parent = o.sandbox ? resolve(o.sandbox) : tmpdir();
   mkdirSync(parent, { recursive: true });
   const sandbox = mkdtempSync(join(parent, 'worca-a3-real-'));   // only now: a dry run leaves nothing behind
-  process.env.WORCA_HOME = sandbox;   // a sandbox store; HOME stays the user's, so Claude Code is signed in
+  applyIsolatedHome(sandbox, { keepHome: true });   // a sandbox store; HOME stays the user's, so Claude Code is signed in
   log(`sandbox: ${sandbox}`);
   const store = await import('../src/core/requirements/store.mjs');
   const { sendMessage } = await import('../src/core/requirements/helper.mjs');

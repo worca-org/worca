@@ -72,7 +72,7 @@ import {
   RETAIN_REASONS, removeRunMcpConfig,
 } from './run-manifest.mjs';
 import { removeRunScratch } from './run-manifest.mjs';
-import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
+import { writesProjectOf, nothingChangedOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { manifestEngines, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
 import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow } from './run-context.mjs';
 import { unapprovedAgyMcpStatus, agyMcpRefusalText, agyUserMcpStatus } from './mcpjson-approval.mjs';
@@ -2003,6 +2003,9 @@ export class RunHarness extends EventEmitter {
         await this._assembleContext(resolvedSkills);
       } else {
         await this._resolveSkillsLegacy();     // skills registry §4.3: the mount needs only pipeline.dir
+        // Legacy runs have no assembly, which is where detached mode records the run's capabilities. The
+        // spawn capability (the file variant of the memory block) still has to be probed here.
+        await this._recordCapabilities();
       }
       this._checkAbort();
       // 3f) Agent memory: mount the store twice — the read-only rules copy into
@@ -2405,6 +2408,8 @@ export class RunHarness extends EventEmitter {
         // Skills registry §4.3: a legacy run has no assembly, so its set skills are re-resolved and
         // the mount rebuilt here (the detached re-assembly above does both inside _assembleContext).
         await this._resolveSkillsLegacy({ resume: true });
+        // Same reason as a fresh legacy run: the spawn capability is probed even without an assembly.
+        await this._recordCapabilities();
       }
 
       // Agent memory on resume (§5): capture what the interrupted execution wrote, then mount
@@ -5897,8 +5902,14 @@ export class RunHarness extends EventEmitter {
    * unprobed.
    */
   async _recordCapabilities() {
-    if (!this.runRoot) return;
+    // The sub-agent-prompt-file capability is a property of the SPAWN, not of the manifest: it gates
+    // whether an oversized memory block is filed instead of riding the command line, so it must be
+    // probed in every run-root mode. Legacy run-root mode has no run root to write (this.runRoot is
+    // null), and before this it skipped the whole method — leaving a Windows legacy run carrying the
+    // block inline, the exact population the argv bug hit. Assigned before the manifest-only writes.
     if (this.claude.mock) {
+      this._subagentPromptFile = false;
+      if (!this.runRoot) return;
       await updateRunManifest(this.runRoot, {
         capabilities: { mcpGrants: MCP_GRANT_MODE, mcpConfig: null, version: null, probed: false },
       });
@@ -5907,12 +5918,17 @@ export class RunHarness extends EventEmitter {
     // The probe asks the `claude` binary: a run none of whose steps is on Claude Code spawns no claude (and
     // this.claude.bin is another engine's binary), so its MCP config is never dropped on what claude says.
     if (!this._harnessPlan().engines.includes('claude')) {
+      this._subagentPromptFile = false;
+      if (!this.runRoot) return;
       await updateRunManifest(this.runRoot, {
         capabilities: { mcpGrants: MCP_GRANT_MODE, mcpConfig: null, version: null, probed: false, engine: this.claude.engine },
       });
       return;
     }
     const caps = await this._claudeCaps();
+    // The file variant of a sub-agent system prompt: a large memory block rides a file only on a CLI that reads it.
+    this._subagentPromptFile = caps.subagentPromptFile === true;
+    if (!this.runRoot) return;     // legacy run-root mode: no manifest to write, but the spawn capability is set
     // Workflow tests 3a (D56): a try's hook answers with a structured deny only on a CLI known to read it.
     if (this.opts.workflowTest === true) this._tryGuardStructured = claudeReadsStructuredDeny(caps.version);
     // The run log's Thinking rows: a pipeline spawn asks for the reasoning's text, on a CLI that takes the flag.
@@ -6350,6 +6366,7 @@ export class RunHarness extends EventEmitter {
     if (this.runRootMode !== 'detached') {
       if (this.isWorkspace) await this._teardownWorktreeAll();
       else await this._teardownWorktree();
+      await this._noteNothingChanged();
       return;
     }
     const pipelineDir = this.pipeline?.dir || null;
@@ -6519,7 +6536,25 @@ export class RunHarness extends EventEmitter {
         }
       }
     }
+    await this._noteNothingChanged();
     await this._persist().catch(() => {});
+  }
+
+  /**
+   * Record `state.nothingChanged` on a done run whose manifest has a build step, that worked on a repository or folder and
+   * delivered nothing (every record says so: see nothingChangedOf). Never changes the status; never throws.
+   */
+  async _noteNothingChanged() {
+    try {
+      if (this.state.status !== 'done') return;
+      const records = this.isWorkspace ? Object.values(this.state.branches || {}) : [this.state.branch];
+      const unchanged = nothingChangedOf({
+        manifest: this.state.stepper, workMode: this.workMode, scan: this._isWorkspaceScan(), records,
+      });
+      if (!unchanged) return;
+      this.state.nothingChanged = true;
+      await this._persist();
+    } catch { /* a fact for the sequence gate; never fails the run */ }
   }
 
   /**

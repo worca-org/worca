@@ -1025,6 +1025,9 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
     ...(ctx.tryGuard ? { tryGuard: ctx.tryGuard } : {}),
     // The run log's Thinking rows: --thinking-display on a pipeline spawn only. Absent elsewhere, so its argv stays byte-identical.
     ...(ctx.thinkingDisplay ? { thinkingDisplay: ctx.thinkingDisplay } : {}),
+    // The file variant of a sub-agent system prompt: an oversized memory block is staged to a file on a CLI that reads
+    // it. Absent elsewhere, so its argv stays byte-identical.
+    ...(ctx.subagentPromptFile ? { subagentPromptFile: true } : {}),
     // Workflow tests 3b (D70, D71): a Pretend try loads no user settings, and the runner carries over only the sign-in kept
     // there. Absent on every other spawn, so its argv and env stay byte-identical.
     // Task 5 (M11): `runLoadsUserSettings` tells the carry whether the person's sandbox applies to a normal run of it.

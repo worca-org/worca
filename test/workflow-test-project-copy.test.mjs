@@ -626,6 +626,34 @@ test('round 6: with Worca\'s home behind a link, a running try\'s checkout survi
   assert.equal(git(wt, 'status', '--porcelain'), '', 'it is still a working checkout');
 });
 
+test('removing a try checkout with Worca\'s home behind a link: the recorded real folder, its branch and its run root go; another try\'s real folder is refused', async () => {
+  const realHome = tmpDir('worca-cc-wftrealhome-');
+  const linkParent = tmpDir('worca-cc-wftlinkhome-');
+  dirs.push(realHome, linkParent);
+  const link = join(linkParent, 'home');
+  symlinkSync(realHome, link, process.platform === 'win32' ? 'junction' : 'dir');
+  _resetForTests(); process.env.WORCA_HOME = link; wh = worcaHome();
+  const p = await copy.pinStart({ key, name: 'real', projectDir: real });
+  const dir = join(wh, 'workflow-tests', 'repos', key);
+  const runRoot = join(wh, 'runs', 'lk000001');
+  mkdirSync(join(runRoot, 'repos'), { recursive: true });
+  const wt = join(realpathSync.native(join(runRoot, 'repos')), key);   // the spelling the product records
+  git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-lk000001', '--', wt, p.startCommit);
+  const r = await copy.removeTryCheckout({ copyDir: dir, worktreeDir: wt, branch: 'worca-cc/try-lk000001', runRoot, pipelineId: 'lk000001' });
+  assert.deepEqual(r, { removed: true, error: null });
+  assert.equal(existsSync(wt), false);
+  assert.equal(existsSync(runRoot), false);
+  assert.throws(() => git(dir, 'rev-parse', '--verify', '-q', 'refs/heads/worca-cc/try-lk000001'));
+  assert.equal(registered(dir), 1);
+  const other = join(wh, 'runs', 'lk000002', 'repos', key);
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'x.txt'), 'x');
+  const r2 = await copy.removeTryCheckout({ copyDir: dir, worktreeDir: realpathSync.native(other), pipelineId: 'lk000001' });
+  assert.equal(r2.removed, false);
+  assert.match(r2.error, /outside/);
+  assert.equal(existsSync(join(other, 'x.txt')), true);
+});
+
 test('round 6: an agent\'s own worktree inside a running try survives; locked and outside registrations are cleaned once nothing is unsettled', async () => {
   const p = await copy.pinStart({ key, name: 'real', projectDir: real });
   const dir = join(wh, 'workflow-tests', 'repos', key);

@@ -113,11 +113,21 @@ test('v4 — every run-level field the member carries reaches the host unchanged
   const RUN_LEVEL = { cwd: '/w', mcpConfigPath: '/m.json', mcpServerGrants: ['mcp__db'], mcpjsonProjectDir: '/w', noGit: true, workspaceWriteTargets: ['/t'],
     permissionMode: 'acceptEdits', addDirs: ['/mem'], writableDirs: ['/out'], modelEnv: { ANTHROPIC_BASE_URL: 'x' }, redactValues: ['tok'],
     disallowedTools: ['WebFetch'], appendSubagentSystemPrompt: 'MEM', pluginDirs: ['/p'], memoryLoadLog: '/mem.ndjson',
-    permissionRules: { deny: ['Read(.env*)'] }, envScrub: true, envAllowlist: ['PATH'], asAgent: true, bin: '/opt/claude', engine: 'claude', mock: false };
+    permissionRules: { deny: ['Read(.env*)'] }, envScrub: true, envAllowlist: ['PATH'], asAgent: true, bin: '/opt/claude', engine: 'claude', mock: false,
+    subagentPromptFile: true };
   const h = hostSpawnOpts({ ...RUN_LEVEL, systemPrompt: 'SYS', prompt: 'TASK', signal: 'S', onEvent: 'E' }, { definitions: DEFS, dispatchText: 'D' });
   for (const [k, v] of Object.entries(RUN_LEVEL)) assert.deepEqual(h[k], v, k);
   for (const k of ['signal', 'onEvent', 'tools', 'extraSettings']) assert.equal(k in h, false, k);
   assert.equal('noGit' in hostSpawnOpts({ cwd: '/w' }, { definitions: DEFS, dispatchText: 'D' }), false, 'a kept field the member lacks is left out');
+});
+
+test('v4 — a host spawn files an oversized block when the member carried the capability', () => {
+  const BIG = 'x'.repeat(40_000);
+  const h = hostSpawnOpts({ ...MEMBER, appendSubagentSystemPrompt: BIG, subagentPromptFile: true }, { definitions: DEFS, dispatchText: 'D' });
+  const plan = planClaudeInvocation(h, { dir: '/tmp/stage' });
+  assert.equal(plan.staged, true);
+  assert.ok(plan.args.includes('--append-subagent-system-prompt-file'));
+  assert.ok(!plan.args.includes('--append-subagent-system-prompt'));
 });
 
 test('v4 — --max-budget-usd only for a finite positive number', () => {

@@ -28306,6 +28306,7 @@ function paintHdPush(screen, record) {
   if (btn) btn.hidden = true;
   if (!record || !record.sameAsSource) return false;
   if (record.mergeBack?.merged === false) return false;   // not merged back: the work is on its own branch, a PR lands it
+  if (record.nothingChanged === true) return true;   // nothing to push (run-head.mjs: the head offers no Push either)
   if (!btn || record.target === 'workspace' || !record.sourceBranch || !record.mergeBack || record.mergeBack.merged !== true) return true;
   btn.hidden = false;
   // The label stays short (a long branch would widen the button past the card); the tooltip names the branch.
@@ -28653,6 +28654,7 @@ const hdModelRun = (record, data) => {
 function hdDoneWord(record, data) {
   const rec = (state.historyAll || []).find((x) => x.id === record.id) || record;
   const m = runModel(hdModelRun(rec, data), { memo: memoFor(record.id) });
+  if (m.state === 'ready' && m.word === 'Done') return 'Done';   // finishedWords' git nothing-to-ship words
   return m.prUnknown ? m.word : doneStatusWord(m.state);
 }
 /** Runs redesign slice 4 (D4): the finished page's bar buttons, decided by the run model. */
@@ -29297,11 +29299,15 @@ function paintHdHeaderMeta(screen, record, data) {
   const same = (br.sameAsSource === true || record.sameAsSource === true) && (br.mergeBack || record.mergeBack)?.merged !== false;
   // Merged back: the hidden branch was fast-forwarded into the source and deleted, so never offer its name.
   const mergedBack = same && (br.mergeBack || record.mergeBack)?.merged === true;
-  base.textContent = dropped ? 'No branch: no changes in this project'
+  // A run on its source branch that committed nothing: say so once, instead of "Merged into main".
+  const nothing = st.nothingChanged === true || record.nothingChanged === true;
+  // A run that committed nothing: the header's state line says `Done · Nothing changed` (run-head.mjs gives it no ready
+  // head), so the branch row stays empty and offers no branch to copy.
+  base.textContent = nothing ? '' : dropped ? 'No branch: no changes in this project'
     : (source ? (mergedBack ? `Merged into ${source}` : `${source} ${same ? '←' : '→'}`) : '');
-  base.hidden = !dropped && !source;
-  copyBtn.hidden = dropped || mergedBack || !feature;
-  if (feature && !dropped && !mergedBack) {
+  base.hidden = nothing || (!dropped && !source);
+  copyBtn.hidden = dropped || nothing || mergedBack || !feature;
+  if (feature && !dropped && !nothing && !mergedBack) {
     screen.querySelector('.hd-branch-name').textContent = feature;
     if (copyBtn.dataset.bound !== '1') {              // paintHdHeaderMeta re-runs (refreshHdFromRow)
       copyBtn.dataset.bound = '1';
@@ -37318,6 +37324,7 @@ const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
   ...(p && p.prUnknown ? { prUnknown: true } : {}),
   ...(p && p.reviewStop && typeof p.reviewStop.reason === 'string' ? { reviewStop: { reason: p.reviewStop.reason } } : {}),
+  ...((p && p.nothingChanged === true) || (st && st.nothingChanged === true) ? { nothingChanged: true } : {}),
   ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
@@ -38971,9 +38978,10 @@ function rdModelRun(r) {
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
   const prUnknown = !!(h && h.prUnknown);
   const merge = mergeBackFactsOf(h);                     // a refused merge back reads Needs you here too
-  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource
+  const nothingChanged = !!(h && h.nothingChanged);      // the live run carries no such fact: take History's
+  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource || nothingChanged
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
-      ...(prUnknown ? { prUnknown } : {}), ...merge } : base;
+      ...(prUnknown ? { prUnknown } : {}), ...(nothingChanged ? { nothingChanged } : {}), ...merge } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you
@@ -39601,7 +39609,7 @@ function notMergedWhyOf(rec) {
   const m = rec && rec.sameAsSource && Array.isArray(rec.mergeBack?.members) ? rec.mergeBack.members.find((x) => x && x.merged === false) : null;
   return m ? mergeBackWhy(m, { holder: mergeBackHolderName(m) }) : '';
 }
-function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [] }) {
+function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [], nothingChanged = false, branchGone = false }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
   const ws = !!rec && rec.target === 'workspace' && hasWsMembers(rec);
@@ -39652,6 +39660,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     pushState: (rec && rec.push) || null,
     // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
     published: ws ? null : published, baseLine: ws ? null : baseLine,
+    // A run with nothing to ship (run-head.mjs nothingToShip): its work was never committed, or teardown dropped its branch.
+    nothingChanged: !ws && ((!!rec && rec.nothingChanged === true) || nothingChanged), branchGone: !ws && branchGone,
     // Run page restyle (C17): the raw run the status line reads, and its pipeline id (a History run object has none).
     run, pipelineId,
     // Run page restyle 09 (C4): what the header state line says after the state (the project, the start time).
@@ -39808,6 +39818,8 @@ function paintHdHead(screen, record, data) {
     canTry: hdCanTry(record, st, held.retained, held.provisional),
     tryIt: tryFactsOf(rec),                             // past Check out: its setup, then the first service
     published: screen._headPublish || null, baseLine: baseLineOf(record, data),
+    nothingChanged: st.nothingChanged === true,
+    branchGone: !!(st.branch && typeof st.branch === 'object' && st.branch.branchDeleted),
   });
   const now = () => [hdCurrentRecord(record), (histDetailState && histDetailState.screen === screen && histDetailState.data) || data];
   const h = headHandlers(glance, () => hdCurrentRecord(record), { kept, ctaCls: 'hd-g-pr', folderTotal: f.folder ? f.folder.total : 0,
@@ -39858,7 +39870,7 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
       if (id === 'push') return pushSourceFlow(b, rec);
       if (id === 'report') return openReportModal(rec.id);
       if (id === 'how-to-merge') return showViewer('How to merge', mergeBackText(rec));
-      if (id === 'merge-local') return showViewer('How to merge', `The work is on ${rec.branch}. To land it without a pull request, run this in the project's folder:\n\ngit switch ${rec.sourceBranch} && git merge ${rec.branch}`);
+      if (id === 'merge-local') return !rec.branch || !rec.sourceBranch ? undefined : showViewer('How to merge', `The work is on ${rec.branch}. To land it without a pull request, run this in the project's folder:\n\ngit switch ${rec.sourceBranch} && git merge ${rec.branch}`);
       if (id === 'link-remote') return openProjectGitModal(rec.projectKey, 'link', b);
       if (id === 'fix-conflicts') return resolvePrFlow(b, scopeOf(''), feed());
       if (id === 'discard-kept') return kept && kept.onDiscard(b);
@@ -40800,6 +40812,7 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
     canTry: hasOwnBranch(rec) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
+    branchGone: !!(r.branch && typeof r.branch === 'object' && r.branch.branchDeleted),
   });
   const h = headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
     const key = historyKeyForRun(r);

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { headModel, groupHead, routeModel, mergeBackWhy, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
   renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, verdictWords,
-  tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId, headSplit } from '../ui/public/run-head.mjs';
+  tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId, headSplit, nothingToShip } from '../ui/public/run-head.mjs';
 import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
@@ -40,6 +40,11 @@ const TABLE = {
   'not merged back': [F({ notMergedBack: true }), 'not-merged-back', 'Needs you · not merged back into main', ['how-to-merge']],
   folder: [F({ mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 14 } }), 'folder', 'Ready · 14 files changed in a copy', ['discard-folder', 'apply-folder']],
   failed: [F({ m: FAILED }), 'failed', 'Failed · Build · Implementation', ['report']],
+  'nothing changed': [F({ m: M('ready', { word: 'Done', line: 'Done · Nothing changed' }), canCreatePr: false, canTry: false, branch: '', nothingChanged: true }), 'done', null, []],
+  'nothing changed, no remote': [F({ m: M('ready', { word: 'Done', line: 'Done · Nothing changed' }), canCreatePr: false, canTry: false, branch: '', nothingChanged: true, noRemote: true }), 'done', null, []],
+  'branch dropped': [F({ m: M('ready', { word: 'Done', line: 'Done' }), canCreatePr: false, canTry: false, branch: '', branchGone: true }), 'done', null, []],
+  'nothing changed, on its source': [F({ m: M('ready', { word: 'Done', line: 'Done · Nothing changed' }), canCreatePr: false, canTry: false, branch: '', nothingChanged: true, push: true }), 'done', null, []],
+  'no remote, no branch name': [F({ noRemote: true, canCreatePr: false, canTry: false, branch: '' }), 'no-remote', 'Ready to ship · not in dev yet', ['link-remote']],
   workspace: [F({ m: M('in-review'), canCreatePr: false, workspace: { members: [
     { key: 'a', name: 'app', pr: { ...OPEN, state: 'MERGED' } }, { key: 'b', name: 'api', pr: { ...OPEN, number: 867 } }] } }),
   'workspace', 'In review · 1 of 2 merged', []],
@@ -267,7 +272,7 @@ test('run page restyle 10, C6: headSplit over headModel\'s heads: the header get
   assert.deepEqual(at(F()), [['try'], 'create', []]);
   assert.deepEqual(at(TABLE['in review'][0]), [['try'], 'view', []]);
   assert.deepEqual(at(F({ notMergedBack: true })), [[], 'create', ['how-to-merge']]);
-  assert.deepEqual(at(F({ noRemote: true })), [['try'], null, ['merge-local', 'link-remote']]);
+  assert.deepEqual(at(F({ noRemote: true, branch: 'feat/x' })), [['try'], null, ['merge-local', 'link-remote']]);
   assert.deepEqual(at(TABLE.failed[0]), [['report'], null, []]);
   assert.deepEqual(at(TABLE.folder[0]), [[], null, ['discard-folder', 'apply-folder']]);
   assert.deepEqual(at(F({ published: PUB, baseLine: BASE_CLEAN })), [['try'], 'create', ['base-update']]);
@@ -911,7 +916,7 @@ test('CSS: fact labels never wrap', () => {
 });
 
 test('a project with no remote: no Create PR, the head offers Link remote and How to merge, the route says what is missing', () => {
-  const f = F({ noRemote: true, canCreatePr: false });
+  const f = F({ noRemote: true, canCreatePr: false, branch: 'feat/x' });
   const h = headModel(f);
   assert.equal(h.key, 'no-remote');
   assert.equal(h.cta, null);
@@ -1341,4 +1346,26 @@ test('mergeBackWhy: why a merge back was refused, in words, naming the run whose
   assert.equal(W('not-done'), 'the run did not finish');
   assert.equal(W('failed'), 'the fast-forward failed');
   assert.equal(mergeBackWhy(null), '');
+});
+
+const NC = () => F({ m: M('ready', { word: 'Done', line: 'Done · Nothing changed' }), canCreatePr: false, canTry: false, branch: '', nothingChanged: true });
+
+test('route: a run with nothing to ship has no route', () => {
+  assert.equal(routeModel(NC()), null);
+  assert.equal(routeModel({ ...NC(), nothingChanged: false, branchGone: true }), null);
+});
+
+test('nothingToShip is false for a PR, a workspace, a folder, kept work, a live run and a non-ready state', () => {
+  assert.equal(nothingToShip(NC()), true);
+  assert.equal(nothingToShip({}), false);
+  for (const patch of [{ pr: OPEN }, { workspace: { members: [] } }, { mode: 'folder' }, { kept: { provisional: false } },
+    { m: M('working', { pulse: true }) }, { m: M('needs-you') }, { gitChrome: false }, { nothingChanged: false }]) {
+    assert.equal(nothingToShip({ ...NC(), ...patch }), false, JSON.stringify(patch));
+  }
+});
+
+test('a nothing-changed head keeps no branch buttons even with publish or base facts', () => {
+  const h = headModel({ ...NC(), published: { state: 'unpublished' }, baseLine: { canUpdate: true, recheck: true } });
+  assert.deepEqual(ids(h), []);
+  assert.equal(h.cta, null);
 });

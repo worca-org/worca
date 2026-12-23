@@ -98,7 +98,10 @@ run 1 is due now, run k waits **after** run k−1 and starts from its branch. Th
 
 - While the run before works, asks a question, is paused or was interrupted and can still be resumed, the next run
   waits.
-- When the run before is done, the next run starts on its feature branch.
+- When the run before is done, the next run starts on its feature branch. A run whose workflow has a build step (an implementer, test writer or decomposer step) and that
+  finishes without a commit in any of its repositories is still done, but it counts as having delivered nothing: the next
+  run waits and the sequence stops there (see below). Under "Run after" the policy `done` then marks the next run missed
+  ("The run before it finished without changing anything."); the policy `any` lets it start.
 - When the run before ends badly (an error, stopped by you or by the reviewer because the plan said to stop, canceled, missed or archived), the runs after it are not
   marked missed: they keep waiting, and the sequence reads **stopped**. No notice is sent for each of them.
 
@@ -109,11 +112,15 @@ as skipped.
 
 ## When a run fails
 
-A sequence stops when one of its runs fails, is stopped (by you, or by the reviewer because the plan said to stop), or could not start. Worca finds that stop on its next
+What counts as "finished without changing anything": a run whose workflow has a build step (an implementer, test writer or decomposer step), done with no commit in any of its
+repositories (or, for a folder, no changed file). A run without a build step (plan only, review, triage, a deck) never counts, and runs from before this release have
+no record and count as done. Retry, Skip and Cancel the rest work as for any stop.
+
+A sequence stops when one of its runs fails, is stopped (by you, or by the reviewer because the plan said to stop), could not start, or finishes without changing anything. Worca finds that stop on its next
 scheduler pass (and right after each answer below) and tells it **once**, in one message:
 
 - **A notice** in the Activity feed (Schedules › Needs you), kind `sequence_stopped`, for example "“Invites” failed. 2 runs after it are
-  waiting." (or "was stopped", "could not start"; "It was the last run." when none wait). When the reviewer stopped it, the
+  waiting." (or "was stopped", "could not start", "finished without changing anything"; "It was the last run." when none wait). When the reviewer stopped it, the
   notice gives the reason: "“Invites” was stopped by the reviewer: the plan said stop. 2 runs after it are waiting." The
   sequence page, its card, the Activity row and the chat's event give the reviewer's reason the same way.
 - **A card in the chat** the sequence was started from (type `sequence-stop`), when that chat still exists and is not

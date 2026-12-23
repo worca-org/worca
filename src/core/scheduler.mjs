@@ -479,8 +479,9 @@ export function setTicketPipeline(id, pipelineId, { now = Date.now() } = {}) {
 /** Pipeline statuses that mean "still going" for a predecessor (LIVE_PIPELINE + a parked run). */
 export const OPEN_PIPELINE = [...LIVE_PIPELINE, 'paused'];
 // `resumable` = the row still has a resume point (see resumableInterrupted).
-const PIPELINE_REF_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, workspace_meta, updated_at, archived_at, resume_point IS NOT NULL AS resumable, elapsed_ms, elapsed_since FROM pipelines WHERE id = ?';
+const PIPELINE_REF_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, workspace_meta, updated_at, archived_at, resume_point IS NOT NULL AS resumable, elapsed_ms, elapsed_since, CASE WHEN json_valid(outcome) THEN json_extract(outcome, \'$.nothingChanged\') END AS nothing_changed FROM pipelines WHERE id = ?';
 const BAD_TICKET_REASON = { canceled: 'was canceled', missed: 'was missed', failed: 'could not start', skipped: 'was skipped' };
+const NOTHING_CHANGED_REASON = 'finished without changing anything';
 export const BAD_PIPELINE_REASON = { error: 'ended with an error', stopped: 'was stopped', interrupted: 'was interrupted' };
 /** An interrupted run that kept its resume point is parked, not ended: a Resume (by hand, at boot, or a resume
  *  ticket) takes it on, so it counts as still going — like `paused`, under either policy. Without a point
@@ -546,6 +547,7 @@ function pipelineGate(row, { policy, isLive, now = Date.now() }) {
   // A run on its source branch is not finished until its merge back is: a dependent started now would
   // branch off the source before that run's work lands on it.
   if (mergeBackPending(row, now)) return { state: 'waiting', ...base };
+  if (row.status === 'done' && row.nothing_changed === 1 && policy !== 'any') return { state: 'bad', reason: NOTHING_CHANGED_REASON, ...base };
   if (row.status === 'done') return { state: 'ok', ...base };
   if (BAD_PIPELINE_REASON[row.status]) return policy === 'any' ? { state: 'ok', ...base } : { state: 'bad', reason: BAD_PIPELINE_REASON[row.status], ...base };
   return { state: 'waiting', ...base };   // an unknown status: keep waiting rather than guess

@@ -260,8 +260,9 @@ function repoDirOfOrphan(dir) {
   try {
     const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(dir, '.git'), 'utf8'));
     if (!m) return null;
-    const gitdir = m[1].trim();
-    const marker = `${sep}.git${sep}worktrees${sep}`;
+    // git writes the pointer with `/` on every platform (on Windows too, where `sep` is `\`).
+    const gitdir = m[1].trim().replace(/\\/g, '/');
+    const marker = '/.git/worktrees/';
     const i = gitdir.lastIndexOf(marker);
     return i > 0 ? gitdir.slice(0, i) : null;
   } catch { return null; }

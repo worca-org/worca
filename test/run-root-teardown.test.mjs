@@ -40,6 +40,7 @@ import { GRAPH_SHAPER_WORKFLOW } from '../src/core/graph/shaper-workflow.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { createPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { readRunPrAuto } from '../src/core/pr-auto.mjs';
+import { predecessorState } from '../src/core/scheduler.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -360,6 +361,7 @@ test('detached: a PAUSED run keeps its run root whole; the resumed run that comp
     assert.equal(orch2.runRootMode, 'detached', 'resume honored the RECORDED mode');
     assert.ok(!existsSync(runRoot),
       `a detached run finishing after a resume must tear its run root down too: ${runRoot}`);
+    assert.equal(orch2.getState().nothingChanged, true, 'a resumed run that commits nothing records the same fact as a fresh one');
   });
 });
 
@@ -1401,5 +1403,67 @@ test('a run of agents that do not write the project and changed nothing: no rete
     assert.ok(!existsSync(join(worcaHome(), 'runs', st.id)), 'no run root is kept');
     const manifest = JSON.parse(await readFile(join(st.pipelineDir, 'run.json'), 'utf8'));
     assert.equal(manifest.retain ?? null, null);
+  });
+});
+
+/** task → testWriter → End: a build step whose mock writes only into the run store, never into the checkout. */
+const BUILD_NOOP = {
+  id: 'wf_rrt_build_noop', name: 'RRT build noop', domain: 'coding',
+  nodes: [
+    { id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
+    { id: 'n_test', kind: 'agent', key: 'testWriter', x: 200, y: 0, config: {} },
+    { id: 'n_end', kind: 'end', x: 400, y: 0, config: {} },
+  ],
+  wires: [
+    { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_test', port: 'plan' } },
+    { id: 'w2', from: { node: 'n_test', port: 'tests' }, to: { node: 'n_end', port: 'result' } },
+  ],
+};
+let buildNoopSaved = null;
+const buildNoop = async (repo, extra = {}) => {
+  buildNoopSaved ||= writeGraphWorkflow(BUILD_NOOP);
+  await buildNoopSaved;
+  return createOrchestrator({ projectDir: repo, workflowId: BUILD_NOOP.id, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' }, ...extra });
+};
+const savedOutcome = (id) => JSON.parse(getDb().prepare('SELECT outcome FROM pipelines WHERE id = ?').get(id).outcome || '{}');
+
+for (const mode of ['detached', 'legacy']) {
+  test(`${mode}: a build run that commits nothing stays done and records nothingChanged`, async () => {
+    const repo = await freshRepo();
+    await withMode(mode, async () => {
+      const orch = await buildNoop(repo);
+      const res = await orch.run();
+      assert.equal(res.status, 'done', JSON.stringify(res));
+      const st = orch.getState();
+      assert.equal(st.branch.branchDeleted?.reason, 'unchanged');
+      assert.equal(st.nothingChanged, true);
+      assert.equal(savedOutcome(st.id).nothingChanged, true, 'saved on the row');
+    });
+  });
+}
+
+for (const mode of ['detached', 'legacy']) {
+  test(`${mode}: a plan-only run that commits nothing stays done, records no nothingChanged, and a Run after it starts`, async () => {
+    const repo = await freshRepo();
+    await withMode(mode, async () => {
+      const orch = await planOnly(repo);
+      const res = await orch.run();
+      assert.equal(res.status, 'done', JSON.stringify(res));
+      const st = orch.getState();
+      assert.equal(st.branch.branchDeleted?.reason, 'unchanged');
+      assert.equal(st.nothingChanged, undefined);
+      assert.equal('nothingChanged' in savedOutcome(st.id), false);
+      assert.equal(predecessorState({ kind: 'pipeline', id: st.id }, { now: Date.now() }).state, 'ok');
+    });
+  });
+}
+
+test('a stopped build run never records nothingChanged', async () => {
+  const repo = await freshRepo();
+  await withMode('detached', async () => {
+    const orch = await buildNoop(repo);
+    const res = await stopAt(orch, afterStarts(1));
+    assert.equal(res.status, 'stopped', JSON.stringify(res));
+    assert.equal(orch.getState().nothingChanged, undefined);
   });
 });

@@ -2158,6 +2158,8 @@ function toPipelineRow(o) {
           tokens: o.tokens ?? {},
           // The reviewer ended the run: why, and which node said so. Only on a run it stopped.
           ...(o.reviewStop && typeof o.reviewStop.reason === 'string' ? { reviewStop: { reason: o.reviewStop.reason, nodeId: o.reviewStop.nodeId ?? null } } : {}),
+          // The run delivered nothing (a code run, done, no commit): only when true.
+          ...(o.nothingChanged === true ? { nothingChanged: true } : {}),
           ...(typeof o.runEngine === 'string' && o.runEngine && o.runEngine !== 'claude' ? { runEngine: o.runEngine } : {}),
           // Every harness a run's steps used: only a run that used more than one (its state holds it then).
           ...(validEngines(o.runEngines) ? { runEngines: validEngines(o.runEngines) } : {}),
@@ -2651,6 +2653,7 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
     ...(row.open_issue_count ? { openIssueCount: Number(row.open_issue_count) } : {}),
     ...(row.end_reached === 0 ? { endReached: false } : row.end_reached === 1 ? { endReached: true } : {}),
     ...(typeof row.review_stop_reason === 'string' && row.review_stop_reason ? { reviewStop: { reason: row.review_stop_reason } } : {}),
+    ...(row.nothing_changed === 1 ? { nothingChanged: true } : {}),
     retainedWork: retainedWorkFor(row),
     checkout: checkoutRecordsFor(row),
     baseCheck: baseCheckSummaryFor(row),
@@ -3234,6 +3237,7 @@ function rowToState(row) {
     state.wireDeliveries = outcome.wireDeliveries ?? {};
     state.tokens = outcome.tokens ?? {};
     if (outcome.reviewStop && typeof outcome.reviewStop.reason === 'string') state.reviewStop = { ...outcome.reviewStop };
+    if (outcome.nothingChanged === true) state.nothingChanged = true;
     if (outcome.sessionHosts && typeof outcome.sessionHosts === 'object') state.sessionHosts = outcome.sessionHosts;
     if (outcome.progressFacts && typeof outcome.progressFacts === 'object' && !Array.isArray(outcome.progressFacts)) state.progressFacts = outcome.progressFacts;
     if (Array.isArray(outcome.execEnvReview)) state.execEnvReview = outcome.execEnvReview;
@@ -3300,7 +3304,8 @@ const RUN_ENGINE_SQL = `COALESCE(
 const OUTCOME_NOTE_SQL = `(SELECT SUM(json_extract(o.value, '$.count'))
               FROM json_each(json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.openIssues')) AS o) AS open_issue_count,
            json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.endReached') AS end_reached,
-           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.reviewStop.reason') AS review_stop_reason`;
+           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.reviewStop.reason') AS review_stop_reason,
+           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.nothingChanged') AS nothing_changed`;
 export function runEngineOfRow(row) {
   if (!row) return 'claude';
   const outcome = j(row.outcome, null);

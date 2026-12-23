@@ -223,7 +223,7 @@ job that is stuck, is stopped as before.
 
 Each run works in its own git worktree on its own `worca-cc/…` branch. Agents never edit your checkout, and runs side
 by side don't collide. When a run ends, its work is committed to that branch and the worktree is removed. The branch
-stays. A run that changed no file in the project leaves no branch behind. A worktree isolates changes, not the host:
+stays. A run that changed no file in the project leaves no branch behind; its run page and the Runs list read "Nothing changed". A worktree isolates changes, not the host:
 natively, agents run as your user and can reach whatever you can (see [Guardrails](guardrails.md)).
 
 A run whose agent steps all say `"writesProject": false` in their sidecars, and that has no script step, commits

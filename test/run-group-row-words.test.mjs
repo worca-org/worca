@@ -133,3 +133,29 @@ test('a sequence that will still open its own PR reads Opening on its row, with 
   const item = groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', opens: { mode: 'one', opensItself: true }, members: [done(1), done(2)] }, { now: NOW });
   assert.deepEqual(groupRowLine(item, opts).lead, 'Opening its pull request');
 });
+
+test('a sequence stopped at a last run that delivered nothing: the list line leads with the stop, never Ready to ship', () => {
+  const run = (st) => GROUP_CARD_STATES.find((s) => s.key === 'ready').row.members[0].run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...run(), ...(i === 2 ? { nothingChanged: true } : {}) } })) }, { now: NOW });
+  const got = groupRowLine(row, opts);
+  assert.equal(got.lead, 'Run 2 changed nothing');
+  assert.doesNotMatch(JSON.stringify(got), /Ready to ship/);
+});
+
+test('a sequence stopped at run 1 that changed nothing, with 1 run waiting: one short line', () => {
+  const run = GROUP_CARD_STATES.find((s) => s.key === 'ready').row.members[0].run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 1, title: 'R1', reason: 'no-changes', waiting: 1, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...run, ...(i === 1 ? { nothingChanged: true } : {}) } })) }, { now: NOW });
+  const got = groupRowLine(row, opts);
+  assert.equal(got.lead, 'Run 1 changed nothing');
+  assert.match(got.rest[0], /^1 run waits/);
+});
+
+test('a settled sequence with nothing to ship (every run skipped, or none kept a branch) has a row line and no current run', () => {
+  const row = (over) => groupRow({ id: 'g', groupKind: 'sequence', title: 'T',
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, kind: 'hist', run: { status: 'done' }, canPr: false, ...over })) }, { now: NOW });
+  for (const over of [{}, { skipped: true }]) {
+    assert.deepEqual(groupRowLine(row(over), opts), { lead: 'Nothing to ship', rest: [ROW_TIME] });
+  }
+});

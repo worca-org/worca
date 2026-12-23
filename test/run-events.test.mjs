@@ -230,3 +230,10 @@ test('capTurnLimits: 400 turns and no cap become 12 and 0.5; a lower setting sta
   assert.deepEqual(capTurnLimits({ maxTurns: 400, maxBudgetUsd: 3 }, RUN_EVENT_LIMITS, { priced: false }), { maxTurns: 12, maxBudgetUsd: 3 });
   assert.deepEqual(capTurnLimits({ maxTurns: 400, maxBudgetUsd: null }, RUN_EVENT_LIMITS, { priced: false }), { maxTurns: 12, maxBudgetUsd: null });
 });
+
+test('a sequence stop for a run that changed nothing says so', () => {
+  const STOP = (over = {}) => ({ kind: 'sequence-stopped', sequenceId: 'seq_1', title: 'Plan team accounts', position: 2, total: 4, memberTitle: 'Invites',
+    reason: 'failed', waiting: 2, by: 'worca', ...over });
+  assert.ok(runEventText(STOP({ reason: 'no-changes', waiting: 1 }), FACTS()).startsWith(
+    '[worca event] run sequence seq_1 "Plan team accounts" stopped at run 2 of 4, "Invites": it finished without changing anything.\n'));
+});

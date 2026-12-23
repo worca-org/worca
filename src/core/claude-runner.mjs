@@ -44,7 +44,8 @@ import { recordMockSpawn as recordMockSpawnImpl } from './engines/mock.mjs';
 import { remoteEngineRefusal } from '../shared/exec-env.mjs';
 export {
   buildClaudeArgs, buildEffortArgs, buildSettingsPayload, buildSettingsArgs, buildHookSettings, buildHookArgs,
-  subagentHooksEnabled, debugSpawnEnabled, ARGV_INLINE_LIMIT, argvLength, redactArgvForLog,
+  subagentHooksEnabled, debugSpawnEnabled, ARGV_INLINE_LIMIT, SUBAGENT_PROMPT_INLINE_LIMIT, ARGV_FINAL_LIMIT,
+  argvLength, largestArgvToken, assertArgvWithinLimit, redactArgvForLog,
   planClaudeInvocation, stageClaudeInvocation, extractResultCost, BENIGN_STDERR_PATTERNS, isBenignStderrLine, brokerRouteFor, isHookEvent,
 } from './engines/claude.mjs';
 export { DEFAULT_SIGKILL_GRACE_MS, sigkillGraceMs, buildSpawnEnv, cleanRunEnv, SPAWN_ENV_BASE } from './engines/spawn.mjs';
@@ -111,6 +112,9 @@ export function mockEnabled(opts) {
  * @param {number} [o.maxTurns]             --max-turns <n> (positive safe integer; else omitted)
  * @param {number|null} [o.maxBudgetUsd]    --max-budget-usd <n> (finite > 0; null/else omitted)
  * @param {string} [o.appendSubagentSystemPrompt] --append-subagent-system-prompt <text> (Task children only)
+ * @param {boolean} [o.subagentPromptFile] true ⇒ an oversized `appendSubagentSystemPrompt` is staged to a
+ *   file and delivered with `--append-subagent-system-prompt-file` (Claude Code >= 2.1.281 only);
+ *   absent ⇒ the argv is unchanged.
  * @param {string[]} [o.addDirs]            --add-dir <dir> per entry (Ask Worca's memory mount and every pipeline spawn's writable memory copy; the CLI loads <dir>/.claude/rules only with CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1 in the env — memory-deps.mjs / spawn.mjs set it)
  *   All nine are Ask Worca sandbox options (ask-worca-design.md §6.3) and default-off.
  * @param {number} [o.argvInlineLimit]     override ARGV_INLINE_LIMIT (GH #380; tests force the staged path)
@@ -179,6 +183,7 @@ export async function runClaude(o = {}) {
     maxTurns,
     maxBudgetUsd,
     appendSubagentSystemPrompt,
+    subagentPromptFile,
     addDirs,
     // Directories a node writes outside its cwd (phases.mjs#runOpts). The Claude adapter
     // ignores it; codex adds each one as a writable sandbox root.
@@ -319,6 +324,7 @@ export async function runClaude(o = {}) {
     maxTurns,
     maxBudgetUsd,
     appendSubagentSystemPrompt,
+    subagentPromptFile,
     addDirs,
     writableDirs,
     sandbox,

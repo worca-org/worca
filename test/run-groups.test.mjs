@@ -290,6 +290,15 @@ test('opensItself, mode one: none/url/canceled/not ended/ended and busy/ended an
   assert.equal(seqGroup(url.id).pr.opensItself, false, 'url set');
 });
 
+test('opensItself is false while the sequence is stopped at a last run that delivered nothing', async () => {
+  const s = await settledSequence();
+  assert.equal(seqGroup(s.id).pr.opensItself, true, 'settled and not stopped');
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ nothingChanged: true }), s.ids.at(-1));
+  const g = seqGroup(s.id);
+  assert.equal(g.stop.reason, 'no-changes');
+  assert.equal(g.pr.opensItself, false);
+});
+
 test('canPr: done with a kept branch only; skipped, unkept and missing branches are not; the last canPr member is the PR head', async () => {
   const s = await settledSequence({ branches: [{ feature: 'f1' }, { feature: 'f2' }, { feature: 'f3', branchKept: false }, { feature: 'f4' }], skip: [4] });
   const g = seqGroup(s.id);

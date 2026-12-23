@@ -47,6 +47,14 @@ function quarantineHome() {
  */
 export function useTempHome(after, prefix = 'worca-cc-home-') {
   const home = tmpDir(prefix);
+  // HOME and USERPROFILE move too: the settings file is <HOME>/.worca-cc/settings.json, and a setter must never reach
+  // the real one. They are restored (unlike WORCA_HOME, see below).
+  const prevHome = process.env.HOME;
+  const prevProfile = process.env.USERPROFILE;
+  const prevSettingsFile = process.env.WORCA_SETTINGS_FILE;
+  delete process.env.WORCA_SETTINGS_FILE; // an inherited override outranks HOME: the file is the temp home's own
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
   process.env.WORCA_HOME = home;
   _resetForTests(); // db reopens at this home on the next getDb()
   after(() => {
@@ -59,6 +67,9 @@ export function useTempHome(after, prefix = 'worca-cc-home-') {
     // shell's WORCA_HOME, which may be a live store (an agent run under
     // `WORCA_HOME=… worca ui` left its mock runs in that store's database).
     process.env.WORCA_HOME = quarantineHome();
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
+    if (prevSettingsFile === undefined) delete process.env.WORCA_SETTINGS_FILE; else process.env.WORCA_SETTINGS_FILE = prevSettingsFile;
     _resetForTests(); // next getDb() reopens against the restored home
     // Throwaway tmp: on Windows a lingering handle (Defender, a just-closed
     // sqlite file) EPERMs the delete — retry, and never fail the file over it.

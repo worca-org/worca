@@ -59,10 +59,10 @@ import { RUN_START_MODES } from '../shared/chat-run-start.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
-import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync, realpathSync } from 'node:fs';
 import { writeJsonAtomic } from './json-atomic.mjs';
-import { join, resolve, dirname } from 'node:path';
-import { homedir, availableParallelism } from 'node:os';
+import { join, resolve, dirname, sep } from 'node:path';
+import { homedir, availableParallelism, userInfo } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import {
   EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag,
@@ -99,9 +99,48 @@ export function defaultRoot() {
   return process.env.HOME || process.env.USERPROFILE || homedir();
 }
 
-/** Fixed bootstrap path — ALWAYS under defaultRoot(), never the movable root. */
+/** Fixed bootstrap path — ALWAYS under defaultRoot(), never the movable root, unless WORCA_SETTINGS_FILE names the
+ *  file (a scratch UI keeps the real HOME but its own settings). */
 export function settingsFile() {
+  const override = process.env.WORCA_SETTINGS_FILE;
+  if (override && override.trim()) return resolve(override.trim());
   return join(defaultRoot(), '.worca-cc', 'settings.json');
+}
+
+/** The OS account's home, which does not follow HOME. null when the OS has none. */
+function realHome() {
+  if (process.env.NODE_TEST_CONTEXT && process.env.WORCA_TEST_REAL_HOME) return process.env.WORCA_TEST_REAL_HOME;
+  try { return userInfo().homedir || null; } catch { return null; }
+}
+
+/** realpath of the deepest existing parent, plus the rest; lower-cased on Windows. */
+function canonicalPath(p) {
+  let head = resolve(p);
+  const rest = [];
+  for (;;) {
+    try { head = realpathSync.native(head); break; } catch {
+      const up = dirname(head);
+      if (up === head) break;
+      rest.unshift(head.slice(up.length).replace(/^[\\/]+/, ''));
+      head = up;
+    }
+  }
+  const full = join(head, ...rest);
+  return process.platform === 'win32' ? full.toLowerCase() : full;
+}
+
+/** Under the node:test runner a write into the real home's .worca-cc is refused, unless the file opted into the
+ *  home fallback. Throws before anything is read or written. */
+function refuseRealHomeWrite(file) {
+  if (!process.env.NODE_TEST_CONTEXT || process.env.WORCA_TEST_ALLOW_HOME_FALLBACK) return;
+  const home = realHome();
+  if (!home) return;
+  const dir = canonicalPath(join(home, '.worca-cc'));
+  const target = canonicalPath(file);
+  if (target !== dir && !target.startsWith(dir + sep)) return;
+  const err = new Error(`settings write refused under the node:test runner: ${file} is in the real home; call useTempHome(after) from test/helpers/temp-home.mjs (or point HOME at a temp folder)`);
+  err.code = 'SETTINGS_REAL_HOME';
+  throw err;
 }
 
 /** Read settings synchronously. Missing/corrupt/non-object -> {}. Never throws. */
@@ -154,6 +193,7 @@ function expandTilde(p) {
  * dropped references (export's restore: the vault and its entries go as a whole).
  */
 async function persistSettings(settings, { beforeRename, release = true } = {}) {
+  refuseRealHomeWrite(settingsFile());
   // The vault references the file holds now, read synchronously (still nothing awaited before the write). Parsed only
   // when the text holds one, so a file without references costs one read and no parse.
   let before = [];
@@ -161,7 +201,7 @@ async function persistSettings(settings, { beforeRename, release = true } = {}) 
     const old = readFileSync(settingsFile(), 'utf8');
     if (release && old.includes('worca:vault:v1:')) before = settingsSecretRefs(JSON.parse(old));
   } catch { /* none (ENOENT), or unreadable: nothing to release */ }
-  mkdirSync(join(defaultRoot(), '.worca-cc'), { recursive: true }); // bootstrap dir
+  mkdirSync(dirname(settingsFile()), { recursive: true }); // bootstrap dir
   writeJsonAtomic(settingsFile(), settings, { mode: 0o600, beforeRename });   // owner-only: it holds provider keys
   if (before.length) await releaseDroppedSettingsRefs(refsDropped(before, settingsSecretRefs(settings)));
 }
@@ -1130,7 +1170,7 @@ export function awayPersonKey(person) {
 }
 
 export function awayPeopleFile() {
-  return join(defaultRoot(), '.worca-cc', 'away-people.json');
+  return join(dirname(settingsFile()), 'away-people.json');
 }
 
 function readAwayPeople() {
@@ -1172,10 +1212,11 @@ export async function setPersonNightModeToggle(person, v, { now = Date.now() } =
   assertNightModeToggleInput(v);
   const k = awayPersonKey(person);
   if (!awayPerPerson() || !k) return false;
+  refuseRealHomeWrite(awayPeopleFile());
   const all = readAwayPeople();
   all[k] = { toggle: v === 'here' ? 'auto' : v, ...(v === 'here' ? { hereSince: new Date(now).toISOString() } : {}) };
-  await mkdir(join(defaultRoot(), '.worca-cc'), { recursive: true });
   const file = awayPeopleFile();
+  await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
   await writeFile(tmp, JSON.stringify(all, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
   await rename(tmp, file);
@@ -4219,6 +4260,21 @@ export function assertRunLimitsInput(patch) {
 
 /** What an unset runLimits.testWorkers means on this machine: half the cores. */
 export const autoTestWorkers = () => Math.max(1, Math.floor(availableParallelism() / 2));
+
+/** A settings.json list of command prefixes: trimmed strings, non-strings and blanks dropped; null when unset or not an array. */
+function commandListSetting(key) {
+  const v = readSettings()[key];
+  if (!Array.isArray(v)) return null;
+  return v.filter((c) => typeof c === 'string').map((c) => c.trim()).filter(Boolean);
+}
+
+/** settings.agyAllowCommands: the commands an Antigravity (AGY) agent may run in the sandbox without asking, replacing
+ *  the engine's default list (engines/gemini.mjs AGY_DEFAULT_ALLOW_COMMANDS), or null. Read per spawn. No UI. */
+export function agyAllowCommandsSetting() { return commandListSetting('agyAllowCommands'); }
+
+/** settings.agyUnsandboxedCommands: the commands an AGY agent may also run OUTSIDE the sandbox when the sandbox blocks
+ *  them (agy `unsandboxed(x)`), or null. Nothing leaves the sandbox unless listed here on purpose. Read per spawn. No UI. */
+export function agyUnsandboxedCommandsSetting() { return commandListSetting('agyUnsandboxedCommands'); }
 
 /** The test-worker cap every agent gets as WORCA_TEST_CONCURRENCY: the setting, else autoTestWorkers(). */
 export function testWorkerCap() {

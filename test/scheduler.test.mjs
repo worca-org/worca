@@ -495,6 +495,16 @@ test('predecessorState follows a ticket into its pipeline and reads the outcome 
   assert.equal(predecessorState({ kind: 'ticket', id: fired.id }, { now: T0 + 10 * MIN }).state, 'gone', 'the ticket follows into the archived pipeline');
 });
 
+test('a done row that changed nothing is bad under done, ok under any; a row without the record is ok', () => {
+  seedPipelineRow({ id: 'p0000077', title: 'Invites', status: 'done', branch: { source: 'main', feature: null, branchKept: false } });
+  const ref = { kind: 'pipeline', id: 'p0000077' };
+  assert.equal(predecessorState(ref, { now: T0 }).state, 'ok', 'an older row');
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'p0000077'").run(JSON.stringify({ nothingChanged: true }));
+  const bad = predecessorState(ref, { now: T0 });
+  assert.equal(bad.state, 'bad'); assert.equal(bad.reason, 'finished without changing anything');
+  assert.equal(predecessorState(ref, { now: T0, policy: 'any' }).state, 'ok');
+});
+
 test('runningSinceOf: the run clock gives "running since" only while the run works', () => {
   const { runningSinceOf } = SCHEDULER;
   const at = T0 - 20 * MIN;

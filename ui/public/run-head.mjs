@@ -176,6 +176,7 @@ const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in term
 // clean-up deletes them.
 const FIX_TITLE = 'Merge the base branch into this branch in a fix run';
 function withBranchActs(head, f) {
+  if (head.key === 'done') return head;
   const pub = f.published || null;
   const base = f.baseLine || null;
   if ((!pub && !base) || !f.gitChrome || f.workspace || f.kept || isLive(f.m || {}) || head.key === 'folder' || head.key === 'kept') return head;
@@ -204,6 +205,15 @@ function withBranchActs(head, f) {
     }
   }
   return { ...head, before, after };
+}
+
+/** A finished single-project git run with nothing to ship: its work was never committed (`nothingChanged`) or teardown
+ *  dropped its branch as unchanged (`branchGone`). It offers no way to ship, and its route has no rows. */
+export function nothingToShip(f) {
+  const m = (f && f.m) || {};
+  if (!f || m.state !== 'ready' || isLive(m) || f.kept || f.workspace || f.mode === 'folder' || !f.gitChrome) return false;
+  if (f.pr && f.pr.url) return false;
+  return f.nothingChanged === true || f.branchGone === true;
 }
 
 function runHead(f) {
@@ -258,6 +268,7 @@ function runHead(f) {
     return { ...NONE, key: 'not-merged-back', status: { ...AMBER, line: `Needs you · not merged back into ${f.source}` },
       before: [btn('how-to-merge', 'How to merge')], cta: f.canCreatePr ? { state: 'create' } : null };
   }
+  if (nothingToShip(f)) return { ...NONE, key: 'done' };
   // The tracker's Push labels ("In {source} here", "On the remote") say where the work is.
   if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
     disabled: f.pushState?.state === 'pushed' || f.pushState?.state === 'diverged' } };
@@ -268,7 +279,7 @@ function runHead(f) {
   // No remote: a PR has nowhere to go, so the head offers the way to get one and the way to land it without.
   if (f.noRemote && !pr) {
     return { ...NONE, key: 'no-remote', status: readyStatus,
-      before: [...tryIt, btn('merge-local', 'How to merge')], after: [btn('link-remote', 'Link remote', { primary: true })] };
+      before: [...tryIt, ...(f.branch ? [btn('merge-local', 'How to merge')] : [])], after: [btn('link-remote', 'Link remote', { primary: true })] };
   }
   const cta = f.prInput === 'PENDING' ? { state: 'pending' } : f.canCreatePr ? { state: 'create' } : null;
   if (s === 'CLOSED') return { ...NONE, key: 'pr-closed', status: { line: 'Ready to ship · the PR was closed' }, before: tryIt, cta };
@@ -666,6 +677,7 @@ export function routeModel(f) {
   if (f.mode === 'folder') return folderRoute(f);
   if (f.mode === 'none' || !f.gitChrome) return null;
   if (f.workspace) return workspaceRoute(f);
+  if (nothingToShip(f)) return null;
   if (f.push || f.notMergedBack) return pushRoute(f);
   return prRoute(f);
 }

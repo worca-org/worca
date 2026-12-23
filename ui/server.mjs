@@ -5193,6 +5193,7 @@ async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
   if (view.members.some((m) => !['done', 'skipped', 'canceled'].includes(m.state))) {
     return { status: 409, body: { error: 'every run in the sequence must be done or skipped before it ships' } };
   }
+  if (view.stop) return { status: 409, body: { error: 'this run sequence is stopped: skip or retry its stopped run first' } };
   if (group.pr.opensItself) return { status: 409, body: { error: 'this run sequence opens its own pull request' } };
   const kept = group.members.filter((m) => m.canPr);
   if (!kept.length) return { status: 409, body: { error: 'no run kept a branch to ship' } };
