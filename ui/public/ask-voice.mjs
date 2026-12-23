@@ -181,7 +181,7 @@ function micError(err) {
  * noteSent({ sendId, userMessageId, assistantMessageId }) once the server took a voice send (its 202): from then on
  * that send's reply is its own turn by id, so another turn in the chat (an event, another tab) is never spoken as it.
  */
-export function createVoiceController({ win, doc, fetch: request, loadVad, playAudio, browserSpeech, onState, onTranscript, onBargeIn, onNotice, idleReleaseMs = IDLE_RELEASE_MS, ackPhrases = ACK_PHRASES, ackAfterMs = ACK_AFTER_MS, random = Math.random, now = () => Date.now(), mergeGraceMs = MERGE_GRACE_MS, unfinishedHoldMs = UNFINISHED_HOLD_MS, holdBackstopMs = null }) {
+export function createVoiceController({ win, doc, fetch: request, loadVad, playAudio, browserSpeech, onState, onTranscript, onBargeIn, onNotice, isCommand = () => false, idleReleaseMs = IDLE_RELEASE_MS, ackPhrases = ACK_PHRASES, ackAfterMs = ACK_AFTER_MS, random = Math.random, now = () => Date.now(), mergeGraceMs = MERGE_GRACE_MS, unfinishedHoldMs = UNFINISHED_HOLD_MS, holdBackstopMs = null }) {
   const load = loadVad || (() => loadVadLibrary(win, doc));
   const play = playAudio || webAudioPlayer(win);
   const makeBrowser = browserSpeech || ((kind) => createBrowserSpeech(win, kind));
@@ -551,6 +551,13 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
       set('listening');
       return;
     }
+    // A composer command (/verbosity) is the panel's own: it starts no turn, so it never joins, stops or waits for one.
+    if (isCommand(F)) {
+      releaseHold();
+      onTranscript(F, { autoSend: true }, {});
+      if (s.pending && s.pending.ready) sendPending(s.pending);   // its turn ended while these words were held
+      return;
+    }
     if (s.pending) {                                  // while a merge waits, every delivered word joins it
       const p = s.pending;
       if (p.merged != null) p.merged = joinTranscripts(p.merged, F);
@@ -745,6 +752,15 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
     // real's ask-start may have come before the 202: it already moved s.turnId to itself.
     s.awaitingTurn = !s.endedIds.has(real) && s.turnId !== real;
     if (s.awaitingTurn && !s.playing) set('thinking'); else maybeListen();
+  }
+
+  /** The panel handled voice send `sendId` itself (a composer command): no turn follows, so nothing is awaited. */
+  function noteHandled(sendId) {
+    if (!s.mode || !s.sent || s.sent.sendId !== sendId) return;
+    s.sent = null;
+    s.awaitingTurn = false;
+    disarmAck();
+    maybeListen();
   }
 
   /** The bound record whose turn the voice waits for: the merge waiting, or the send whose turn has not ended. */
@@ -983,7 +999,7 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
   }
 
   return {
-    start, stop, destroy, onFrame, preload, noteSent,
+    start, stop, destroy, onFrame, preload, noteSent, noteHandled,
     fail: (m) => { if (s.mode) fail(m); },
     active: () => !!s.mode,
     mode: () => s.mode,

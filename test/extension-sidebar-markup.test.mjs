@@ -98,10 +98,10 @@ test('the shared icons are ask-panel.mjs ICONS, path for path', () => {
   for (const k of ['plus', 'chevronDown', 'send']) assert.equal(new RegExp(`\\b${k}: '([^']+)'`).exec(ASK_SRC)[1], ICON[k], k);
 });
 
-test('the composer row keeps Ask\'s order and controls, minus voice, Sets and the feature attach button, plus the capture button', async () => {
+test('the composer row keeps Ask\'s order and controls, minus voice, Sets, the reply-style picker (#1230) and the feature attach button, plus the capture button', async () => {
   const h = await loaded();
   const key = (c) => (c.tagName === 'INPUT' ? `input[${c.type}]` : [...c.classList].filter((k) => k !== 'is-bare').sort().join(' '));
-  const ref = [...h.doc.querySelector('.ask-composer-row').children].filter((c) => !c.matches('.ask-sets-btn, .ask-voice, .ask-composer-ext, .ask-pull-btn')).map(key);   // a view's extension slot (Design's pills) is Ask's only
+  const ref = [...h.doc.querySelector('.ask-composer-row').children].filter((c) => !c.matches('.ask-sets-btn, .ask-voice, .ask-composer-ext, .ask-pull-btn, .ask-verbosity-btn')).map(key);   // a view's extension slot (Design's pills) is Ask's only
   // Ask leads with the scope pill, then "+"; the sidebar keeps "+" first (capture sits after it), so line Ask's pair up the sidebar's way.
   const iScope = ref.findIndex((k) => k.startsWith('ask-scope-btn')), iAttach = ref.indexOf('btn btn-icon btn-quiet');
   if (iScope >= 0 && iAttach === iScope + 1) [ref[iScope], ref[iAttach]] = [ref[iAttach], ref[iScope]];

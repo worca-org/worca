@@ -82,6 +82,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         started_by: access, header, operator or local; NULL = unknown).
                                         v119: old conflict-resolve runs are backfilled as by: 'resolve' rounds
                                         of the run they fix (branch.roundOf).
+                                        v120: ask_threads.verbosity (the chat's own reply style; NULL =
+                                        follow settings).
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

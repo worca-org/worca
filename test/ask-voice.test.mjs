@@ -592,7 +592,7 @@ const ticks = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
  * timers: a fakeClock (test/helpers/design-clock.mjs) that runs the controller's timers and `now` instead of the real
  * clock; drive it with t.advance(ms).
  */
-function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine = 'browser', tts = false, ttsEngine = 'server', ttsConfigured = true, speakGate = null, ackPhrases = [], ackAfterMs = 60_000, synthGate = null, unfinishedHoldMs = 0, holdBackstopMs, bind = 'none', timers = null } = {}) {
+function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine = 'browser', tts = false, ttsEngine = 'server', ttsConfigured = true, speakGate = null, ackPhrases = [], ackAfterMs = 60_000, synthGate = null, unfinishedHoldMs = 0, holdBackstopMs, bind = 'none', timers = null, isCommand } = {}) {
   const vad = fakeVad();
   const audio = fakeAudio();
   const states = [];
@@ -644,6 +644,7 @@ function setupBrowser({ pause = 0.7, transcribe = () => 'hello worca', sttEngine
     win: { ...win, Blob: FakeBlob, ...(timers ? { setTimeout: timers.set, clearTimeout: timers.clear } : {}) },
     fetch, loadVad: async () => vad.lib, playAudio: audio.play, browserSpeech, ackPhrases, ackAfterMs, now: timers ? () => timers.now : () => clock.t, unfinishedHoldMs,
     ...(holdBackstopMs !== undefined ? { holdBackstopMs } : {}),
+    ...(isCommand ? { isCommand } : {}),
     onState: (s) => states.push(s),
     onTranscript: (text, o, meta) => { transcripts.push([text, o.autoSend]); sends.push([text, o]); sendIds.push(meta && meta.sendId); speaksAtSend.push(v.speaks()); },
     onBargeIn: () => { bargeIns += 1; },
@@ -2282,4 +2283,52 @@ test('turns are bound by id (P1-P9)', async () => {
       assert.deepEqual(t.sends.slice(1), [['the failed ones.', { autoSend: true }]]);
     } },
   ]);
+});
+
+// ── composer commands (#1230): handled by the panel, so no turn follows ──
+const isCommand = (t) => t.startsWith('/verbosity');
+
+test('a dictated command is handed over without waiting: the voice listens again and the next words are sent alone', async () => {
+  const t = setupBrowser({ transcribe: texts('/verbosity terse', 'Show me the runs.'), isCommand });
+  await t.v.start('talk');
+  await say(t);
+  assert.deepEqual(t.transcripts, [['/verbosity terse', true]]);
+  assert.equal(t.sendIds[0], undefined, 'no send to bind: no turn follows');
+  assert.equal(t.v.state(), 'listening');
+  await say(t);
+  assert.deepEqual(t.transcripts.at(-1), ['Show me the runs.', true], 'never merged with the command');
+  assert.equal(t.bargeIns(), 0);
+  assert.equal(t.v.state(), 'thinking');
+  await t.v.stop();
+});
+
+test('a command dictated while a reply runs neither stops the turn nor merges into the message just sent', async () => {
+  const t = setupBrowser({ transcribe: texts('Show me the runs.', '/verbosity terse'), isCommand });
+  await t.v.start('talk');
+  await say(t);
+  t.frame(frame('ask-start'), '');
+  await say(t);
+  assert.deepEqual(t.transcripts, [['Show me the runs.', true], ['/verbosity terse', true]]);
+  assert.equal(t.bargeIns(), 0, 'the running turn goes on');
+  assert.equal(t.v.state(), 'thinking', 'still waiting for its reply');
+  t.frame(frame('ask-done', { text: 'Done.', status: 'done' }), null);
+  await ticks();
+  assert.equal(t.v.state(), 'listening');
+  assert.equal(t.transcripts.length, 2);
+  await t.v.stop();
+});
+
+test('noteHandled releases a send the panel took itself; another send\'s id changes nothing', async () => {
+  const t = setupBrowser({ transcribe: texts('terse', 'Show me the runs.') });
+  await t.v.start('talk');
+  await say(t);
+  assert.equal(t.v.state(), 'thinking');
+  t.v.noteHandled('v999');
+  assert.equal(t.v.state(), 'thinking');
+  t.v.noteHandled(t.sendIds[0]);
+  assert.equal(t.v.state(), 'listening', 'nothing is awaited');
+  await say(t);
+  assert.deepEqual(t.transcripts.at(-1), ['Show me the runs.', true], 'not folded into the handled send');
+  assert.equal(t.bargeIns(), 0);
+  await t.v.stop();
 });
