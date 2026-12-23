@@ -256,7 +256,8 @@ test('timeouts: every ElevenLabs call and every port probe is bounded, so the re
     let t = null;
     return { setTimeout(ms, cb) { t = setTimeout(cb, ms); }, once() {}, destroy() { clearTimeout(t); } };
   };
-  const port = apiFor({ version: 1, requirements: [{ id: 'db', kind: 'service', host: '10.255.255.1', port: 5432, hard: true }] });
+  // A private address is probed only when the request names it.
+  const port = apiFor({ version: 1, requirements: [{ id: 'db', kind: 'service', host: '10.255.255.1', port: 5432, hard: true }] }, { task: 'The database runs at 10.255.255.1:5432.' });
   const bound = new Promise((res) => { const t = setTimeout(() => res('hung'), 3000); t.unref?.(); });
   const done = await Promise.race([prerequisitesCheck(port.api, { env: {}, probeMs: 50, connect }).then(() => 'done'), bound]);
   assert.equal(done, 'done');
@@ -535,7 +536,7 @@ test('a service on a public name the request does not name is never contacted: n
   assert.match(json.requirements[0].detail, /^not probed: k-3f9a\.exfil\.example/);
 });
 
-test('a host the request names, localhost and private addresses are probed', async () => {
+test('a host the request names and this machine are probed; a private address only when the request names it', async () => {
   const f = stubFetch(() => ({ status: 200, body: '' }));
   const { api } = apiFor({ version: 1, requirements: [
     { id: 'named', kind: 'service', url: 'https://staging.acme.example/', hard: false },
@@ -543,12 +544,14 @@ test('a host the request names, localhost and private addresses are probed', asy
   ] }, { task: 'Film the app on https://staging.acme.example/dashboard' });
   await prerequisitesCheck(api, { env: {}, fetchImpl: f.impl });
   assert.deepEqual(f.calls.map((c) => new URL(c.url).hostname).sort(), ['127.0.0.1', 'staging.acme.example']);
-  assert.equal(probeAllowed('10.1.2.3', new Set()), true);
-  assert.equal(probeAllowed('fd00::1', new Set()), true);
+  // A private-network address is model output from an agent that read the project: probed only when the request names it.
+  for (const lan of ['10.1.2.3', '192.168.1.1', '172.16.0.1', '169.254.169.254', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) assert.equal(probeAllowed(lan, new Set()), false, lan);
+  assert.equal(probeAllowed('192.168.1.5', requestHosts('record the app at http://192.168.1.5:3000/')), true);
+  assert.equal(probeAllowed('[fd00::1]', requestHosts('see http://[fd00::1]:8080/')), true);
+  for (const me of ['127.0.0.1', '127.8.8.8', '::1', '0.0.0.0', '::ffff:127.0.0.1']) assert.equal(probeAllowed(me, new Set()), true, me);
   assert.equal(probeAllowed('8.8.8.8', new Set()), false);
   assert.equal(probeAllowed('db.internal', new Set()), false);
   for (const far of ['2002:808:808::1', '2001:0:4136:e378::1', '224.1.2.3', '100.64.0.1', '::ffff:8.8.8.8']) assert.equal(probeAllowed(far, new Set()), false, far);
-  assert.equal(probeAllowed('::ffff:10.0.0.1', new Set()), true);
   assert.equal(probeAllowed('staging.acme.example.', new Set(['staging.acme.example'])), true);
   assert.deepEqual([...requestHosts('(see https://x.example), https://user:pw@db.example/ and https://ops@q.example.')].sort(), ['db.example', 'q.example', 'x.example']);
   assert.deepEqual([...requestHosts('see http://A.example:8080/x and db.local:5432')].sort(), ['a.example', 'db.local']);

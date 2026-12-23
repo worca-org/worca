@@ -40,7 +40,12 @@ function originOf(raw) {
 export function requestHosts(text) {
   const out = new Set();
   const s = String(text || '');
-  const add = (h) => { const a = domainToASCII(String(h).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')); if (a) out.add(a); };
+  // An IPv6 literal (`http://[fd00::1]/`) is no domain: domainToASCII would drop it, so it is kept as written.
+  const add = (h) => {
+    const b = String(h).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    const a = isIP(b) ? b : domainToASCII(b);
+    if (a) out.add(a);
+  };
   for (const m of s.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
     try { add(new URL(m[0].replace(/[)\]}>.,;:!?'"]+$/, '')).hostname); } catch { /* not a URL */ }
   }
@@ -48,22 +53,22 @@ export function requestHosts(text) {
   return out;
 }
 
-/** Addresses on this machine or a private network: loopback, RFC 1918, link-local, unique-local (an IPv4-mapped IPv6
- *  address counts as its IPv4 address). Not web-fetch's wider "blocked" list: 6to4, Teredo, multicast and CGNAT
- *  addresses route to hosts elsewhere. */
-const LOCAL_NETS = new BlockList();
-for (const [a, p] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16]]) LOCAL_NETS.addSubnet(a, p, 'ipv4');
-LOCAL_NETS.addAddress('0.0.0.0', 'ipv4');
-for (const [a, p] of [['::1', 128], ['fc00::', 7], ['fe80::', 10]]) LOCAL_NETS.addSubnet(a, p, 'ipv6');
+/** Addresses on this machine: loopback and the unspecified address (an IPv4-mapped IPv6 address counts as its IPv4
+ *  address). A private-network address (RFC 1918, link-local, unique-local) is NOT here: the list is model output from an
+ *  agent that reads the project, so a router page or a cloud metadata address is probed only when the request names it. */
+const THIS_MACHINE = new BlockList();
+THIS_MACHINE.addSubnet('127.0.0.0', 8, 'ipv4');
+THIS_MACHINE.addAddress('0.0.0.0', 'ipv4');
+THIS_MACHINE.addAddress('::1', 'ipv6');
 
-/** May the check contact `host`? `localhost`, a literal address on this machine or a private network, or a host the
+/** May the check contact `host`? `localhost`, a literal address on this machine, or a host (a name or an address) the
  *  request names. Any other name would be resolved first, and a resolver is a way out for data. */
 export function probeAllowed(host, named) {
   const h = String(host || '').trim().replace(/^\[(.*)\]$/, '$1').replace(/\.$/, '').toLowerCase();
   if (!h) return false;
   if (h === 'localhost') return true;
   const v = isIP(h);
-  if (v) return LOCAL_NETS.check(h, v === 6 ? 'ipv6' : 'ipv4');
+  if (v && THIS_MACHINE.check(h, v === 6 ? 'ipv6' : 'ipv4')) return true;
   return Boolean(named && named.has(h));
 }
 
@@ -220,7 +225,7 @@ async function checkService(r, { fetchImpl, network, probeMs, connect, named }) 
   if (!network) return { status: 'unverified', detail: 'network checks are off' };
   const host = r.url ? new URL(r.url).hostname : r.host;
   if (!probeAllowed(host, named)) {
-    return { status: 'unverified', detail: `not probed: ${host} is not on this machine or a private network, and the request does not name it` };
+    return { status: 'unverified', detail: `not probed: ${host} is not on this machine, and the request does not name it` };
   }
   if (r.url) {
     try {

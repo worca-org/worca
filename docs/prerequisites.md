@@ -26,8 +26,9 @@ is not running wastes time and money. Two library cards check this before anythi
 | `file` | The path exists, and is a file or a folder when that matters (a network path such as `\\host\share` or `/net/host` is never checked) |
 
 A service on a public name the request does not name is never contacted (no DNS lookup either): it is reported
-`unverified`, which warns but does not stop the run. A literal address counts only on this machine or a private
-network (loopback, RFC 1918, link-local, unique-local).
+`unverified`, which warns but does not stop the run. A literal address counts only on this machine (loopback); a
+private-network address (RFC 1918, link-local, unique-local) is probed only when the request names it, because the list
+comes from an agent that reads the project.
 
 Each item comes out **ok**, **missing** or **could not verify**, with how to fix it. The verdict is:
 
@@ -82,7 +83,7 @@ Put the pair first and make the first real step wait for the check:
 { "id": "w_n4", "from": { "node": "n_task", "port": "task" }, "to": { "node": "n_prereq", "port": "task" } }
 ```
 
-The check probes a service only on this machine, a private address, or a host the request names; wire the request into
+The check probes a service only on this machine or on a host or address the request names; wire the request into
 its optional `task` port so the names in it count.
 
 In Workflows, add both cards from the Library and draw the same four wires. A step that already waits on one that

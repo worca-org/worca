@@ -73,8 +73,9 @@ const inside = (p, root) => p === root || below(p, root) !== null;
  * The pure decision of the roots mode: null allows; a string refuses. A Read's `file_path`, or a Glob's `path` (absent:
  * the payload's `cwd`), followed through links, must be inside a root's real path (so either spelling of a root works,
  * macOS /var and /private/var, and a link inside a root that points out is refused). A Glob pattern that is absolute,
- * holds `..` anywhere, or holds a brace or bracket group with a dot or a slash in it (`.{.,}` and `[.][.]` spell a `..`
- * step) is refused: it could walk out of the path it is given. A path that cannot be resolved is refused.
+ * holds `..` anywhere, holds a brace or bracket group with a dot or a slash in it (`.{.,}` and `[.][.]` spell a `..`
+ * step), or holds a backslash (`\\.\\.` is an escaped `..` step, and on Windows a backslash is a separator) is refused: it
+ * could walk out of the path it is given. A path that cannot be resolved is refused.
  */
 export function evaluateReadRoots(payload, roots, { platform = process.platform, real = defaultReal } = {}) {
   const names = Array.isArray(roots) ? roots.filter((r) => typeof r === 'string' && r) : [];
@@ -87,7 +88,7 @@ export function evaluateReadRoots(payload, roots, { platform = process.platform,
   if (tool === 'Read') fp = input.file_path;
   else if (tool === 'Glob') {
     const pattern = typeof input.pattern === 'string' ? input.pattern : '';
-    if (/^([/\\~]|[a-zA-Z]:)/.test(pattern) || pattern.includes('..') || /[{[][^}\]]*[./\\]/.test(pattern)) return no;
+    if (/^([/\\~]|[a-zA-Z]:)/.test(pattern) || pattern.includes('..') || pattern.includes('\\') || /[{[][^}\]]*[./]/.test(pattern)) return no;
     fp = input.path === undefined || input.path === null || input.path === '' ? payload.cwd : input.path;
   } else return no;
   const candidate = lexicalPath(fp, { platform });

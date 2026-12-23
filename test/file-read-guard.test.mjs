@@ -380,6 +380,8 @@ test('read roots: a Read or Glob inside is allowed; outside, a .. step, an absol
   for (const pattern of ['/etc/*', '../**/*.env', 'promo/../../x', 'a\\..\\b', 'C:/x/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
   // A brace or bracket group can spell a `..` step without one whole `..` segment.
   for (const pattern of ['{..,x}/*', '{../..,x}/*', '.{.,}/*', '[.][.]/*', '{a,{.,}}/*', 'x..y/*', '{a,/etc}/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  // An escaped dot spells a `..` step too, and on Windows a backslash is a separator: any backslash is refused.
+  for (const pattern of ['\\.\\./**', '\\.\\./\\.\\./**/*.pdf', '.\\./*', 'promo\\*.md']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
   for (const pattern of ['*.{md,json}', 'promo/**/[a-z]*.md']) assert.equal(evaluateReadRoots(glob(pattern, R), [R], o), null, `${pattern}: a group with no dot or slash`);
   for (const t of ['Grep', 'Bash', 'Write', '']) assert.match(evaluateReadRoots({ tool_name: t, tool_input: { file_path: `${R}/a.md`, path: R } }, [R], o), ROOTS_NO, t);
   for (const bad of [null, 'x', {}, { tool_name: 'Read' }]) assert.match(evaluateReadRoots(bad, [R], o), ROOTS_NO);
