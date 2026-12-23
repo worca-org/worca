@@ -7,9 +7,9 @@
 // ids are shape-checked before they reach any path (the store.mjs doctrine:
 // these paths feed recursive removes).
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { getDb, prepare } from '../db.mjs';
 import { listProjects } from '../projects.mjs';
 import { readStoreMeta, findPipelineRowById } from '../artifacts.mjs';
@@ -123,6 +123,18 @@ async function resolveTarget({ projectKey, ref, runId }) {
   return { projectKey, projectDir: p.path, ref, runId: null };
 }
 
+/** The chats holding checkout slots, most first, for the global-cap error. By id, never by title: the model reads
+ *  this error, and on a shared install the holder can be another person's chat. */
+function describeCapHolders() {
+  const MAX_CHATS = 5;
+  const holders = prepare(`SELECT w.thread_id AS id, count(*) AS n
+                           FROM ask_worktrees w
+                           GROUP BY w.thread_id ORDER BY n DESC, w.thread_id`).all();
+  const label = (h) => `${h.id} (${h.n})`;
+  const shown = holders.slice(0, MAX_CHATS).map(label).join(', ');
+  return holders.length > MAX_CHATS ? `${shown}, … (+${holders.length - MAX_CHATS} more chats)` : shown;
+}
+
 export async function openAskWorktree({ threadId, projectKey, ref, runId, signal } = {}) {
   getDb();
   if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)
@@ -135,7 +147,7 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
   }
   const globalCount = prepare('SELECT count(*) AS n FROM ask_worktrees').get().n;
   if (globalCount >= ASK_LIMITS.worktreesGlobal && !(await freeIdleAskWorktree(threadId))) {
-    throw new AskWorktreeError(`global worktree cap reached (${ASK_LIMITS.worktreesGlobal}): every checkout belongs to a chat active in the last hour or has changes; remove unused worktrees first`);
+    throw new AskWorktreeError(`global worktree cap reached (${ASK_LIMITS.worktreesGlobal}): every checkout is in use or holds something that would go with it (changes, commits of its own, a submodule or a lock). Held by: ${describeCapHolders()}. Remove one in the Worktrees list of the chat that holds it.`);
   }
   const t = await resolveTarget({
     projectKey: projectKey || undefined, ref: ref || undefined, runId: runId || undefined,
@@ -197,22 +209,105 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
 }
 
 /**
+ * `git status` arguments that see every change whatever the repo's own settings say (`status.showUntrackedFiles`,
+ * a submodule's `ignore`): what decides that a checkout may be deleted must not be configurable by the repo.
+ */
+const CLEAN_CHECK_ARGS = Object.freeze(['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none']);
+const GIT_DIR_ARGS = Object.freeze(['rev-parse', '--absolute-git-dir', '--show-toplevel']);
+const REFLOG_MAX_TIPS = 500;
+
+/**
+ * What in the checkout's own git folder keeps it from automatic freeing: a non-empty `modules` folder (an initialised
+ * submodule's commits, branches and stash live there and go with the checkout) or a `locked` file (git worktree lock).
+ * A path the index records as a gitlink (mode 160000) that holds a `.git` folder of its own is a hold too: that nested
+ * repository's commits and stash live inside the checkout.
+ * Anything that cannot be read is `'unknown'`: keep. Never throws.
+ * @param {(args:string[]) => Promise<{ok:boolean, stdout:string, truncated?:boolean}>} probe  runs git in the checkout
+ * @returns {Promise<'submodule'|'locked'|'unknown'|null>}
+ */
+export async function gitDirHold(probe) {
+  try {
+    const r = await probe([...GIT_DIR_ARGS]);
+    if (!r || !r.ok || r.truncated) return 'unknown';
+    const [dir, top, ...extra] = String(r.stdout).split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!dir || !top || extra.length || !isAbsolute(dir) || !isAbsolute(top)) return 'unknown';
+    try {
+      if (readdirSync(join(dir, 'modules')).length) return 'submodule';
+    } catch (err) { if (!err || err.code !== 'ENOENT') return 'unknown'; }
+    try { statSync(join(dir, 'locked')); return 'locked'; } catch (err) { if (!err || err.code !== 'ENOENT') return 'unknown'; }
+    const ls = await probe(['ls-files', '--stage', '-z']);
+    if (!ls || !ls.ok || ls.truncated) return 'unknown';
+    const links = new Set();
+    for (const rec of String(ls.stdout).split('\0').filter(Boolean)) {
+      const tab = rec.indexOf('\t');
+      if (tab < 0) return 'unknown';
+      if (rec.startsWith('160000 ')) links.add(rec.slice(tab + 1));
+    }
+    for (const path of links) {
+      try { if (lstatSync(join(top, path, '.git')).isDirectory()) return 'submodule'; }
+      catch (err) { if (!err || (err.code !== 'ENOENT' && err.code !== 'ENOTDIR')) return 'unknown'; }
+    }
+    return null;
+  } catch { return 'unknown'; }
+}
+
+/**
+ * The commits to test for "on no branch": HEAD, and every commit MADE in this checkout per its own HEAD reflog, so
+ * one left behind by switching away is seen. Entries that only moved HEAD (the first one, checkout, reset) made
+ * nothing. Null when git cannot tell or the reflog is too long to check: keep the checkout.
+ * @param {(args:string[]) => Promise<{ok:boolean, stdout:string, truncated?:boolean}>} probe
+ */
+async function ownCommitTips(probe) {
+  const r = await probe(['reflog', 'show', '--format=%H%x09%gs', 'HEAD']);
+  if (!r || !r.ok || r.truncated) return null;
+  const made = r.stdout.split('\n').filter((l) => l && !/^[0-9a-f]+\t(?:$|checkout: |reset: )/.test(l)).map((l) => l.split('\t')[0]);
+  const tips = [...new Set(made)];
+  return tips.length > REFLOG_MAX_TIPS ? null : ['HEAD', ...tips];
+}
+
+/** Is `cwd` the folder `dir` or inside it? Compared resolved, on a separator boundary (`wt1` is not `wt10`),
+ *  case-folded on win32, and by realpath too (a symlinked cwd leans toward "inside"). */
+function cwdInside(cwd, dir) {
+  const norm = (p) => { const r = resolvePath(String(p)); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const real = (p) => { try { return norm(realpathSync(p)); } catch { return null; } };
+  const forms = (p) => [norm(p), real(p)].filter(Boolean);
+  const inside = (c, root) => c === root || c.startsWith(root.endsWith(sep) ? root : root + sep);
+  const roots = forms(dir);
+  return forms(cwd).some((c) => roots.some((r) => inside(c, r)));
+}
+
+/** A terminal the database has as running is open in `dir`. */
+const terminalOpenIn = (dir) => prepare("SELECT cwd FROM terminal_sessions WHERE status = 'running'").all().some((s) => cwdInside(s.cwd, dir));
+
+/**
  * At the global cap: remove the oldest checkout of ANOTHER chat that is idle (neither the chat nor the checkout
- * changed within ASK_LIMITS.worktreeIdleMs) and clean (`git status --porcelain` empty, untracked files included —
- * a person can edit in it from the chat's terminal). Checkouts are read-only copies, so nothing else is lost; the
- * chat's history is in the database. Returns the freed worktree, or null when none qualifies.
+ * changed within ASK_LIMITS.worktreeCapIdleMs), clean (CLEAN_CHECK_ARGS: a person can edit in it from the chat's
+ * terminal), holds no commit that no branch, remote branch or tag has, has no submodule, nested repository or lock
+ * (gitDirHold), and has no open terminal. The times and the terminals are read again right before the removal: a chat
+ * can wake while git checks. A check that fails keeps it. Nothing else is lost but ignored files: the chat's history
+ * is in the database. Returns the freed worktree, or null when none qualifies. This runs in the chat's MCP child,
+ * which cannot see the server's live turns, so a turn that outlasts the idle time without moving its checkout can lose it.
  */
 async function freeIdleAskWorktree(exceptThreadId) {
-  const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeIdleMs).toISOString();
+  const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeCapIdleMs).toISOString();
+  const stillIdle = (wt) => !!prepare(`SELECT 1 FROM ask_worktrees w JOIN ask_threads t ON t.id = w.thread_id
+                                       WHERE w.id = ? AND w.updated_at < ? AND t.updated_at < ?`).get(wt.worktreeId, cutoff, cutoff);
   const rows = prepare(`SELECT w.* FROM ask_worktrees w JOIN ask_threads t ON t.id = w.thread_id
                         WHERE w.thread_id != ? AND w.updated_at < ? AND t.updated_at < ?
                         ORDER BY max(w.updated_at, t.updated_at), w.created_at`).all(exceptThreadId, cutoff, cutoff);
   for (const wt of rows.map(rowToWorktree)) {
     if (existsSync(wt.path)) {
-      const st = await runGitCapture(wt.path, ['status', '--porcelain']);
+      const probe = (args) => runGitCapture(wt.path, args);
+      if (await gitDirHold(probe)) continue;
+      const st = await probe(CLEAN_CHECK_ARGS);
       if (!st.ok || st.stdout.trim()) continue;
+      const tips = await ownCommitTips(probe);
+      if (!tips) continue;
+      const own = await probe(['log', '-n', '1', '--format=%H', ...tips, '--not', '--branches', '--remotes', '--tags']);
+      if (!own.ok || own.stdout.trim()) continue;
     }
     try {
+      if (!stillIdle(wt) || terminalOpenIn(wt.path)) continue;
       await removeAskWorktree({ threadId: wt.threadId, wtId: wt.worktreeId });
       return wt;
     } catch { /* raced away or could not be removed — try the next one */ }

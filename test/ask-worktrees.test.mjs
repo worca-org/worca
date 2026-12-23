@@ -5,7 +5,7 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -16,11 +16,13 @@ import { addProject } from '../src/core/projects.mjs';
 import { createThread, deleteThread } from '../src/core/ask/store.mjs';
 import { prepare, getDb, _resetForTests } from '../src/core/db.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { endSession, insertSession } from '../src/core/terminal/store.mjs';
 import {
   openAskWorktree, listAskWorktrees, getAskWorktree, removeAskWorktree,
   removeThreadWorktrees, noteWorktreeNavigation, sweepAskWorktrees,
-  worktreesDir, worktreeDirFor, AskWorktreeError, WT_ID_RE,
+  worktreesDir, worktreeDirFor, AskWorktreeError, WT_ID_RE, gitDirHold,
 } from '../src/core/ask/worktrees.mjs';
+import { runGitCapture } from '../src/core/worktree.mjs';
 import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -126,11 +128,14 @@ test('global cap: opening frees the oldest clean checkout of an idle chat; chang
     const tt = createThread(); threads.push(tt);
     wts.push(await open(tt.id));
   }
-  const [dirty, oldest, newer] = wts;
+  const [dirty, committed, oldest, newer] = wts;
   idleFor(dirty, 300);
+  idleFor(committed, 250);
   idleFor(oldest, 200);
   idleFor(newer, 120);
   await writeFile(join(dirty.path, 'notes.txt'), 'mine\n');   // an untracked file someone made in the chat's terminal
+  const commit = spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'mine'], { cwd: committed.path, encoding: 'utf8' });
+  assert.equal(commit.status, 0, commit.stderr);               // clean, but its commit is on no branch
 
   const t2 = createThread(); threads.push(t2);
   const got = await open(t2.id);
@@ -138,16 +143,212 @@ test('global cap: opening frees the oldest clean checkout of an idle chat; chang
   assert.equal(getAskWorktree(oldest.threadId, oldest.worktreeId), null, 'the oldest clean idle checkout was freed');
   assert.ok(!existsSync(oldest.path));
   assert.ok(existsSync(join(dirty.path, 'notes.txt')), 'a checkout with changes is never freed');
+  assert.ok(getAskWorktree(committed.threadId, committed.worktreeId) && existsSync(committed.path), 'a checkout with a commit on no branch is never freed');
   assert.ok(getAskWorktree(newer.threadId, newer.worktreeId), 'only one is freed per open');
 
-  // The next one frees `newer`; after that only the dirty and the recent ones are left, so the cap refuses.
+  // The next one frees `newer`; after that only the dirty, the committed and the recent ones are left, so the cap refuses.
   const t3 = createThread(); threads.push(t3);
   await open(t3.id);
   assert.equal(getAskWorktree(newer.threadId, newer.worktreeId), null);
   const t4 = createThread(); threads.push(t4);
-  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\): every checkout belongs to a chat active in the last hour or has changes/);
+  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\): every checkout is in use or holds something that would go with it \(changes, commits of its own, a submodule or a lock\)\. Held by: /);
   assert.ok(existsSync(join(dirty.path, 'notes.txt')));
+  assert.ok(existsSync(committed.path));
 
+  for (const tt of threads) await removeThreadWorktrees(tt.id);
+});
+
+test('global cap: a checkout is kept when git settings hide its work, its chat woke during the check, or a terminal is open in it', async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-keep', path: repo })).find((x) => x.name === 'awt-keep');
+  const g = (cwd, ...args) => {
+    const r = spawnSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  // the source branch of `sub` carries a submodule whose changes the repo asks git to ignore
+  const lib = await freshRepo();
+  g(repo, 'checkout', '-qb', 'with-sub');
+  g(repo, 'submodule', '--quiet', 'add', lib, 'lib');
+  g(repo, 'config', '-f', '.gitmodules', 'submodule.lib.ignore', 'all');
+  g(repo, 'add', '-A');
+  g(repo, 'commit', '-qm', 'lib');
+  g(repo, 'checkout', '-q', 'main');
+  const threads = [];
+  const open = (ref = 'main') => { const t = createThread(); threads.push(t); return openAskWorktree({ threadId: t.id, projectKey: p.key, ref }); };
+  const idle = (wt) => {
+    const ts = new Date(Date.now() - 200 * 60_000).toISOString();
+    prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
+  };
+  const wts = [await open('with-sub')];
+  while (wts.length < ASK_LIMITS.worktreesGlobal) wts.push(await open());
+  const [sub, hidden, left, woken, term] = wts;
+  const refused = async (wt, why, during = () => {}) => {
+    idle(wt);
+    const p2 = open();
+    during();                                   // the candidates are picked by now, git has not answered yet
+    await assert.rejects(p2, /global worktree cap reached/, why);
+    assert.ok(existsSync(wt.path) && getAskWorktree(wt.threadId, wt.worktreeId), why);
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), wt.threadId);
+  };
+
+  g(sub.path, 'submodule', '--quiet', 'update', '--init');
+  await writeFile(join(sub.path, 'lib', 'README.md'), 'edited\n');
+  await refused(sub, 'an edit inside a submodule');
+
+  g(repo, 'config', 'status.showUntrackedFiles', 'no');
+  await writeFile(join(hidden.path, 'notes.txt'), 'mine\n');
+  await refused(hidden, 'a new file with status.showUntrackedFiles=no');
+
+  g(left.path, 'commit', '-q', '--allow-empty', '-m', 'mine');
+  g(left.path, 'checkout', '-q', '--detach', 'main');
+  await refused(left, 'a commit left behind by switching away');
+
+  await refused(woken, 'the chat woke during the check', () => {
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), woken.threadId);
+  });
+
+  insertSession({ id: 'ts_keep', scope: 'project', cwd: term.path, shell: 'sh', shellKind: 'posix', mode: 'pty', status: 'running', createdAt: new Date().toISOString() });
+  await refused(term, 'an open terminal');
+  endSession('ts_keep', { status: 'closed' });
+  idle(term);
+  await open();                                 // the same checkout goes once its terminal is closed
+  assert.ok(!existsSync(term.path));
+
+  for (const tt of threads) await removeThreadWorktrees(tt.id);
+});
+
+async function submoduleProject(name) {
+  const repo = await freshRepo();
+  const p = (await addProject({ name, path: repo })).find((x) => x.name === name);
+  const g = (cwd, ...args) => {
+    const r = spawnSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const lib = await freshRepo();
+  g(repo, 'checkout', '-qb', 'with-sub'); g(repo, 'submodule', '--quiet', 'add', lib, 'lib'); g(repo, 'add', '-A'); g(repo, 'commit', '-qm', 'lib'); g(repo, 'checkout', '-q', 'main');
+  return { repo, p, g, lib };
+}
+const gitDirOf = (g, wtPath) => g(wtPath, 'rev-parse', '--absolute-git-dir');
+
+test('gitDirHold: null for a plain checkout, an uninitialised submodule and an empty modules folder; submodule once initialised; locked after git worktree lock', async () => {
+  const { repo, p, g } = await submoduleProject('awt-hold');
+  const t = createThread();
+  const plain = await openAskWorktree({ threadId: t.id, projectKey: p.key, ref: 'main' });
+  const probeOf = (wt) => (args) => runGitCapture(wt.path, args);
+  assert.equal(await gitDirHold(probeOf(plain)), null);
+  await mkdir(join(gitDirOf(g, plain.path), 'modules'));
+  assert.equal(await gitDirHold(probeOf(plain)), null, 'an empty modules folder');
+  const sub = await openAskWorktree({ threadId: createThread().id, projectKey: p.key, ref: 'with-sub' });
+  assert.equal(await gitDirHold(probeOf(sub)), null, 'not initialised');
+  g(sub.path, 'submodule', '--quiet', 'update', '--init');
+  assert.equal(await gitDirHold(probeOf(sub)), 'submodule');
+  g(repo, 'worktree', 'lock', plain.path);
+  assert.equal(await gitDirHold(probeOf(plain)), 'locked');
+  g(repo, 'worktree', 'unlock', plain.path);
+  for (const w of [plain, sub]) await removeThreadWorktrees(w.threadId);
+});
+
+test('gitDirHold: a failed, truncated or empty rev-parse, or a modules path that cannot be read, gives unknown', async () => {
+  for (const r of [{ ok: false, stdout: '' }, { ok: true, stdout: '/x', truncated: true }, { ok: true, stdout: '' }, { ok: true, stdout: 'relative/dir' }, { ok: true, stdout: '/x' }, null]) {
+    assert.equal(await gitDirHold(async () => r), 'unknown');
+  }
+  assert.equal(await gitDirHold(async () => { throw new Error('boom'); }), 'unknown');
+  const { p, g } = await submoduleProject('awt-hold-bad');
+  const wt = await openAskWorktree({ threadId: createThread().id, projectKey: p.key, ref: 'main' });
+  await writeFile(join(gitDirOf(g, wt.path), 'modules'), 'a file');
+  assert.equal(await gitDirHold((args) => runGitCapture(wt.path, args)), 'unknown');
+  await removeThreadWorktrees(wt.threadId);
+});
+
+// A path recorded as a gitlink (mode 160000) that holds a repository of its own: its commits and stash live inside the checkout.
+async function nestedRepoCheckout(p, g, lib, threadId) {
+  const wt = await openAskWorktree({ threadId, projectKey: p.key, ref: 'with-sub' });
+  g(wt.path, 'clone', '-q', lib, join(wt.path, 'lib'));
+  await writeFile(join(wt.path, 'lib', 'README.md'), 'stashed\n');
+  g(join(wt.path, 'lib'), 'stash', '--include-untracked');
+  return wt;
+}
+
+test('gitDirHold: a recorded link path that holds a repository of its own (with a stash) gives submodule', async () => {
+  const { p, g, lib } = await submoduleProject('awt-hold-nested');
+  const wt = await nestedRepoCheckout(p, g, lib, createThread().id);
+  assert.equal(g(wt.path, 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'), '', 'the clean check is not what keeps it');
+  assert.ok(!existsSync(join(gitDirOf(g, wt.path), 'modules')));
+  assert.equal(await gitDirHold((args) => runGitCapture(wt.path, args)), 'submodule');
+  await removeThreadWorktrees(wt.threadId);
+});
+
+test('gitDirHold: a failed or truncated index read, or a malformed record, gives unknown', async () => {
+  const top = await tmpDir('awt-fake-top');
+  const gd = await tmpDir('awt-fake-gd');
+  for (const ls of [{ ok: false, stdout: '' }, { ok: true, stdout: '', truncated: true }, { ok: true, stdout: '160000 abc 0 lib\0' }]) {
+    const probe = async (args) => (args[0] === 'rev-parse' ? { ok: true, stdout: `${gd}\n${top}\n` } : ls);
+    assert.equal(await gitDirHold(probe), 'unknown');
+  }
+});
+
+test('global cap: a checkout whose recorded link path holds a repository of its own with a stash is kept; a plain clean checkout and an uninitialised submodule are freed', async () => {
+  const { p, g, lib } = await submoduleProject('awt-cap-nested');
+  const threads = [];
+  const fresh = () => { const t = createThread(); threads.push(t); return t; };
+  const open = (ref = 'main') => openAskWorktree({ threadId: fresh().id, projectKey: p.key, ref });
+  const idle = (wt) => {
+    const ts = new Date(Date.now() - 200 * 60_000).toISOString();
+    prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
+  };
+  const nested = await nestedRepoCheckout(p, g, lib, fresh().id);
+  const uninit = await open('with-sub');
+  const plain = await open();
+  while (prepare('SELECT count(*) AS n FROM ask_worktrees').get().n < ASK_LIMITS.worktreesGlobal) await open();
+  idle(nested);
+  await assert.rejects(open(), /global worktree cap reached/);
+  assert.ok(existsSync(nested.path) && getAskWorktree(nested.threadId, nested.worktreeId));
+  idle(uninit);
+  await open();
+  assert.ok(!existsSync(uninit.path));
+  idle(plain);
+  await open();
+  assert.ok(!existsSync(plain.path));
+  for (const tt of threads) await removeThreadWorktrees(tt.id);
+});
+
+test('global cap: a checkout with an initialised submodule (recorded, own branch or stash), a lock or an unreadable modules folder is kept; an uninitialised one is freed', async () => {
+  const { repo, p, g } = await submoduleProject('awt-cap-hold');
+  const threads = [];
+  const open = (ref = 'main') => { const t = createThread(); threads.push(t); return openAskWorktree({ threadId: t.id, projectKey: p.key, ref }); };
+  const idle = (wt) => {
+    const ts = new Date(Date.now() - 200 * 60_000).toISOString();
+    prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
+  };
+  const wts = [await open('with-sub'), await open('with-sub'), await open('with-sub'), await open(), await open(), await open('with-sub')];
+  while (wts.length < ASK_LIMITS.worktreesGlobal) wts.push(await open());
+  const [recorded, own, stash, locked, unreadable, uninit] = wts;
+  const refused = async (wt, why) => {
+    idle(wt);
+    await assert.rejects(open(), /global worktree cap reached/, why);
+    assert.ok(existsSync(wt.path) && getAskWorktree(wt.threadId, wt.worktreeId), why);
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), wt.threadId);
+  };
+  for (const w of [recorded, own, stash]) g(w.path, 'submodule', '--quiet', 'update', '--init');
+  g(join(recorded.path, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'sub'); g(recorded.path, 'checkout', '-qb', 'rec'); g(recorded.path, 'add', 'lib'); g(recorded.path, 'commit', '-qm', 'bump');
+  const sha = g(join(own.path, 'lib'), 'rev-parse', 'HEAD');
+  g(join(own.path, 'lib'), 'checkout', '-qb', 'mine'); g(join(own.path, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'x'); g(join(own.path, 'lib'), 'checkout', '-q', '--detach', sha);
+  await writeFile(join(stash.path, 'lib', 'README.md'), 's\n'); g(join(stash.path, 'lib'), 'stash');
+  g(repo, 'worktree', 'lock', locked.path);
+  await writeFile(join(gitDirOf(g, unreadable.path), 'modules'), 'a file');
+  await refused(recorded, 'a submodule commit recorded on a branch');
+  await refused(own, "a commit on the submodule's own branch");
+  await refused(stash, 'a submodule stash');
+  await refused(locked, 'a locked checkout');
+  await refused(unreadable, 'a modules folder that cannot be read');
+  idle(uninit);
+  await open();                                 // the uninitialised submodule goes
+  assert.ok(!existsSync(uninit.path));
+  g(repo, 'worktree', 'unlock', locked.path);
   for (const tt of threads) await removeThreadWorktrees(tt.id);
 });
 
@@ -400,4 +601,31 @@ test('#527 open_worktree: origin/<name> pushed since the last fetch is fetched a
       await removeThreadWorktrees(t.id);
     } },
   ]);
+});
+
+test('global cap error names the chats that hold slots and what to do, and removes nothing while every chat is recent', async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-holders', path: repo })).find((x) => x.name === 'awt-holders');
+  const chats = [createThread({ title: 'private title' }), ...Array.from({ length: 6 }, (_, i) => createThread({ title: `chat ${i}` }))];
+  // 7 chats hold the 15 slots (3 + 2 + 2 + 2 + 2 + 2 + 2); rows are seeded directly and are recent, so none can be freed
+  const per = [3, 2, 2, 2, 2, 2, 2];
+  const ts = new Date().toISOString();
+  chats.forEach((c, ci) => {
+    for (let i = 0; i < per[ci]; i++) {
+      prepare(`INSERT INTO ask_worktrees (id, thread_id, project_key, project_dir, ref, resolved_commit, run_id, worktree_dir, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'main', '', NULL, ?, ?, ?)`)
+        .run(`wt_${ci}${i}000000`.slice(0, 11), c.id, p.key, repo, join(repo, `nope-${ci}-${i}`), ts, ts);
+    }
+  });
+  const asker = createThread({ title: 'asker' });
+  const err = await openAskWorktree({ threadId: asker.id, projectKey: p.key, ref: 'main' }).then(() => null, (e) => e);
+  assert.ok(err instanceof AskWorktreeError);
+  assert.match(err.message, new RegExp(`^global worktree cap reached \\(15\\): every checkout .+ Held by: ${chats[0].id} \\(3\\), `));
+  assert.doesNotMatch(err.message, /private title|chat \d/, 'ids only: a title can be another person\'s');
+  assert.match(err.message, /, … \(\+2 more chats\)\. Remove one in the Worktrees list of the chat that holds it\.$/);
+  assert.doesNotMatch(err.message, /Settings/);
+  assert.equal((err.message.match(/\(\d\)/g) || []).length, 5);
+  assert.equal(prepare('SELECT count(*) AS n FROM ask_worktrees').get().n, ASK_LIMITS.worktreesGlobal);   // nothing was removed
+  assert.equal(new AskWorktreeError('x').name, 'AskWorktreeError');
+  prepare('DELETE FROM ask_worktrees').run();
 });

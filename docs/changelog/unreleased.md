@@ -3,6 +3,18 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## A chat at the checkout limit frees an idle one safely
+
+**At 15 checkouts, opening one frees an idle checkout of another chat, and only when nothing would be lost.**
+
+The oldest checkout of another chat that has been idle for an hour is freed, but only when it has no changes, no commits of its own, no initialised submodule, nested repository or lock, and no open terminal. When none can be freed, the error names the chats that hold them and says to remove one in that chat's Worktrees list.
+
+Chips: Chat
+
+Pull requests (add each number when it opens):
+
+- Chat: free an idle checkout safely at the checkout limit (#1591)
+
 ## Thinking rows show their formatting
 
 **An opened Thinking row in Logs now shows the model's formatting: bold titles, code and lists.**
