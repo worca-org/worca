@@ -1,7 +1,7 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, changing package.json dependencies, installing a run worktree, running a mutation sweep, or testing an engine adapter
-updated: 2026-12-22T15:36:16.010Z
+updated: 2026-12-23T00:25:14.593Z
 author: Denislav Prinov
 ---
 
@@ -73,6 +73,9 @@ In a decomposed run every implementer gets the SAME `$TMPDIR` (the run's `.scrat
 `$TMPDIR/close.log` overwrites yours and its "ℹ fail 0" reads as your result (a sibling's 330 UI tests were taken for a run still
 going). Edit scripts and a `mut/` copy collide the same way. Make one private folder first, `P=$(mktemp -d "$TMPDIR/<task>.XXXXXX")`,
 and put every log, script and copy in it. End a background log with `exit=$?`: a summary without it is not your finished run.
+
+- Every test that loads `ui/server.mjs` red at once ("argument handler must be a function"): a sibling is half way through an edit. Rerun later.
+- **An empty file list runs the FULL suite**: `node tools/test.mjs $(ls test/none-*.test.mjs)`, a glob zsh refuses. Type the names.
 
 ## Mutation sweeps
 **A killed sweep over the worktree LEAVES THE MUTANT IN PLACE** (a `finally` never runs on SIGKILL, nothing errors).

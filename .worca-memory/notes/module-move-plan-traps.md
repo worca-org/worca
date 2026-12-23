@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
 description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-22T19:07:57.304Z
+updated: 2026-12-23T00:25:14.593Z
 author: Denislav Prinov
 ---
 
@@ -24,8 +24,10 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   seed file loads first. An INSERT of shipped seeds on every bump brings back workflows a user deleted; only refresh loops.
 - **A test try is not always in the options.** Stopping a paused try rebuilds the harness from the row without
   `opts.workflowTest`; `_isTestTry()` also reads `is_test`. A decision frozen in the constructor drops the git guard.
-- **`ask/tools.mjs` families:** many are listed without their bundle and answer "unavailable"; some defs have their own gate;
-  the order of `list()` is pinned (`ask-mcp-stdio`); unit tests call `createAskTools` with plain fakes and no families.
+- **`ask/tools.mjs` holds the core tools only; each family is `<family>-tools.mjs`, in order in `tool-families.mjs`.** A test that needs a
+  family tool takes `createAskTools` from `test/helpers/ask-tools.mjs`. A family's function runs on EVERY chat, with its bundle absent too:
+  its defs read `deps.x?.y` (one missing `?.` made ten files red). `when` refuses before the handler runs, so a fake bundle needs the member
+  `when` looks at (`tabs.open`), and a check that came before the bundle check (`start_design`: brief, kind) belongs in `off(tool, input)`.
 - **`tools/split-by-feature.mjs --write-caps` acts on every file**, not on the one that shrank: it also adds and drops entries,
   so afterwards no capped file has room to grow.
 - **"Exports only X" or "grep finds imports only"**: run the grep first. `runs` of ui/server.mjs is read by about 130 test files,
