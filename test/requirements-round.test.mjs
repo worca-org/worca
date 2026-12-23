@@ -599,3 +599,38 @@ test("A6.1 §9 (Prompts): an imported feature's round 1 prompt has the import li
     + '| # Comments on SHOP-124\n|\n| **Ann Example** · 21 Oct 2026\n| Warehouse confirms items are picked per parcel.\n\n'), block('attachments'));
   assert.ok(block('attachments').includes('partial-cancel-flow.pdf (PDF, 1.2 MB): being downloaded from SHOP-124; known by name only.'));
 });
+
+// ── Ask more: an open-ended follow-up round the product owner asks for after the interview finished ─────────
+test('roundPromptParts with askMore: the follow-up line plus the ask-more line', () => {
+  const { changing } = roundPromptParts({ feature: A2_FEATURE(), turns: A2_TURNS, round: 7, askMore: true });
+  assert.ok(changing.includes("This is a follow-up round, outside the interview's round count."));
+  assert.ok(changing.includes('The product owner finished the interview and asked for more questions: ask only what is still unclear or assumed '
+    + '(open assumptions, open questions, gaps in the criteria), at most 3 questions. Set "done" only if nothing is worth asking.'));
+  assert.doesNotMatch(changing, /of at most 6|This is round|final round/);
+  assert.doesNotMatch(roundPromptParts({ feature: A2_FEATURE(), turns: A2_TURNS, round: 7, askMore: true, final: true }).changing, /asked for more questions: ask only/);
+});
+
+test('roundPromptParts without askMore is unchanged', () => {
+  const args = { feature: A2_FEATURE(), turns: A2_TURNS, round: 2 };
+  assert.deepEqual(roundPromptParts({ ...args, askMore: false }), roundPromptParts(args));
+  assert.equal(buildRoundPrompt({ ...args, context: 'Terms: order', askMore: false }), A2_ROUND_TEXT);
+  assert.doesNotMatch(roundPromptParts({ ...args, followUp: [{ id: 'A-4', text: 'x' }] }).changing, /asked for more questions/);
+});
+
+test('threadText: an ask-more followup turn writes one line; an empty non-ask-more followup writes none', () => {
+  const ask = threadText([{ id: 1, kind: 'followup', payload: { assumptions: [], askMore: true } }]);
+  assert.equal(ask, 'The product owner asked Worca for more questions.');
+  assert.equal(threadText([{ id: 1, kind: 'followup', payload: { assumptions: [] } }]), '(nothing yet: this is the first round)');
+});
+
+test('mockRoundReply askMore: spec {} criteria [] assumptions [], one question, done false; applyRound accepts it; final wins', () => {
+  const feature = { id: 'f', title: 't', description: 'd', rounds: 6, spec: base() };
+  const m = mockRoundReply(feature, false, { askMore: true });
+  assert.deepEqual([m.spec, m.criteria, m.assumptions, m.done], [{}, [], [], false]);
+  assert.deepEqual(m.questions.map((x) => x.id), ['more-1']);
+  const applied = applyRound(feature.spec, m, { criteriaSeq: 2, assumptionSeq: 2, final: false });
+  assert.deepEqual([applied.questions.map((x) => x.id), applied.done], [['more-1'], false]);
+  assert.deepEqual(applied.spec.criteria, feature.spec.criteria);
+  assert.equal(mockRoundReply(feature, true, { askMore: true }).done, true);
+  assert.equal(mockRoundReply(feature, false, { askMore: true, followUp: [{ id: 'A-1', text: 'x' }] }).questions[0].id, 'replace-a-1');
+});

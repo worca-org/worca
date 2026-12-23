@@ -19,6 +19,8 @@ import { START_AGAIN_TEXT } from './feature-pull/run-flow.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { whoInterviews, recommendationNote, defaultLine, fallbackLine, harnessLine, otherHarnessPrivacy, modelButton, modelDialog, switchConfirm, choiceBox,
   briefRefreshDialog, stepMeta, stepNotices, costDialog, costWord, totalCostWord } from './requirements-model.mjs';
+import { SPEC_TABS, parseFeatureParam, featureHash, finishKey, pageStage, stageBadge, railTitle, startNote, stepperSteps, stepperWanted, setStepperWanted, followUpLabel, optionOrder,
+  interviewSummary, answerLine, specHint, tabBadge, fileState } from './requirements-layout.mjs';
 import {
   ATTACH_BINARY, ATTACH_TEXT_EXT, extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer, REQ_ATTACH, reqLimits,
 } from './attach-files.mjs';
@@ -34,8 +36,6 @@ const FILTERS = Object.freeze([
 const NOTE_CLAMP = 200;   // a start's note longer than this is clamped in the runs list, with Show more
 const SECTIONS = [['goal', 'Goal'], ['actors', 'Actors'], ['flow', 'Main flow'], ['edgeCases', 'Edge cases'],
   ['rules', 'Business rules'], ['outOfScope', 'Out of scope'], ['openQuestions', 'Open questions']];
-// The long lists the spec card folds behind one link.
-const FOLDED = ['flow', 'edgeCases', 'rules', 'outOfScope'];
 const KEYS = ['A', 'B', 'C', 'D'];
 const MAX_ROUNDS = 6;
 // The Product brief's four sections (A7 D2) and an area's status badge.
@@ -73,6 +73,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICONS = Object.freeze({
   pencil: [['path', { d: 'M4 20h4L19 9l-4-4L4 16v4z' }], ['path', { d: 'M13.5 6.5l4 4' }]],
   plus: [['path', { d: 'M12 5v14M5 12h14' }]],
+  back: [['path', { d: 'M19 12H5M11 6l-6 6 6 6' }]],
+  chevronDown: [['path', { d: 'M6 9.5l6 6 6-6' }]],
+  chevronUp: [['path', { d: 'M6 14.5l6-6 6 6' }]],
   remove: [['path', { d: 'M7 7l10 10M17 7L7 17' }]],
   check: [['path', { d: 'M5 12.5l4.5 4.5L19 7.5' }]],
   circle: [['circle', { cx: 12, cy: 12, r: 7.5 }]],
@@ -262,6 +265,8 @@ const isLocked = (f) => isWorking(f) || f.status === 'archived';
 const measureText = (measure) => `Measure: ${measure}`;
 
 export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
+  // With site data blocked, reading localStorage itself throws: a null store sends stepperWanted to its memo.
+  const storage = deps.storage || (() => { try { return globalThis.localStorage; } catch { return null; } })();
   const route = deps.route || ((p) => { location.hash = p ? `#requirements/${p}` : '#requirements'; });
   let param = '';
   let seqShown = null;
@@ -271,6 +276,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   let revDraft = null;       // that card's unsent answers, as `draft`
   let editing = null;        // the section open in its editor
   let current = null;        // the feature page on screen: { f, turns }, for a repaint without a fetch
+  let countEl = null;        // the rail's n of 6 (a live region): one node per feature, its text changed in place
+  let statusEl = null;       // the header's status badge (a live region): one node per feature, text and tone changed in place (I-15)
   let focusNext = null;      // the data-ui field the next feature paint focuses (a field just opened)
   let targets = { projects: [], workspaces: [] };
   let filter = 'open';      // the list's filter tab (FILTERS), kept across repaints and visits
@@ -299,6 +306,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   let focusLater = null;     // a data-ui to focus once it is on screen, while the focus is lost (a round sent)
   let relook = null;         // New feature's look line, said again when git appears or goes missing
   let carry = null;          // { param, text }: a create's message that the page it routes to says (A8 filesNotStored)
+  let finishSeen = null;     // { seq, key }: the round that finished the interview, as the last paint saw it (null before a feature's first paint)
   let readingEl = null;      // the feature page's "Reading N files…" role=status line, kept across paints (A8 D2)
   // A8 (board 16): the Files card. Per file id its open editor text, ask text, Show all and history fold; per owner key
   // ('feature:<seq>') the last pick's refusals. The live nodes are kept across paints so they speak once (role=alert /
@@ -328,7 +336,6 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const reportBack = new Map();   // A6 D15: seq → the Report back switch (on unless switched off)
   let workflowsFailed = false;     // GET /api/workflows failed: Auto only, and the card says so
   const assumePosting = new Set(); // assumption ids whose Confirm / Reject POST is in flight
-  const pickPosting = new Set();   // file ids whose Files for the run chip PATCH is in flight (board 18)
   // A3 (boards 22–25): Feature chat. Whether the panel is open, per feature for the page session (D2); the chat as last fetched
   // (GET …/helper, or null); the composer's unsent text, its focus cap (Help me answer), the control that opened the panel
   // (Escape, Close and Back give the focus back to it), the last refusal and a spent budget; the drafts applied to the question
@@ -350,11 +357,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   let viewGen = 0;   // bumped on each visit to another feature: a reply from an earlier visit (A, B, back to A) is dropped
   let helperGen = 0;   // who owns the helperBusy guard: show() on another feature bumps it, so a late call cannot release a guard it no longer holds
   let helperReloads = 0;
-  function freshHelperUi() { return { text: '', focus: null, opener: null, error: null, budget: false }; }
+  function freshHelperUi() { return { text: '', focus: null, from: null, opener: null, error: null, budget: false }; }
   // Unsaved input of the feature page, kept across repaints (read from the DOM before a rebuild, put back after).
   let ui = freshUi();
   function freshUi() {
-    return { editVals: null, crit: '', critOpen: false, orientOpen: false, moreOpen: false, menu: null, decideMore: false, specTab: 'draft', notesOpen: new Set() };
+    return { editVals: null, crit: '', critOpen: false, orientOpen: false, menu: null, specTab: 'draft', notesOpen: new Set(),
+      tab: 'overview', roundsOpen: false, wfAll: false, fileOpen: new Set() };
   }
 
   if (subEl) subEl.textContent = 'Define a feature with Worca before anything is built. Nothing runs until you start it.';
@@ -398,10 +406,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   async function show(p = '') {
     param = String(p || '');
     syncExportInert();   // back from another view: the page is inert again only while a sheet is still open
-    const m = /^feature\/(?:FEAT-)?(\d+)$/.exec(param);
-    const next = m ? Number(m[1]) : null;
+    const parsed = parseFeatureParam(param);
+    const next = parsed ? parsed.seq : null;
     if (next !== seqShown) {
-      draft = null; revising = null; revDraft = null; editing = null; current = null; ui = freshUi(); focusLater = null; readingEl = null;
+      draft = null; revising = null; revDraft = null; editing = null; current = null; ui = freshUi(); focusLater = null; readingEl = null; statusEl = null; countEl = null; finishSeen = null;
       for (const map of [fileUi, fileMsgs, fileMsgList, fileNodes, refusalEls, fileWas, droppedKeys]) map.clear();
       filesLive = null;
       helperData = null; helperUi = freshHelperUi(); helperApplied.clear(); helperNodes.clear(); helperTails.clear(); helperLog = null; helperWaitEl = null; helperNewest = null;
@@ -410,6 +418,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       exportDone = null; exportDoneEl = null;
     }
     seqShown = next;
+    if (parsed) ui.tab = parsed.tab;
     const b = /^brief\/(project|workspace)\/([^/]+)$/.exec(param);
     const nextBrief = b ? { scopeType: b[1], scopeKey: decodeKey(b[2]) } : null;
     // leaving a shown brief (to the list, a feature, another brief): a dialog opened on it closes with it
@@ -1572,7 +1581,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         files.length ? h('ul', { class: 'req-brief-files' }, ...files.map((p) => h('li', { text: p }))) : null));
   }
 
-  // ---- the feature page (board Interview.dc.html): header, the conversation left, Ready + spec right ----
+  // ---- the feature page (board Interview.dc.html): header, then the .req-body: the stage tabs and cards ----
 
   // Every round with its number, questions, note and the latest answers given (a revision supersedes).
   function roundsOf(turns) {
@@ -1585,92 +1594,146 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     }));
   }
 
-  // The question card: the pending round (recommended answers preselected), or with `revise` an earlier
-  // round prefilled from its latest answers (design D12), posted as a revision of that round.
+  // A draft of the question card: the picks, the typed answers, Worca's drafts and `qi`, the question on screen. Nothing is preselected
+  // (D-4); a revision starts from the answers already given.
+  function newDraft(round, revise) {
+    const d = { roundTurnId: round.turnId, picks: {}, texts: {}, drafted: {}, qi: 0 };
+    if (revise) {
+      for (const q of round.questions) {
+        const a = round.given && round.given.get(q.id);
+        if (a && a.answer) { if (q.options.includes(a.answer)) d.picks[q.id] = a.answer; else d.texts[q.id] = a.answer; }
+      }
+    }
+    return d;
+  }
+  const isAnswered = (d, q) => !!(d.picks[q.id] || d.texts[q.id]);
+  /** The data-ui of the option that takes the focus on question `i`: the checked one, else the first one shown. */
+  function optionKey(round, d, i) {
+    const q = round.questions[i];
+    const shown = optionOrder(q);
+    const on = shown.find((o) => d.picks[q.id] === o && !d.texts[q.id]) ?? shown[0];
+    return `q-${round.turnId}-${i}-${q.options.indexOf(on)}`;
+  }
+
+  /** The amber card while there is nothing to answer (Worca thinking or looking, or an Ask more that failed): its head only, and Finish now after an error. */
+  function questionShell(f, open) {
+    return h('div', { class: 'req-qcard' },
+      h('div', { class: 'req-qcard-head' }, h('p', { class: 'req-qeyebrow', text: 'Questions' })),
+      open && f.lastError ? h('div', { class: 'req-qfoot' },
+        h('button', { type: 'button', class: 'link-btn req-finish', onclick: () => act(async () => { await api('POST', `/api/requirements/${f.seq}/finish`, {}); await paint(); }) }, 'Finish now'))
+        : null);
+  }
+
+  // The question card: one question at a time of the pending round, or with `revise` an earlier round prefilled from its latest answers
+  // (design D12), posted as a revision of that round. Next and Submit are aria-disabled until the question (every question) has an answer.
   function questionCard(f, round, { revise = false } = {}) {
+    const qs = round.questions;
+    if (!qs.length) return questionShell(f, false);
     let d = revise ? revDraft : draft;
     if (!d || d.roundTurnId !== round.turnId) {
-      d = { roundTurnId: round.turnId, picks: {}, texts: {}, drafted: {} };
-      for (const q of round.questions) {
-        const a = revise && round.given ? round.given.get(q.id) : null;
-        if (a && a.answer) { if (q.options.includes(a.answer)) d.picks[q.id] = a.answer; else d.texts[q.id] = a.answer; }
-        else if (q.recommended) d.picks[q.id] = q.recommended;
-      }
+      d = newDraft(round, revise);
       if (revise) revDraft = d; else draft = d;
     }
     if (!d.drafted) d.drafted = {};
     if (!revise) applyHelperDrafts(round, d);   // A3 D6: Worca's drafts, on the pending card only
-    const count = h('span', { class: 'qanswered' });
-    const recount = () => {
-      const n = round.questions.filter((q) => d.picks[q.id] || d.texts[q.id]).length;
-      count.textContent = `${n} of ${round.questions.length} answered`;
-    };
-    const answers = () => round.questions.map((q) => (d.texts[q.id] ? { id: q.id, text: d.texts[q.id] }
-      : d.picks[q.id] ? { id: q.id, option: d.picks[q.id] } : null)).filter(Boolean);
+    const qi = Math.min(Math.max(Number(d.qi) || 0, 0), qs.length - 1);
+    d.qi = qi;
+    const q = qs[qi];
+    const last = qi === qs.length - 1;
+    const canNext = () => (last ? qs.every((x) => isAnswered(d, x)) : isAnswered(d, q));
+    const answers = () => qs.map((x) => (d.texts[x.id] ? { id: x.id, text: d.texts[x.id] }
+      : d.picks[x.id] ? { id: x.id, option: d.picks[x.id] } : null)).filter(Boolean);
     const post = (extra) => act(async () => {
       await api('POST', `/api/requirements/${f.seq}/answers`, { roundTurnId: round.turnId, ...extra, answers: answers() });
       // a revision sent: the focus goes back to that round's Change, as soon as it is on screen again
       if (revise) { revDraft = null; revising = null; focusLater = `change-${round.turnId}`; } else draft = null;
       await paint();
     });
-    const foot = revise
-      ? [h('button', { type: 'button', class: 'btn btn-sm req-revise-cancel',
-        onclick: () => { revising = null; revDraft = null; focusNext = `change-${round.turnId}`; redraw(); } }, 'Cancel'),
-        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => post({}) }, 'Submit changes')]
-      : [h('button', { type: 'button', class: 'btn btn-sm req-finish', onclick: () => act(async () => { await api('POST', `/api/requirements/${f.seq}/finish`, {}); await paint(); }) }, 'Finish now'),
-        h('button', { type: 'button', class: 'btn btn-sm req-skip', onclick: () => post({ useRecommended: true }) }, 'Skip, use recommended'),
-        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => post({}) }, 'Submit')];
-    const panel = h('div', { class: `qpanel req-q${revise ? ' req-revise' : ''}` },
-      h('div', { class: 'qpanel-head' }, h('b', { text: revise ? `Change round ${round.n}` : 'Your turn' }),
-        h('span', { class: 'qcount', text: plural(round.questions.length, 'question') }), stepMetaEl(round.turn, undefined, ' req-step-meta-head')),
+    const go = (i, to = optionKey(round, d, i)) => { d.qi = i; focusNext = to; redraw(); };
+    const shown = optionOrder(q);
+    const buttons = shown.map((o, pos) => h('button', { type: 'button', class: 'qopt', role: 'radio', 'data-key': KEYS[pos], 'data-ui': `q-${round.turnId}-${qi}-${q.options.indexOf(o)}`,
+      'aria-checked': 'false', tabindex: '-1' },
+    h('span', { class: 'qopt-txt', text: o }), o === q.recommended ? h('span', { class: 'qrec', text: 'Recommended' }) : null));
+    const free = h('input', { class: 'qfree', type: 'text', value: d.texts[q.id] || '', placeholder: 'Or write your own answer…', 'data-ui': `qfree-${round.turnId}-${qi}`,
+      'aria-label': `Your own answer to: ${q.question}` });
+    // A3 D6: Worca's draft: the chip after the options row (the options are buttons: no button inside one), its × and its why
+    const why = !revise && d.drafted[q.id] != null ? draftWhy(d.drafted[q.id], q.id) : '';
+    const chip = revise ? null : h('div', { class: 'req-help-drafted-row', hidden: d.drafted[q.id] == null },
+      // the × is the remove icon (no glyph as an icon, ui-design-language)
+      h('span', { class: 'req-help-drafted' }, 'drafted by Worca',
+        h('button', { type: 'button', class: 'req-help-drafted-x', 'aria-label': `Clear Worca's draft for question ${qi + 1}`, 'data-ui': `undraft-${round.turnId}-${qi}`,
+          onclick: () => {   // back to no pick: the answer was Worca's
+            delete d.drafted[q.id];
+            delete d.texts[q.id];
+            delete d.picks[q.id];
+            free.value = '';
+            sync();
+            (buttons[0] || free).focus();
+          } }, icon(ICONS.remove, { size: 12 }))),
+      why ? h('p', { class: 'hint req-help-draft-why', text: `Worca's draft: ${why}` }) : null);
+    const dots = qs.map((x, i) => h('button', { type: 'button', class: 'req-qdot', 'aria-label': `Question ${i + 1}`, 'aria-current': i === qi ? 'step' : null,
+      'data-ui': `q-dot-${round.turnId}-${i}`, onclick: () => go(i, `q-dot-${round.turnId}-${i}`) }));
+    const next = h('button', { type: 'button', class: 'btn btn-primary req-qnext', 'data-ui': 'q-next', 'aria-disabled': 'true',
+      onclick: () => { if (!canNext()) return; if (last) post({}); else go(qi + 1); } }, last ? (revise ? 'Submit changes' : 'Submit answers') : 'Next');
+    const sync = () => {
+      const picked = shown.findIndex((o) => !d.texts[q.id] && d.picks[q.id] === o);
+      buttons.forEach((b, k) => {
+        const on = k === picked;
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+        b.setAttribute('tabindex', on || (picked < 0 && k === 0) ? '0' : '-1');
+        b.classList.toggle('sel', on);
+      });
+      free.classList.toggle('has', !!d.texts[q.id]);
+      if (chip) chip.hidden = d.drafted[q.id] == null;
+      dots.forEach((b, i) => { if (isAnswered(d, qs[i])) b.setAttribute('data-answered', ''); else b.removeAttribute('data-answered'); });
+      next.setAttribute('aria-disabled', canNext() ? 'false' : 'true');
+    };
+    // picking or typing by hand removes the mark (D6); the arrow keys move the pick (D-18), no server write happens on a pick
+    const choose = (o) => { d.picks[q.id] = o; delete d.texts[q.id]; delete d.drafted[q.id]; free.value = ''; sync(); };
+    buttons.forEach((b, k) => {
+      b.addEventListener('click', () => choose(shown[k]));
+      b.addEventListener('keydown', (e) => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const to = (k + step + buttons.length) % buttons.length;
+        choose(shown[to]);
+        buttons[to].focus();
+      });
+    });
+    free.addEventListener('input', () => { const v = free.value.trim(); if (v) { d.texts[q.id] = v; delete d.picks[q.id]; } else delete d.texts[q.id]; delete d.drafted[q.id]; sync(); });
+    const back = h('button', { type: 'button', class: 'btn btn-quiet', 'data-ui': 'q-back', disabled: qi === 0, onclick: () => go(qi - 1) }, icon(ICONS.back, { size: 14 }), 'Back');
+    const [footL, footR] = revise
+      ? [[back], [h('button', { type: 'button', class: 'btn btn-sm req-revise-cancel',
+        onclick: () => { revising = null; revDraft = null; focusNext = `change-${round.turnId}`; redraw(); } }, 'Cancel'), next]]
+      : [[back, h('button', { type: 'button', class: 'link-btn req-help-ask', 'data-ui': `help-${round.turnId}-${qi}`, 'aria-describedby': `qtext-${round.turnId}-${qi}`,
+        onclick: () => helpMeAnswer(f, round, q, qi) }, 'Help me answer')],
+      [h('button', { type: 'button', class: 'link-btn req-finish', onclick: () => act(async () => { await api('POST', `/api/requirements/${f.seq}/finish`, {}); await paint(); }) }, 'Finish now'),
+        h('button', { type: 'button', class: 'btn req-skip', onclick: () => post({ useRecommended: true }) }, 'Skip, use recommended'),
+        next]];
+    const followUp = Array.isArray(round.turn && round.turn.payload && round.turn.payload.followUp);
+    const roundNo = Math.min(Number(round.n) || 1, MAX_ROUNDS);
+    const head = h('div', { class: 'req-qcard-head' },
+      h('p', { class: 'req-qeyebrow', text: revise ? `Change round ${round.n}` : 'Questions' }),
+      !revise && !followUp
+        ? h('span', { class: 'req-qrounds', 'aria-hidden': 'true' }, ...Array.from({ length: MAX_ROUNDS }, (_, i) => h('i', { class: 'req-qround', 'data-s': i + 1 < roundNo ? 'done' : i + 1 === roundNo ? 'current' : null })))
+        : null,
+      revise ? null : h('span', { class: 'hint', text: followUp ? 'Follow-up round' : `Round ${roundNo} of ${MAX_ROUNDS} at most` }),
+      h('div', { class: 'req-qdots', role: 'group', 'aria-label': 'Questions' }, ...dots),
+      h('span', { class: 'req-qcount', text: `Question ${qi + 1} of ${qs.length}` }),
+      stepMetaEl(round.turn, undefined, ' req-step-meta-head'));
+    const qtext = h('div', { class: 'qtext', id: `qtext-${round.turnId}-${qi}` }, h('span', { class: 'qn', text: String(qi + 1) }), q.question);
+    const block = h('div', { class: 'qblock' }, qtext,
+      // A8 (board 16): a question that came from a file names it before its why
+      q.why || q.source ? h('div', { class: 'hint req-why' }, q.source ? h('span', { class: 'req-why-src', text: `From ${q.source}: ` }) : null, q.why || '') : null,
       stepNotices(document, round.turn && round.turn.notices),
       round.note ? h('p', { class: 'hint req-q-note', text: round.note }) : null,
-      ...round.questions.map((q, i) => {
-        const buttons = q.options.map((o, k) => h('button', { type: 'button', class: 'qopt', 'data-key': KEYS[k], 'data-ui': `q-${round.turnId}-${i}-${k}`,
-          'aria-pressed': d.picks[q.id] === o && !d.texts[q.id] ? 'true' : 'false' },
-          h('span', { class: 'qopt-txt', text: o }), o === q.recommended ? h('span', { class: 'qrec', text: 'Recommended' }) : null));
-        const free = h('input', { class: 'qfree', type: 'text', value: d.texts[q.id] || '', placeholder: 'Or type your own answer…', 'aria-label': `Your own answer to: ${q.question}` });
-        // A3 D6: Worca's draft: the chip after the options row (the options are buttons: no button inside one), its × and its why
-        const why = !revise && d.drafted[q.id] != null ? draftWhy(d.drafted[q.id], q.id) : '';
-        const chip = revise ? null : h('div', { class: 'req-help-drafted-row', hidden: d.drafted[q.id] == null },
-          // the × is the remove icon (no glyph as an icon, ui-design-language)
-          h('span', { class: 'req-help-drafted' }, 'drafted by Worca',
-            h('button', { type: 'button', class: 'req-help-drafted-x', 'aria-label': `Clear Worca's draft for question ${i + 1}`, 'data-ui': `undraft-${round.turnId}-${i}`,
-              onclick: () => {   // back to the recommended pick, not to "nothing picked"
-                delete d.drafted[q.id];
-                delete d.texts[q.id];
-                if (q.recommended) d.picks[q.id] = q.recommended; else delete d.picks[q.id];
-                free.value = '';
-                sync();
-                (buttons[Math.max(0, q.options.indexOf(q.recommended))] || buttons[0]).focus();
-              } }, icon(ICONS.remove, { size: 12 }))),
-          why ? h('p', { class: 'hint req-help-draft-why', text: `Worca's draft: ${why}` }) : null);
-        const sync = () => {
-          buttons.forEach((b, k) => { const on = !d.texts[q.id] && d.picks[q.id] === q.options[k]; b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.classList.toggle('sel', on); });
-          free.classList.toggle('has', !!d.texts[q.id]);
-          if (chip) chip.hidden = d.drafted[q.id] == null;
-          recount();
-        };
-        // picking or typing by hand removes the mark (D6)
-        buttons.forEach((b, k) => b.addEventListener('click', () => { d.picks[q.id] = q.options[k]; delete d.texts[q.id]; delete d.drafted[q.id]; free.value = ''; sync(); }));
-        free.addEventListener('input', () => { const v = free.value.trim(); if (v) { d.texts[q.id] = v; delete d.picks[q.id]; } else delete d.texts[q.id]; delete d.drafted[q.id]; sync(); });
-        queueMicrotask(sync);
-        const qtext = h('div', { class: 'qtext', id: `qtext-${round.turnId}-${i}` }, h('span', { class: 'qn', text: String(i + 1) }), q.question);
-        return h('div', { class: 'qblock' },
-          // A3 D1: Help me answer, on the pending round's questions only (not on an earlier round being changed)
-          revise ? qtext : h('div', { class: 'req-qhead' }, qtext, h('button', { type: 'button', class: 'link-btn req-help-ask', 'data-ui': `help-${round.turnId}-${i}`, 'aria-describedby': `qtext-${round.turnId}-${i}`,
-            onclick: () => helpMeAnswer(f, round, q, i) }, 'Help me answer')),
-          // A8 (board 16): a question that came from a file names it before its why
-          q.why || q.source ? h('div', { class: 'hint req-why' }, q.source ? h('span', { class: 'req-why-src', text: `From ${q.source}: ` }) : null, q.why || '') : null,
-          h('div', { class: 'qopts' }, ...buttons), chip, free);
-      }),
-      h('div', { class: 'qpanel-foot' }, count, ...foot));
-    recount();
-    return panel;
+      h('div', { class: 'qopts', role: 'radiogroup', 'aria-labelledby': `qtext-${round.turnId}-${qi}` }, ...buttons), chip, free);
+    const card = h('div', { class: `req-qcard req-q${revise ? ' req-revise' : ''}` }, head, block, h('div', { class: 'req-qfoot' }, h('div', { class: 'req-qfoot-l' }, ...footL), h('div', { class: 'req-qfoot-r' }, ...footR)));
+    sync();
+    return card;
   }
 
-  // Earlier rounds: one card, each answered question with its latest answer, a Change per round (D12).
-  // The round waiting for answers is the question card instead.
   /** The right-aligned "<model label> on <Harness> · <cost>" of a step; null when nothing is known of it. */
   function stepMetaEl(item, opts, extra = '') {
     const words = stepMeta(item, opts);
@@ -1678,22 +1741,28 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   }
   /** A look that shows as a row (9c D17): every orientation turn but the ones skipped for the brief, the switch, no git or no repo. */
   const looksAsRow = (t) => t.kind === 'orientation' && !['brief', 'off', 'no-git', 'no-repo'].includes(t.payload && t.payload.skipped);
-  /** "Show what it found": opens the folded Code look card (or the What Worca knows card, which carries the look with a brief) and scrolls to it. */
+  /** "Show what it found": opens the rounds panel, which holds the folded Code look card (or the What Worca knows card, which carries the look with a brief), and scrolls to it. */
   function showLook() {
     const folded = host.querySelector('.req-orient');
     if (folded) folded.open = true;   // the paint reads the fold's state off the page
     ui.orientOpen = true;
+    ui.roundsOpen = true;
     redraw();
     const card = host.querySelector('.req-orient, [data-ui="knows"]');
     if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest' });
   }
-  /** The code look as a step (board 5): its title with the file count, what ran it, the summary's first sentence, Show what it found. */
-  function lookRow(t) {
+  /** The code look as a step (board 5): its title with the file count, what ran it, the summary's first sentence, Show what it found.
+   *  `again`: the newest look carries Look again, unless code looks are switched off. */
+  function lookRow(f, t, again) {
     const p = t.payload || {};
     const nFiles = Array.isArray(p.files) ? p.files.length : 0;
     const first = p.skipped ? '' : firstSentence(p.summary);
     return h('div', { class: 'req-step req-step-look', 'data-look': t.id },
-      h('div', { class: 'req-round-head' }, h('span', { class: 'req-round-n', text: nFiles ? `Code look · ${plural(nFiles, 'file')}` : 'Code look' }), stepMetaEl(t)),
+      h('div', { class: 'req-round-head' }, h('span', { class: 'req-round-n', text: nFiles ? `Code look · ${plural(nFiles, 'file')}` : 'Code look' }),
+        again && !(f.brief && f.brief.lookAtCode === false)
+          ? h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'look-again-row', 'data-needs-git': true, disabled: isLocked(f), onclick: () => postLook(f) }, 'Look again')
+          : null,
+        stepMetaEl(t)),
       stepNotices(document, t.notices),
       first ? h('p', { class: 'req-step-first', text: first }) : null,
       first ? h('button', { type: 'button', class: 'link-btn', 'data-ui': 'look-show', onclick: showLook }, 'Show what it found') : null);
@@ -1705,23 +1774,21 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     return h('p', { class: 'hint req-step req-step-switch', text:
       `You switched this feature to ${t.modelLabel || p.model} on ${engineLabel(p.engine || 'claude')}${at ? ` · ${at}` : ''}` });
   }
-  function earlierRounds(f, rounds, turns = []) {
+  /** One finished round: its number (or Follow-up), Change, the questions with their latest answers. `assumedTo`: the newest round that
+   *  finished the interview; a question left open in a round up to it was left to Worca's assumptions. */
+  function roundRow(f, r, assumedTo) {
     const open = !isLocked(f);
-    const shown = rounds.filter((r) => !(f.pending && r.turnId === f.pending.turnId));
-    const steps = [
-      ...shown.map((r) => ({ id: r.turnId, el: roundRow(f, r, open) })),
-      ...turns.filter(looksAsRow).map((t) => ({ id: t.id, el: lookRow(t) })),
-      ...turns.filter((t) => t.kind === 'model' && t.payload && t.payload.model).map((t) => ({ id: t.id, el: switchRow(t) })),
-    ].sort((a, b) => a.id - b.id);
-    if (!steps.length) return null;
-    return h('section', { class: 'card req-rounds' }, h('h3', { text: shown.length ? 'Earlier rounds' : 'Steps' }), ...steps.map((s) => s.el));
-  }
-  function roundRow(f, r, open) {
+    const followUp = Array.isArray(r.turn && r.turn.payload && r.turn.payload.followUp);
     return h('div', { class: 'req-round', 'data-round': r.turnId },
-        h('div', { class: 'req-round-head' }, h('span', { class: 'req-round-n', text: `Round ${r.n}` }),
+        h('div', { class: 'req-round-head' }, h('span', { class: 'req-round-n', text: followUp ? 'Follow-up' : `Round ${r.n}` }),
           open && r.questions.length && revising !== r.turnId
             ? h('button', { type: 'button', class: 'hint req-link req-change', 'data-ui': `change-${r.turnId}`, 'aria-label': `Change round ${r.n}`,
-              onclick: () => { revising = r.turnId; revDraft = null; focusNext = `q-${r.turnId}-0-0`; redraw(); } }, 'Change')
+              onclick: () => {
+                revising = r.turnId;
+                revDraft = newDraft(r, true);
+                focusNext = optionKey(r, revDraft, 0);
+                redraw();
+              } }, 'Change')
             : null, stepMetaEl(r.turn)),
         stepNotices(document, r.turn && r.turn.notices),
         r.note ? h('p', { class: 'hint req-round-note', text: r.note }) : null,
@@ -1729,7 +1796,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           const a = r.given.get(q.id);
           return h('div', { class: 'req-round-q' },
             h('div', { class: 'req-round-qt', text: q.question }),
-            h('div', { class: 'req-round-answer' }, a ? `→ ${a.answer}` : 'Not answered',
+            h('div', { class: 'req-round-answer' }, a ? `→ ${a.answer}` : r.turnId <= assumedTo ? 'Left as an assumption' : 'Not answered',
               a && a.recommended ? ' ' : null, a && a.recommended ? h('code', { text: 'recommended' }) : null));
         }));
   }
@@ -1753,31 +1820,90 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     return readingEl;
   }
 
-  function conversation(f, turns, rounds, moved = null) {
+  // The Questions area of the feature page: the current part (the question card, its amber shell while Worca works, or the Questions done
+  // bar), then the Earlier rounds bar while interviewing, then the rounds panel when it is open.
+  function questionsArea(f, turns, rounds) {
     const working = isWorking(f);
     const open = !isLocked(f);
+    const stage = pageStage(f, turns);
+    const interviewing = stage === 'interviewing';
     let rev = null;
     if (revising != null) {
       rev = rounds.find((r) => r.turnId === revising && r.questions.length) || null;
       if (!rev) { revising = null; revDraft = null; }
     }
-    const hasStarts = (f.starts || []).length > 0;
-    // The current card: a round being changed, the pending round, Ready to build, or Decide (A2 §5).
-    const card = !open ? null
-      : rev ? questionCard(f, rev, { revise: true })
-        : f.pending ? questionCard(f, { ...f.pending, n: rounds.find((r) => r.turnId === f.pending.turnId)?.n, turn: rounds.find((r) => r.turnId === f.pending.turnId)?.turn })
-          : buildCardShown(f) ? buildCard(f)
-            : f.state === 'decide' || decideNeeded(f) ? decideCard(f)
-              : null;
-    return h('div', { class: 'req-left' },
-      hasStarts ? runsCard(f) : null,
-      hasStarts && (f.changedSinceStart || []).length ? changedNotice(f) : null,
+    const pendingRound = f.pending ? rounds.find((r) => r.turnId === f.pending.turnId) : null;
+    const rows = roundRows(f, rounds, turns);
+    // an archived feature shows the done bar only once its interview had finished
+    const unfinishedArchive = stage === 'archived' && finishKey(turns) === null;
+    const part = open && rev ? questionCard(f, rev, { revise: true })
+      : open && interviewing && f.pending ? questionCard(f, { ...f.pending, n: pendingRound?.n, turn: pendingRound?.turn })
+        : interviewing ? questionShell(f, open)
+          : stage !== 'archived' || finishKey(turns) !== null ? doneBar(f, rounds, turns) : null;
+    return h('div', { class: 'req-questions' },
       f.status === 'archived' ? h('p', { class: 'hint req-note', text: 'This feature is archived. Restore it to continue.' }) : null,
       readingLine(f) || (working ? h('p', { class: 'hint req-working', text: f.status === 'looking' ? 'Worca is doing the code look…' : 'Worca is thinking…' }) : null),
       open && f.lastError ? errorBlock(f, turns, rounds) : null,
-      card,
-      moved,   // A3 D2: Ready to start?, Files and Spec, while Feature chat takes the right column
-      earlierRounds(f, rounds, turns),
+      part,
+      // the panel always holds What Worca knows or the code look box, so the toggle shows even before any step
+      interviewing || unfinishedArchive ? earlierBar(rows, turns) : null,
+      ui.roundsOpen ? roundsPanel(f, rows, turns) : null);
+  }
+
+  /** The Questions done bar (D-6): the toggle for the rounds panel and the one follow-up button, as siblings. */
+  function doneBar(f, rounds, turns) {
+    const sum = interviewSummary(Number(f.rounds) || 0, turns);
+    const costed = turns.filter((t) => t.kind === 'round' || t.kind === 'orientation');
+    const cost = totalCostWord(sum.costUsd, { unknownSteps: costed.filter((t) => t.costKind === 'unknown').length, anyEstimated: costed.some((t) => t.costKind === 'estimated') });
+    const label = followUpLabel(f.unaskedRejections || [], askableFiles(f).map((a) => a.name));
+    const lastRound = rounds.at(-1);
+    const nothingMore = !!lastRound && lastRound.turn.payload.askMore === true && !lastRound.questions.length;
+    return h('div', { class: 'req-qdone' },
+      h('div', { class: 'req-qbar', 'data-done': '' },
+        roundsToggle(icon(ICONS.check, { size: 16, width: 2.4 }), h('b', { text: 'Questions done' }),
+          h('span', { class: 'req-qbar-sum', text: `${plural(sum.rounds, 'round')} · ${plural(sum.answers, 'answer')} · ${cost}` })),
+        h('button', { type: 'button', class: 'link-btn', 'data-ui': 'follow-up', disabled: isLocked(f) || starting,
+          onclick: () => act(async () => { await api('POST', `/api/requirements/${f.seq}/follow-up`, { askMore: true }); await paint(); }) }, label)),
+      nothingMore ? h('p', { class: 'hint req-note', text: 'Worca had nothing more to ask.' }) : null);
+  }
+
+  /** The Earlier rounds bar: the same toggle as the done bar, with what the latest finished round was answered. */
+  function earlierBar(rows, turns) {
+    const sum = interviewSummary(rows.shown.length, turns);
+    const line = rows.shown.length ? answerLine(rows.shown.at(-1)) : '';
+    return h('div', { class: 'req-qbar' },
+      roundsToggle(...(rows.shown.length
+        ? [h('span', { class: 'req-qbar-sum', text: `Earlier rounds · ${rows.shown.length} done · ${plural(sum.answers, 'answer')}` }),
+          line ? h('span', { class: 'req-qbar-line', text: line }) : null]
+        : [h('span', { class: 'req-qbar-sum', text: 'Steps so far' })])));
+  }
+
+  /** The full-row button that opens and closes the rounds panel. */
+  function roundsToggle(...kids) {
+    const on = ui.roundsOpen;
+    return h('button', { type: 'button', class: 'req-qbar-toggle', 'data-ui': 'rounds-toggle', 'aria-expanded': on ? 'true' : 'false', 'aria-controls': 'req-roundlist',
+      onclick: () => { ui.roundsOpen = !ui.roundsOpen; focusNext = 'rounds-toggle'; redraw(); } },
+    ...kids, h('span', { class: 'hint', text: on ? 'Hide' : 'Show answers' }), icon(on ? ICONS.chevronUp : ICONS.chevronDown, { size: 14 }));
+  }
+
+  /** What the rounds panel lists, oldest first: the finished rounds (the pending one is the question card), the code looks and the model switches. */
+  function roundRows(f, rounds, turns) {
+    const shown = rounds.filter((r) => !(f.pending && r.turnId === f.pending.turnId));
+    const looks = turns.filter(looksAsRow);
+    const assumedTo = Math.max(0, ...rounds.filter((r) => r.turn.payload && r.turn.payload.done === true).map((r) => r.turnId));
+    const steps = [
+      ...shown.map((r) => ({ id: r.turnId, make: () => roundRow(f, r, assumedTo) })),
+      ...looks.map((t) => ({ id: t.id, make: () => lookRow(f, t, t === looks.at(-1)) })),
+      ...turns.filter((t) => t.kind === 'model' && t.payload && t.payload.model).map((t) => ({ id: t.id, make: () => switchRow(t) })),
+    ].sort((a, b) => a.id - b.id);
+    return { shown, steps };
+  }
+
+  /** Every step so far (D-7): the round rows with Change, the code look with Look again, then What Worca knows or the code look box. */
+  function roundsPanel(f, rows, turns) {
+    return h('div', { class: 'card req-rounds req-roundlist', id: 'req-roundlist' },
+      rows.steps.length ? h('h3', { text: rows.shown.length ? 'Earlier rounds' : 'Steps' }) : null,
+      ...rows.steps.map((s) => s.make()),
       f.brief ? knowsCard(f, turns) : orientationBox(f, turns));
   }
 
@@ -1807,9 +1933,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
 
   // ---- Decide (board Decisions.dc.html, A2 D3/D4): Confirm / Reject per assumption, Confirm the N left,
   // and the follow-up round on the rejected ones not yet asked about ----
-  // The Confirm / Reject toggle of one assumption (Decide card and spec card): a role=group of two
-  // aria-pressed buttons; pressing the pressed one reopens it (A1). Both stay disabled while the POST runs,
-  // across a live repaint too, so a double click never posts twice. `prefix` keeps the data-ui unique.
+  // The Confirm / Reject toggle of one assumption (the spec card's Assumptions tab): a radiogroup of two radios (D-19). The arrow
+  // keys only move the focus; Space, Enter or a click checks, and checking the checked one reopens it (A1). Both stay disabled
+  // while the POST runs, across a live repaint too, so a double click never posts twice. `prefix` keeps the data-ui unique.
   function assumeToggle(f, a, { prefix = '', disabled = false, extraCls = '' } = {}) {
     const groupButtons = () => host.querySelectorAll(`[data-assume-toggle="${a.id}"] button`);
     const set = (status) => {
@@ -1823,68 +1949,30 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     };
     const btn = (label, status, cls, key) => {
       const on = a.status === status;
-      return h('button', { type: 'button', class: `${cls}${extraCls ? ` ${extraCls}` : ''}${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false',
+      return h('button', { type: 'button', role: 'radio', class: `${cls}${extraCls ? ` ${extraCls}` : ''}${on ? ' on' : ''}`, 'aria-checked': on ? 'true' : 'false',
+        tabindex: on || (a.status === 'open' && status === 'confirmed') ? '0' : '-1',
         'aria-label': `${label} ${a.id}`, 'data-ui': `${prefix}${key}-${a.id}`, disabled: disabled || assumePosting.has(a.id),
         onclick: () => set(on ? 'open' : status) }, label);
     };
-    return h('div', { class: 'seg seg-sm req-toggle', role: 'group', 'aria-label': `Decide ${a.id}`, 'data-assume-toggle': a.id },
+    const onKey = (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const radios = [...e.currentTarget.querySelectorAll('[role="radio"]')];
+      const to = radios[(radios.indexOf(e.target) + 1) % radios.length];
+      if (!to) return;
+      e.preventDefault();
+      to.focus();
+    };
+    return h('div', { class: 'seg seg-sm req-toggle', role: 'radiogroup', 'aria-label': `Decide ${a.id}`, 'data-assume-toggle': a.id, onkeydown: onKey },
       btn('Confirm', 'confirmed', 'req-yes req-confirm', 'confirm'), btn('Reject', 'rejected', 'req-no req-reject', 'reject'));
   }
 
   // A8 D8: the files to ask about, in upload order, once none of them is still being read: Worca starts the follow-up
   // itself when the read is done, and it takes them all then (the server asks only about files whose text the prompt
-  // carries). While one is read the Decide panel offers no file button.
+  // carries). While one is read the done bar offers no file button.
   const askableFiles = (f) => {
     const files = (f.attachments || []).filter((a) => a && (f.unaskedFiles || []).includes(a.id));
     return files.some((a) => a.status === 'reading') ? [] : files.filter((a) => a.status === 'done');
   };
-
-  function decideCard(f) {
-    const all = (f.spec && f.spec.assumptions) || [];
-    const waitingIds = f.unaskedRejections || [];
-    const fileNames = askableFiles(f).map((a) => a.name);
-    const post = (path, body) => act(async () => { await api('POST', `/api/requirements/${f.seq}/${path}`, body); await paint(); });
-    // One follow-up covers both (POST …/follow-up): "Ask about A-4 and b.pdf"; without files, A2's "Done, ask about A-4".
-    const askItems = [...waitingIds, ...fileNames];
-    const askLabel = fileNames.length
-      ? `Ask about ${askItems.length <= 2 ? joinAnd(askItems) : `${askItems[0]} and ${askItems.length - 1} more`}`
-      : `Done, ask about ${waitingIds[0]}${waitingIds.length > 1 ? ` and ${waitingIds.length - 1} more` : ''}`;
-    const askBtn = askItems.length ? h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'follow-up', onclick: () => post('follow-up', {}) }, askLabel) : null;
-    if (!all.length) {
-      const done = h('p', { class: 'hint req-note', text: 'The interview is done. Edit the spec on the right; every change is kept.' });
-      return askBtn ? h('section', { class: 'qpanel req-decide', 'aria-label': fileNames.length === 1 ? 'Ask about the new file' : 'Ask about the new files' },
-        done, h('div', { class: 'qpanel-foot' }, askBtn)) : done;
-    }
-    const open = all.filter((a) => a.status === 'open');
-    const waiting = all.filter((a) => a.status === 'rejected' && waitingIds.includes(a.id));
-    const rest = all.filter((a) => !open.includes(a) && !waiting.includes(a));
-    const rejected = all.filter((a) => a.status === 'rejected').length;
-    const row = (a) => h('div', { class: `req-arow ${a.status}`, 'data-decide': a.id },
-      h('code', { class: 'req-id', text: a.id }),
-      h('span', { class: 'req-arow-text', text: a.text }),
-      assumeToggle(f, a, { prefix: 'decide-' }));
-    return h('section', { class: 'qpanel req-decide', 'aria-label': 'Decide the assumptions' },
-      h('div', { class: 'qpanel-head' }, icon(ICONS.ask, { size: 17, width: 1.8 }), h('b', { text: 'Decide the assumptions' }),
-        h('span', { class: 'qcount', text: `${open.length} of ${all.length} left` })),
-      h('p', { class: 'hint req-decide-note', text: 'Worca filled these gaps itself. Confirm what is right, reject what is not: a rejected one is asked again in one short round.' }),
-      h('div', { class: 'req-arows' }, ...open.map(row), ...waiting.map(row), ...(ui.decideMore ? rest.map(row) : [])),
-      rest.length ? h('button', { type: 'button', class: 'hint req-link req-decide-more', 'aria-expanded': ui.decideMore ? 'true' : 'false', 'data-ui': 'decide-more',
-        onclick: () => { ui.decideMore = !ui.decideMore; focusNext = 'decide-more'; redraw(); } }, ui.decideMore ? 'Show fewer' : `Show the other ${rest.length}`) : null,
-      h('div', { class: 'qpanel-foot' },
-        h('span', { class: 'qanswered', text: `${all.length - open.length} decided · ${rejected} rejected` }),
-        open.length ? h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'confirm-all', onclick: () => post('assumptions', { confirmOpen: true }) },
-          `Confirm the ${open.length} left`) : null,
-        askBtn));
-  }
-
-  // Something to decide, from the data rather than the state (A2 D11): a started feature still decides its
-  // assumptions and asks about the rejected ones (the state there is `started`, never `decide`).
-  const decideNeeded = (f) => !f.pending && f.status === 'done'
-    && (((f.spec && f.spec.assumptions) || []).some((a) => a.status === 'open') || (f.unaskedRejections || []).length > 0
-      || askableFiles(f).length > 0);
-
-  // The Ready to build card is the current card: Ready, nothing to answer or change, not locked.
-  const buildCardShown = (f) => f.state === 'ready' && !isLocked(f) && !f.pending && revising == null;
 
   // ---- Ready to build (board Ready.dc.html, A2 D6): what Start does, the workflow and base branch ----
   // The choices of a feature, kept per seq; a feature already started defaults to its last start's.
@@ -1905,8 +1993,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const setupProjectDir = (f) => (f.scopeType === 'workspace'
     ? (targets.workspaces.find((w) => w.id === f.scopeKey)?.projectPaths || [])[0] || null : projectPath(f));
   const workflowName = (id) => (id === AUTO_WORKFLOW ? 'Auto' : (Array.isArray(workflows) && workflows.find((w) => w.id === id)?.name) || id);
-  // Repaint for a list that just arrived, only while the Ready to build card is on screen.
-  const redrawBuild = () => { if (current && host.querySelector('.req-build')) redraw(); };
+  // Repaint for a list that just arrived, only while the Start rail is on screen.
+  const redrawBuild = () => { if (current && host.querySelector('.req-rail-start')) redraw(); };
   // The workflow list, loaded once; the promise lets a Start pressed while it loads wait for the answer.
   function loadWorkflows() {
     if (workflows == null) {
@@ -1928,117 +2016,38 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   }
   // The workflow a start uses: the remembered choice, or Auto while the list could not be loaded (the card says so).
   const effectiveWorkflow = (c) => (workflowsFailed ? AUTO_WORKFLOW : c.workflowId || AUTO_WORKFLOW);
-  function buildChoices(f, c, chipBranch) {
-    const opt = (value, text) => h('option', { value, text });
-    const wfs = Array.isArray(workflows) ? workflows : [];
-    const wf = h('select', { id: 'req-build-wf', 'data-ui': 'build-workflow' }, opt(AUTO_WORKFLOW, 'Auto'), ...wfs.map((w) => opt(w.id, w.name || w.id)),
-      c.workflowId !== AUTO_WORKFLOW && !wfs.some((w) => w.id === c.workflowId) ? opt(c.workflowId, c.workflowId) : null);
-    wf.value = c.workflowId;
-    wf.addEventListener('change', () => { c.workflowId = wf.value || AUTO_WORKFLOW; redraw(); });
-    let branch;
+  // The Branch from field, opened from the rail's Branch from button: a project's branches (loaded when it opens), or for a
+  // workspace one text field for every project. `branchBtn` says the branch it names.
+  const branchLabel = (c) => `Branch from · ${c.sourceBranch || 'default'}`;
+  function branchField(f, c, branchBtn) {
     if (f.scopeType === 'workspace') {
-      branch = h('input', { type: 'text', id: 'req-build-branch', 'data-ui': 'build-branch', value: c.sourceBranch,
+      const input = h('input', { type: 'text', id: 'req-build-branch', 'data-ui': 'build-branch', value: c.sourceBranch,
         placeholder: "Branch for every project (empty: each project's default)", 'aria-label': 'Branch for every project' });
-      branch.addEventListener('input', () => { c.sourceBranch = branch.value.trim(); chipBranch.textContent = `Branch from · ${c.sourceBranch || 'default'}`; });
-    } else {
-      const list = branchLists.get(projectPath(f));
-      const known = list && list !== 'loading' ? list : { branches: [], current: null };
-      branch = h('select', { id: 'req-build-branch', 'data-ui': 'build-branch' },
-        opt('', known.current ? `Project default (${known.current})` : 'Project default'), ...known.branches.map((b) => opt(b, b)),
-        c.sourceBranch && !known.branches.includes(c.sourceBranch) ? opt(c.sourceBranch, c.sourceBranch) : null);
-      branch.value = c.sourceBranch;
-      branch.addEventListener('change', () => { c.sourceBranch = branch.value; redraw(); });
+      input.addEventListener('input', () => { c.sourceBranch = input.value.trim(); branchBtn.textContent = branchLabel(c); });
+      return input;
     }
-    return h('div', { class: 'req-build-choices' },
-      h('div', { class: 'req-build-field' }, h('label', { for: 'req-build-wf', text: 'Workflow' }), h('div', { class: 'select-wrap' }, wf),
-        workflowsFailed ? h('span', { class: 'hint warn req-build-warn', role: 'status', text: 'Could not load workflows; Auto is used.' }) : null),
-      h('div', { class: 'req-build-field' }, h('label', { for: 'req-build-branch', text: 'Branch from' }),
-        f.scopeType === 'workspace' ? branch : h('div', { class: 'select-wrap' }, branch)));
+    const opt = (value, text) => h('option', { value, text });
+    const list = branchLists.get(projectPath(f));
+    const known = list && list !== 'loading' ? list : { branches: [], current: null };
+    const branch = h('select', { id: 'req-build-branch', 'data-ui': 'build-branch', 'aria-label': 'Branch from' },
+      opt('', known.current ? `Project default (${known.current})` : 'Project default'), ...known.branches.map((b) => opt(b, b)),
+      c.sourceBranch && !known.branches.includes(c.sourceBranch) ? opt(c.sourceBranch, c.sourceBranch) : null);
+    branch.value = c.sourceBranch;
+    branch.addEventListener('change', () => { c.sourceBranch = branch.value; redraw(); });
+    return h('div', { class: 'select-wrap' }, branch);
   }
-  // ---- Files for the run (board 18, D14): a chip per feature file, then the brief's documents. A chip is the same setting
-  // as the file's switch on the Files card (a document's: Send with every run); the row is hidden with no files and no
-  // documents. A file Start would refuse (the server's `sendable: false`: a version Worca could not store, a body missing
-  // or not its size) cannot be switched on and says why in Start's words; switched on, it can still be left out. A file
-  // being read has no switch (D1): its chip waits. Names are text only.
+  // ---- Which files go with the run (board 18, D14): the Files card's send switches, in the Start rail. A file Start would refuse
+  // (the server's `sendable: false`: a version Worca could not store, a body missing or not its size) cannot be switched on and
+  // says why on its row; switched on, it can still be left out. A file being read has no switch (D1). Names are text only.
   const unsendable = (a) => a.sendable === false;
   const cannotGo = (name) => `${name} cannot go with the run: Worca could not open the stored file. Replace it, or leave it out of the run.`;
   // a brief document's switch is "Send with every run": it speaks of runs and of interviews
   const cannotGoDoc = (name) => `${name} cannot go with runs: Worca could not open the stored file. Replace it, or leave it out.`;
   // the Files card's failed line for a tracker file whose download failed or was refused: the server's words (A6.1 D10)
   const downloadSaid = (a) => (a.error.code === 'DOWNLOAD' ? `${String(a.error.message || '')} The interview lists it by name only.` : String(a.error.message || ''));
-  // the Build chip's line for such a file (copy Q3, the user's call): A8's "<name> cannot go with the run: …" with the download's own
-  // reason alone ("…: it did not answer within 2 minutes."), without the Files card's interview tail; a file a restart cut off
-  // (INTERRUPTED) has no reason of its own and keeps the server's sentence
-  const cannotGoDownload = (a) => `${a.name} cannot go with the run: ${a.error.reason ? `${String(a.error.reason)}.` : String(a.error.message || '')}`;
-  function filesForRun(f) {
-    const files = Array.isArray(f.attachments) ? f.attachments : [];
-    const docs = Array.isArray(f.briefDocuments) ? f.briefDocuments : [];
-    if (!files.length && !docs.length) return null;
-    const on = files.filter((a) => a.sendWithRun).length + docs.filter((a) => a.sendWithEveryRun).length;
-    const bad = [];
-    const chip = (a, doc) => {
-      const key = doc ? 'sendWithEveryRun' : 'sendWithRun';
-      const sel = !!a[key];
-      const reading = a.status === 'reading' || a.status === 'downloading';
-      const stuck = !reading && unsendable(a);
-      const why = stuck || reading ? `req-fpick-why-${a.id}` : null;
-      // a download that failed or was refused never had a stored file: say why with the download's reason
-      const noBody = !!a.error && a.error.job === 'download';
-      if (stuck) bad.push(h('p', { class: 'hint req-build-files-bad', id: why, text: noBody ? cannotGoDownload(a) : cannotGo(a.name) }));
-      return h('button', { type: 'button', class: `req-fpick${sel ? ' on' : ''}${stuck ? ' bad' : ''}`, 'aria-pressed': sel ? 'true' : 'false',
-        'aria-label': doc ? `Send ${a.name} with every run` : `Send ${a.name} with the run`, 'aria-describedby': why, 'data-ui': `fpick-${a.id}`,
-        disabled: starting || reading || (stuck && !sel),
-        onclick: () => {
-          if (pickPosting.has(a.id)) return;   // the first press is on its way: a second would send the same value again
-          pickPosting.add(a.id);
-          void act(async () => {
-            try { await api('PATCH', a.href, { [key]: !sel }); } finally { pickPosting.delete(a.id); }
-            await paint();   // the chip keeps the focus (its data-ui), and the Files card's switch shows the change
-          });
-        } },
-      icon(stuck ? ICONS.warn : sel ? ICONS.check : ICONS.plus, { size: 13, width: sel && !stuck ? 2.6 : 2.2 }),
-      h('span', { class: 'req-fpick-name', text: a.name }),
-      reading ? [' ', h('span', { class: 'req-fpick-state', id: why, text: a.status === 'downloading' ? 'Downloading…' : 'Reading…' })] : null);
-    };
-    const told = [...files, ...docs].filter((a) => (a.mentions || []).length).map((a) => `${a.name} (${a.mentions.join(', ')})`);
-    return h('div', { class: 'req-build-files', role: 'group', 'aria-labelledby': 'req-build-files-h' },
-      h('div', { class: 'req-build-files-head' }, h('h4', { id: 'req-build-files-h', text: 'Files for the run' }),
-        h('span', { class: 'hint', text: `${on} of ${files.length + docs.length} go with it · click a file to add or leave it out` })),
-      files.length ? h('div', { class: 'req-fpicks' }, ...files.map((a) => chip(a, false))) : null,
-      docs.length ? h('div', { class: 'req-fpicks' }, h('span', { class: 'req-fpick-group', text: 'From the brief' }), ...docs.map((a) => chip(a, true))) : null,
-      ...bad,
-      h('p', { class: 'hint req-build-files-note' }, 'Left out, a file still shaped the spec through what Worca took from it.',
-        told.length ? ` The spec mentions ${joinAnd(told)}.` : null));
-  }
-  function buildCard(f) {
-    const c = choiceOf(f);
-    if (c.open) loadBuildOptions(f);
-    else if (c.workflowId !== AUTO_WORKFLOW) void loadWorkflows();   // a remembered workflow the list may no longer offer
-    const version = nextVersion(f);
-    const total = (f.readiness && f.readiness.total) || READY_CHECKS;
-    const chipBranch = h('span', { class: 'chip', text: `Branch from · ${c.sourceBranch || 'default'}` });
-    return h('section', { class: 'card req-build', 'aria-label': 'Ready to build' },
-      h('div', { class: 'req-build-main' },
-        h('h3', { text: 'Ready to build' }),
-        h('p', {}, `All ${total} checks pass. Starting saves this spec as version ${version} and starts a run on `, h('b', { text: targetName(f) }),
-          ' with it as the task. The run plans, builds and reviews; its cost counts toward your limit like any run.'),
-        h('div', { class: 'req-build-chips' },
-          h('span', { class: 'chip', text: `Workflow · ${workflowName(effectiveWorkflow(c))}` }), chipBranch,
-          h('button', { type: 'button', class: 'hint req-link', 'data-ui': 'build-change', 'aria-expanded': c.open ? 'true' : 'false',
-            'aria-label': 'Change the workflow and branch',
-            onclick: () => { c.open = !c.open; focusNext = c.open ? 'build-workflow' : 'build-change'; redraw(); } }, 'Change')),
-        c.open ? buildChoices(f, c, chipBranch) : null,
-        workflowsFailed && !c.open ? h('p', { class: 'hint warn req-build-warn', role: 'status', text: 'Could not load workflows; only Auto is offered.' }) : null,
-        filesForRun(f), reportRow(f, 'card')),   // A6 D15, board 29 (6)
-      h('button', { type: 'button', class: 'btn btn-primary req-build-go', 'data-ui': 'start-go', 'data-start': '', disabled: starting,
-        onclick: (e) => startFlow(f, { trigger: e.currentTarget }) }, runIcon(document), 'Start in Worca'));
-  }
-
   // ---- Started (board Started.dc.html, A2 D10/D11): the runs, the total, what changed since ----
   function runsCard(f) {
     const starts = f.starts || [];
-    const r = f.readiness || {};
-    const changed = (f.changedSinceStart || []).length > 0;
     const build = starts.reduce((sum, s) => sum + (Number(s.run && s.run.costUsd) || 0), 0);
     const req = Number(f.costUsd) || 0;
     const reqWord = totalCostWord(req, f);   // 9c: "cost unknown" when every requirements step is
@@ -2063,13 +2072,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           onclick: () => { ui.notesOpen[open ? 'delete' : 'add'](s.runId); redraw(); } }, open ? 'Show less' : 'Show more') : null);
     };
     return h('section', { class: 'card req-runs', 'aria-label': 'Runs from this feature' },
-      h('div', { class: 'req-card-head' }, h('h3', { text: 'Runs from this feature' }),
-        h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'start-again', 'data-start': '',
-          disabled: !changed || isLocked(f) || starting || !(r.ok || r.overridable),
-          title: changed ? null : 'Nothing changed since the last start',
-          onclick: (e) => startFlow(f, { trigger: e.currentTarget }) }, runIcon(document), `Start again with v${nextVersion(f)}`)),
+      h('div', { class: 'req-card-head' }, h('h3', { text: 'Runs from this feature' })),
       h('div', { class: 'req-run-rows' }, ...starts.flatMap((s) => [row(s), noteBlock(s)])),
-      reportRow(f, 'runs'),   // A6 D15: Start again reports back too
       h('p', { class: 'hint req-run-total' }, `Total for ${f.id} so far: `, h('code', { text: `${f.anyEstimated && req > 0 ? '≈' : ''}${usd(req + build)}` }),
         ` (requirements ${reqWord} + build ${usd(build)})`));
   }
@@ -2121,37 +2125,71 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     { type: 'button', class: `req-ico${cls ? ` ${cls}` : ''}`, 'aria-label': label, title: label, disabled, onclick, ...rest }, icon(ICONS[name], { size: 15 }));
 
   // `ro`: the started version (A2 §5), read-only: no pencil, no edited mark, no rewrite.
-  function sectionBlock(f, key, title, ro = false) {
-    const s = f.spec;
-    const edited = !ro && !!s.edited?.[key];
+  // The head of a section: the h4, the edited mark and "Let Worca rewrite this". `pencil` adds this section's own edit button, for the
+  // sections the Spec head's Edit does not open (a tab's main section is edited from that head).
+  function sectionHead(f, key, title, ro = false, { pencil = false } = {}) {
+    const edited = !ro && !!f.spec.edited?.[key];
     const working = isLocked(f);
-    let body;
-    if (editing === key && !ro) {
-      const isGoal = key === 'goal';
-      const a = isGoal ? h('input', { type: 'text', value: s.goal.text, maxlength: String(ITEM_MAX), 'aria-label': 'Goal', 'data-ui': 'edit-a' }) : h('textarea', { rows: '5', 'aria-label': title, 'data-ui': 'edit-a' }, (s[key] || []).join('\n'));
-      const b = isGoal ? h('input', { type: 'text', value: s.goal.measure, maxlength: String(ITEM_MAX), placeholder: 'Success measure', 'aria-label': 'Success measure', 'data-ui': 'edit-b' }) : null;
-      if (ui.editVals && ui.editVals.key === key) { a.value = ui.editVals.a; if (b) b.value = ui.editVals.b; }
-      body = h('div', { class: 'req-edit' }, a, b,
-        h('div', { class: 'req-actions' },
-          h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { editing = null; ui.editVals = null; redraw(); } }, 'Cancel'),
-          h('button', { type: 'button', class: 'btn btn-primary', onclick: () => act(async () => {
-            await api('PUT', `/api/requirements/${f.seq}/spec/${key}`, { value: isGoal ? { text: a.value, measure: b.value } : a.value });
-            editing = null; ui.editVals = null; await paint();
-          }) }, 'Save')));
-    } else if (key === 'goal') {
-      body = s.goal.text ? h('div', {}, h('p', { text: s.goal.text }), s.goal.measure ? h('p', { class: 'hint', text: measureText(s.goal.measure) }) : null) : h('p', { class: 'hint', text: 'Not yet.' });
-    } else {
-      const list = s[key] || [];
-      body = list.length ? h(key === 'flow' ? 'ol' : 'ul', {}, ...list.map((t) => h('li', { text: t }))) : h('p', { class: 'hint', text: 'Not yet.' });
-    }
-    return h('section', { class: 'req-sect', 'data-section': key },
-      h('div', { class: 'req-sect-head' },
-        h('h4', {}, title, edited ? h('span', { class: 'req-edited', text: ' · edited by you' }) : null),
-        edited ? h('button', { type: 'button', class: 'btn btn-quiet btn-sm req-sect-edit req-rewrite', disabled: working, 'aria-label': `Let Worca rewrite ${title}`,
-          onclick: () => act(async () => { await api('DELETE', `/api/requirements/${f.seq}/spec/${key}/edited`); await paint(); }) }, 'Let Worca rewrite this') : null,
-        ro ? null : icoBtn('pencil', `Edit ${title}`, () => { editing = key; focusNext = 'edit-a'; redraw(); }, { disabled: working, 'data-ui': `edit-${key}` })),
-      body);
+    const name = sectionTitle(key);
+    return h('div', { class: 'req-sect-head' },
+      h('h4', {}, title, edited ? h('span', { class: 'req-edited', text: ' · edited by you' }) : null),
+      edited ? h('button', { type: 'button', class: 'btn btn-quiet btn-sm req-sect-edit req-rewrite', disabled: working, 'aria-label': `Let Worca rewrite ${name}`,
+        onclick: () => act(async () => { await api('DELETE', `/api/requirements/${f.seq}/spec/${key}/edited`); await paint(); }) }, 'Let Worca rewrite this') : null,
+      ro || !pencil ? null : icoBtn('pencil', `Edit ${name}`, () => { editing = key; focusNext = 'edit-a'; redraw(); }, { disabled: working, 'data-ui': `edit-${key}` }));
   }
+
+  // Today's editor of one spec section (the goal with its success measure, or one item per line); Save is PUT …/spec/:key.
+  function sectionEditor(f, key, title) {
+    const s = f.spec;
+    const isGoal = key === 'goal';
+    const a = isGoal ? h('input', { type: 'text', value: s.goal.text, maxlength: String(ITEM_MAX), 'aria-label': 'Goal', 'data-ui': 'edit-a' }) : h('textarea', { rows: '5', 'aria-label': title, 'data-ui': 'edit-a' }, (s[key] || []).join('\n'));
+    const b = isGoal ? h('input', { type: 'text', value: s.goal.measure, maxlength: String(ITEM_MAX), placeholder: 'Success measure', 'aria-label': 'Success measure', 'data-ui': 'edit-b' }) : null;
+    if (ui.editVals && ui.editVals.key === key) { a.value = ui.editVals.a; if (b) b.value = ui.editVals.b; }
+    return h('div', { class: 'req-edit' }, a, b,
+      h('div', { class: 'req-actions' },
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { editing = null; ui.editVals = null; redraw(); } }, 'Cancel'),
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => act(async () => {
+          await api('PUT', `/api/requirements/${f.seq}/spec/${key}`, { value: isGoal ? { text: a.value, measure: b.value } : a.value });
+          editing = null; ui.editVals = null; await paint();
+        }) }, 'Save')));
+  }
+
+  const notYet = () => h('p', { class: 'hint', text: 'Not yet.' });
+  // One spec section: its head, then the editor while it is open, else `view()`.
+  function sectionBlock(f, key, title, ro, view, { pencil = false, cls = '' } = {}) {
+    return h('section', { class: `req-sect${cls ? ` ${cls}` : ''}`, 'data-section': key },
+      sectionHead(f, key, title, ro, { pencil }),
+      editing === key && !ro ? sectionEditor(f, key, title) : view());
+  }
+
+  function overviewPanel(f, ro) {
+    const s = f.spec;
+    const goal = sectionBlock(f, 'goal', 'Goal', ro, () => (s.goal.text ? h('p', { class: 'req-goal', text: s.goal.text }) : notYet()));
+    const done = editing === 'goal' && !ro ? null
+      : h('div', { class: 'req-done-when' }, h('b', { text: 'Done when' }), s.goal.measure ? h('span', { text: s.goal.measure }) : notYet());
+    const actors = sectionBlock(f, 'actors', "Who it's for", ro, () => ((s.actors || []).length
+      ? h('div', { class: 'req-actors' }, h('div', { class: 'req-tiles' }, ...s.actors.map((t) => h('div', { class: 'req-tile', text: t }))))
+      : notYet()), { pencil: true });
+    const open = (s.openQuestions || []).length > 0 || editing === 'openQuestions'
+      ? sectionBlock(f, 'openQuestions', 'Open questions', ro, () => h('ul', {}, ...s.openQuestions.map((t) => h('li', { text: t }))), { pencil: true, cls: 'req-open-qs' }) : null;
+    const jump = (key, label) => h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': `jump-${key}`, onclick: () => setTab(f, key, { focus: true }) }, label);
+    return [goal, done, actors, open,
+      h('div', { class: 'req-jumps', role: 'group', 'aria-label': 'Jump to' }, jump('flow', 'Main flow'), jump('criteria', 'Criteria'), jump('rules', 'Rules'), jump('assumptions', 'Assumptions'))];
+  }
+
+  // The list sections of the other tabs: `make(list)` is the list element; an empty list says "Not yet.".
+  const listSection = (f, key, title, ro, make) => sectionBlock(f, key, title, ro, () => ((f.spec[key] || []).length ? make(f.spec[key]) : notYet()));
+  const flowPanel = (f, ro) => listSection(f, 'flow', 'Main flow', ro, (list) => h('ol', { class: 'req-flow-list' },
+    ...list.map((t) => h('li', {}, h('span', { class: 'req-flow-dot', 'aria-hidden': 'true' }), h('span', { text: t })))));
+  const rulesPanel = (f, ro) => listSection(f, 'rules', 'Business rules', ro, (list) => h('ol', { class: 'req-rules-list' }, ...list.map((t) => h('li', { text: t }))));
+  const edgePanel = (f, ro) => listSection(f, 'edgeCases', 'Edge cases', ro, (list) => h('ul', { class: 'req-edge-list' }, ...list.map((t) => h('li', { text: t }))));
+  // Out of scope rows carry a remove: the list without that row goes back through PUT …/spec/outOfScope.
+  const outPanel = (f, ro) => listSection(f, 'outOfScope', 'Out of scope', ro, (list) => h('ul', { class: 'req-out-list' }, ...list.map((t, i) => h('li', {},
+    h('span', { class: 'req-item-text', text: t }),
+    ro ? null : icoBtn('remove', `Remove ${t}`, () => act(async () => {
+      await api('PUT', `/api/requirements/${f.seq}/spec/outOfScope`, { value: list.filter((_, j) => j !== i).join('\n') });
+      await paint();
+    }), { disabled: isLocked(f) })))));
 
   function criteriaBlock(f, ro = false) {
     const working = isLocked(f);
@@ -2187,20 +2225,38 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       adding ? h('div', { class: 'req-item req-add' }, input, addBtn) : null);
   }
 
+  // Open ones first, then rejected, then confirmed; the order inside each is the spec's.
+  const ASSUME_ORDER = { open: 0, rejected: 1, confirmed: 2 };
   function assumptionsBlock(f, ro = false) {
     const working = isLocked(f);
-    const list = f.spec.assumptions || [];
+    const list = (f.spec.assumptions || []).map((a, i) => [a, i]).sort(([a, i], [b, j]) => (ASSUME_ORDER[a.status] ?? 0) - (ASSUME_ORDER[b.status] ?? 0) || i - j).map(([a]) => a);
+    const open = list.filter((a) => a.status === 'open').length;
     return h('section', { class: 'req-sect', 'data-section': 'assumptions' },
-      h('div', { class: 'req-sect-head' }, h('h4', { text: 'Assumptions' })),
+      h('div', { class: 'req-sect-head' }, h('h4', { text: 'Assumptions' }),
+        !ro && open > 0 ? h('button', { type: 'button', class: 'btn btn-sm req-sect-edit', 'data-ui': 'confirm-all', disabled: working,
+          onclick: () => act(async () => { await api('POST', `/api/requirements/${f.seq}/assumptions`, { confirmOpen: true }); await paint(); }) }, `Confirm ${open} open`) : null),
+      h('p', { class: 'req-asm-intro', text: 'What Worca assumed. Confirm or reject each one; open ones are listed first.' }),
       list.length ? null : h('p', { class: 'hint', text: 'None yet.' }),
-      ...list.map((a) => h('div', { class: `req-item req-assume ${a.status}`, 'data-assumption': a.id },
+      ...list.map((a) => h('div', { class: `req-item req-assume ${a.status}`, 'data-assumption': a.id, 'data-decide': a.id, 'data-v': a.status },
         h('code', { text: a.id }), h('span', { class: 'req-item-text' }, a.text, srcTag(f, a.source)),
-        // the frozen version shows the status as a badge; the draft's toggle carries it (aria-pressed)
+        // the frozen version shows the status as a badge; the draft's toggle carries it (aria-checked)
         ro ? h('span', { class: `badge ${a.status === 'confirmed' ? 'green' : a.status === 'rejected' ? 'red' : 'amber'}`, text: a.status })
           : assumeToggle(f, a, { disabled: working, extraCls: 'req-sect-edit' }))));
   }
 
-  // The spec card: goal, actors, criteria, assumptions and open questions; the long lists folded behind one link.
+  // The tab's panel: only the selected one is built.
+  function specPanel(f, key, ro) {
+    switch (key) {
+      case 'flow': return flowPanel(f, ro);
+      case 'criteria': return criteriaBlock(f, ro);
+      case 'rules': return rulesPanel(f, ro);
+      case 'assumptions': return assumptionsBlock(f, ro);
+      case 'edge-cases': return edgePanel(f, ro);
+      case 'out-of-scope': return outPanel(f, ro);
+      default: return overviewPanel(f, ro);
+    }
+  }
+
   // Once started and changed since, a switch shows the draft (v<n+1>, editable) or the frozen spec the
   // latest run started with (v<n>, read-only).
   function specSwitch(f) {
@@ -2221,28 +2277,48 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       tab('draft', `v${nextVersion(f)} draft`), tab('started', `v${n} started`));
   }
 
+  // The spec card (v5): a head (title, the stage's hint, the version switch, Edit), seven tabs, and the selected tab's panel.
   function specCard(f) {
     const latest = (f.starts || [])[0];
     const canSwitch = !!(latest && latest.spec && (f.changedSinceStart || []).length);
     if (!canSwitch) ui.specTab = 'draft';
     const ro = canSwitch && ui.specTab === 'started';
     const v = ro ? { ...f, spec: latest.spec } : f;
-    const s = v.spec;
-    const n = FOLDED.reduce((k, key) => k + (s[key] || []).length, 0);
-    const titleOf = (key) => SECTIONS.find(([k]) => k === key)[1];
-    const interviewing = f.status === 'your_turn' || f.status === 'thinking' || f.status === 'looking';
-    return h('section', { class: 'card req-spec' },
-      h('div', { class: 'req-card-head' }, h('h3', { text: 'Spec' }),
-        canSwitch ? h('span', { class: 'hint req-spec-ver', text: ro ? `v${latest.version} is with the run, read-only` : `v${nextVersion(f)} draft · v${latest.version} is with the run` })
-          : interviewing ? h('span', { class: 'hint', text: 'updates after every round' }) : null,
-        canSwitch ? specSwitch(f) : null),
-      sectionBlock(v, 'goal', 'Goal', ro), sectionBlock(v, 'actors', 'Actors', ro),
-      criteriaBlock(v, ro), assumptionsBlock(v, ro),
-      sectionBlock(v, 'openQuestions', 'Open questions', ro),
-      ui.moreOpen ? FOLDED.map((k) => sectionBlock(v, k, titleOf(k), ro)) : null,
-      h('button', { type: 'button', class: 'link-btn req-more', 'aria-expanded': ui.moreOpen ? 'true' : 'false', 'data-ui': 'spec-more',
-        onclick: () => { ui.moreOpen = !ui.moreOpen; focusNext = 'spec-more'; redraw(); } },
-      ui.moreOpen ? 'Hide flow, edge cases, rules and out of scope' : `Show flow, edge cases, rules and out of scope (${plural(n, 'item')})`));
+    const key = SPEC_TABS.some((t) => t.key === ui.tab) ? ui.tab : 'overview';
+    const meta = SPEC_TABS.find((t) => t.key === key);
+    const openCount = (f.spec.assumptions || []).filter((a) => a && a.status === 'open').length;
+    const hint = specHint(pageStage(f, (current && current.turns) || []), openCount);
+    const edit = () => {
+      if (key === 'criteria') { ui.critOpen = true; focusNext = 'new-criterion'; } else { editing = meta.section; focusNext = 'edit-a'; }
+      redraw();
+    };
+    const onTabKey = (e) => {
+      const i = SPEC_TABS.findIndex((t) => t.key === key);
+      const to = e.key === 'ArrowRight' ? (i + 1) % SPEC_TABS.length : e.key === 'ArrowLeft' ? (i + SPEC_TABS.length - 1) % SPEC_TABS.length
+        : e.key === 'Home' ? 0 : e.key === 'End' ? SPEC_TABS.length - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      setTab(f, SPEC_TABS[to].key, { focus: true });
+    };
+    const tabBtn = (t) => {
+      const on = t.key === key;
+      const b = tabBadge(v.spec, t.key);
+      return h('button', { type: 'button', role: 'tab', class: `tab${on ? ' on' : ''}`, id: `req-tab-${t.key}`, 'aria-controls': `req-tp-${t.key}`,
+        'aria-selected': on ? 'true' : 'false', tabindex: on ? '0' : '-1', 'data-ui': `spec-tab-${t.key}`, onclick: () => setTab(f, t.key) },
+      t.label,
+      h('span', { class: `badge${b.tone ? ` ${b.tone}` : ''}` }, b.text ? b.text : icon(ICONS.check, { size: 12, width: 2.6, label: 'Nothing open' })));
+    };
+    return h('section', { class: 'card req-spec req-spec-tabs', 'aria-labelledby': 'req-spec-h' },
+      h('div', { class: 'req-spec-head' },
+        h('div', { class: 'req-spec-edit' },
+          h('h2', { id: 'req-spec-h', text: 'Spec' }),
+          h('span', { class: `hint req-spec-hint${hint.tone ? ` ${hint.tone}` : ''}`, text: hint.text }),
+          canSwitch ? h('span', { class: 'hint req-spec-ver', text: ro ? `v${latest.version} is with the run, read-only` : `v${nextVersion(f)} draft · v${latest.version} is with the run` }) : null,
+          canSwitch ? specSwitch(f) : null),
+        ro || key === 'assumptions' ? null : h('button', { type: 'button', class: 'btn btn-quiet btn-sm req-sect-edit', 'data-ui': 'spec-edit', disabled: isLocked(f), onclick: edit },
+          icon(ICONS.pencil, { size: 14 }), 'Edit')),
+      h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Spec sections', onkeydown: onTabKey }, ...SPEC_TABS.map(tabBtn)),
+      h('div', { class: 'req-tabpanel', role: 'tabpanel', id: `req-tp-${key}`, 'aria-labelledby': `req-tab-${key}` }, specPanel(v, key, ro)));
   }
 
   // ---- Start (A2 D5): a plain start, or with `override` the start-before-Ready dialog straight away.
@@ -2379,7 +2455,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
      *  same fields again with allowUnguardedEngine. The resend's own failure reads as today's (no second ask). */
     const send = async (fields, consented) => {
       starting = true;
-      for (const b of host.querySelectorAll('[data-start]')) b.disabled = true;
+      for (const b of host.querySelectorAll('[data-start]')) { if (b.classList.contains('req-rail-go')) b.setAttribute('aria-disabled', 'true'); else b.disabled = true; }
       try {
         const data = await postStart(f, { ...(reason ? { reason } : {}), ...fields, ...(consented ? { allowUnguardedEngine: true } : {}) });
         handle.close();
@@ -2494,30 +2570,95 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     if (onClose) onClose();   // however it closed (Escape, Cancel, a page leaving): the dialog's owner learns it is gone
   }
 
-  // Ready to start? (A2 D1): the server's six checks, never derived here; every state but archived.
-  function readyPanel(f) {
+  // The workflow cards (D-13): Auto first and suggested, then the list's workflows, as a radio group. More than four show Auto, the first
+  // three and the chosen one, with a toggle for all.
+  function workflowCards(c) {
+    const chosen = effectiveWorkflow(c);
+    const all = [{ id: AUTO_WORKFLOW, name: 'Auto' }, ...(Array.isArray(workflows) ? workflows : [])];
+    if (!all.some((w) => w.id === chosen)) all.push({ id: chosen, name: chosen });   // remembered, though the list no longer offers it
+    const shown = all.length > 4 && !ui.wfAll ? all.filter((w, i) => i < 4 || w.id === chosen) : all;
+    const pickWf = (id) => { c.workflowId = id; focusNext = `wf-${id}`; redraw(); };
+    const onKey = (e) => {
+      const i = shown.findIndex((w) => w.id === chosen);
+      const to = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? (i + 1) % shown.length
+        : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? (i + shown.length - 1) % shown.length : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      pickWf(shown[to].id);
+    };
+    const card = (w) => {
+      const on = w.id === chosen;
+      return h('button', { type: 'button', role: 'radio', class: 'req-wf', 'aria-checked': on ? 'true' : 'false', tabindex: on ? '0' : '-1',
+        'data-ui': `wf-${w.id}`, onclick: () => pickWf(w.id) },
+      h('span', { class: 'req-wf-dot', 'aria-hidden': 'true' }), h('span', { class: 'req-wf-name', text: w.name || w.id }),
+      w.id === AUTO_WORKFLOW ? h('span', { class: 'req-wf-rec', text: 'Suggested' }) : null,
+      w.description ? h('span', { class: 'req-wf-desc', text: w.description }) : null);
+    };
+    return [
+      h('div', { class: 'req-wf-group', role: 'radiogroup', 'aria-label': 'Workflow', 'data-ui': 'wf-group', onkeydown: onKey }, ...shown.map(card)),
+      all.length > 4 ? h('button', { type: 'button', class: 'link-btn', 'data-ui': 'wf-all', 'aria-expanded': ui.wfAll ? 'true' : 'false',
+        onclick: () => { ui.wfAll = !ui.wfAll; focusNext = 'wf-all'; redraw(); } }, ui.wfAll ? 'Show fewer' : `Show all ${all.length}`) : null,
+      workflowsFailed ? h('p', { class: 'hint warn req-build-warn', role: 'status', text: 'Could not load workflows; Auto is used.' })
+        : workflows == null || workflows === 'loading' ? h('p', { class: 'hint req-wf-loading', role: 'status', text: 'Loading workflows…' }) : null,
+    ];
+  }
+
+  // The Start rail (v5): the server's six checks (never derived here), then the workflow cards, Branch from, Report back and Start.
+  // Every state but archived. Once started, the runs and what changed since sit under Start.
+  function railStart(f, turns) {
     const r = f.readiness;
-    if (!r || !Array.isArray(r.checks) || f.status === 'archived') return null;
-    // Once started, starting again needs a change since (the runs card's Start again, A2 D11).
-    const hasStarts = (f.starts || []).length > 0;
-    const same = hasStarts && !(f.changedSinceStart || []).length;
-    const locked = isLocked(f) || starting || same;
-    // While the Ready to build card is on screen its Start is the one (board Ready.dc.html), and once started
-    // the runs card's Start again is: no second button here.
-    const cardStarts = buildCardShown(f) || hasStarts;
-    return h('section', { class: 'card req-ready' },
-      h('div', { class: 'req-card-head' }, h('h3', { text: 'Ready to start?' }), h('code', { text: `${r.passed} of ${r.total || READY_CHECKS}` })),
-      h('ul', { class: 'req-checks' }, ...r.checks.map((c) => h('li', { class: `req-check${c.ok ? ' ok' : ''}`, 'data-check': c.key },
-        icon(c.ok ? ICONS.check : ICONS.circle, { label: c.ok ? 'Passed' : 'Not yet', width: c.ok ? 2.4 : 2 }),
-        h('span', { class: 'req-check-label', text: c.label }),
-        !c.ok && c.hint ? h('span', { class: 'hint req-check-hint', text: c.hint }) : null))),
-      h('div', { class: 'req-ready-foot' },
-        h('span', { class: 'hint', text: 'Nothing is built until you start it.' }),
-        h('div', { class: 'req-ready-btns' },
-          r.overridable ? h('button', { type: 'button', class: 'link-btn req-start-anyway', 'data-ui': 'start-anyway', 'data-start': '', disabled: locked,
-            onclick: (e) => startFlow(f, { override: true, trigger: e.currentTarget }) }, "Start before it's Ready…") : null,
-          cardStarts ? null : h('button', { type: 'button', class: r.ok ? 'btn btn-primary btn-sm req-start' : 'btn btn-sm req-start', 'data-ui': 'start', 'data-start': '', disabled: !r.ok || locked,
-            onclick: (e) => startFlow(f, { override: false, trigger: e.currentTarget }) }, runIcon(document), 'Start in Worca'))));
+    const stage = pageStage(f, turns);
+    if (!r || !Array.isArray(r.checks) || stage === 'archived') return null;
+    const picking = stage !== 'interviewing';
+    if (picking && workflows === null) void loadWorkflows();   // once per view: the list and a failure are kept (never while interviewing)
+    const c = choiceOf(f);
+    const starts = f.starts || [];
+    const hasStarts = starts.length > 0;
+    const same = hasStarts && !(f.changedSinceStart || []).length;   // started, nothing changed: Start again needs a change
+    const canStart = () => picking && !same && r.ok && !isLocked(f) && !starting;
+    const openN = ((f.spec && f.spec.assumptions) || []).filter((a) => a && a.status === 'open').length;
+    if (!countEl) countEl = h('code', { class: 'req-rail-count', 'aria-live': 'polite' });
+    const count = `${r.passed} of ${r.total || READY_CHECKS}`;
+    if (countEl.textContent !== count) countEl.textContent = count;
+    const checks = h('ul', { class: 'req-checks' }, ...r.checks.map((ck) => h('li', { class: `req-check${ck.ok ? ' ok' : ''}`, 'data-check': ck.key },
+      icon(ck.ok ? ICONS.check : ICONS.circle, { label: ck.ok ? 'Passed' : 'Not yet', width: ck.ok ? 2.4 : 2 }),
+      h('span', { class: 'req-check-label', text: ck.label }),
+      !ck.ok && ck.hint ? h('span', { class: 'hint req-check-hint', text: ck.hint }) : null,
+      ck.key === 'assumptions' && !ck.ok && openN > 0
+        ? h('button', { type: 'button', class: 'link-btn', 'data-ui': 'decide-n', onclick: () => setTab(f, 'assumptions', { focus: true }) }, `Decide ${openN}`) : null)));
+    let pickers = null;
+    if (picking) {
+      const branchBtn = h('button', { type: 'button', class: 'req-branch', 'data-ui': 'branch-change', 'aria-expanded': c.open ? 'true' : 'false',
+        onclick: () => {
+          c.open = !c.open;
+          if (c.open) loadBuildOptions(f);
+          focusNext = c.open ? 'build-branch' : 'branch-change';
+          redraw();
+        } }, branchLabel(c));
+      pickers = [
+        h('div', { class: 'req-rail-wf' },
+          h('div', { class: 'req-rail-label' }, h('span', { text: 'Workflow' }), h('a', { href: '#workflows', text: 'Browse all' })),
+          ...workflowCards(c)),
+        branchBtn, c.open ? branchField(f, c, branchBtn) : null,
+        reportRow(f, 'card')];   // A6 D15: the page's one Report back row, above Start
+    }
+    const note = startNote(stage, { version: stage === 'started' ? starts[0].version : nextVersion(f), target: targetName(f), assumptionsOpen: openN });
+    const runs = stage === 'started' ? note.lastIndexOf('Runs') : -1;
+    return h('section', { class: 'card req-ready req-rail-start', 'aria-labelledby': 'req-rail-h' },
+      h('div', { class: 'req-card-head' }, h('h3', { id: 'req-rail-h', text: railTitle(stage) }), countEl),
+      h('div', { class: 'req-rail-bar', 'aria-hidden': 'true' }, ...r.checks.map((ck) => h('i', { 'data-ok': ck.ok ? '' : null }))),
+      checks, pickers,
+      h('button', { type: 'button', class: 'btn btn-primary btn-lg btn-block req-rail-go', 'data-ui': 'start-go', 'data-start': '', 'data-started': same ? '' : null,
+        'aria-disabled': canStart() ? null : 'true', 'aria-describedby': 'req-rail-note',
+        onclick: (e) => { if (canStart()) void startFlow(f, { trigger: e.currentTarget }); } },
+      ...(same ? [icon(ICONS.check, { size: 16, width: 2.4 }), 'Run started']
+        : hasStarts ? [runIcon(document), `Start again with v${nextVersion(f)}`] : [runIcon(document), 'Start in Worca'])),
+      h('p', { class: 'req-rail-note', id: 'req-rail-note' }, ...(runs >= 0
+        ? [note.slice(0, runs), h('a', { href: '#runs', text: 'Runs' }), note.slice(runs + 4)] : [note])),
+      r.overridable ? h('button', { type: 'button', class: 'link-btn req-start-anyway', 'data-ui': 'start-anyway', 'data-start': '', disabled: isLocked(f) || starting || same,
+        onclick: (e) => startFlow(f, { override: true, trigger: e.currentTarget }) }, "Start before it's Ready…") : null,
+      hasStarts ? runsCard(f) : null,
+      (f.changedSinceStart || []).length ? changedNotice(f) : null);
   }
 
   // ---- A8: the Files card (board 16; 17 is its dark theme; 20 its phone width) ----
@@ -2598,7 +2739,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('button', { type: 'button', class: 'btn btn-sm btn-primary', 'data-ui': `file-save-${a.id}`, disabled: ctx.locked,
           onclick: () => act(async () => { await api('PATCH', a.href, { summary: ta.value }); s.edit = null; ctx.focus(editReturn(a)); await paint(); }) }, 'Save')));
   }
-  const openEdit = (a, ctx) => { fu(a.id).edit = a.summary; ctx.focus(`file-edit-text-${a.id}`); ctx.redraw(); };
+  const openEdit = (a, ctx) => { fu(a.id).edit = a.summary; if (ctx.open) ctx.open(a.id); ctx.focus(`file-edit-text-${a.id}`); ctx.redraw(); };
 
   // A replace whose new body could not be stored (D11): only Replace mends it, so the server refuses Ask and Read again.
   const storeFailedOf = (a) => a.status === 'failed' && !!a.error && a.error.code === 'STORE_FAILED';
@@ -2658,6 +2799,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const openAsk = (a, ctx) => {
     const s = fu(a.id);
     s.ask = s.ask ?? '';
+    if (ctx.open) ctx.open(a.id);
     const n = fileNode(a.id);
     if (n.askMsg) n.askMsg.textContent = '';
     ctx.focus(`file-ask-text-${a.id}`);
@@ -2841,8 +2983,11 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   /** One file of the Files card or of the Documents card (boards 16, 19, 20). The switch shows in every state but Reading (D1):
    *  a file Worca could not read, or that the budget stopped, may still go to the run. Names and summaries are text only.
    *  A6.1 (boards 35, 36): a tracker file without its body yet (downloading, or a download that failed or was refused) has
-   *  no switch, no Open, no Read again and no link on its name (its href would answer 404). */
-  function fileRow(a, ctx) {
+   *  no switch, no Open, no Read again and no link on its name (its href would answer 404).
+   *  `compact` (the rail's Files card, D-20): one head line (dot, name, state word, switch, ⋯, chevron); the rest folds into a body
+   *  the chevron opens, which opens itself while the file's edit or ask is in progress. A failed file's alert and an unsendable
+   *  file's reason stay on the closed row. The Documents card's rows are the plain ones. */
+  function fileRow(a, ctx, { compact = false } = {}) {
     const s = fu(a.id);
     const reading = a.status === 'reading';
     const downloading = a.status === 'downloading';   // A6.1 D10: its body is on its way
@@ -2864,7 +3009,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const usesIt = ctx.doc ? 'Interviews use it once it is read.' : 'The next round uses it.';
     const meta = [`${rowTitle(a)} · ${sizeText(a.bytes)}`, a.from ? `from ${a.from.key}` : null,
       a.costUsd > 0 ? `read for ${usd(a.costUsd)}` : null].filter(Boolean).join(' · ');
-    const top = h('div', { class: 'req-file-top' },
+    const top = compact ? null : h('div', { class: 'req-file-top' },
       // no body yet: the name is text, with the same data-ui and a tabindex, so ctx.focus('file-name-…') still lands
       absent ? h('span', { class: 'req-file-name', 'data-ui': `file-name-${a.id}`, tabindex: '-1', text: a.name })
         : h('a', { class: 'req-file-name', href: a.href, target: '_blank', rel: 'noopener', 'data-ui': `file-name-${a.id}`, text: a.name }),
@@ -2877,11 +3022,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         { cls: 'req-file-pencil', disabled: ctx.locked, 'data-ui': `file-edit-${a.id}` }) : null,
       fileMenu(a, ctx, replace));
     const est = typeof a.estimateUsd === 'number' ? ` (about ${usd(a.estimateUsd)})` : '';
+    const failed = a.status === 'failed' ? failedLine(a, ctx, replace) : null;
     const state = downloading
       ? h('p', { class: 'hint req-file-state', text: `Worca is getting it from ${a.from ? a.from.key : 'the tracker'}. Then it reads it${est}.` })
       : reading
         ? h('p', { class: 'hint req-file-state', text: `${a.fetched && a.from ? `Downloaded from ${a.from.key}. ` : ''}Worca is reading it${est}. ${usesIt}` })
-        : a.status === 'failed' ? failedLine(a, ctx, replace)
+        : a.status === 'failed' ? (compact ? null : failed)
           : a.status === 'unread-budget'
             ? h('p', { class: 'hint req-file-state', text: `The Requirements budget is used up for this ${ctx.period === 'weekly' ? 'week' : 'month'}. Worca reads it when the budget allows; until then ${ctx.doc ? 'interviews list' : 'the interview lists'} it by name only.` })
             : asking ? h('p', { class: 'hint req-file-state req-file-asking', text: `Worca is looking for: “${a.asking}”…` }) : null;
@@ -2917,11 +3063,13 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('ol', {}, ...a.history.map((x) => h('li', {}, h('span', { class: 'hint', text: `${String(x.at || '').slice(0, 10)} · ${x.name}` }), ' ', h('p', { text: x.summary })))));
       history.addEventListener('toggle', () => { s.history = history.open; });
     }
+    if (compact) return compactRow(a, ctx, { s, absent, reading, waiting, asking, hasText, sendKey, meta, replace, failed,
+      state, took, asks, history, askFailed: askFailedLine(a) });
     let send = null;
     if (!reading && !absent) {   // A6.1: a file without its body has nothing to send (and A8's "could not open the stored file" would mislead)
       const sw = makeSwitch(document, { label: ctx.doc ? 'Send with every run' : 'Send with the run',
         ariaLabel: ctx.doc ? `Send ${a.name} with every run` : `Send ${a.name} with the run`, checked: !!a[sendKey], data: { ui: `file-send-${a.id}` } });
-      // D14: a file Start would refuse (sendable: false) can be switched off, not on, as its Files for the run chip
+      // D14: a file Start would refuse (sendable: false) can be switched off, not on
       const stuck = unsendable(a);
       sw.input.disabled = ctx.locked || (stuck && !a[sendKey]);
       if (stuck) sw.input.setAttribute('aria-describedby', `req-file-why-${a.id}`);
@@ -2933,6 +3081,68 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     }
     const ask = s.ask != null ? askPanel(a, ctx) : null;
     return h('div', { class: 'req-file', 'data-file': a.id }, top, state, took, ask, askFailedLine(a), asks, history, send);
+  }
+
+  /** The send switch of a compact row, with no visible label (its name is the aria-label): the same PATCH and rules as the plain
+   *  row's. `lock` is the one place the two kinds of row differ: a feature file is locked with the feature, a brief document by
+   *  the start and its own read. An unsendable one can be switched off, not on. */
+  function sendSwitch(a, { key, ariaLabel, lock, whyId }) {
+    const sw = makeSwitch(document, { ariaLabel, checked: !!a[key], data: { ui: `file-send-${a.id}` } });
+    sw.input.disabled = lock || (unsendable(a) && !a[key]);
+    if (whyId && unsendable(a)) sw.input.setAttribute('aria-describedby', whyId);
+    // the focused switch keeps the focus across the repaint (capture() reads its data-ui)
+    sw.input.addEventListener('change', () => act(async () => { await api('PATCH', a.href, { [key]: sw.input.checked }); await paint(); }));
+    return h('div', { class: 'req-file-switch' }, sw.row);
+  }
+
+  const fileDot = (a) => h('span', { class: 'req-fdot', 'data-state': fileState(a), 'aria-hidden': 'true' });
+
+  /** A feature file's row in the rail (D-20): the head line, the failed alert and the unsendable reason (both on the closed row
+   *  too, I-10), and the body: what is left of the plain row, folded until the chevron, the ⋯ menu's Edit or Ask, or an edit or
+   *  ask in progress opens it. */
+  function compactRow(a, ctx, { s, absent, reading, waiting, asking, hasText, sendKey, meta, replace, failed, state, took, asks, history, askFailed }) {
+    const stuck = unsendable(a);
+    const whyId = `req-file-why-${a.id}`;
+    const open = ui.fileOpen.has(a.id) || s.edit != null || s.ask != null || asking;   // an edit or an ask in progress
+    const bodyId = `req-file-body-${a.id}`;
+    const send = !reading && !absent   // A6.1: a file without its body has nothing to send
+      ? sendSwitch(a, { key: sendKey, ariaLabel: `Send ${a.name} with the run`, lock: ctx.locked, whyId }) : null;
+    const chevron = h('button', { type: 'button', class: 'req-ico req-file-open', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': bodyId,
+      'aria-label': `${open ? 'Hide' : 'Show'} what Worca took from ${a.name}`, 'data-ui': `file-open-${a.id}`,
+      onclick: () => {
+        if (!ui.fileOpen.delete(a.id)) ui.fileOpen.add(a.id);
+        ctx.focus(`file-open-${a.id}`);
+        ctx.redraw();
+      } }, icon(ICONS.chevronDown, { size: 15 }));
+    const head = h('div', { class: 'req-file-head' }, fileDot(a),
+      absent ? h('span', { class: 'req-file-name', 'data-ui': `file-name-${a.id}`, tabindex: '-1', text: a.name })   // no body yet: text, same data-ui
+        : h('a', { class: 'req-file-name', href: a.href, target: '_blank', rel: 'noopener', 'data-ui': `file-name-${a.id}`, text: a.name }),
+      h('span', { class: 'req-file-word', text: fileState(a) }), send, fileMenu(a, ctx, replace), chevron);
+    const body = open ? h('div', { class: 'req-file-body', id: bodyId },
+      h('span', { class: 'hint req-file-meta', text: meta }),
+      a.status === 'downloading' ? downloadingBadge(a) : reading ? readingBadge(a) : null,
+      asking ? askingBadge(a) : null,
+      a.status === 'unread-budget' ? h('span', { class: 'badge amber', text: 'Not read yet' }) : null,
+      hasText && !waiting && !asking ? icoBtn('pencil', `Edit what Worca took from ${a.name}`, () => openEdit(a, ctx),
+        { cls: 'req-file-pencil', disabled: ctx.locked, 'data-ui': `file-edit-${a.id}` }) : null,
+      state, took, s.ask != null ? askPanel(a, ctx) : null, askFailed, asks, history) : null;
+    return h('div', { class: 'req-file', 'data-file': a.id }, head, failed,
+      send && stuck ? h('p', { class: 'hint req-file-unsendable', id: whyId, text: cannotGo(a.name) }) : null, body);
+  }
+
+  /** A brief document's row in the rail: the head line alone, its switch "Send <name> with every run". Kept exactly from the
+   *  chip it replaces (m-14): disabled while the start is on, while the document is read, and when it cannot go and is off;
+   *  it is not locked with the feature, and it shows while the document is read. */
+  function docRow(a) {
+    const reading = a.status === 'reading' || a.status === 'downloading';
+    const whyId = `req-file-why-${a.id}`;
+    const stuck = !reading && unsendable(a);
+    const sw = sendSwitch(a, { key: 'sendWithEveryRun', ariaLabel: `Send ${a.name} with every run`, lock: starting || reading, whyId: stuck ? whyId : null });
+    return h('div', { class: 'req-file req-file-brief', 'data-doc': a.id },
+      h('div', { class: 'req-file-head' }, fileDot(a),
+        h('a', { class: 'req-file-name', href: a.href, target: '_blank', rel: 'noopener', 'data-ui': `doc-name-${a.id}`, text: a.name }),
+        h('span', { class: 'req-file-word', text: fileState(a) }), sw),
+      stuck ? h('p', { class: 'hint req-file-unsendable', id: whyId, text: cannotGoDoc(a.name) }) : null);
   }
 
   /** What changed since the last paint, said once in the card's status line: a read that finished or that the budget stopped
@@ -2960,9 +3170,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   /** The setup the Files card and the Documents card share (boards 16, 19): the rows' context, the card's message line
    *  (`dropped`, a draft the page had to drop while its file is read, said until no file is read any more; `refuse`, a
    *  Replace pick the early checks refused, said now), the picker that uploads, and the rows. */
-  function fileCardCtx({ key, list, doc, locked, period, redraw: rerender, setFocus, url, owner, addUi, headUi }) {
+  function fileCardCtx({ key, list, doc, locked, period, redraw: rerender, setFocus, url, owner, addUi, headUi, compact = false }) {
     const say1 = (text) => { fileMsgs.set(key, text); fileMsgList.set(key, text ? [text] : []); };
     const ctx = { doc, locked, period, list, redraw: rerender, focus: setFocus, addUi, headUi,
+      open: compact ? (id) => { ui.fileOpen.add(id); } : null,
       dropped: () => { say1(DROPPED_DRAFT); droppedKeys.add(key); },
       refuse: (text) => { droppedKeys.delete(key); say1(text); const el = refusalAlert(key); if (!el.isConnected) rerender(); } };
     for (const id of fileNodes.keys()) if (!list.some((a) => a.id === id)) fileNodes.delete(id);
@@ -2970,29 +3181,41 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       droppedKeys.delete(key);
       uploadFiles({ url, key, existing: list, owner, rerender, focusUi: addUi, fallbackUi: headUi, setFocus }, files);
     });
-    const rows = list.map((a) => fileRow(a, ctx));   // before the message line: a row may put a line there
+    const rows = list.map((a) => fileRow(a, ctx, { compact }));   // before the message line: a row may put a line there
     if (droppedKeys.has(key) && !list.some((a) => a.status === 'reading')) { droppedKeys.delete(key); say1(''); }
     return { input, rows };
   }
 
-  function filesCard(f) {
+  /** The rail's Files card (D-20): a compact row per feature file, then "From the brief" (the brief's documents, each a row with
+   *  its switch), and the foot: how many go with the run, what was left out, what the spec mentions. The switches are the
+   *  Start rail's say over what goes with the run; there are no chips. */
+  function railFiles(f) {
     if (!Array.isArray(f.attachments)) return null;   // a feature view from before A8
     const list = f.attachments;
+    const docs = Array.isArray(f.briefDocuments) ? f.briefDocuments : [];
     const locked = isLocked(f) || starting;
     const key = `feature:${f.seq}`;
-    const { input, rows } = fileCardCtx({ key, list, doc: false, locked, period: f.resetPeriod, redraw,
+    const { input, rows } = fileCardCtx({ key, list, doc: false, locked, period: f.resetPeriod, redraw, compact: true,
       setFocus: (k) => { focusNext = k; }, url: `/api/requirements/${f.seq}/attachments`, owner: 'feature', addUi: 'files-add', headUi: 'files-head' });
-    return h('section', { class: 'card req-files', 'aria-label': 'Files', 'data-ui': 'files-card' },
+    const total = list.length + docs.length;
+    const on = list.filter((a) => a.sendWithRun).length + docs.filter((a) => a.sendWithEveryRun).length;
+    const told = [...list, ...docs].filter((a) => (a.mentions || []).length).map((a) => `${a.name} (${a.mentions.join(', ')})`);
+    return h('section', { class: 'card req-files req-rail-files', 'aria-label': 'Files', 'data-ui': 'files-card' },
       h('div', { class: 'req-card-head req-files-head' },
-        h('div', {}, h('h3', { text: `Files · ${list.length}`, tabindex: '-1', 'data-ui': 'files-head' }),
-          h('p', { class: 'hint', text: 'Worca reads each one once and uses what it took from it in every round.' })),
+        h('h3', { text: `Files · ${list.length}`, tabindex: '-1', 'data-ui': 'files-head' }),
         h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'files-add', disabled: locked || list.length >= REQ_ATTACH.maxFiles, onclick: () => input.click() }, 'Add files'),
         input),
       privacyNote(f.interview),
       refusalAlert(key),
       filesStatus(list),
       list.length ? h('div', { class: 'req-files-list' }, ...rows)
-        : h('p', { class: 'hint req-files-empty', text: 'No files yet. Add emails, a spec, screenshots or a mockup.' }));
+        : h('p', { class: 'hint req-files-empty', text: 'No files yet. Add emails, a spec, screenshots or a mockup.' }),
+      docs.length ? h('div', { class: 'req-files-brief', role: 'group', 'aria-labelledby': 'req-files-brief-h' },
+        h('h4', { id: 'req-files-brief-h', text: 'From the brief' }), ...docs.map((a) => docRow(a))) : null,
+      total ? h('div', { class: 'req-files-foot' },
+        h('p', { class: 'req-files-count', text: `${on} of ${total} go with the run` }),
+        h('p', { class: 'hint req-files-note' }, 'Left out, a file still shaped the spec through what Worca took from it.',
+          told.length ? ` The spec mentions ${joinAnd(told)}.` : null)) : null);
   }
 
   /** The Documents card (board 19, D2 (c)): a made brief's documents, used by every feature of its scope. The rows, ⋯ menu,
@@ -3207,19 +3430,30 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   }
   function closeHelper(f, to = null) {
     helperOpen.set(f.seq, false);
-    focusNext = to || helperUi.opener || 'helper-toggle';
+    let back = to || helperUi.opener || 'helper-toggle';
+    const from = helperUi.from;
+    // back from Help me answer: the card shows that question again, so its opener is there to take the focus (m-12); the round
+    // answered meanwhile has no opener left
+    if (!to && from && back === `help-${from.roundTurnId}-${from.qi}`) {
+      if (draft && draft.roundTurnId === from.roundTurnId && f.pending && f.pending.turnId === from.roundTurnId) draft.qi = from.qi;
+      else back = 'helper-toggle';
+    }
+    focusNext = back;
     helperUi.opener = null;
+    helperUi.from = null;
     redraw();
   }
   function toggleHelper(f) {
     if (helperOpen.get(f.seq)) { closeHelper(f, 'helper-toggle'); return; }
     helperUi.focus = null;   // D1: the header toggle is for general talk; no Help me answer cap is carried over
+    helperUi.from = null;
     openHelper(f, 'helper-toggle');
   }
   /** D1: Help me answer opens the panel with the question in focus: the composer holds its text and the cap; it never sends. */
   function helpMeAnswer(f, round, q, i) {
     helperOpen.set(f.seq, true);
     helperUi.focus = { roundTurnId: round.turnId, questionId: q.id, n: i + 1 };
+    helperUi.from = { roundTurnId: round.turnId, qi: i };   // the focus is dropped once the composer is emptied or sent; the way back is not
     setComposer(q.question);
     helperUi.opener = `help-${round.turnId}-${i}`;
     helperUi.error = null;
@@ -3665,7 +3899,14 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     openModal(dlg.card, { trigger, first: dlg.first });
   }
 
-  function header(f) {
+  /** D-8: the three steps, off by default; the choice is remembered once for every feature (setStepperWanted). */
+  function stepper(f, turns) {
+    return h('ol', { class: 'req-stepper', 'aria-label': 'Steps' }, ...stepperSteps(pageStage(f, turns)).map((s) =>
+      h('li', { class: 'req-stepper-item', 'data-s': s.state || null, 'aria-current': s.state === 'current' ? 'step' : null },
+        h('span', { class: 'req-stepper-n', text: String(s.n) }), s.state === 'done' ? icon(ICONS.check, { size: 14 }) : null, ` ${s.label}`)));
+  }
+
+  function header(f, turns = []) {
     const save = () => act(async () => {
       try {
         const r = await api('POST', `/api/requirements/${f.seq}/save`, {});
@@ -3684,18 +3925,19 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       say('Copied as Markdown.', 'ok');
     });
     const archived = f.status === 'archived';
-    const rounds = Number(f.rounds) || 0;
-    const done = f.status === 'done' || !!f.readiness?.checks?.find((c) => c.key === 'interview')?.ok;
+    const tone = stageBadge(pageStage(f, turns));
+    if (!statusEl) statusEl = h('span', { class: 'badge', 'aria-live': 'polite' });
+    const cls = `badge${tone.tone ? ` ${tone.tone}` : ''}`;
+    if (statusEl.className !== cls) statusEl.className = cls;
+    if (statusEl.textContent !== tone.text) statusEl.textContent = tone.text;
     return h('div', { class: 'req-head', 'data-req-feature': f.seq },
       h('div', { class: 'req-head-main' },
-        h('div', { class: 'req-head-title' }, h('code', { class: 'req-id', text: f.id }), h('h2', { text: f.title }), stateMark(f)),
+        h('div', { class: 'req-head-title' }, h('code', { class: 'req-id', text: f.id }), h('h2', { text: f.title }), statusEl),
         h('div', { class: 'req-chips' },
           h('span', { class: 'chip', text: targetLabel(f) }),
-          h('span', { class: 'chip', text: done ? `Interview done · ${plural(rounds, 'round')}` : `Round ${Math.min(rounds || 1, MAX_ROUNDS)} of ${MAX_ROUNDS}` }),
           h('button', { type: 'button', class: 'btn btn-sm req-cost-btn', 'data-ui': 'cost-btn', 'aria-haspopup': 'dialog',
             onclick: (e) => { void openCostDialog(f, e.currentTarget); } }, costButtonText(f)),
           f.modelLabel ? modelButton(document, f, (btn) => { void openModelDialog(f, btn); }) : null,   // 9c board 3: after the cost button
-          (f.attachments || []).length ? h('span', { class: 'chip', text: plural(f.attachments.length, 'file') }) : null,   // A8 (board 16)
           f.savedPath ? h('span', { class: 'chip', text: `Saved as ${f.savedPath}` }) : null,
           exportChip(f)),   // A6 board 28: the ticket, after the header chips
         exportDoneLine(f)),   // A6 board 29: "Created SHOP-123"
@@ -3713,10 +3955,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           icon(ICONS.dots, { size: 18, fill: 'currentColor', stroke: 'none' })), [
           // the notes moved to the brief page (A7 D12)
           menuItem('Your notes for Worca', () => route(briefPath(f.scopeType, f.scopeKey)), { ui: 'mi-notes' }),
-          // with a brief: Look closer while Worca works from it alone; none with the switch off (D11)
-          f.brief && f.brief.lookAtCode === false ? null
-            : menuItem(f.brief && !(f.orientation && !f.orientation.skipped) ? 'Look closer' : 'Look again', () => postLook(f),
-              { disabled: isLocked(f), ui: 'mi-look', needsGit: true }),   // a look checks out the code (git-gate.mjs)
+          menuItem(stepperWanted(storage) ? 'Hide steps' : 'Show steps', () => { setStepperWanted(!stepperWanted(storage), storage); redraw(); }, { ui: 'mi-steps' }),
           menuItem(archived ? 'Restore' : 'Archive', () => act(async () => {
             await api('POST', `/api/requirements/${f.seq}/archive`, archived ? { restore: true } : {});
             await paint();
@@ -5146,22 +5385,40 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   // A repaint from the feature on screen, without a fetch (a fold, an editor opened, Change, Cancel).
   function redraw() { if (current) paintFeature(current.f, current.turns); }
 
+  // A spec tab chosen: the URL is replaced, never pushed and never assigned to location.hash (no hashchange, no refetch, no history entry).
+  function setTab(f, key, { focus = false } = {}) {
+    ui.tab = key;
+    try { window.history.replaceState(null, '', featureHash(f.seq, key)); } catch { /* a sandboxed frame: the tab still changes */ }
+    if (focus) focusNext = `spec-tab-${key}`;
+    redraw();
+  }
+
   function paintFeature(f, turns = []) {
     current = { f, turns };
     seqScope.set(Number(f.seq), scopeId(f));
+    // The interview just finished under the reader (a new done round, after a paint of this feature): back to Overview. The first paint
+    // only records the key, so a deep link's ?tab= stands; a look adds no round turn, so it never gets here.
+    const key = finishKey(turns);
+    if (finishSeen && finishSeen.seq === f.seq && key !== null && key !== finishSeen.key && pageStage(f, turns) !== 'interviewing') {
+      ui.tab = 'overview';
+      ui.roundsOpen = false;
+      try { window.history.replaceState(null, '', featureHash(f.seq, 'overview')); } catch { /* a sandboxed frame */ }
+    }
+    finishSeen = { seq: f.seq, key };
     const focus = capture(f);
     const rounds = roundsOf(turns);
-    // A3 D2: while Feature chat is open it takes the right column, and Ready to start?, Files and Spec move under the current card
-    // (A2's Ready panel stays first; boards 16 and 18 draw the Files card above the spec)
+    // A3 D2: while Feature chat is open it takes the rail's column, and the rail's sections move above the spec (A2's Ready panel first)
     const open = !!helperOpen.get(f.seq);
-    const left = conversation(f, turns, rounds, open ? h('div', { class: 'req-moved' }) : null);
-    const right = [readyPanel(f), filesCard(f), specCard(f)];
-    if (open) left.querySelector('.req-moved').append(...right.filter(Boolean));
-    paintHost(h('div', { class: 'req-page' },
+    const rail = [railStart(f, turns), railFiles(f)].filter(Boolean);
+    paintHost(h('div', { class: 'req-page req-feature-page' },
       h('a', { href: '#requirements', class: 'hint req-back', onclick: (e) => { e.preventDefault(); route(''); } }, '← All features'),
-      header(f),
+      header(f, turns),
       historyCard(f),   // A6 D17: right under the header, once the feature has an export
-      h('div', { class: `req-cols${open ? ' with-helper' : ''}` }, left, open ? helperPanel(f) : h('div', { class: 'req-right' }, ...right))));
+      stepperWanted(storage) ? stepper(f, turns) : null,
+      questionsArea(f, turns, rounds),
+      open
+        ? h('div', { class: 'req-body with-helper' }, h('div', { class: 'req-body-main' }, h('div', { class: 'req-moved' }, ...rail), specCard(f)), helperPanel(f))
+        : h('div', { class: 'req-body' }, specCard(f), h('aside', { class: 'req-rail', 'aria-label': 'Start' }, ...rail))));
     if (ui.editVals && ui.editVals.key !== editing) ui.editVals = null;
     const want = focusNext || focus;
     const sel = focusNext ? null : keptSel;   // a field just opened starts fresh; the focused one keeps its caret
@@ -5212,7 +5469,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     releaseExport();
     syncSheetInert();   // the view is hidden by now: the sheet's inert page is put back
   };
-  return { show, changed, leave, targetsChanged, importChanged, destroy: () => {
+  return { show, changed, leave, targetsChanged, importChanged, setTab, uiState: () => ui, destroy: () => {
     paintNo += 1; closeDialog(false); offGit(); document.removeEventListener('click', onDocClick, true);
     if (sheetMq && typeof sheetMq.removeEventListener === 'function') sheetMq.removeEventListener('change', syncSheetInert);
     host.replaceChildren(); syncSheetInert();

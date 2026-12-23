@@ -230,3 +230,11 @@ test('A6.1 D10 (plan review M4): a ticket file still downloading counts as one s
   const c = readiness(f, { turns, files: [file('a', 'downloading')] }).checks.find((x) => x.key === 'interview');
   assert.deepEqual([c.ok, c.hint], [false, 'Reading 1 file…']);
 });
+
+test('an ask-more round (followUp: []) clears no pending rejection', () => {
+  const s = emptySpec();
+  s.assumptions = [{ id: 'A-4', text: 'x', status: 'rejected' }];
+  const rej = { id: 7, kind: 'assumption', payload: { id: 'A-4', status: 'rejected' } };
+  const ask = { id: 8, kind: 'round', payload: { done: false, questions: [{ id: 'more-1' }], followUp: [], askMore: true } };
+  assert.deepEqual(unaskedRejections(s, [rej, ask]), ['A-4']);
+});

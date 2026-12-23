@@ -54,7 +54,7 @@ async function boot(flags) {
   recv({ type: 'hello', bootId: 'b', runs: [], flags });
   await settle();
   const reqCalls = () => urls.filter((u) => u.includes('/api/requirements')).length;
-  return { window, doc: window.document, recv, reqCalls };
+  return { window, doc: window.document, recv, reqCalls, urls };
 }
 
 test('flag off: a deep link to the Requirements page lands on Chat', async () => {
@@ -71,6 +71,16 @@ test('flag on: #requirements shows the page and loads the list', async () => {
   await settle();
   assert.equal(hidden(doc, 'requirements'), false);
   assert.ok(reqCalls() > 0, 'fetched /api/requirements');
+});
+
+test('#requirements/feature/1?tab=flow reaches show() with the ?tab= param intact: the feature is fetched, not the list', async () => {
+  const { window, urls } = await boot({ requirements: true });
+  const before = urls.length;
+  window.location.hash = 'requirements/feature/1?tab=flow';
+  await settle();
+  const fresh = urls.slice(before).filter((u) => u.includes('/api/requirements'));
+  assert.ok(fresh.includes('/api/requirements/1'), `fetched the feature (got ${fresh.join(', ')})`);
+  assert.ok(!fresh.includes('/api/requirements'), 'not the list');
 });
 
 test('requirements-changed repaints only the open Requirements page', async () => {

@@ -9,14 +9,19 @@ turn on **Requirements** in Settings › Labs (the `requirements` flag), or star
 1. **New feature** on the Requirements page: a title, a few sentences, and the project or workspace it is for.
 2. **Worca does a code look once** (a read-only temporary copy, removed straight after) and writes, in
    plain words, what already exists in that area. You see it under *Code look: what Worca found*;
-   **Look again** (in the **⋯** menu) refreshes it. With a [product brief](#product-brief) for the project or
-   workspace, a new feature skips this look and shows *What Worca knows* instead. Turn code looks off
-   per project or workspace in **Your notes for Worca** (also in **⋯**).
+   **Look again**, on the **Code look** row of the rounds panel (below), refreshes it. With a
+   [product brief](#product-brief) for the project or workspace, a new feature skips this look and shows
+   *What Worca knows* instead. Turn code looks off per project or workspace in **Your notes for Worca**
+   (in the **⋯** menu).
 3. **The interview**: rounds of at most 3 questions, each with options and a recommended answer, at most
-   6 rounds. **Skip, use recommended** answers the rest for you; **Finish now** ends it early. Earlier
-   rounds stay on the page with the answers you gave; **Change** reopens a round, and Worca continues from
-   the corrected answers. Whatever is still open when the interview
-   ends becomes an assumption.
+   6 rounds. The last question's button reads **Submit answers**. **Skip, use recommended** answers the
+   rest for you; **Finish now** ends it early. Under the question card, the **Earlier rounds** bar says how
+   many rounds are done and how many answers you gave; **Show answers** opens the rounds panel, which lists
+   every round with the answers you gave, the code look and any change of model. **Change** on a round
+   reopens it, and Worca continues from the corrected answers. Whatever is still open when the interview
+   ends becomes an assumption. When it ends, the question card gives way to a **Questions done** bar (the
+   rounds, the answers and what they cost) with the same **Show answers** and one button, **Ask more** (see
+   [Follow-up rounds](#follow-up-rounds)).
 4. **The spec** fills in as you answer: goal, actors, main flow, edge cases, business rules, out of scope,
    acceptance criteria (`R-po-1`, `R-po-2`, …), assumptions (`A-1`, …) and open questions. Edit any section:
    Worca keeps your text (**Let Worca rewrite this** hands it back). Add or remove criteria: a criterion
@@ -142,14 +147,15 @@ A mock download from a ticket waits `WORCA_MOCK_DOWNLOAD_MS` milliseconds when t
 interview finished, Worca asks about it in one short follow-up round; until that round has run, the feature shows
 **Decide** and the interview check says "<file> to ask about". A feature that is busy gets its follow-up as soon as its
 current round or look ends. When Worca cannot start the round itself (the feature was archived, Worca is already
-running four interviews or looks, or the spending limit is reached), the Decide panel offers **Ask about <file>**.
+running four interviews or looks, or the spending limit is reached), the follow-up button on the **Questions done** bar reads **Ask about <file>** instead of **Ask more**.
 After you started a run, a change to the files counts as a change since the start.
 
 **Sources.** A criterion, an assumption or a question that came from a file names it, on the page, in the Markdown and in
 the run's task ("(from <file>)").
 
-**Files and runs.** A file goes to the run only when you switch on **Send with the run** (also on the **Ready to build**
-card's **Files for the run** row, whose chips are the same switches). The run gets it as an attached file, and the
+**Files and runs.** A file goes to the run only when you switch on **Send with the run**. In the **Files** card in the
+Start rail each file is a compact row with its own switch (there are no chips); under them a **From the brief** list holds
+the brief's documents with theirs, and the foot says "n of m go with the run". The run gets it as an attached file, and the
 started version records which files went with it. A file whose stored copy Worca cannot open cannot go with the run:
 Start names it, and you replace it or leave it out. The run's copies are named after the files, made safe for Windows
 (`: * ? " < > |` become `_`, trailing dots and spaces go, a device name such as `CON` gets a leading `_`, and a name
@@ -162,11 +168,27 @@ replaced file, and not the documents' switches.
 uses its documents from its next round. **Send with every run** adds a document to every run started from a feature
 there. The brief's own sections change only when you refresh it.
 
+## The feature page
+
+Top to bottom: the header, the optional steps strip, the questions area (the question card, the **Earlier rounds** or
+**Questions done** bar and the rounds panel), then the **Spec** card with the Start rail beside it.
+
+**The spec tabs.** The **Spec** card has seven tabs: **Overview**, **Main flow**, **Criteria**, **Rules**,
+**Assumptions**, **Edge cases** and **Out of scope**. Each has a badge: **Overview** the open questions (else a check),
+**Assumptions** the open ones (else their count), the others how many items they hold. **Edit** edits the tab's section
+(on **Criteria** it opens the new-criterion field). A tab has an address, `#requirements/feature/<n>?tab=<key>`, with
+`<key>` one of `overview`, `flow`, `criteria`, `rules`, `assumptions`, `edge-cases` or `out-of-scope`. An unknown key opens
+**Overview**, whose address carries no `?tab=`. When the interview finishes while you are on the page, it goes back to **Overview**.
+
+**The steps strip.** **⋯ › Show steps** shows a strip of three steps (**Answer questions**, **Review the spec**,
+**Start in Worca**) above the questions; **⋯ › Hide steps** hides it. It is off by default, and the choice is kept in this
+browser, once for every feature.
+
 ## Feature chat
 
 **Feature chat** in a feature's header opens a chat about that feature beside the spec. On a wide screen it takes the right
-column, and **Ready to start?**, **Files** and **Spec** move under the question card until you close it; on a narrower screen it
-is a full-screen sheet with **Back**. **Help me answer** on a question of the round waiting for you opens it with that question
+column, and the Start rail (**Ready to start?** and **Files**) moves above the **Spec** card, in the spec's column, until you
+close it; on a narrower screen it is a full-screen sheet with **Back**. **Help me answer** on a question of the round waiting for you opens it with that question
 in the composer. You send it yourself: every message costs money.
 
 **What it knows.** What the interview already has: the spec, the interview so far, the product brief, your files (what Worca
@@ -175,7 +197,7 @@ file. When that is not enough it says so and suggests **Look closer** or **Ask a
 
 **Drafts.** Worca can draft answers to the open questions. A draft fills the question card, marked **drafted by Worca**, with
 Worca's reason under the options. **×** puts the question back to the recommended answer, and picking or typing an answer
-yourself removes the mark. A draft is never sent by itself: **Submit** sends it like any answer. A draft for a round that was
+yourself removes the mark. A draft is never sent by itself: **Submit answers** sends it like any answer. A draft for a round that was
 answered meanwhile is dropped, and the reply says so.
 
 **Proposed changes.** Worca can propose spec changes as cards: set a section to a new value (the card shows the lines that
@@ -264,7 +286,8 @@ it**, starting from what made the brief last.
 
 Every step on the feature page (a round, the code look, a Feature chat reply) names what ran it and its cost on the right:
 "Opus 5.5 on Claude · $0.19" (billed), "≈$0.04" (estimated from list prices) or "cost unknown", never $0.00. The code look is a
-step of its own ("Code look · 3 files", with its first sentence and **Show what it found**). What a step could not do, such as
+step of its own ("Code look · 3 files", with its first sentence, **Show what it found** and, on the newest look, **Look again**).
+The steps are listed in the rounds panel, which **Show answers** on the **Earlier rounds** or **Questions done** bar opens. What a step could not do, such as
 the repo it could not read or a file it skipped, is listed under it in grey. A harness that is not signed in stops the step with
 **Change the model** and **Try again**; Worca never switches to Claude by itself. The **so far** button in the header opens
 **Cost of this feature**: each step, what it ran on and its cost, with what the Requirements budget counts and the steps with
@@ -294,7 +317,9 @@ look with "Not logged in" exactly as it fails a round.
 
 ## Ready
 
-A feature is **Ready** when six checks pass; Worca computes them from what is stored, no model is asked:
+A feature is **Ready** when six checks pass; Worca computes them from what is stored, no model is asked. The Start rail
+beside the spec shows them all along ("n of 6", with a bar). Its title is **Ready to start?** while interviewing, **Almost
+ready** when the interview is done and a check fails, and **Ready to build** when all pass:
 
 1. A goal with a success measure.
 2. At least one acceptance criterion.
@@ -303,11 +328,13 @@ A feature is **Ready** when six checks pass; Worca computes them from what is st
 5. Every assumption is decided (none open, and none you rejected that no round has asked about yet).
 6. The project or workspace still exists.
 
-The Ready panel shows each check and what is missing. The list and the page header say **Decide** when the
-interview is done but a check still fails; **Confirm the N left** settles them in one click. When all six pass, a
-**Ready to build** card offers **Start in Worca**.
+The rail shows each check and what is missing; a failing assumptions check has **Decide N**, which opens the
+**Assumptions** tab of the spec. The list says **Decide** and the page header **Needs review** when the interview is done
+but a check still fails. On the **Assumptions** tab each assumption has **Confirm** and **Reject**, and **Confirm N open**
+settles the open ones in one click. Until all six pass, **Start in Worca** is disabled and the line under it says what is
+left ("Decide the open assumptions in the Spec to start." or "Finish the checks above to start.").
 
-You can start before it is Ready: **Start before it's Ready...** asks for a reason, which is required.
+You can start before it is Ready: **Start before it's Ready…**, a link under the disabled **Start in Worca**, asks for a reason, which is required.
 Worca keeps the reason, your name and the checks that failed on the feature, and the run is marked as
 started before Ready. Open assumptions are then treated as confirmed. Worca refuses it without a reason, and
 always refuses a feature that is busy, archived or whose project or workspace is gone.
@@ -321,12 +348,13 @@ and the next time you start the feature the box opens with it. A run that starts
 
 - The run's task is the spec, with the acceptance criteria (`R-po-1`, ...) as its definition of done. The
   run title is `FEAT-<n>: <title>`.
-- It uses the **Auto** workflow and the project's default branch, unless you change them under **Change** on the
-  Ready to build card (at every interface level). Auto picks a workflow for the task and, when the project asks
-  for confirmation, shows its pick on the run page for you to accept. If the workflow list cannot be loaded, the
-  card says so and Auto is used.
+- It uses the **Auto** workflow and the project's default branch, unless you change them in the Start rail (at every
+  interface level): the **Workflow** radio cards (**Auto** is marked **Suggested**; **Show all N** when there are more than
+  four; **Browse all** opens the Workflows page) and the **Branch from · <branch>** button, which opens the branch picker.
+  Auto picks a workflow for the task and, when the project asks for confirmation, shows its pick on the run page for you to
+  accept. If the workflow list cannot be loaded, the rail says so and Auto is used.
 - With any other workflow, **Start in Worca** first opens **Set up this run**: the workflow (fixed here; cancel
-  and change it on the card to use another), a **Preset** menu with the run presets saved for that workflow, and
+  and change it in the rail to use another), a **Preset** menu with the run presets saved for that workflow, and
   each agent's model (the harness › provider › model picker, so a step can run on another harness than the
   run's) and effort and each loop's cycle budget. Applying a preset fills in its agent and loop settings only.
   What you change applies to this run alone: the project's settings and your presets are never written.
@@ -337,7 +365,7 @@ and the next time you start the feature the box opens with it. A run that starts
 - Only runs started from Requirements are checked this way. **New run**, **Ask**, schedules and the CLI
   work as before and do not look at Requirements.
 
-The page's **Runs from this feature** card lists every run started from the feature, with its status and
+Once the feature has been started, the **Runs from this feature** card sits under **Start** in the rail. It lists every run started from the feature, with its status and
 cost, and links to the run (its live page, also after a resume, else its page in History). A run that
 waits for you, on a question, a gate or the Auto confirmation, says **Waiting for you**.
 
@@ -395,24 +423,45 @@ unavailable**, and nothing is sent.
 
 ## Follow-up rounds
 
-After the interview, a change of mind does not need a new feature. **Reject** an assumption, then choose
-**Done, ask about A-n** to put it to a new round of questions. Follow-up rounds are not limited by the
-6-round cap of the first interview. The feature is not Ready again until a round has asked about each
-rejected assumption and the rest is decided. A follow-up round counts for the assumptions it was about even
-when Worca has nothing to ask; an ordinary round that comes back with no questions has not asked about
-anything.
+After the interview, a change of mind does not need a new feature. The **Questions done** bar has one follow-up
+button, and its label says what it will ask about:
+
+- **Ask about A-n** (two are joined with "and", more read "A-1 and 2 more") after you **Reject** an assumption on the
+  **Assumptions** tab, or **Ask about <file>** for a file added or replaced after the interview. It puts them to a new round of questions.
+- **Ask more**, with nothing rejected and no new file, asks for more questions about what is still unclear: open
+  assumptions, open questions and gaps in the criteria, at most 3 questions. When Worca has nothing more to ask, the
+  bar says "Worca had nothing more to ask."
+
+Follow-up rounds about rejected assumptions or files are not limited by the 6-round cap of the first interview. The feature is
+not Ready again until a round has asked about each rejected assumption and the rest is decided. A follow-up round counts for
+the assumptions it was about even when Worca has nothing to ask; an ordinary round that comes back with no questions has not
+asked about anything.
+
+**Ask more and the round cap.** An **Ask more** round is never final because of the 6-round cap. What follows depends on how
+many rounds there have been:
+
+- After round 6, an answered **Ask more** round is final: Worca asks no more questions and the interview is done.
+- After an early finish (for example, the interview finished at round 3 and **Ask more** was round 4), the round that
+  answers it is an ordinary round 5 "of at most 6" and may ask up to 3 more questions. Answering that is round 6, which is final.
+
+**The spending limit.** **Ask more** past the spending limit is refused with `BUDGET` (HTTP 409) before anything is
+written: no round starts and the thread gets no entry.
+
+**Known gap.** There is no cap on how many times you can press **Ask more**: each press is one more paid call, counted toward
+your spending limit.
 
 ## After starting
 
 - **Versions.** What a run started with is kept frozen as **v1**, **v2**, ... and never changes.
-- **Changed since the run started.** If you edit the spec afterwards, the page lists what changed against
+- **Runs from this feature.** The card sits under **Start** in the rail, with the total.
+- **Changed since the run started.** If you edit the spec afterwards, a notice under **Start** in the rail lists what changed against
   the last start: goal, sections, criteria and assumptions, old text struck through and new text marked.
 - **Undo my changes** puts the spec back to the one the last run started with. New ids are never reused,
   so a criterion you added and undid does not come back under the same number.
-- **Start again with v<n>** starts another run from the changed spec; it is enabled only when something
-  changed.
+- **Start again with v<n>** (the rail's **Start** button) starts another run from the changed spec; with nothing
+  changed it reads **Run started** and does nothing.
 - Once a run has started, the feature's project or workspace can no longer be changed.
-- Rejecting an assumption and **Done, ask about A-n** still work on a started feature, as before the start.
+- Rejecting an assumption and **Ask about A-n** (on the **Questions done** bar) still work on a started feature, as before the start.
 
 ## Start from a ticket
 

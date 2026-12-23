@@ -662,6 +662,144 @@ test('follow-up: refused (CONFLICT) while a round\'s questions are waiting; noth
   assert.equal(isBusy(f.seq), false);
 });
 
+// ── ask more: an open-ended follow-up round the product owner asks for ───────────────────────────────────
+const MORE = { spec: {}, criteria: [], assumptions: [], questions: [{ id: 'more-1', question: 'Anything else?', options: ['No', 'Yes'], recommended: 'No', why: 'w' }], done: false, note: 'One more.' };
+
+test('ask more: a finished interview with nothing waiting runs one open-ended round past the cap', async () => {
+  const { f, d } = await doneAfterSix();
+  await followUp(f.seq, { askMore: true }, d);
+  await settled(f.seq);
+  const g = getFeature(f.seq);
+  assert.deepEqual([g.status, g.rounds], ['your_turn', 7]);
+  const turns = listTurns(f.seq);
+  assert.deepEqual(turns.find((t) => t.kind === 'followup').payload, { assumptions: [], askMore: true });
+  const round = turns.at(-1);
+  assert.equal(round.kind, 'round');
+  assert.deepEqual([round.payload.askMore, round.payload.followUp, round.payload.final], [true, [], false]);
+  assert.deepEqual(round.payload.questions.map((x) => x.id), ['more-1']);
+});
+
+test('ask more: the prompt carries the follow-up line and the ask-more line, never the final-round line', async () => {
+  const { f } = await doneAfterSix();
+  delete process.env.WORCA_MOCK;
+  const r = fakeRunner([MORE]);
+  await followUp(f.seq, { askMore: true }, deps(r));
+  await settled(f.seq);
+  const p = r.calls[0].prompt;
+  assert.match(p, /This is a follow-up round, outside the interview's round count\./);
+  assert.match(p, /The product owner finished the interview and asked for more questions: ask only what is still unclear or assumed/);
+  assert.match(p, /The product owner asked Worca for more questions\./);
+  assert.doesNotMatch(p, /final round|of at most/);
+  assert.equal(listTurns(f.seq).at(-1).payload.final, false);
+});
+
+test('ask more with a rejection waiting runs today\'s targeted follow-up and records no askMore', async () => {
+  const { f, d } = await doneAfterSix();
+  setAssumption(f.seq, 'A-1', 'rejected');
+  await followUp(f.seq, { askMore: true }, d);
+  await settled(f.seq);
+  const turns = listTurns(f.seq);
+  assert.deepEqual(turns.find((t) => t.kind === 'followup').payload, { assumptions: ['A-1'] });
+  const round = turns.at(-1);
+  assert.deepEqual(round.payload.questions.map((x) => x.id), ['replace-a-1']);
+  assert.deepEqual([round.payload.followUp, round.payload.askMore], [['A-1'], undefined]);
+});
+
+test('ask more refusals write nothing', async () => {
+  const { f, d } = await doneAfterSix();
+  const refused = (seq, dd, code, msg) => {
+    const n = listTurns(seq).length;
+    assert.throws(() => followUp(seq, { askMore: true }, dd), (e) => e.code === code && (!msg || e.message === msg), code);
+    assert.equal(listTurns(seq).length, n, `${code}: no turn`);
+    assert.equal(isBusy(seq), false, `${code}: no job`);
+  };
+  refused(f.seq, deps(fakeRunner([]), { budget: () => ({ blocked: true, totalLimitUsd: 5 }) }), 'BUDGET');
+  // a file still being read: unasked, but its text is not carried yet
+  const file = insertAttachment({ id: mintAttachmentId(), ownerType: 'feature', ownerId: f.seq, name: 'wait.md', kind: 'text', mime: 'text/markdown', bytes: 4, sha256: 'w1' });
+  appendTurn(f.seq, { kind: 'file', payload: { action: 'added', id: file.id, name: 'wait.md' } });
+  refused(f.seq, d, 'CONFLICT', 'Worca is reading this file.');
+  deleteAttachmentRow(file.id);
+  // the interview is still running: your turn with no round waiting
+  updateFeature(f.seq, { status: 'your_turn' });
+  appendTurn(f.seq, { kind: 'answers', payload: { roundTurnId: listTurns(f.seq).find((t) => t.kind === 'round').id, answers: [] } });
+  refused(f.seq, d, 'CONFLICT', 'the interview is still running');
+  // questions waiting
+  appendTurn(f.seq, { kind: 'round', payload: { questions: ROUND1.questions, done: false } });
+  refused(f.seq, d, 'CONFLICT', 'answer the questions waiting first');
+  updateFeature(f.seq, { status: 'archived' });
+  refused(f.seq, d, 'CONFLICT');
+  updateFeature(f.seq, { status: 'done' });
+  const p = followUp(f.seq, { askMore: true }, d);
+  const n = listTurns(f.seq).length;
+  assert.throws(() => followUp(f.seq, { askMore: true }, d), (e) => e.code === 'BUSY');
+  assert.equal(listTurns(f.seq).length, n);
+  await p;
+  await settled(f.seq);
+});
+
+test('without askMore, nothing waiting is still CONFLICT \'nothing is waiting for a follow-up\'', async () => {
+  const { f, d } = await doneAfterSix();
+  const n = listTurns(f.seq).length;
+  for (const opts of [{}, { askMore: false }, { filesOnly: true, askMore: true }]) {
+    assert.throws(() => followUp(f.seq, opts, d), (e) => e.code === 'CONFLICT' && e.message === 'nothing is waiting for a follow-up');
+  }
+  assert.equal(listTurns(f.seq).length, n);
+});
+
+test('retry after a failed ask-more round runs an ask-more round again', async () => {
+  const { f } = await doneAfterSix();
+  delete process.env.WORCA_MOCK;
+  const r = fakeRunner([new Error('boom'), MORE]);
+  const d = deps(r);
+  await followUp(f.seq, { askMore: true }, d);
+  await settled(f.seq);
+  assert.equal(listTurns(f.seq).at(-1).kind, 'error');
+  await retry(f.seq, {}, d);
+  await settled(f.seq);
+  const last = listTurns(f.seq).at(-1);
+  assert.deepEqual([last.kind, last.payload.askMore, last.payload.followUp, last.payload.final], ['round', true, [], false]);
+  assert.match(r.calls[1].prompt, /asked for more questions: ask only/);
+  assert.equal(getFeature(f.seq).rounds, 7);
+});
+
+test('maybeFollowUpFiles never starts an ask-more round', async () => {
+  const { f, d } = await doneAfterSix();
+  const n = listTurns(f.seq).length;
+  assert.equal(maybeFollowUpFiles(f.seq, d), false);
+  assert.equal(listTurns(f.seq).length, n);
+  assert.equal(isBusy(f.seq), false);
+});
+
+test('answering an ask-more round after round 6 runs the final round', async () => {
+  const { f, d } = await doneAfterSix();
+  await followUp(f.seq, { askMore: true }, d);
+  await settled(f.seq);
+  const round = listTurns(f.seq).at(-1);
+  await submitAnswers(f.seq, { roundTurnId: round.id, useRecommended: true }, {}, d);
+  await settled(f.seq);
+  const last = listTurns(f.seq).at(-1);
+  assert.deepEqual([last.payload.final, last.payload.questions, last.payload.askMore], [true, [], undefined]);
+  assert.deepEqual([getFeature(f.seq).status, getFeature(f.seq).rounds], ['done', 8]);
+});
+
+test('answering an ask-more round after an early finish runs an ordinary, non-final round', async () => {
+  const { f } = await doneAfterSix();
+  updateFeature(f.seq, { rounds: 3 });
+  delete process.env.WORCA_MOCK;
+  const r = fakeRunner([MORE, ROUND1]);
+  const d = deps(r);
+  await followUp(f.seq, { askMore: true }, d);
+  await settled(f.seq);
+  assert.equal(getFeature(f.seq).rounds, 4);
+  const round = listTurns(f.seq).at(-1);
+  await submitAnswers(f.seq, { roundTurnId: round.id, useRecommended: true }, {}, d);
+  await settled(f.seq);
+  assert.match(r.calls[1].prompt, /This is round 5 of at most 6\./);
+  const last = listTurns(f.seq).at(-1);
+  assert.deepEqual([last.payload.final, last.payload.followUp, last.payload.askMore], [false, undefined, undefined]);
+  assert.deepEqual([getFeature(f.seq).status, getFeature(f.seq).rounds], ['your_turn', 5]);
+});
+
 // ── A7: the product brief (plans/requirements-a7-design.md D10, D11) ─────────────────────────────────────
 const BSCOPE = 'shopb-0000beef';
 function savedBrief() {
