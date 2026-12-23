@@ -2,6 +2,7 @@
 // direction, read its diff so far. A paused run with no live entry is stopped here too.
 import { stopPausedRun, StopPausedError } from '../../src/core/stop-paused.mjs';
 import { isTestPipeline, findPipelineRowById, runDirForRow } from '../../src/core/runs/run-rows.mjs';
+import { resolveEndedPauses } from '../../src/core/notifications.mjs';
 import { recordArtifact } from '../../src/core/runs/artifact-index.mjs';
 import { appendAudit } from '../../src/core/runs/run-record.mjs';
 import { appendDirection, DIRECTIONS_KIND, DIRECTIONS_FILE, DIRECTIONS_CLOSED } from '../../src/core/directions.mjs';
@@ -46,12 +47,16 @@ function answerRun(runId, id, payload, by = 'local') {
   return true;
 }
 /** `by` = who asked (identity.mjs actorOf / chatActor); recorded on the entry and the run state.
+ *  An ENDED entry is left as it is: stopped answers ok (idempotent), done or error is refused (ENDED).
  *  A PAUSED entry has no run loop to abort — orch.stop() would flip its status in memory only
  *  (no done, no persist, no teardown) — so it settles from its saved row (stopPausedPipeline).
  *  An interrupted one is never stopped: it stays resumable. */
 async function stopRun(runId, by = 'local') {
   const entry = ctx.runs.get(runId);
   if (!entry) throw new Error('unknown runId');
+  // An ended run is final (#1659): a Stop confirmed after the run ended, from a second tab or from chat, writes nothing.
+  if (entry.status === 'stopped') return { ok: true };
+  if (ENDED_SET.has(entry.status)) throw new StopPausedError('ENDED', 'the run has already finished');
   if (entry.status === 'paused' && entry.pipelineId) return stopPausedPipeline(entry.pipelineId, by);
   if (entry.status === 'interrupted') {
     throw new StopPausedError('INTERRUPTED', 'pipeline is interrupted. It stays resumable, and only a paused run can be stopped');
@@ -98,6 +103,16 @@ async function stopPausedPipeline(pipelineId, by = 'local') {
   const p = stopPausedPipelineOnce(pipelineId, by);
   STOPS_IN_FLIGHT.set(pipelineId, p);
   try { return await p; } finally { STOPS_IN_FLIGHT.delete(pipelineId); }
+}
+
+/** An ended status outranks a paused notice (#1659): close the "is paused" problems of runs that have since ended
+ *  (a stop here, `worca stop`, chat, a resumed run that finished). Never throws. */
+function settleEndedPauseNotices() {
+  try {
+    if (!resolveEndedPauses()) return;
+    ctx.emitChanged('notifications-changed');
+    ctx.emitChanged('schedules-changed', 'outcome');
+  } catch (err) { console.error(`[worca-ui] ended pause notices: ${err && err.message ? err.message : err}`); }
 }
 
 /** One stop of a paused run. Called only through stopPausedPipeline, which joins concurrent stops. */
@@ -158,6 +173,7 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
     throw err;
   }
   ctx.cancelScheduledResumes(pipelineId, { by, reason: `the run was stopped${byActor(by || 'local')}` });
+  settleEndedPauseNotices();
   ctx.emitChanged('pipelines-changed', 'stopped');
   // Run chains: a run waiting on this one decides now, not at the next 30 s tick. Not on the stop's done frame: the
   // teardown commits the work after it, and liveProbe holds the chain while the stop is in flight.
@@ -283,7 +299,7 @@ async function liveDiffOf(entry) {
 }
 
 return {
-  answerRun, stopRun, pauseRun, STOPS_IN_FLIGHT, stopPausedPipeline, settleStaleParked, settleStaleParkedEntries, liveAskOf, postDirection,
+  answerRun, stopRun, pauseRun, STOPS_IN_FLIGHT, stopPausedPipeline, settleEndedPauseNotices, settleStaleParked, settleStaleParkedEntries, liveAskOf, postDirection,
   resolveRunScope, liveDiffOf,
 };
 }

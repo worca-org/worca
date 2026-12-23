@@ -36,7 +36,7 @@
 import { readdir, stat, lstat, mkdir, realpath, rm, cp, symlink } from 'node:fs/promises';
 import { realpathSync, existsSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, resolve, dirname, basename, isAbsolute, sep } from 'node:path';
+import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 
 import { contextMaxBytesPerFile, contextMaxBytesTotal, skillMount, defaultRoot } from './settings.mjs';
 import { pathInside } from './fs-scope.mjs';
@@ -44,7 +44,7 @@ import { readRunManifest, updateRunManifest, removeInjectedPaths, RUN_MCP_FILE }
 import { copyRegularFile, openFolderIn, readRegularBytes, readRegularText } from './regular-file.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { openFolder, removeTreeEntry } from './real-folder.mjs';
-import { gitPathOf, injectedRecordsOf, mountFolder } from './mount-folder.mjs';
+import { gitPathOf, injectedRecordsOf, mountFolder, toPosixRel } from './mount-folder.mjs';
 import { isValidSkillName } from './skills.mjs';
 import { mergePermissionRules } from './guardrails.mjs';
 import { screenMcpSecrets, mcpSecretsMode } from './mcp-secrets.mjs';
@@ -439,25 +439,25 @@ export function tracksPath(worktreeDir, at, env = null) {
   try { return trackedAt(worktreeDir, at, env).length > 0; } catch { return true; }
 }
 
-/** Top-level entry names of the skills folder `rel` that are the checkout's own (§5.6 guard): what git tracks there, or what
- *  the folder a copy was made of ships (`m.shippedFiles`; a copy has no index to ask). A link on the way that stays inside is
- *  followed. In a copy, all that stands behind a link the folder did not ship counts: an agent put its skills there. Throws
- *  when git gave no answer: a mount made without knowing would replace what the repository ships. */
+/** Top-level entry names of the skills folder `rel` (`/`-separated) that are the checkout's own (§5.6 guard): what git tracks
+ *  there, or what the folder a copy was made of ships (`m.shippedFiles`; a copy has no index to ask). A link on the way that
+ *  stays inside is followed. In a copy, all that stands behind a link the folder did not ship counts: an agent put its skills
+ *  there. Throws when git gave no answer: a mount made without knowing would replace what the repository ships. */
 function ownSkillNames(m, rel, env = null) {
   const at = gitPathOf(m.worktreeDir, `${rel}/_`);
   if (!at) return new Set();
-  const folder = dirname(at).split(sep).join('/');
+  const folder = dirname(at);
   if (!m.workMode || m.workMode === 'git') return shippedSkillNames(trackedAt(m.worktreeDir, folder, env), folder);
   const files = m.shippedFiles ?? [];
   const names = shippedSkillNames(files, folder);
-  const own = rel.split(sep).map((_, i, all) => all.slice(0, i + 1).join('/'));
+  const own = rel.split('/').map((_, i, all) => all.slice(0, i + 1).join('/'));
   if (at !== `${rel}/_` && !own.some((p) => files.includes(p))) for (const n of readdirSync(join(m.worktreeDir, folder))) names.add(n);
   return names;
 }
 
 /** The top-level entry names under the folder `rel` (`.`: the top) of the paths `files` (`/`-separated). Exported for testing. */
 export function shippedSkillNames(files = [], rel) {
-  const at = String(rel).split(sep).join('/').split('\\').join('/');
+  const at = toPosixRel(rel);
   const prefix = at === '.' ? '' : `${at}/`;
   return new Set((files || []).filter((p) => typeof p === 'string' && p.startsWith(prefix))
     .map((p) => p.slice(prefix.length).split('/')[0]).filter(Boolean));
@@ -651,7 +651,7 @@ async function mountSkills({
       const there = await lstat(folder.at(effective)).catch(() => null);
       const from = there && basename(cand.source) === effective ? await stat(dirname(cand.source)).catch(() => null) : null;
       if ((there?.isDirectory() && there.dev === st.dev && there.ino === st.ino) || (from && `${from.dev}:${from.ino}` === folder.id)) {
-        if (previous.some((r) => r?.path === join(rel, cand.name))) continue;   // worca's mount from before a pause: its source follows
+        if (previous.some((r) => r?.path === `${toPosixRel(rel)}/${cand.name}`)) continue;   // worca's mount from before a pause: its source follows
         taken.add(effective);
         names.push(effective);
         roster.push({ name: effective, origin: cand.origin, renamedFrom: null });
@@ -668,7 +668,7 @@ async function mountSkills({
     taken.add(effective);
     names.push(effective);
     records.push({
-      path: join(rel, effective),
+      path: `${toPosixRel(rel)}/${effective}`,
       source: cand.source,
       kind: 'skill',
       ...(asLink ? { mount: 'symlink' } : {}),
@@ -1547,7 +1547,7 @@ export async function assembleRunContext({
     // The tracked names are per mount: each rel's own folder in the checkout.
     let tracked = null;
     try {
-      tracked = new Map(skillRels.map((rel) => [rel, ownSkillNames(primary, rel, gitEnv)]));
+      tracked = new Map(skillRels.map((rel) => [rel, ownSkillNames(primary, toPosixRel(rel), gitEnv)]));
     } catch (err) {
       warnings.push(`no skill mount: git gave no answer in the checkout, so worca cannot tell which skills the repository ships (${err?.code || err?.message || err}).`);
       // What an earlier assembly mounted stays, on record: a mount off the record would be committed with the work.

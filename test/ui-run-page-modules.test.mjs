@@ -253,17 +253,15 @@ test('what a run that stands still says', () => {
   assert.equal(says({ status: 'running' }), '');
 });
 
-// ── Task, Memory and the workflow card ──────────────────────────────────────
+// ── Task and Memory ──────────────────────────────────────
 
-const RWF = `<div class="rd"><section class="rwf" hidden><header class="rwf-head"><h2 class="rov-title"></h2><span class="rwf-status" hidden></span><div class="rwf-acts"><a class="rwf-link-head" href="#"></a></div></header>
-  <div class="rwf-body" hidden><div class="rwf-well"><div class="run-flow"></div></div><div class="rwf-foot" hidden><span class="rwf-caption"></span><a class="rwf-link" href="#"></a></div></div></section></div>`;
 function taskRig(known = {}) {
-  page.body(`${RWF}<div id="sec"></div>`);
-  const { deps, asked, names } = page.deps({
-    state: { projects: [{ path: '/one', key: 'one' }] }, localStorage: page.window.localStorage, hdStoreKey: (r) => r.key, bindMarkdown: (el, text) => { el.textContent = text; return true; },
-    bindMarkdownReady: async () => true, rdScreenHash: () => 'running/r1/details/workflow', runDetailState: { runId: 'r1' }, histDetailState: null, GRAPH_MOUNTS: new Set(), ...known,
+  page.body('<div id="sec"></div>');
+  const { deps } = page.deps({
+    state: { projects: [{ path: '/one', key: 'one' }] }, hdStoreKey: (r) => r.key, bindMarkdown: (el, text) => { el.textContent = text; return true; },
+    bindMarkdownReady: async () => true, ...known,
   });
-  return { task: createTaskTab({ deps }), asked, names, sec: $('#sec') };
+  return { task: createTaskTab({ deps }), sec: $('#sec') };
 }
 
 test('Task: the setup a run started with is asked once, and again only when no answer came', async () => {
@@ -307,28 +305,6 @@ test('Memory of a running run: only a changed list is drawn again, and the focus
   assert.notEqual(row(), before);
   assert.equal(page.document.activeElement, row());
   assert.deepEqual(task.rdMemoryRows({ ...run, memory: null, _rdData: { data: { memory: run.memory } } }), [], 'an empty list of a run that goes is the truth');
-});
-
-test('the workflow card: the switch keeps one choice for every run, a plain click on its link stays in the page', () => {
-  const { task, asked } = taskRig();
-  const screen = $('.rd');
-  const stepper = { version: 2, steps: [], graph: { nodes: [{ id: 'n1', kind: 'agent', key: 'planner' }], wires: [] } };
-  const args = { stepper, steps: [], decorFor: (mode) => ({ mode, status: { n1: 'active' } }), status: 'running' };
-  task.paintWorkflowCard(screen, args);
-  assert.deepEqual([$('.rwf').hidden, $('.rwf').dataset.open, $('.rwf-body').hidden], [false, '1', false], 'a run that goes shows its graph');
-  assert.equal(asked.filter((a) => a[0] === 'paintGraphFor').length, 1);
-  assert.equal($('.rwf-link').getAttribute('href'), '#running/r1/details/workflow');
-  $('.rwf-toggle').checked = false;
-  $('.rwf-toggle').dispatchEvent(new page.window.Event('change', { bubbles: true }));
-  assert.equal($('.rwf-body').hidden, true);
-  assert.ok(asked.some((a) => a[0] === 'destroyGraphMounts'));
-  task.paintWorkflowCard(screen, args);
-  assert.equal($('.rwf').dataset.open, '0', 'the next run opens as it was left');
-  assert.equal(page.document.querySelectorAll('.rwf-toggle').length, 1);
-  page.click($('.rwf-link'));
-  assert.deepEqual(asked.filter((a) => a[0] === 'rdGoDetails'), [['rdGoDetails', 'workflow']]);
-  $('.rwf-link').dispatchEvent(new page.window.MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
-  assert.equal(asked.filter((a) => a[0] === 'rdGoDetails').length, 1, 'a new tab is the browser\'s');
 });
 
 // ── Presets ─────────────────────────────────────────────────────────────────

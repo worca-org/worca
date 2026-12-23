@@ -15,6 +15,8 @@ import { splitUnifiedDiff, sliceBytes, isByteArtifact } from '../src/core/ask/to
 import { isSecretPath as isProtectedBasename } from '../src/core/secret-paths.mjs';
 import { viewerKindFor, BINARY_KINDS } from '../src/shared/artifact-kinds.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
+import { defaultRunInspectDeps } from '../src/core/ask/run-inspect-deps.mjs';
+import { appendDirection, appendDelivery } from '../src/core/directions.mjs';
 import { closeDb, getDb } from '../src/core/db.mjs';
 import { persistPrState, persistMemberPrState } from '../src/core/artifacts.mjs';
 import { setWatch } from '../src/core/pr-watch.mjs';
@@ -513,12 +515,12 @@ test('propose_run says the source-branch setting is the project\'s, set in its S
   assert.doesNotMatch(text, /the user's "Chat runs/);
 });
 
-test('list(): forty-five tools with JSON-Schema inputs', () => {
+test('list(): forty-eight tools with JSON-Schema inputs', () => {
   const defs = tools.list();
   assert.deepEqual(defs.map((d) => d.name), ['list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff', 'track_run', 'propose_run', 'propose_workflow', 'read_attachment',
     'list_diff_comments', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment',
     'open_worktree', 'list_worktrees', 'remove_worktree', 'git',
-    'list_run_artifacts', 'read_run_artifact', 'get_run_progress',
+    'list_run_artifacts', 'read_run_artifact', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline',
     'get_team_metrics', 'list_team_metrics_runs', 'push_team_metrics', 'propose_metrics_change',
     'get_team_policy', 'propose_policy_change', 'get_away_mode', 'set_away_now', 'set_run_away_mode', 'propose_away_mode_change',
     'list_memory', 'read_memory', 'remember', 'forget',
@@ -1306,6 +1308,95 @@ test('list_run_artifacts / read_run_artifact / get_run_progress over real deps',
   assert.ok(prog.clarify && Array.isArray(prog.reviews) && Array.isArray(prog.stepQuestions));
   const t1 = prog.tasks.find((t) => t.id === 't1');
   assert.doesNotMatch(t1.title, /ghp_abcdefghijklmnopqrstuvwxyz0123456789/, 'task title redacted');
+  // the direction states come from the run folder's inbox
+  assert.deepEqual(prog.directions, [], 'no inbox yet');
+  const direction = await appendDirection(seeded.dir, { text: 'skip the docs' });
+  await appendDelivery(seeded.dir, { id: direction.id, deliveredTo: 'x:n_build:1' });
+  const [sent] = (await real.call('get_run_progress', { runId: seeded.id })).directions;
+  assert.deepEqual([sent.id, sent.text, sent.state, sent.deliveredTo], [direction.id, 'skip the docs', 'delivered', 'x:n_build:1']);
+});
+
+// T12: get_run_logs / get_step_transcript / get_run_timeline over the real deps and a hand-written live-log.ndjson.
+test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shapes, refusals, reasons', async () => {
+  const { symlinkSync } = await import('node:fs');
+  const projectDir = tmpDir('worca-ask-log-proj-');
+  await addProject({ name: 'logdemo', path: projectDir });
+  const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+  const steps = [
+    { key: 'x:n_a:1', nodeId: 'n_a', executionId: 'x:n_a:1', status: 'done', ordinal: 1, cycle: 1, agentKey: 'planner', kind: 'agent', startedAt: '2026-01-01T00:00:00Z' },
+    { key: 'x:n_a:10', nodeId: 'n_a', executionId: 'x:n_a:10', status: 'done', ordinal: 10, cycle: 10, agentKey: 'planner', kind: 'agent', startedAt: '2026-01-01T00:05:00Z' },
+    { key: 'x:n_s:1', nodeId: 'n_s', executionId: 'x:n_s:1', status: 'done', ordinal: 1, cycle: 1, kind: 'script', startedAt: '2026-01-01T00:06:00Z' },
+    { key: 'x:n_p:1:s1', nodeId: 'n_p', executionId: 'x:n_p:1:s1', status: 'done', ordinal: 1, cycle: 1, agentKey: 'worker', kind: 'agent', parentExecutionId: 'x:n_p:1' },
+  ];
+  const seeded = await seedPipeline(projectDir, { title: 'Log run', status: 'running', steps });
+  const log = [
+    { ts: '2026-01-01T00:00:01Z', source: 'planner', level: 'info', text: `first ${TOKEN}`, nodeId: 'n_a', executionId: 'x:n_a:1' },
+    { ts: '2026-01-01T00:00:02Z', source: 'planner', level: 'debug', text: '→ Bash ls', nodeId: 'n_a', executionId: 'x:n_a:1' },
+    { ts: '2026-01-01T00:05:01Z', source: 'planner', level: 'info', text: 'tenth', nodeId: 'n_a', executionId: 'x:n_a:10' },
+    { ts: '2026-01-01T00:06:01Z', source: 'shell', level: 'info', text: 'script ran', nodeId: 'n_s', executionId: 'x:n_s:1' },
+  ];
+  writeFileSync(join(seeded.dir, 'live-log.ndjson'), log.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const real = createAskTools({ ...defaultToolDeps({ threadId: createThread().id }), ...defaultRunInspectDeps() });
+
+  // get_run_logs
+  const all = await real.call('get_run_logs', { runId: seeded.id });
+  assert.equal(all.available, true);
+  assert.equal(all.runId, seeded.id);
+  assert.equal(typeof all.asOf, 'string');
+  assert.match(all.text, /first/); assert.match(all.text, /tenth/);
+  assert.doesNotMatch(all.text, new RegExp(TOKEN.slice(6, 30)), 'redacted');
+  assert.equal(all.truncated, false);
+  const one = await real.call('get_run_logs', { runId: seeded.id, step: 'x:n_a:1' });
+  assert.match(one.text, /first/); assert.doesNotMatch(one.text, /tenth/);
+  assert.equal(one.step, 'x:n_a:1');
+  assert.match((await real.call('get_run_logs', { runId: seeded.id, step: 'n_a' })).text, /tenth/);
+  const tail = await real.call('get_run_logs', { runId: seeded.id, tail: 1 });
+  assert.match(tail.text, /script ran/); assert.doesNotMatch(tail.text, /first/);
+  const fresh = await real.call('get_run_logs', { runId: seeded.id, offset: tail.nextOffset });
+  assert.equal(fresh.text, '');
+  await assert.rejects(() => real.call('get_run_logs', { runId: seeded.id, tail: 2, offset: 0 }), { message: 'get_run_logs: give tail OR offset, not both' });
+  await assert.rejects(() => real.call('get_run_logs', { runId: seeded.id, step: 'x:nope:1' }),
+    { message: 'get_run_logs: no step "x:nope:1" in this run; take an executionId from get_run_timeline' });
+  await assert.rejects(() => real.call('get_run_logs', { runId: 'deadbeef' }), { message: 'get_run_logs: run not found' });
+  await assert.rejects(() => real.call('get_run_logs', {}), { message: 'get_run_logs: id is required' });
+  assert.equal((await real.call('get_run_logs', { id: seeded.id, maxBytes: 5 })).truncated, true, 'id is accepted like runId, maxBytes pages');
+
+  // get_step_transcript
+  const tr = await real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_a:1' });
+  assert.equal(tr.available, true);
+  assert.equal(tr.executionId, 'x:n_a:1');
+  assert.deepEqual(tr.stepInfo, { agent: 'planner', status: 'done', startedAt: '2026-01-01T00:00:00Z', endedAt: null });
+  assert.match(tr.text, /agent: first/); assert.match(tr.text, /agent → Bash ls/);
+  const noAgent = await real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_s:1' });
+  assert.deepEqual([noAgent.available, noAgent.reason, noAgent.text], [false, 'no-agent', '']);
+  await assert.rejects(() => real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:nope:1' }),
+    { message: 'get_step_transcript: no step "x:nope:1" in this run; take an executionId from get_run_timeline' });
+  await assert.rejects(() => real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_p:1' }),
+    { message: 'get_step_transcript: "x:n_p:1" ran as parallel steps: x:n_p:1:s1; read one of those' });
+  await assert.rejects(() => real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_a:1', tail: 1, offset: 1 }), { message: 'get_step_transcript: give tail OR offset, not both' });
+  await assert.rejects(() => real.call('get_step_transcript', { runId: seeded.id }), /executionId is required/);
+
+  // get_run_timeline
+  const tl = await real.call('get_run_timeline', { runId: seeded.id });
+  assert.equal(tl.logAvailable, true);
+  assert.equal(tl.steps.length, 4);
+  assert.equal(tl.steps.find((x) => x.executionId === 'x:n_a:10').lastActivityAt, '2026-01-01T00:05:01.000Z');
+  await assert.rejects(() => real.call('get_run_timeline', { runId: 'deadbeef' }), { message: 'get_run_timeline: run not found' });
+
+  // a run of another project resolves as get_run_progress does (by id, scope from projectKey)
+  assert.equal((await real.call('get_run_timeline', { id: seeded.id, projectKey: seeded.key })).runId, seeded.id);
+
+  // reasons: a linked log is refused, a missing one is `no-log`, an archived run says so
+  const { unlinkSync: rm1 } = await import('node:fs');
+  rm1(join(seeded.dir, 'live-log.ndjson'));
+  symlinkSync(join(seeded.dir, 'prompt.md'), join(seeded.dir, 'live-log.ndjson'));
+  const linked = await real.call('get_run_logs', { runId: seeded.id });
+  assert.deepEqual([linked.available, linked.reason, linked.text], [false, 'no-log', '']);
+  rm1(join(seeded.dir, 'live-log.ndjson'));
+  getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run('2026-01-02T00:00:00Z', seeded.id);
+  const gone = await real.call('get_step_transcript', { runId: seeded.id, executionId: 'x:n_a:1' });
+  assert.deepEqual([gone.available, gone.reason], [false, 'archived']);
+  assert.equal((await real.call('get_run_timeline', { runId: seeded.id })).steps.length, 4, 'the stored steps are still listed');
 });
 
 // tools.mjs imports nothing: the secret-path owner's matcher (src/core/secret-paths.mjs) comes in as deps.isSecretPath,
@@ -1326,7 +1417,7 @@ test('ask tool layer stays write-free (table-driven source scan over every file 
   await checkRows([
     { name: 'source scan: no file with tools imports anything, writes, or touches the database, the stores or the metrics; tool-deps.mjs only reads', run: () => {
       const sources = toolSources();
-      for (const f of ['tools.mjs', 'comment-tools.mjs', 'chat-action-tools.mjs', 'git-tools.mjs', 'memory-tools.mjs', 'metrics-tools.mjs', 'panel-tab-tools.mjs', 'script-tools.mjs', 'security-tools.mjs']) {
+      for (const f of ['tools.mjs', 'comment-tools.mjs', 'chat-action-tools.mjs', 'git-tools.mjs', 'memory-tools.mjs', 'metrics-tools.mjs', 'panel-tab-tools.mjs', 'run-inspect-tools.mjs', 'script-tools.mjs', 'security-tools.mjs']) {
         assert.ok(sources.some(([name]) => name === f), `the scan reaches ${f}`);
       }
       for (const [f, src] of sources) {
@@ -1348,6 +1439,12 @@ test('ask tool layer stays write-free (table-driven source scan over every file 
       assert.match(deps, /import \{ access \} from 'node:fs\/promises';/, 'fs surface = access only');
       assert.match(deps, /import \{ readRegularText \} from '\.\.\/regular-file\.mjs';/, 'and one reader that never follows a link');
       assert.doesNotMatch(deps, /from 'node:fs'(?!\/promises)/);
+    } },
+    { name: 'run-inspect-deps.mjs and the log scan under it only read: no write call', run: () => {
+      for (const f of ['ask/run-inspect-deps.mjs', 'runs/run-log-read.mjs']) {
+        const src = readFileSync(new URL(`../src/core/${f}`, import.meta.url), 'utf8');
+        assert.doesNotMatch(src, /writeFile|appendFile|appendRegular|mkdir|unlink|rmSync|rename\(|createWriteStream|\btx\(|getDb\(/, f);
+      }
     } },
     { name: 'every *-deps.mjs / *-proposal.mjs of src/core/ask and *-deps.mjs of src/core/design/chat: no SQL write verbs and no node:sqlite', run: () => {
       const mods = [ASK_DIR, DESIGN_CHAT_DIR].flatMap((dir) => readdirSync(dir).filter((f) => /-(deps|proposal)\.mjs$/.test(f)).map((f) => [f, new URL(f, dir)]));

@@ -4,6 +4,7 @@ import { nodeLabel } from '../run-glance.mjs';
 import { isFolderRun, isNoProjectRun, NO_PROJECT_KEY, projectKind, workModeOf } from '../run-kind.mjs';
 import { changesCounts } from '../folder-changes.mjs';
 import { ledgerRows } from '../../../src/shared/run-steps.mjs';
+import { openQuestion } from '../../../src/shared/run-status.mjs';
 import { memberCostUsd, memberPrsOf, runItemRow } from '../runs-list.mjs';
 import { runCostKnown } from '../../../src/shared/engine-switch.mjs';
 import { baseRowNote } from '../base-check.mjs';
@@ -103,7 +104,7 @@ export function createRunItems({ deps }) {
     return list.length === 1 ? String(list[0].label || '') : '';
   }
   function runsLiveItem(r) {
-    const pq = r.pendingQuestion;
+    const pq = openQuestion(r);
     const g = runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '', workMode: workModeOf(r) });
     const terminal = RD_TERMINAL.includes(r.status);
     const rec = terminal && r.pipelineId ? rdHistoryRecord(r) : null;
@@ -267,6 +268,7 @@ export function createRunItems({ deps }) {
     pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
     ...(p && p.prUnknown ? { prUnknown: true } : {}),
     ...(p && p.reviewStop && typeof p.reviewStop.reason === 'string' ? { reviewStop: { reason: p.reviewStop.reason } } : {}),
+    ...((p && p.nothingChanged === true) || (st && st.nothingChanged === true) ? { nothingChanged: true } : {}),
     ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
     // Passed through for the model; the saved state's branch carries a round marker on a frozen row.
     // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).

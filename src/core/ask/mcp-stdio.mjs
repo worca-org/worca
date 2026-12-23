@@ -24,6 +24,7 @@ import { createAskTools } from './tools.mjs';
 import { allToolFamilies } from './tool-families.mjs';
 import { createRpcServer } from './rpc-server.mjs';
 import { defaultToolDeps } from './tool-deps.mjs';
+import { defaultRunInspectDeps } from './run-inspect-deps.mjs';
 import { defaultWorktreeDeps } from './worktree-deps.mjs';
 import { defaultShowFilesDeps } from './show-files-deps.mjs';
 import { defaultMemoryDeps } from './memory-deps.mjs';
@@ -93,6 +94,8 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
       gitAvailable,
     },
     defaultToolDeps({ threadId, viewer: reader }),
+    // A run's log, a step's transcript and the timeline (docs/chat.md), all read from the run's saved log.
+    defaultRunInspectDeps(),
     defaultWorktreeDeps({ threadId }),
     defaultShowFilesDeps({ threadId }),
     defaultMemoryDeps({ threadId }),

@@ -76,7 +76,7 @@ export function stepStatesOf(run) {
   const states = new Map();
   for (const id of stepOrderOf(r.stepper)) states.set(id, toStepState(statusOf({ id }, byNode.get(id) || [], ctx)));
   const pq = r.pendingQuestion;
-  if (pq != null) {
+  if (pq != null && !ctx.resolved) {   // an ended status outranks a leftover question (#1659)
     for (const [id, state] of states) {
       if (state === 'working' && (!pq.nodeId || pq.nodeId === id)) states.set(id, 'needs-you');
     }

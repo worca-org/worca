@@ -147,6 +147,16 @@ test('buildSpawnEnv keeps the adapter prefixes under scrub and is undefined when
   } finally { delete process.env.CODEX_TEST_KEEP; delete process.env.ANTHROPIC_TEST_KEEP; }
 });
 
+test('composeSpawnEnv: the scratch settings file reaches the agent, even scrubbed', async () => {
+  await withEnv({ WORCA_SETTINGS_FILE: '/s/settings.json' }, () => {
+    assert.equal(composeSpawnEnv({ envScrub: true }).env.WORCA_SETTINGS_FILE, '/s/settings.json');
+    assert.equal(composeSpawnEnv({ envScrub: false }).env.WORCA_SETTINGS_FILE, '/s/settings.json');
+  });
+  await withEnv({ WORCA_SETTINGS_FILE: undefined }, () => {
+    assert.equal('WORCA_SETTINGS_FILE' in composeSpawnEnv({ envScrub: true }).env, false);
+  });
+});
+
 test('composeSpawnEnv: overlay wins, host pid added last, GitHub credentials stripped', () => {
   process.env.GH_TOKEN = 'ghp_test';
   try {

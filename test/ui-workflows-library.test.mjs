@@ -600,7 +600,7 @@ test('roomy rows: 14px names, 12px second lines, 26px tiles, 32px folder rows (r
   assert.match(rule('.wfl-folder svg'), /width:24px;height:24px;/);
   assert.match(rule('.wfl-detail'), /font-size:13px;/);
   assert.match(rule('.wfl-pchip'), /font:500 11px/);
-  assert.match(rule('.btn-sm'), /height:28px;.*font-size:var\(--fs-meta\);/);
+  assert.match(rule('.btn-sm'), /height:var\(--h-sm\);.*font-size:var\(--fs-meta\);/);
   const s = await boot();
   s.lib.openFolder(['agents', 'coding']);
   click(s.host.querySelector('.wfl-item[data-item="agent:planner"] .wfl-main'));

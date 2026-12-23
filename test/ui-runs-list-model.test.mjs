@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { rowTime, whenLabel, liveRowState, histRowState, schedRowState, countNeedsYou, needsYouItems, buildRunsModel, isRowSelected, isMemberOpen, renderRunsList, paintRings, dateBucket, DATE_BUCKETS, DAY_BUCKETS, dayBucket, isFolded, setFolded, listLine, groupRow, groupCostUsd, costTitle, memberCostUsd, memberLine } from '../ui/public/runs-list.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
+import { endedByRow } from '../src/shared/run-status.mjs';
 import { icon } from '../ui/public/icons.mjs';
 import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -356,6 +357,14 @@ test('a sequence group row folds its runs and its waiting tickets, and a waiting
   const sk = groupRow(skipped, { now: NOW });
   assert.deepEqual([sk.model.state, sk.model.line, sk.source], ['ready', 'Ready to ship · 2 of 3 done', 'main']);
   assert.deepEqual(groupRow({ ...finished, groupKind: 'chain' }, { now: NOW }).model.actions, ['ship']);
+  // The server's stop at a settled last run (it delivered nothing): the row reads stopped, needs you, and offers no ship.
+  const halted = groupRow({ ...finished, stop: { position: 2, title: 'Run 2', reason: 'no-changes', waiting: 0, alsoSkips: [] } }, { now: NOW });
+  assert.deepEqual([halted.needs, halted.model.state, halted.model.actions.includes('ship')], [true, 'stopped', false]);
+  assert.equal(halted.pipelineId, 'p2');
+  // Only a no-changes stop flags a member: a failed stop keeps the failed words.
+  const failedStop = groupRow({ ...finished, members: [finished.members[0], { ...finished.members[1], run: { status: 'error' } }],
+    stop: { position: 2, title: 'Run 2', reason: 'failed', waiting: 0, alsoSkips: [] } }, { now: NOW });
+  assert.equal(failedStop.model.state, 'failed');
 });
 
 test('a growing sequence\'s row reads Planning while its planning run works, then counts its build runs (chat flow C15)', () => {
@@ -1388,6 +1397,24 @@ test('resolve rounds: a working conflict-fix run names its request in the Runnin
   assert.equal(g.members.find((x) => x.pipelineId === 'ba22d7fd').roundsLine, 'Running · Round 3 · Resolve conflicts with dev');
   assert.equal(listLine(g, { section: 'running' }), 'Run 3 of 3 · Round 3 · Resolve conflicts with dev');
 });
+test('resolve rounds: a backfilled conflict fix (marker with a higher n than a newer round) folds under its origin; the stack lists by n', () => {
+  const origin = histIt('ba22d7fd', { title: 'Route swallowed step failures', run: { status: 'done' } });
+  const watch = histIt('w2', { startedAt: at(30, 13, 0), roundOf: { pipelineId: 'ba22d7fd', round: 2, request: 'merge dev in', by: 'watch', kinds: ['conflicts'] }, run: { status: 'done' } });
+  const fix = histIt('res3', { startedAt: at(30, 9, 0), roundOf: resolveMk(3), run: { status: 'done', round: resolveMk(3) } });
+  const m = buildRunsModel({ history: [origin, watch, fix], now: NOW });
+  assert.deepEqual(rowsOf(m).map((r) => [r.pipelineId, (r.rounds || []).map((rd) => rd.n)]), [['ba22d7fd', [3, 2]]], 'one stack, no top-level row for either round');
+});
+test('resolve rounds: a hand-started conflict fix round folds like a Resolve-button round and is Working, not Needs you, while live', () => {
+  const origin = histIt('ba22d7fd', { title: 'Route swallowed step failures', run: { status: 'done' } });
+  const mk = resolveMk(2);
+  const run = { status: 'running', steps: [{ nodeId: 'n_impl', status: 'start' }], active: [{ nodeId: 'n_impl' }], branch: { roundOf: mk } };
+  const lv = liveIt('run2', { pipelineId: 'hand2', roundOf: mk, run });
+  const m = buildRunsModel({ live: [lv], history: [origin], now: NOW });
+  const rows = rowsOf(m);
+  assert.deepEqual(rows.map((r) => [r.pipelineId, r.rounds.map((rd) => rd.n)]), [['ba22d7fd', [2]]]);
+  assert.equal(rows[0].roundsLine, 'Running · Round 2 · Resolve conflicts with dev');
+  assert.equal(m.sections.some((s) => s.id === 'needs' && s.rows.length > 0), false, 'not in Needs you');
+});
 
 test('tag filter: key, value, AND across keys, with labels; a group stays when a member passes', () => {
   const history = [histIt('h1', { tags: ['client:acme', 'team:web'], labels: ['hotfix'] }), histIt('h2', { tags: ['client:globex'] }), histIt('h3')];
@@ -1418,6 +1445,33 @@ test('no live member state draws a stage block or a line under its row: working,
   }
 });
 
+test('#1659: an ended status outranks a leftover question, on the row and under Needs you', () => {
+  const ask = { kind: 'questions', step: 'Plan' };
+  for (const [status, word] of [['done', /./], ['stopped', /^Stopped$/], ['error', /^Failed$/]]) {
+    assert.equal(RL.needsYou({ status, ask: true }), false, `${status}: its question cannot be answered`);
+    assert.match(liveRowState({ status, ask }).word, word, `${status}: the row reads its end`);
+    assert.notEqual(liveRowState({ status, ask }).icon, 'ask', status);
+    assert.equal(needsYouItems({ live: [{ pipelineId: 'p1', status, ask: true }], history: [] }).live.length, 0, status);
+  }
+  assert.equal(RL.needsYou({ status: 'running', ask: true }), true, 'a running run\'s question still waits on the person');
+  assert.equal(RL.needsYou({ status: 'error', ask: true, unread: true }), true, 'an unopened failed run still counts, for the failure');
+  assert.equal(RL.needsYou({ status: 'done', ask: true, prNeeds: true }), true, 'and a done run for its PR');
+  assert.equal(liveRowState({ status: 'running', ask }).icon, 'ask');
+});
+
+test('#1659: endedByRow — a saved ended row settles only a parked (paused / interrupted) copy', () => {
+  const tab = ['paused', 'interrupted', 'pausing', 'running', 'starting', 'done', 'stopped', 'error', '', null];
+  const row = ['done', 'stopped', 'error', 'paused', 'interrupted', 'running', 'bogus', '', null];
+  for (const t of tab) {
+    for (const s of row) {
+      const want = (t === 'paused' || t === 'interrupted') && ['done', 'stopped', 'error'].includes(s) ? s : '';
+      assert.equal(endedByRow(t, s), want, `tab ${t}, row ${s}`);
+    }
+  }
+  assert.equal(endedByRow('Paused', 'STOPPED'), 'stopped', 'case does not matter');
+  assert.equal(endedByRow(undefined, undefined), '');
+});
+
 test('a run the reviewer stopped: the line says so, live and saved; a person\'s stop and a failure keep their words', () => {
   const reviewed = { status: 'stopped', reviewStop: { reason: 'the plan said stop.' } };
   const m = buildRunsModel({
@@ -1433,5 +1487,6 @@ test('a run the reviewer stopped: the line says so, live and saved; a person\'s 
   for (const k of ['rp', 'hp', 'hf']) assert.equal('reviewStop' in by(k), false, k);
   assert.equal(listLine(by('hp'), { time: '3m' }), 'Stopped · 3m');
   assert.equal(listLine({ ...by('hv'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
-  assert.equal(listLine({ ...by('hp'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped at Plan · 3m');  assert.equal(listLine({ ...by('hv'), reviewStop: 'x'.repeat(1200), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
+  assert.equal(listLine({ ...by('hp'), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped at Plan · 3m');
+  assert.equal(listLine({ ...by('hv'), reviewStop: 'x'.repeat(1200), stepAt: { label: 'Plan' } }, { time: '3m' }), 'Stopped by the reviewer at Plan · 3m');
 });

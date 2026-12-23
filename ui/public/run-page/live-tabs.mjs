@@ -3,6 +3,7 @@ import { jsonResult } from '../http.mjs';
 import { reviewerStopSentence } from '../../../src/shared/reviewer-stop-words.mjs';
 import { isNoProjectRun, NO_PROJECT_KEY } from '../run-kind.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
+import { openQuestion } from '../../../src/shared/run-status.mjs';
 import { renderRunSkills } from '../mcp-run-picker.mjs';
 import { tagLevel } from '../ui-level.mjs';
 import { renderChecklistGroups } from '../runs/review-checklists.mjs';
@@ -101,7 +102,7 @@ export function createLiveTabs({ deps }) {
         sec.innerHTML = '';
         const empty = document.createElement('div');
         empty.className = 'rd-empty';
-        empty.textContent = r.pendingQuestion ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
+        empty.textContent = openQuestion(r) ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
         sec.appendChild(empty);
         return;
       }
@@ -116,7 +117,7 @@ export function createLiveTabs({ deps }) {
   // already carries — nothing here is inferred or invented.
   function rdStateCopy(r, stepName) {
     const step = stepName || 'this step';
-    if (r.pendingQuestion != null) {
+    if (openQuestion(r)) {
       return `Parked on ${step} until the questions above are answered.`;
     }
     // The cost arms reuse the banner's own wording (stats-view.mjs) so the Overview

@@ -321,8 +321,10 @@ async function main() {
   const env = { ...process.env, WORCA_HOME: scoped ? testHome : '.worca-cc-test', HOME: home, USERPROFILE: home,
     WORCA_NO_REAL_CLAUDE_LOG: join(testHome, 'real-claude-spawns.log'), // read by the shim and assert-none.mjs
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' ') };
+  delete env.WORCA_SETTINGS_FILE; // a scratch UI's settings override outranks HOME: the suite uses its own temp HOME's file
   delete env.WORCA_HOST_PID; // a test run is never a worca-hosted child
   delete env.WORCA_FLAGS; // feature flags (docs/feature-flags.md): a developer's shell flags never reach the suite
+  delete env.WORCA_KIT; // the dev kit (/kit, ?jig=1): a developer's shell value never reaches the suite
   delete env.WORCA_TEST_CONCURRENCY; // the worker cap travels in files.json (parseArgs); a test file never sees the runner's value
   for (const k of ['WORCA_TEST_PROGRESS', 'WORCA_TEST_PROGRESS_DIR', 'WORCA_TEST_NOTIFY']) delete env[k]; // a suite a test starts shows nothing
   env.WORCA_GIT ??= '1'; // P0 (S1): git forced on (no probe) unless the caller set it; rows that need "missing" use test/helpers/git-off.mjs

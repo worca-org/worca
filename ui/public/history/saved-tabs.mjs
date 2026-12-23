@@ -120,9 +120,9 @@ export function hdChecks(r) {
 }
 
 // One level (no separate glance): the run card is the Overview tab's body. Moves the screen's card (.rd-glance) into
-// `sec`, puts the Overview's own blocks (`side`: the blocks the canvas does not draw, each in the card shell) at the end of the card's nav, and `below` right under the sheet, full width (empty since its Memory
-// changes became the Memory tab; run-card.css hides it then), so the Live workflow card (.rwf) stays the card's last. A screen without the card gets both alone. A rebuild swaps only the Overview's
-// own parts:
+// `sec`, puts the Overview's own blocks (`side`: the blocks the canvas does not draw, each in the card shell) at the end
+// of the card's nav, and `below` right under the sheet, full width (empty since its Memory changes became the Memory tab;
+// run-card.css hides it then). A screen without the card gets both alone. A rebuild swaps only the Overview's own parts:
 // the card stays attached, so a field being edited in it (Edit cost tags) keeps its focus.
 export function adoptRunCard(sec, side, below) {
   const glance = sec.closest('.rd, .hd')?.querySelector('.rd-glance') || null;

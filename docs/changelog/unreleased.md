@@ -87,6 +87,32 @@ Pull requests (add each number when it opens):
 
 - Secrets stay masked, and a planted link is not followed
 
+## A chat at the checkout limit frees an idle one safely
+
+**At 15 checkouts, opening one frees an idle checkout of another chat, and only when nothing would be lost.**
+
+The oldest checkout of another chat that has been idle for an hour is freed, but only when it has no changes, no commits of its own, no initialised submodule, nested repository or lock, and no open terminal. When none can be freed, the error names the chats that hold them and says to remove one in that chat's Worktrees list.
+
+Chips: Chat
+
+Pull requests (add each number when it opens):
+
+- Chat: free an idle checkout safely at the checkout limit (#2060)
+
+## Thinking rows show their formatting
+
+**An opened Thinking row in Logs now shows the model's formatting: bold titles, code and lists.**
+
+Gemini (Antigravity) and other models write their thinking in markdown. The row used to show the raw `**` and
+backticks. The collapsed row's one-line preview, and the CLI's `Thinking:` line, show the text without the markers.
+Search and copy still use the original text.
+
+Chips: Logs
+
+Pull requests (add each number when it opens):
+
+- Thinking rows show their formatting
+
 ## A new setup guide
 
 **The setup guide is new. Each step asks one thing, and Finish takes you to Chat.**
@@ -294,7 +320,7 @@ The line sits in the Progress card that now leads the Overview, on a live run an
 
 The state line under the run's title now names the step where it named the stage: "Paused · Implementation", not "Paused · Build" (on every tab but the Overview). The Runs list, the chat run card and the group page keep the four-stage bar. A run saved before workflows had steps, and an Auto run while it chooses its workflow, keep the old progress bar on their page too.
 
-The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column, the live workflow last. The reason a run waits or stopped ("cost limit") is said in the state line under the title, on every tab but the Overview.
+The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column. The reason a run waits or stopped ("cost limit") is said in the state line under the title, on every tab but the Overview.
 
 A saved run's Agents tab now names the model each step ran, as the live one does.
 
@@ -302,13 +328,13 @@ The Progress card now ends with **the row that needs you**: the one thing the ru
 
 Under the Progress card, **Now** says what runs: the step, the model it runs on and its time, said once, or one row per task or step running side by side, each with its own time counting up, every second; a paused run says where it waits and a failed or stopped one where it stopped. A row opens the Workflow tab. Once the run has finished its work, **Result** takes its place: the review's verdict ("No blocking issues flagged", or how many things to check), the tasks done, the files changed with their lines added and removed, and the artifacts, each a way into its tab. Beside it, **Where the work is** draws the route in larger stops: every stop shows, the branch says where the agents are, a parked run's branch where they pick up, the pull request is its link with "Open" and GitHub's verdict (or "conflicts with dev"), and before a pull request opens its stop says what the run's pull request policy does ("Not opened by this run · Worca default", "Opens when the changes are done · Project setting", then the outcome), so the Pull request row is gone. The branch's own buttons end the route's current row. The status block above them is gone too: the headline says the state once.
 
-The run's facts are now the **Details** strip: Labels, Cost tags, Group ("None" and Add), Sandbox (where the agents run, which used to be a line under the status), Rerun and, on a finished run at Expert, its Worktree. The findings, the Perspective checklists and the skills follow the strip, each in a card of its own, and the run's live workflow stays last.
+The run's facts are now the **Details** strip: Labels, Cost tags, Group ("None" and Add), Sandbox (where the agents run, which used to be a line under the status), Rerun and, on a finished run at Expert, its Worktree. The findings, the Perspective checklists and the skills follow the strip, each in a card of its own.
 
 The header row now reads the tools first: **Terminal**, **Browser** and **Files** as one joined group, then Run after, the run's Pause or Resume and Stop, then ⋯. Run after is there on every run, and never in ⋯. Resume is the one primary button wherever it shows, and Stop is a plain button with a red mark. On a narrow run page (under 760px of the page itself, which beside the Runs list can be a 1280px window) the tools leave the row and ⋯ lists them. ⋯ now reads Save as preset and Rerun first, then Away mode, then Report this run and Archive. A waiting question is answered on its card above the tabs: the bar has no Answer. The line under the title now names the project and when the run started, with the person who started it and the Folder or No project chip; on the Overview it reads just the state, the project and the time, and the other tabs add the step and the reason. The Details strip has no Project cell any more.
 
 A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
-The fogged picture of the workflow is now the **Live workflow** card at the end of the Overview (**Workflow** once the run ended), on a finished run's page too. It shows the run's whole graph, crisp, with its status beside the title ("Implementation is running · step 3 of 4"). Its switch shows or hides it, and your choice is remembered for every run; until you use it, the card is open while a run works, asks for you or failed, and closed while it is paused or finished. On a run page under 760px wide, while the run goes, it shows only the running step, with the steps before and after it under it. **Open the workflow** and **Whole pipeline** open the Workflow tab. A new browser check, `npm run verify:run-page`, now opens a run on the full page at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs, the Overview's cards and this card on each.
+The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is. A new browser check, `npm run verify:run-page`, now opens a run on the full page at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs and the Overview's cards on each.
 
 Chips: Runs
 
@@ -323,7 +349,7 @@ Pull requests (add each number when it opens):
 - Run page restyle 08 of 13: Now, Result, Where the work is, and the Details strip
 - Run page restyle 09 of 13: the header row
 - Run page restyle 10 of 13: the finished run's buttons in the header
-- Run page restyle 12 of 13: the Live workflow card, and the proof of the whole page
+- Run page restyle 12 of 13: the proof of the whole page
 
 ## A run's memory changes, in their own tab
 
@@ -1382,3 +1408,23 @@ Chips: Watch PR · Git
 Pull requests (add each number when it opens):
 
 - Watch PR merges the base from the pull request's repository
+
+## Antigravity runs on managed machines
+
+**Antigravity (AGY) runs now work where an admin enforces "Proceed in sandbox", a run whose tools were all denied fails instead of finishing green, and Logs show Antigravity's thinking.**
+
+Some organisations set Antigravity's terminal commands to *Proceed in sandbox*. That overrides the flag worca uses to
+approve tools. Headless agy cannot ask, so it denied every command, and the run finished as a success with no changes.
+worca now gives agy allow rules: writes in the checkout and the run's folders, and a list of common commands that run
+in the sandbox. Set `agyAllowCommands` in settings.json to choose them. Commands run outside the sandbox only if you list
+them in `agyUnsandboxedCommands`, which you need where the sandbox cannot write. If agy denies the tools and no tool step
+finished, the step fails and names what was denied.
+
+The Logs tab now shows Antigravity's thinking too. agy leaves it out of the stream worca reads, so worca picks each
+step's thinking up from agy's own transcript as soon as the step finishes, and shows it as a Thinking row.
+
+Chips: Antigravity · Guardrails · Logs
+
+Pull requests (add each number when it opens):
+
+- Antigravity runs on managed machines

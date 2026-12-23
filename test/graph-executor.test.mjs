@@ -19,6 +19,8 @@ import {
 } from '../src/core/graph/executor.mjs';
 import { READ_WRITE_TOOLS, IMPLEMENTER_TOOLS, MEMORY_TOOLS } from '../src/core/phases.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { createGooseNormalizer } from '../src/core/engines/goose.mjs';
+import { createQwenNormalizer } from '../src/core/engines/qwen.mjs';
 
 // `store:'project'` allocations resolve under worcaHome() — MANDATORY isolation:
 // projects.mjs throws under node:test when WORCA_HOME is unset.
@@ -1348,4 +1350,83 @@ test('E1/E8: a spawn that stopped to ask questions is not checked yet — the re
     const r = await runAgentExecution(c);
     assert.equal(r.verdict.missing, true, 'no verdict yet, and no throw');
   } finally { _testing.runClaude = null; rmSync(qf, { force: true }); }
+});
+
+// ── direction delivery stamp ─────────────────────────────────────────────────
+// onDirectionsDelivered fires once, when the MAIN agent's model first answers (or when the spawn resolves for an
+// engine that reports only at the end); never when the spawn fails without output; never throws into the stream.
+
+async function deliveryRun(events, { resolve = true, cb } = {}) {
+  let calls = 0;
+  const onDirectionsDelivered = cb || (() => { calls++; });
+  _testing.runClaude = async (opts) => {
+    for (const e of events) opts.onEvent(e);
+    if (!resolve) throw new Error('boom');
+    return { text: 'ok' };
+  };
+  try {
+    await runAgentExecution(ctx8({ onDirectionsDelivered })).catch(() => {});   // its outputs check is not the point
+  } finally { _testing.runClaude = null; }
+  return () => calls;
+}
+
+test('T4 onDirectionsDelivered fires once, on the first main-agent output', async () => {
+  const seenAt = [];
+  let inStream = 0;
+  _testing.runClaude = async (opts) => {
+    opts.onEvent({ type: 'session', sessionId: 's1' });
+    opts.onEvent({ type: 'text', text: 'hi', parentId: 'toolu_1' });   // a helper
+    opts.onEvent({ type: 'text', text: 'echo', from: 'user' });
+    opts.onEvent({ type: 'text', text: 'cli line', from: 'cli' });
+    seenAt.push(inStream);
+    inStream++;
+    opts.onEvent({ type: 'text', text: 'the answer', from: 'assistant' });
+    seenAt.push(inStream);
+    opts.onEvent({ type: 'tool', calls: [] });
+    return { text: 'ok' };
+  };
+  let calls = 0;
+  try {
+    await runAgentExecution(ctx8({ onDirectionsDelivered: () => { calls += 1; seenAt.push(`cb@${inStream}`); } })).catch(() => {});
+  } finally { _testing.runClaude = null; }
+  assert.equal(calls, 1);
+  assert.deepEqual(seenAt, [0, 'cb@1', 1], 'not before the main agent spoke, and exactly at its first output');
+});
+
+test('T4 tool and thinking from the main agent count; helper-only output waits for the resolve', async () => {
+  assert.equal((await deliveryRun([{ type: 'tool', calls: [] }]))(), 1);
+  assert.equal((await deliveryRun([{ type: 'thinking', text: 'hm' }]))(), 1);
+  assert.equal((await deliveryRun([{ type: 'text', text: 'x', from: 'other' }, { type: 'tool', parentId: 't1' }]))(), 1, 'at the resolve');
+});
+
+test('T4 a spawn that resolves with no streamed output still stamps once, at the resolve', async () => {
+  assert.equal((await deliveryRun([]))(), 1);
+});
+
+test('T5 no stamp when the spawn fails without model output', async () => {
+  assert.equal((await deliveryRun([{ type: 'session', sessionId: 's' }, { type: 'text', text: 'echo', from: 'user' }], { resolve: false }))(), 0);
+});
+
+// A provider failure printed as assistant text (Goose 1.54, Qwen) is the CLI talking, not the model: no stamp, though
+// the spawn then rejects. The fixtures are the engines' real recordings.
+test('T5 a provider error that Goose 1.54 or Qwen print as assistant text is not a delivery', async () => {
+  const fixture = (rel) => readFileSync(new URL(`./fixtures/${rel}`, import.meta.url), 'utf8').split('\n').filter(Boolean);
+  const goose = () => { const n = createGooseNormalizer({ sessionName: 's' }); return (l) => n.push(l); };
+  const qwen = () => { const n = createQwenNormalizer(); return (l) => n.push(l); };
+  for (const [file, push] of [['goose/provider-error-auth.jsonl', goose()], ['qwen/api-key-invalid.jsonl', qwen()]]) {
+    const events = fixture(file).flatMap((l) => push(l));
+    assert.ok(events.some((e) => e.type === 'text' && e.from === 'cli'), `${file}: the error text is the CLI's`);
+    assert.equal((await deliveryRun(events, { resolve: false }))(), 0, file);
+  }
+});
+
+test('T5 a throwing callback never fails the step or the stream', async () => {
+  let threw = 0;
+  _testing.runClaude = async (opts) => { opts.onEvent({ type: 'text', text: 'a' }); opts.onEvent({ type: 'text', text: 'b' }); return { text: 'ok' }; };
+  let res;
+  try {
+    res = await runAgentExecution(ctx8({ onDirectionsDelivered: () => { threw++; throw new Error('disk full'); } })).then(() => 'ok', (e) => e);
+  } finally { _testing.runClaude = null; }
+  assert.equal(threw, 1);
+  assert.ok(!/disk full/.test(String(res?.message || '')), 'the callback error never reaches the step');
 });

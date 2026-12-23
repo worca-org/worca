@@ -64,6 +64,7 @@ import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { initVerdict } from '../model-guard.mjs';
 import { parseJsonOr } from '../json-file.mjs';
+import { deliveryWatch } from '../directions.mjs';
 
 /** The reserved synthesized gate input. Scheduler-only: it never reaches `bindings`,
  *  is never listed in the Ports block, selects no mode, and carries no renderer. */
@@ -740,9 +741,11 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
   let outcome = 'ok';
   let failure = null;
   const inner = opts.onEvent;
+  const directions = deliveryWatch(full.onDirectionsDelivered);
   opts.onEvent = (e) => {
     limit.touch();
     scope.observe(e);
+    directions.see(e);
     if (e?.type === 'session' && e.model && !initModel) {
       initModel = String(e.model);
       const note = modelGuard ? modelGuard.check(initModel) : null;
@@ -758,6 +761,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
   try {
     const { text } = await watchSpawns(limit.watch, () => run(opts));
     if (modelGuard?.error) throw modelGuard.error;   // a runner that finished despite the abort still pauses
+    directions.answered();
     return { text, sessionId, scope: scope.result({ sessionId }) };
   } catch (err) {
     outcome = 'error'; failure = limit.error || modelGuard?.error || err;
@@ -768,6 +772,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
     try {
       const { text } = await watchSpawns(limit.watch, () => run({ ...opts, pluginDirs: undefined }));
       outcome = 'ok'; failure = null;
+      directions.answered();
       return { text, sessionId, scope: scope.result({ sessionId }) };
     } catch (again) { failure = limit.error || again; throw failure; }
   } finally {

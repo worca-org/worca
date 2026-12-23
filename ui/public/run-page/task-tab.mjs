@@ -1,18 +1,12 @@
-// ui/public/run-page/task-tab.mjs — the Task tab and the Memory tab of a run: what was asked, the workflow and the setup it ran with,
+// ui/public/run-page/task-tab.mjs — the Task tab and the Memory tab of a run: what was asked and the setup it ran with,
 // and the memory it read and wrote.
 import { jsonResult } from '../http.mjs';
 import { h } from '../dom.mjs';
-import { icon } from '../icons.mjs';
-import { isGraphManifest } from '../graph/run-decor.mjs';
-import { runScreenNarrow } from '../run-width.mjs';
-import { setWorkflowOpen, workflowCard, workflowOpenStored } from '../run-workflow-card.mjs';
 import { memoryHeadText, memoryNoteRows } from '../results-view.mjs';
 import { memoryRoute } from '../memory-view.mjs';
 import { isWorcaSub } from './agent-groups.mjs';
 import { renderRunSetup, runSetupModel } from '../run-setup-view.mjs';
 import { renderRunPlan, runPlanModel } from '../run-plan-view.mjs';
-import { stepOrder } from '../../../src/shared/graph/steps.mjs';
-import { makeSwitch } from '../switch.mjs';
 
 // ── The Memory tab's body, one painter for both screens ─────────────────────────────
 // One card, one row per note per execution (memoryNoteRows). Paths, agent keys and reasons are text; a
@@ -77,8 +71,7 @@ export const taskSubWord = (subs) => {
 
 export function createTaskTab({ deps }) {
   const {
-    state, localStorage, hdStoreKey, bindMarkdown, bindMarkdownReady, hdScreenHash, paintGraphFor, destroyGraphMounts,
-    rdScreenHash, hdGoDetails, rdGoDetails, openRunArtifactPopup,
+    state, hdStoreKey, bindMarkdown, bindMarkdownReady, openRunArtifactPopup,
   } = deps;
 
   /** The store key of a live run's project: the `state.projects` entry at its folder, '' for none (a workspace run, the
@@ -147,108 +140,6 @@ export function createTaskTab({ deps }) {
     card.appendChild(body);
     return card;
   }
-  /** The Live workflow card, the Overview's last card on both run screens at every
-   *  width. `screen` is the run screen (.rd or .hd); `args` this paint's run: `stepper`, `steps`,
-   *  `decorFor(mode)` (the graph's bag for one host mode; null without one) and `status` (read only without a line). The
-   *  words come from the line paintRunHead kept on the screen (`_runLine`) and the switch's one stored choice.
-   *  One host: the whole graph (`static`) or, on a narrow screen while the run goes, the running step (`focus`). A host's
-   *  mode is fixed at mount, so a view change remounts it. Every paint calls paintGraphFor: a tab rebuild destroys
-   *  the mount behind the painter's back. The well's `data-placed` marks a paint over the mount already there, so the
-   *  first fit after a mount jumps and only later camera moves glide (run-chrome.css). */
-  function paintWorkflowCard(screen, args) {
-    const card = screen && screen.querySelector('.rwf');
-    if (!card || !args) return;
-    card._rwfArgs = args;                                     // the switch and the width observer repaint from these
-    const saved = screen.classList.contains('hd');
-    if (!card._rwfBound) bindWorkflowCard(screen, card, saved);
-    const { stepper, steps, decorFor, status } = args;
-    const graph = isGraphManifest(stepper) && typeof decorFor === 'function';
-    const narrow = runScreenNarrow(screen);
-    card._rwfNarrow = narrow;
-    const input = { graph, status, line: screen._runLine || null, narrow, stored: workflowOpenStored(localStorage) };
-    const mode = workflowCard(input).view === 'step' ? 'focus' : 'static';
-    const decor = graph ? decorFor(mode) : null;
-    // The steps the line counts (agents and scripts, stepOrder): the decor also rates the End card and the helper cards.
-    const ids = graph ? stepOrder(stepper).map((x) => x.id) : [];
-    const rated = (decor && decor.status) || {};
-    const m = workflowCard({ ...input, count: ids.length,
-      ran: ids.filter((id) => rated[id] !== 'pending' && rated[id] !== 'skipped').length,
-      running: ids.filter((id) => rated[id] === 'active').length });
-
-    const text = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
-    card.hidden = !m.show;
-    if (card.dataset.view !== m.view) card.dataset.view = m.view;
-    const openWord = m.open ? '1' : '0';
-    if (card.dataset.open !== openWord) card.dataset.open = openWord;
-    text(card.querySelector('.rwf-head .rov-title'), m.title);
-    const statusEl = card.querySelector('.rwf-status');
-    text(statusEl, m.statusText);
-    statusEl.hidden = !m.statusText;
-    text(card.querySelector('.rwf-caption'), m.caption);
-    // The Workflow tab's address on this screen.
-    const hash = saved ? (deps.histDetailState ? hdScreenHash('details', 'workflow') : '') : (deps.runDetailState && deps.runDetailState.runId ? rdScreenHash('details', 'workflow') : '');
-    for (const a of card.querySelectorAll('.rwf-link-head, .rwf-link')) if (a.getAttribute('href') !== `#${hash}`) a.setAttribute('href', `#${hash}`);
-    card.querySelector('.rwf-link-head').hidden = !(m.open && m.view === 'whole');   // one link per view
-    card.querySelector('.rwf-foot').hidden = m.view !== 'step';
-    const toggle = card.querySelector('input.rwf-toggle');
-    if (toggle.checked !== m.open) toggle.checked = m.open;
-    if (toggle.getAttribute('aria-label') !== m.switchLabel) toggle.setAttribute('aria-label', m.switchLabel);
-    const well = card.querySelector('.rwf-well');
-    const label = ['Workflow graph.', m.statusText].filter(Boolean).join(' ');
-    if (well.getAttribute('aria-label') !== label) well.setAttribute('aria-label', label);
-
-    const on = m.show && m.open;
-    card.querySelector('.rwf-body').hidden = !on;
-    if (!on) {
-      destroyGraphMounts(card);
-      well.removeAttribute('data-placed');
-    } else {
-      const want = `gv-wrap-${mode}`;
-      if ([...well.classList].some((c) => c.startsWith('gv-wrap-') && c !== want)) destroyGraphMounts(card);
-      const host = well.querySelector('.run-flow');
-      const placed = well.classList.contains(want) && deps.GRAPH_MOUNTS.has(host);
-      paintGraphFor(host, stepper, decor, steps);
-      well.toggleAttribute('data-placed', placed);
-    }
-    watchWorkflowWidth(screen, card);
-  }
-  /** The card's switch (the product's) and its two links, bound once per card. The switch stores the one choice for
-   *  every run and repaints this card only: no animation, no timer. A plain click on a link opens the Workflow tab in
-   *  place (rdGoDetails / hdGoDetails: the panel keeps its own address); a modified one opens natively. */
-  function bindWorkflowCard(screen, card, saved) {
-    card._rwfBound = true;
-    const sw = makeSwitch(document, { label: '', inputClass: 'rwf-toggle' });
-    card.querySelector('.rwf-acts').append(sw.row);
-    sw.input.addEventListener('change', () => {
-      setWorkflowOpen(sw.input.checked, localStorage);
-      paintWorkflowCard(screen, card._rwfArgs);
-    });
-    for (const a of card.querySelectorAll('.rwf-link-head, .rwf-link')) {
-      a.append(icon(document, 'chevron', 14));
-      a.addEventListener('click', (e) => {
-        if ((e.button != null && e.button !== 0) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault();
-        if (saved) hdGoDetails('workflow'); else rdGoDetails('workflow');
-      });
-    }
-  }
-  /** One ResizeObserver per card on the run screen: the view follows the screen's width across 760px. It releases
-   *  itself once the screen is gone; a hidden screen (width 0) changes nothing; destroyGraphMounts releases it with the
-   *  screen or a tab rebuild, and the next paint makes a fresh one. */
-  function watchWorkflowWidth(screen, card) {
-    if (card._rwfRo || typeof window.ResizeObserver !== 'function') return;
-    const ro = new window.ResizeObserver(() => {
-      if (!screen.isConnected) {
-        ro.disconnect();
-        if (card._rwfRo === ro) card._rwfRo = null;
-        return;
-      }
-      if (!(screen.getBoundingClientRect().width > 0)) return;
-      if (runScreenNarrow(screen) !== card._rwfNarrow) paintWorkflowCard(screen, card._rwfArgs);
-    });
-    ro.observe(screen);
-    card._rwfRo = ro;
-  }
 
   /** The run's setup as it started (GET /api/pipelines/:id/setup), once per run per page load: it never changes. */
   const runSetupCache = new Map();   // pipelineId → Promise<setup | null>
@@ -296,6 +187,6 @@ export function createTaskTab({ deps }) {
   }
 
   return {
-    rdMemoryRows, buildHdMemory, buildRdMemory, runTaskCard, paintWorkflowCard, paintTaskTab, buildHdTask,
+    rdMemoryRows, buildHdMemory, buildRdMemory, runTaskCard, paintTaskTab, buildHdTask,
   };
 }

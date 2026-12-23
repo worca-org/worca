@@ -165,13 +165,13 @@ await proof.shutdown();`, { env });
 
 test('startProofServer: the home, the mock mode and the proof\'s own variables are set before the server is imported', async () => {
   const r = await serve(`env: { WORCA_FLAGS: 'design', WORCA_HOST: undefined }`,
-    `const { HOME, USERPROFILE, WORCA_HOME, WORCA_MOCK, WORCA_FLAGS, WORCA_HOST } = s.mod.seen;
-Object.assign(out, { seen: { HOME, USERPROFILE, WORCA_HOME, WORCA_MOCK, WORCA_FLAGS, WORCA_HOST: WORCA_HOST ?? 'unset' },
+    `const { HOME, USERPROFILE, WORCA_HOME, WORCA_SETTINGS_FILE, WORCA_MOCK, WORCA_FLAGS, WORCA_HOST } = s.mod.seen;
+Object.assign(out, { seen: { HOME, USERPROFILE, WORCA_HOME, WORCA_SETTINGS_FILE, WORCA_MOCK, WORCA_FLAGS, WORCA_HOST: WORCA_HOST ?? 'unset' },
   text: await (await fetch(s.base)).text(), port: s.server.address().port, host: s.server.address().address, base: s.base,
   same: (await s.load('ui/server.mjs')) === s.mod });`, { PORT: '1', VERIFY_PORT: '', WORCA_HOST: 'inherited' });
   assert.equal(r.code, 0, r.out + r.err);
   const { home, seen, text, port, host, base, same } = r.value;
-  assert.deepEqual(seen, { HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_FLAGS: 'design', WORCA_HOST: 'unset' });
+  assert.deepEqual(seen, { HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_SETTINGS_FILE: join(home, '.worca-cc', 'settings.json'), WORCA_MOCK: '1', WORCA_FLAGS: 'design', WORCA_HOST: 'unset' });
   assert.equal(text, 'the fixture');
   assert.equal(host, '127.0.0.1');
   assert.notEqual(port, 1, 'never the inherited PORT, which is the host app\'s');

@@ -50,7 +50,7 @@
 /* The per-row actions stay small and only appear on hover or while the row is
    selected, so a list of eight cases still reads as a list. */
 /* visibility, NOT opacity: an invisible control must not still be clickable. */
-.bench-case-row .bench-case-rename,.bench-case-row .bench-case-delete{flex:0 0 auto;padding:3px 7px;font-size:11px;visibility:hidden;}
+.bench-case-row .bench-case-rename,.bench-case-row .bench-case-delete{flex:0 0 auto;visibility:hidden;}
 .bench-case-row:hover .bench-case-rename,.bench-case-row:hover .bench-case-delete,
 .bench-case-row:focus-within .bench-case-rename,.bench-case-row:focus-within .bench-case-delete{visibility:visible;}
 /* Setup edited since the case was selected: Run sends what is on screen, not the stored case. */

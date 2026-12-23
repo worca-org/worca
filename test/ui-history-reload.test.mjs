@@ -94,6 +94,47 @@ test('off the Runs page the window\'s end reloads nothing', async () => {
   assert.equal(reads(), 1, 'the page left before the window ended');
 });
 
+// #1659: the badge, Activity and the Chats column count a parked row on every page.
+test('off the Runs page a change reloads at once only while a parked row is in hand, and once more for what came meanwhile', async () => {
+  await openRuns();
+  app.go('new');
+  await app.settle(3);
+  changed(); await app.settle(3);
+  assert.equal(reads(), 0, 'no parked row: nothing shown there can be outdated');
+  box.rows = [{ ...row('aaaa0001'), status: 'paused' }];
+  await openRuns2();
+  changed(); changed(); changed(); await app.settle(3);
+  assert.equal(reads(), 1, 'the first change at once');
+  await windowEnds();
+  assert.equal(reads(), 2, 'the window ends with one reload');
+  await windowEnds();
+  assert.equal(reads(), 2);
+  /** The Runs page again with the rows in `box`, then off it. */
+  async function openRuns2() {
+    app.go('runs'); await app.settle(6);
+    app.go('new'); await app.settle(3);
+    app.window.__np.resetHistoryReload();
+    app.calls.length = 0;
+  }
+});
+
+// The page may be left inside the window: what an outdating change owed on the Runs page is still read.
+test('a change that can have outdated a parked row is read when the Runs page is left before its window ends', async () => {
+  await openRuns();
+  box.rows = [{ ...row('aaaa0001'), status: 'paused' }];
+  changed(); await app.settle(6);
+  assert.equal(reads(), 1, 'the first change reads at once: the row is parked now');
+  box.rows = [{ ...row('aaaa0001'), status: 'stopped' }];   // stopped by the CLI, inside the window
+  changed(); await app.settle(1);
+  app.go('new');
+  await app.settle(3);
+  assert.equal(reads(), 1, 'the window is still open');
+  await windowEnds();
+  assert.equal(reads(), 2, 'its end reads the parked row again');
+  await windowEnds();
+  assert.equal(reads(), 2, 'and nothing after it: no row is parked any more');
+});
+
 // Before any row loads the Archived feed: the stale answer's check then asks for the feed, whose fresh answer would
 // let that stale History list call the run gone.
 test('an answer that lands while a reload is owed decides nothing: a remembered run stays until the owed reload lists it', async () => {

@@ -18,7 +18,7 @@ import { runScratchDir } from './run-manifest.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { readRegularBytes, readRegularText } from './regular-file.mjs';
 import { rm, readdir, access, stat } from 'node:fs/promises';
-import { readDirections, pendingDirections } from './directions.mjs';
+import { readDirections, pendingDirections, deliveryStamp } from './directions.mjs';
 import { runsOn } from '../shared/connections.mjs';
 
 import {
@@ -1795,6 +1795,9 @@ export class GraphOrchestrator extends RunHarness {
       ...(this._tryGuard() ? { tryGuard: this._tryGuard() } : {}),
       // The run log's Thinking rows (_recordCapabilities): set only on a Claude Code that takes --thinking-display.
       ...(this._thinkingDisplay ? { thinkingDisplay: this._thinkingDisplay } : {}),
+      // The file variant of a sub-agent system prompt (_recordCapabilities): set only on a CLI that reads it, so an
+      // oversized memory block is staged to a file instead of riding the command line.
+      ...(this._subagentPromptFile ? { subagentPromptFile: true } : {}),
       // Skills registry (design §4.3): one --plugin-dir per set plugin of the run; undefined without
       // set skills, [] once the layer is blocked — runOpts emits nothing for either.
       skillPluginDirs: this.skillLayer?.pluginDirs,
@@ -2376,6 +2379,12 @@ export class GraphOrchestrator extends RunHarness {
       // left in place reading like a guard that does something.
       ctx.directionsPending = pendingDirections(parsed);
     } catch { /* an unreadable inbox never blocks a step */ }
+    if (!ctx.directionsPending.length) return;
+    // The executor calls this when the main agent's model first answers (or the spawn resolves with an answer): the
+    // direction was in a prompt that reached a model. _reconcileDirections awaits it.
+    const to = ctx.executionId;
+    ctx.onDirectionsDelivered = deliveryStamp(this.pipeline.dir, { pending: ctx.directionsPending, executionId: to,
+      onRecord: (id) => this._log('directions', 'info', `direction:delivered ${id} to ${to}`, { nodeId: ctx.nodeId, executionId: to, cycle: ctx.ordinal }) });
   }
 
   /** After the step: log every direction the agent consumed during it. The agent
@@ -2383,6 +2392,7 @@ export class GraphOrchestrator extends RunHarness {
    *  job); the engine makes the delivery deterministic and the ledger visible. */
   async _reconcileDirections(ctx) {
     if (!this.pipeline?.dir || !ctx.directionsPending?.length) return;
+    await ctx.onDirectionsDelivered?.settled();   // log order: posted, delivered, applied
     try {
       const parsed = await readDirections(this.pipeline.dir);
       for (const d of ctx.directionsPending) {

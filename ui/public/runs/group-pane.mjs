@@ -13,6 +13,7 @@ import { plainFormDrawn } from '../ask/card-chrome.mjs';
 import { labelChip } from '../label-picker.mjs';
 import { createSingleFlight } from '../single-flight.mjs';
 import { cssEscape } from '../page-util.mjs';
+import { openQuestion } from '../../../src/shared/run-status.mjs';
 
 // ── The group page: #group/ID[/tab] ──
 // Loading / gone / error keep the bar's Back, so a phone is never stranded. Returns the message line.
@@ -187,14 +188,14 @@ export function createGroupPane({ host: el, deps }) {
   /** The group page's question, answered through the one question delegate. */
   function paintGroupQuestion(slot, mb) {
     const r = mb && mb.runId ? deps.runs.get(mb.runId) : null;
-    if (!r || !r.pendingQuestion) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
+    if (!openQuestion(r)) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
     if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
     if (!slot.__offQ) {
       // chatLiveRun follows the pipeline's newest run (as chatPaintQuestion does), so an answer after a resume goes to
       // the run that asks, not to the runId the slot was first painted for.
       const cur = () => chatLiveRun({ runId: slot.__runId, pipelineId: slot.__pipelineId });
       slot.__offQ = delegateQuestion(slot, {
-        question: () => { const c = cur(); return (c && c.pendingQuestion) || null; },
+        question: () => openQuestion(cur()),
         send: (payload) => { const c = cur(); if (c) void postAnswer(c, payload); },
       });
     }

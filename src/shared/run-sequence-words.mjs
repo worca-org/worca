@@ -13,7 +13,12 @@ export function isGrowStop(stop) {
   return !!stop && GROW_STOP_REASONS.includes(stop.reason);
 }
 
-/** “{title}” failed · “{title}” was stopped (by the reviewer: {reason}, when it was) · “{title}” could not start, and the four growth stops' heads. */
+/** What a run that ended done and delivered nothing did, after its title: the sequence's stop, the chat's event and a Run
+ *  after's reason say it. Its own line reads NOTHING_CHANGED (run-model.mjs). */
+export const CHANGED_NOTHING_CLAUSE = 'finished without changing anything';
+
+/** “{title}” failed · “{title}” was stopped (by the reviewer: {reason}, when it was) · “{title}” could not start ·
+ *  “{title}” finished without changing anything, and the four growth stops' heads. */
 export function sequenceStopHead({ title, reason, reviewReason } = {}) {
   const t = `“${title ?? ''}”`;
   if (reason === 'stopped') {
@@ -21,6 +26,7 @@ export function sequenceStopHead({ title, reason, reviewReason } = {}) {
     return why ? `${t} was stopped by the reviewer: ${why}` : `${t} was stopped`;
   }
   if (reason === 'not-started') return `${t} could not start`;
+  if (reason === 'no-changes') return `${t} ${CHANGED_NOTHING_CLAUSE}`;
   if (reason === 'open-plans') return `${t} has plans with open points`;
   if (reason === 'no-plans') return `${t} wrote no plans`;
   if (reason === 'too-many') return `${t} wrote too many plans`;

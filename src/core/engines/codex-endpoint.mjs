@@ -12,8 +12,9 @@ import { listGlobalModels } from '../settings.mjs';
 import { listPluginModels } from '../plugin-models.mjs';
 import { policyCatalogModels } from '../policy/cache.mjs';
 import { providerReadiness, upstreamSettings } from '../bridge/registry.mjs';
-import { codexReaches, effortsOn } from '../../shared/connections.mjs';
+import { codexReaches } from '../../shared/connections.mjs';
 import { codexBuiltinModels } from '../codex-catalog.mjs';
+import { catalogueEfforts } from './model-efforts.mjs';
 
 /** The codex env var that carries the endpoint's API key (the provider's `env_key`). */
 export const CODEX_PROVIDER_KEY_ENV = 'WORCA_CODEX_PROVIDER_KEY';
@@ -53,11 +54,10 @@ export function findCodexEndpointEntry(id) {
 export function codexModelEfforts(id) {
   const key = typeof id === 'string' ? id.trim().toLowerCase() : '';
   if (!key) return null;
-  const hit = (m) => m && typeof m.id === 'string' && m.id.toLowerCase() === key;
+  const own = catalogueEfforts(key, 'codex');
+  if (own) return own;
   try {
-    const own = listGlobalModels().find(hit) || listPluginModels().find(hit) || policyCatalogModels().find(hit);
-    if (own) return effortsOn(own, 'codex');
-    const builtin = codexBuiltinModels().find(hit);
+    const builtin = codexBuiltinModels().find((m) => m.id.toLowerCase() === key);
     return builtin ? [...builtin.efforts] : null;
   } catch {
     return null;

@@ -215,6 +215,31 @@ test('the capability path that drops --mcp-config drops the registry layer too',
   assert.equal(orch.mcpLayer, null);
 });
 
+test('the sub-agent-prompt-file capability is probed without a run root, and a legacy run probes it', async () => {
+  // The capability gates how a spawn carries the memory block, not what the manifest records:
+  // legacy run-root mode (this.runRoot null) has no manifest home but must still learn it, or the
+  // 34.5 KB block rides the command line inline and every spawn fails exactly as before.
+  const bare = createOrchestrator({ projectDir: gitDir('mcp-cap-legacy'), claude: { bin: '/opt/claude' } });
+  bare.runRoot = null;
+  bare._harnessPlan = () => ({ engines: ['claude'], steps: new Map() });
+  bare._claudeCaps = async () => ({ version: '2.1.346', subagentPromptFile: true });
+  await bare._recordCapabilities();
+  assert.equal(bare._subagentPromptFile, true, 'set even when there is no manifest to write');
+
+  // A legacy run has no _assembleContext (the detached recorder), so its setup must probe itself.
+  const { dir } = await fixture();
+  const seen = [];
+  let probes = 0;
+  process.env.WORCA_RUN_ROOT = 'legacy';
+  try {
+    const run = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: runners(seen) });
+    const orig = run._recordCapabilities.bind(run);
+    run._recordCapabilities = async () => { probes += 1; return orig(); };
+    assert.equal((await run.run()).status, 'done');
+  } finally { delete process.env.WORCA_RUN_ROOT; }
+  assert.equal(probes, 1, 'a legacy setup probes the spawn capability too');
+});
+
 test('the capability probe runs when any step is on Claude Code, and asks Claude Code\'s binary, never the run\'s other-harness bin', async () => {
   const { DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');
   const probe = async (engines) => {

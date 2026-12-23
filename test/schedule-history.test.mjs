@@ -114,7 +114,7 @@ test('a fired resume ticket is dated at its slot, never at the paused run\'s fir
 test('each fired start reads its run\'s outcome', () => {
   const cases = [
     ['done', 'finished'], ['error', 'error'], ['failed', 'error'], ['stopped', 'stopped'], ['paused', 'paused'],
-    ['interrupted', 'paused'], ['running', 'running'], ['pausing', 'running'], ['created', 'running'], ['someday', 'running'],
+    ['interrupted', 'interrupted'], ['running', 'running'], ['pausing', 'running'], ['created', 'running'], ['someday', 'running'],
     [null, 'gone'],
   ];
   const want = new Map();

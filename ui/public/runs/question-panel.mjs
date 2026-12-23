@@ -19,6 +19,7 @@ import { errLine, notSentText } from '../ask/card-chrome.mjs';
 import { forgetAnswer, noteAnswer } from '../ask/answer-receipt.mjs';
 import { renderAskForm } from '../ask/form-renderer.mjs';
 import { visibleFields as visibleAnswerFields } from '../../../src/shared/forms/layout.mjs';
+import { openQuestion } from '../../../src/shared/run-status.mjs';
 import { option } from '../page-util.mjs';
 import { gateWireCopy, isTerminalStatus } from './step-model.mjs';
 
@@ -253,7 +254,7 @@ export function createQuestionPanel({ deps }) {
     r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads pendingQuestion
     // A new question supersedes any half-finished answer attempt.
     r._answering = false;
-    deps.alerts.onQuestion(alertRun(r), msg);
+    if (openQuestion(r)) deps.alerts.onQuestion(alertRun(r), msg);   // a replay for a run that has ended notifies nobody
   }
 
   // Build the question/gate panel into `root`'s .qpanel from r.pendingQuestion, un-hide it, and wire
@@ -264,7 +265,7 @@ export function createQuestionPanel({ deps }) {
     const panel = root.querySelector('.qpanel');
     if (!panel) return;
     disposeQpanel(panel);                       // a workflow body owns a graph mount + ResizeObserver
-    const pq = r.pendingQuestion;
+    const pq = openQuestion(r);
     panel.innerHTML = '';
     panel.classList.toggle('qpanel-workflow', !!(pq && pq.kind === 'workflow'));
     if (!pq) {
@@ -669,7 +670,7 @@ export function createQuestionPanel({ deps }) {
   // With no `onFail`, the run's panels show the reason themselves, as a "Not sent"
   // line (showAnswerNotTaken).
   async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
-    if (!r || !r.pendingQuestion) { if (onFail) onFail('this run is not waiting for an answer'); return false; }
+    if (!openQuestion(r)) { if (onFail) onFail('this run is not waiting for an answer'); return false; }
     // Re-entrancy guard: an answer is already in flight for this run. Without
     // this a synthetic/double click (or a re-triggered handler) could fire a
     // second POST before maybeResume clears _answering.

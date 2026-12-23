@@ -1,12 +1,15 @@
-// src/core/runs/run-log-read.mjs — a run's saved live log: all of it, or its last lines.
+// src/core/runs/run-log-read.mjs — a run's saved live log: all of it, its last lines, or record by record.
 
 import { open as openFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { lstatSync, constants as fsConstants } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { isObj } from '../../shared/is.mjs';
 import { projectStorePath, workspaceStorePath } from '../store.mjs';
 import { readRegularText } from '../regular-file.mjs';
 import { RUN_LOG_FILE } from '../run-log.mjs';
 import { runDirIndex, lookupPipelineRow } from './run-rows.mjs';
+import { openArtifactUnder } from './artifact-index.mjs';
 
 /**
  * Read a run's persisted live-log NDJSON as text, by store key + id. Resolves the
@@ -113,4 +116,31 @@ async function readLogTail(fh, size, n) {
   if (end === null) return { truncated: false, text: '' };
   const all = Buffer.concat(chunks);
   return { truncated: start > 0, text: all.toString('utf8', start - pos, end - pos) };
+}
+
+/**
+ * Stream the saved log of the run in `runDir` line by line (never the whole file in memory), calling `visit(record)` for
+ * every line that parses to an object. A line that does not parse (a torn last line while the run writes) is skipped and
+ * counted. The file is opened through openArtifactUnder, which refuses links and FIFOs; a missing or refused file is
+ * `found: false`.
+ * @param {string|null} runDir
+ * @param {(rec: object) => void} visit
+ * @returns {Promise<{ found: boolean, malformed: number }>}
+ */
+export async function scanRunLog(runDir, visit) {
+  const fh = runDir ? await openArtifactUnder(runDir, RUN_LOG_FILE) : null;
+  if (!fh) return { found: false, malformed: 0 };
+  let malformed = 0;
+  try {
+    const rl = createInterface({ input: fh.createReadStream({ encoding: 'utf8', autoClose: false }), crlfDelay: Infinity });
+    for await (const line of rl) {
+      const t = line.trim();
+      if (!t) continue;
+      let rec;
+      try { rec = JSON.parse(t); } catch { malformed++; continue; }
+      if (!isObj(rec)) { malformed++; continue; }
+      visit(rec);
+    }
+  } finally { await fh.close().catch(() => {}); }
+  return { found: true, malformed };
 }

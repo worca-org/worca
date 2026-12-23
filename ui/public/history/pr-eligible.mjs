@@ -107,6 +107,7 @@ export function createPrEligible({ deps }) {
     if (btn) btn.hidden = true;
     if (!record || !record.sameAsSource) return false;
     if (record.mergeBack?.merged === false) return false;   // not merged back: the work is on its own branch, a PR lands it
+    if (record.nothingChanged === true) return true;   // nothing to push (run-head.mjs: the head offers no Push either)
     if (!btn || record.target === 'workspace' || !record.sourceBranch || !record.mergeBack || record.mergeBack.merged !== true) return true;
     btn.hidden = false;
     // The label stays short (a long branch would widen the button past the card); the tooltip names the branch.

@@ -24,6 +24,7 @@ import { resolveProjectPolicy, resolveWorkspacePolicy } from '../../src/core/pol
 import { deploymentFacts } from '../../src/core/deployment.mjs';
 import { chatActionSummary } from '../../src/core/ask/receipt.mjs';
 import { CARD_TYPES } from '../../src/shared/chat-card-types.mjs';
+import { ENDED_SET } from '../../src/shared/run-status.mjs';
 import { chatWebHosts } from '../../src/core/ask/web-proposal.mjs';
 import { chatScopeOf } from '../../src/core/ask/scope.mjs';
 import { readWorkspace } from '../../src/core/workspaces.mjs';
@@ -269,9 +270,12 @@ async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [],
   try {
     const links = askListRunLinks(threadId).slice(0, ASK_LIMITS.headerRuns).map((l) => {
       const live = ctx.runs.get(l.runId);
+      // An ended run outranks the link's stored word (#1659): a `worca stop` rewrites no link.
+      const saved = l.pipelineId ? findPipelineRowById(l.pipelineId) : null;
+      const ended = saved && ENDED_SET.has(saved.status) ? saved.status : '';
       return {
         id: l.pipelineId || l.runId.slice(0, 8),
-        title: (live && live.title) || '', status: l.status || (live && live.status) || '',
+        title: (live && live.title) || '', status: ended || l.status || (live && live.status) || '',
         phase: l.phase || '',
       };
     });

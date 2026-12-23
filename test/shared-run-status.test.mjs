@@ -2,7 +2,7 @@
 // the browser accepts for a run that is over.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LIVE, LIVE_SET, ENDED, ENDED_SET, TERMINAL, TERMINAL_SET } from '../src/shared/run-status.mjs';
+import { LIVE, LIVE_SET, ENDED, ENDED_SET, TERMINAL, TERMINAL_SET, PARKED, PARKED_SET, openQuestion, endedByRow } from '../src/shared/run-status.mjs';
 import { DRAIN_ACTIVE_STATUSES } from '../src/core/drain.mjs';
 import { PROJECT_HOLD_STATUSES } from '../src/core/project-remove.mjs';
 import { OPEN_PIPELINE } from '../src/core/scheduler.mjs';
@@ -15,14 +15,15 @@ import { TERMINAL_RUN_STATUS } from '../ui/public/ask-run-card.mjs';
 
 const same = (got, want) => assert.deepEqual([...got].sort(), [...want].sort());
 
-test('the three lists hold these statuses and no other', () => {
+test('the four lists hold these statuses and no other', () => {
   same(LIVE, ['created', 'starting', 'running', 'pausing']);
   same(ENDED, ['done', 'error', 'stopped']);
   same(TERMINAL, ['done', 'error', 'stopped', 'aborted', 'failed', 'complete', 'completed', 'interrupted']);
+  same(PARKED, ['paused', 'interrupted']);
 });
 
 test('each list is frozen and its set holds the same statuses', () => {
-  for (const [list, set] of [[LIVE, LIVE_SET], [ENDED, ENDED_SET], [TERMINAL, TERMINAL_SET]]) {
+  for (const [list, set] of [[LIVE, LIVE_SET], [ENDED, ENDED_SET], [TERMINAL, TERMINAL_SET], [PARKED, PARKED_SET]]) {
     assert.ok(Object.isFrozen(list));
     same(set, list);
   }
@@ -54,6 +55,20 @@ test('a paused run still holds its project, and a run that waits for it keeps wa
   assert.ok(Array.isArray(PROJECT_HOLD_STATUSES));
   same(PROJECT_HOLD_STATUSES, [...LIVE, 'paused']);
   same(OPEN_PIPELINE, [...LIVE, 'paused']);
+});
+
+test('a question counts until the run has ended: a leftover one on an ended run is not read', () => {
+  const q = { id: 'q1', kind: 'clarify' };
+  for (const status of ENDED) assert.equal(openQuestion({ status, pendingQuestion: q }), null, status);
+  assert.equal(openQuestion({ status: 'Stopped', pendingQuestion: q }), null, 'case does not matter');
+  for (const status of [...LIVE, ...PARKED, '', undefined]) assert.equal(openQuestion({ status, pendingQuestion: q }), q, String(status));
+  for (const run of [null, undefined, {}, { status: 'running' }, { status: 'running', pendingQuestion: null }]) assert.equal(openQuestion(run), null);
+});
+
+test('a saved ended row ends only a parked copy', () => {
+  for (const tab of PARKED) for (const saved of ENDED) assert.equal(endedByRow(tab, saved), saved, `${tab}, ${saved}`);
+  for (const tab of [...LIVE, ...ENDED, '', null]) assert.equal(endedByRow(tab, 'stopped'), '', `tab ${tab}: its own frames come`);
+  for (const saved of [...LIVE, ...PARKED, '', null]) assert.equal(endedByRow('paused', saved), '', `row ${saved}`);
 });
 
 test('no status both keeps and removes a run root', () => {

@@ -263,7 +263,7 @@ const PLAIN_WRITES = {
     'src/cli/container-hardened.mjs': 1, 'src/cli/container-mounts.mjs': 2, 'src/cli/container.mjs': 4, 'src/core/agent-gen.mjs': 1,
     'src/core/ask/web-deps.mjs': 1, 'src/core/design/read-bundle.mjs': 1, 'src/core/engines/project-files.mjs': 1, 'src/core/exec-env/box-image.mjs': 1,
     'src/core/git-free/plugin-repo.mjs': 5, 'src/core/git-free/team-branch.mjs': 2,
-    'src/core/memory-store.mjs': 2, 'src/core/memory-team.mjs': 1, 'src/core/metrics/ledger.mjs': 1, 'src/core/metrics/lock.mjs': 1,
+    'src/core/memory-store.mjs': 2, 'src/core/memory-team.mjs': 1, 'src/core/metrics/ledger.mjs': 1,
     'src/core/metrics/shared-actors.mjs': 1, 'src/core/metrics/sync.mjs': 6, 'src/core/migrate-fs-to-db.mjs': 1, 'src/core/nogit-stub.mjs': 1,
     'src/core/policy/sync.mjs': 3, 'src/core/run-slots.mjs': 1,
     'src/core/skills-registry/library.mjs': 1, 'src/core/speech-assets.mjs': 1, 'src/core/terminal/shell.mjs': 1, 'src/core/workflow-tests/before-run.mjs': 2,

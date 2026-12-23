@@ -84,7 +84,7 @@ test('catalog: a global entry SHADOWS its predefined twin (id casing kept); lega
   assert.equal(models.filter((m) => m.id.toLowerCase() === 'glm-4.7').length, 1);
   assert.equal(models.find((m) => m.id.toLowerCase() === 'glm-4.7').custom, 'global');
   // Un-shadowed predefined entries are unchanged.
-  const opus = models.find((m) => m.id === 'claude-opus-5-5');
+  const opus = models.find((m) => m.id === 'claude-opus-5-6');
   assert.deepEqual(opus, { ...PREDEFINED_MODELS[0], engine: 'claude', custom: false, hasEnv: false, routed: false, connection: { kind: 'signin', engine: 'claude' }, harnesses: ['claude'] });
 });
 
@@ -208,7 +208,7 @@ test('removing a global model keeps the row/step\'s OTHER tunables (only model+e
     'the node row is UPDATED, not deleted — the effort goes with its model, the rest stays');
 });
 
-test('the built-in catalog: Fable 5.1 (not 5), Mythos 5.2 and 5.1 after it, Opus 5.5 first then Opus 5, Sonnet 5.5 right before Sonnet 5, Haiku 5.5 right before Haiku 4.5, no [1m] twins', async () => {
+test('the built-in catalog: Fable 5.1 (not 5), Mythos 5.2 and 5.1 after it, Opus 5.6 first then Opus 5.5 and Opus 5, Sonnet 5.6 then Sonnet 5.5 right before Sonnet 5, Haiku 5.5 right before Haiku 4.5, no [1m] twins', async () => {
   await checkRows([
     { name: 'the built-in catalog offers Fable 5.1 and no longer Fable 5', run: async () => {
       const fable = PREDEFINED_MODELS.find((m) => m.id === 'claude-fable-5-1');
@@ -216,13 +216,22 @@ test('the built-in catalog: Fable 5.1 (not 5), Mythos 5.2 and 5.1 after it, Opus
       assert.equal(PREDEFINED_MODELS.some((m) => m.id === 'claude-fable-5'), false,
         'the retired id is gone from the catalog (db.mjs V26 moves the stored pins)');
     } },
-    { name: 'the built-in catalog offers Opus 5.5 and Opus 5 side by side, Opus 5.5 first', run: async () => {
+    { name: 'the built-in catalog offers Opus 5.6, Opus 5.5 and Opus 5 side by side, Opus 5.6 first', run: async () => {
+      const opus56 = PREDEFINED_MODELS.find((m) => m.id === 'claude-opus-5-6');
+      assert.deepEqual(opus56, { id: 'claude-opus-5-6', label: 'Opus 5.6', efforts: ['medium', 'high', 'xhigh', 'max'] });
       const opus55 = PREDEFINED_MODELS.find((m) => m.id === 'claude-opus-5-5');
       assert.deepEqual(opus55, { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] });
       const opus5 = PREDEFINED_MODELS.find((m) => m.id === 'claude-opus-5');
       assert.deepEqual(opus5, { id: 'claude-opus-5', label: 'Opus 5', efforts: ['medium', 'high', 'xhigh', 'max'] });
-      assert.deepEqual(PREDEFINED_MODELS.slice(0, 2).map((m) => m.id), ['claude-opus-5-5', 'claude-opus-5'],
-        'Opus 5.5 stays the first (default) entry; Opus 5 sits right after it');
+      assert.deepEqual(PREDEFINED_MODELS.slice(0, 3).map((m) => m.id), ['claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5'],
+        'Opus 5.6 is the first entry; Opus 5.5 and Opus 5 follow it');
+      assert.equal(PREDEFINED_MODELS.some((m) => m.id === 'claude-opus-5-6[1m]'), false, '1M-only: no [1m] twin');
+    } },
+    { name: 'the built-in catalog offers Sonnet 5.6 right before Sonnet 5.5', run: async () => {
+      const i = PREDEFINED_MODELS.findIndex((m) => m.id === 'claude-sonnet-5-6');
+      assert.deepEqual(PREDEFINED_MODELS[i], { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', efforts: ['medium', 'high', 'xhigh', 'max'] });
+      assert.equal(PREDEFINED_MODELS[i + 1]?.id, 'claude-sonnet-5-5');
+      assert.equal(PREDEFINED_MODELS.some((m) => m.id === 'claude-sonnet-5-6[1m]'), false, '1M-only: no [1m] twin');
     } },
     { name: 'the built-in catalog offers Sonnet 5.5 right before Sonnet 5', run: async () => {
       const sonnet55 = PREDEFINED_MODELS.find((m) => m.id === 'claude-sonnet-5-5');

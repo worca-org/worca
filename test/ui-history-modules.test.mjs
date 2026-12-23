@@ -207,8 +207,11 @@ test('the head of a saved run reads the live run of this tab, unless History alr
   assert.deepEqual(head.hdShownStatus({ status: 'running' }, 'paused'), { status: 'running' });
   assert.deepEqual(head.hdShownStatus({ status: 'paused' }, 'stopped'), { status: 'stopped' });
   assert.deepEqual(head.hdShownStatus({ status: 'paused', resumePending: true }, 'paused'), { status: 'paused', resumePending: true });
+  // #1659: which copy an ended row beats is one rule for every view (run-status.mjs endedByRow), not a page's own list.
   const bare = createDetailHead(page.deps({ HD_RESUMABLE: new Set() }));
-  assert.deepEqual(bare.hdShownStatus({ status: 'paused' }, 'stopped'), { status: 'paused' }, 'each page reads its own list of resumable states');
+  assert.deepEqual(bare.hdShownStatus({ status: 'paused' }, 'stopped'), { status: 'stopped' });
+  assert.deepEqual(bare.hdShownStatus({ status: 'interrupted' }, 'done'), { status: 'done' });
+  assert.deepEqual(bare.hdShownStatus({ status: 'pausing' }, 'stopped'), { status: 'pausing' }, 'live on the server: its own frames come');
 });
 
 test('Archive asks once and only a run the server archived leaves the page', async () => {

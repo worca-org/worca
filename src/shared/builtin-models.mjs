@@ -40,16 +40,21 @@ const CODEX_TO_MAX = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
  * surface and prices as Fable 5.2 and 5.1, 1M-only with no `[1m]` twin (CLI 2.1.332's model table: window 1e6,
  * native_1m); Fable 5.2 is 1M-only the same way. Anthropic serves them only to verified organizations, so a run on one
  * fails at its first turn on any other account; no default points at them.
+ * Opus 5.6 (`claude-opus-5-6`) and Sonnet 5.6 (`claude-sonnet-5-6`) joined above their 5.5 twins on 2026-12-21
+ * (1M-only, no `[1m]` twin; verified to resolve via `claude --model`, CLI 2.1.354, contextWindow 1e6). Nothing is
+ * renamed, and the defaults on Opus 5.5 and Sonnet 5.5 stay put.
  *
  * `price`: Anthropic's list price in USD per MILLION tokens, from its published pricing
  * (platform.claude.com/docs/en/pricing — snapshot 2026-06-24; Opus 5.5 added 2026-09-22, Sonnet 5.5 2026-09-28,
- * Haiku 5.5 2026-10-07, Fable 5.2 2026-11-21, Mythos 5.2 and 5.1 2026-11-28 at their Fable twins' prices). A `[1m]`
- * row has none: twins and dated ids resolve to their base row (the long-context premium is not modelled). Haiku 5.5 is
- * priced by prompt length; its price is the prompts-up-to-100k tier, and prompts over 100k (5× every rate: $0.50 /
- * $2.50) are under-priced here. cacheWrite = 1.25× input (5-minute TTL), cacheWrite1h = 2× input, cacheRead = 0.1×
- * input except Fable/Mythos 5.1 and 5.2 (0.025×) and Opus 5.5 (0.05×). Refresh by hand when Anthropic moves a price.
+ * Haiku 5.5 2026-10-07, Fable 5.2 2026-11-21, Mythos 5.2 and 5.1 2026-11-28 at their Fable twins' prices, Opus 5.6 and
+ * Sonnet 5.6 2026-12-21). A `[1m]` row has none: twins and dated ids resolve to their base row (the long-context
+ * premium is not modelled). Haiku 5.5 is priced by prompt length; its price is the prompts-up-to-100k tier, and prompts
+ * over 100k (5× every rate: $0.50 / $2.50) are under-priced here. cacheWrite = 1.25× input (5-minute TTL), cacheWrite1h
+ * = 2× input, cacheRead = 0.1× input except Fable/Mythos 5.1 and 5.2 (0.025×) and Opus 5.5, Opus 5.6 and Sonnet 5.6
+ * (0.05×). Refresh by hand when Anthropic moves a price.
  */
 export const CLAUDE_BUILTINS = Object.freeze([
+  { id: 'claude-opus-5-6',       label: 'Opus 5.6',        efforts: TO_MAX, window: ONE_M, price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8 } },
   { id: 'claude-opus-5-5',       label: 'Opus 5.5',        efforts: TO_MAX, window: ONE_M, price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8 } },
   { id: 'claude-opus-5',         label: 'Opus 5',          efforts: TO_MAX, price: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWrite1h: 10 } },
   { id: 'claude-fable-5-2',      label: 'Fable 5.2',       efforts: TO_MAX, window: ONE_M, price: { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWrite1h: 16 } },
@@ -62,6 +67,7 @@ export const CLAUDE_BUILTINS = Object.freeze([
   { id: 'claude-opus-4-7[1m]',   label: 'Opus 4.7 (1M)',   efforts: TO_MAX, window: ONE_M },
   { id: 'claude-opus-4-6',       label: 'Opus 4.6',        efforts: TO_MAX_NO_XHIGH, price: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWrite1h: 10 } },
   { id: 'claude-opus-4-6[1m]',   label: 'Opus 4.6 (1M)',   efforts: TO_MAX_NO_XHIGH, window: ONE_M },
+  { id: 'claude-sonnet-5-6',     label: 'Sonnet 5.6',      efforts: TO_MAX, window: ONE_M, price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWrite1h: 4 } },
   { id: 'claude-sonnet-5-5',     label: 'Sonnet 5.5',      efforts: TO_MAX, window: ONE_M, price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5, cacheWrite1h: 4 } },
   { id: 'claude-sonnet-5',       label: 'Sonnet 5',        efforts: TO_MAX, window: ONE_M, price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5, cacheWrite1h: 4 } },
   { id: 'claude-sonnet-4-6',     label: 'Sonnet 4.6',      efforts: TO_MAX_NO_XHIGH, price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6 } },

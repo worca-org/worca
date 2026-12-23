@@ -1,5 +1,6 @@
 // ui/public/runs/run-store.mjs — the runs this tab knows: one entry per run id, the order they are listed in, and which finished
 // ones a person has already seen. The frames of the socket write here; the pages read.
+import { ENDED_SET, PARKED_SET } from '../../../src/shared/run-status.mjs';
 
 function nowHMS() {
   const d = new Date();
@@ -154,13 +155,15 @@ export function createRunStore({ deps }) {
     }
   }
 
-  // An archived or deleted run's parked (paused / interrupted) live copies leave this tab's runs Map, as the server's
-  // leave its (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in
-  // Running as a ghost card. `drop(e)` picks the entries; the caller repaints.
+  // An archived or deleted run's live copies leave this tab's runs Map, as the server's parked ones leave its
+  // (dropParkedEntries, ui/routes/runs/runs.mjs): buildRunsModel lists every live row, so one left behind stays in the
+  // list as a ghost card. Parked (paused / interrupted) copies and ended ones, which a finish or a settle from History
+  // leaves lingering (#1659); never a copy that is still working, unless `anyStatus` (a withdrawn resume's `starting`
+  // card). `drop(e)` picks the entries; the caller repaints.
   function dropParkedRuns(drop, { anyStatus = false } = {}) {
     let n = 0;
     for (const [id, e] of runs) {
-      if ((!anyStatus && e.status !== 'paused' && e.status !== 'interrupted') || !drop(e)) continue;
+      if (!(anyStatus || PARKED_SET.has(e.status) || ENDED_SET.has(e.status)) || !drop(e)) continue;
       deps.alerts.onResolved(alertRun(e));
       runs.delete(id);
       if (state.selectedRunId === id) state.selectedRunId = '';

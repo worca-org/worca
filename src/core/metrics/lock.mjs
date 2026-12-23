@@ -18,10 +18,11 @@
 //     The `.break` mutex only removes breaker-vs-breaker races, not holder-vs-breaker; the
 //     window is sub-millisecond and only reachable after `staleMs` (2 min) of apparent silence
 //     from a live process. Do not attempt to close this window.
-import { open, readFile, writeFile, rm, stat, mkdir } from 'node:fs/promises';
+import { open, readFile, rm, stat, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sleep } from '../async-util.mjs';
+import { writeFileAtomic } from '../fs-atomic.mjs';
 
 export const LOCK_STALE_MS = 2 * 60_000;
 export const LOCK_HEARTBEAT_MS = 20_000;
@@ -46,7 +47,7 @@ async function inspect(file, staleMs) {
 }
 
 /** @returns {Promise<boolean>} true when this caller did the break (retry at once), false when someone else holds `.break` (poll). */
-async function breakStale(file, observed, mode = 0o666) {
+async function breakStale(file, observed, mode) {
   const brk = `${file}.break`;
   let fh;
   try { fh = await open(brk, 'wx', mode); } catch (e) {
@@ -65,8 +66,8 @@ async function breakStale(file, observed, mode = 0o666) {
 }
 
 /** @returns {Promise<() => Promise<void>>} release function (idempotent). `mode` is the lock file's (and its `.break`'s)
- *  mode at creation; the secret vault passes 0o600 so its locks fit the owner-only rule of the files beside them. */
-export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs = LOCK_HEARTBEAT_MS, timeoutMs = 120_000, pollMs = 50, mode = 0o666 } = {}) {
+ *  mode at creation, the umask's without one; the secret vault passes 0o600 so its locks fit the owner-only rule of the files beside them. */
+export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs = LOCK_HEARTBEAT_MS, timeoutMs = 120_000, pollMs = 50, mode } = {}) {
   await mkdir(dirname(file), { recursive: true });
   const deadline = Date.now() + timeoutMs;
   const token = randomBytes(8).toString('hex');
@@ -84,10 +85,12 @@ export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs =
       // One heartbeat at a time, and release() awaits the in-flight one: otherwise a write that
       // finishes after release()'s rm recreates the lock with a live pid and pins the slug for
       // LOCK_STALE_MS (reproduced 11/400 with heartbeatMs:1).
+      // The beat is atomic: a plain writeFile truncates first, so a reader could see an empty
+      // lock mid-beat ("Unexpected end of JSON input").
       const beat = setInterval(() => {
         if (released || beating) return;
         beating = ours()
-          .then((y) => (y && !released ? writeFile(file, body()) : null))
+          .then((y) => (y && !released ? writeFileAtomic(file, body(), { mode }) : null))
           .catch(() => {})
           .finally(() => { beating = null; });
       }, heartbeatMs);

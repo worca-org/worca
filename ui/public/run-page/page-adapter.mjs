@@ -70,7 +70,7 @@ export function createRunPages({ drawer, tabsOf, liveState, liveCtx, isOver, set
     },
     drawerSec(screen) { const cell = tabsOf(screen).cells.get('workflow'); return cell ? cell.sec : null; },
     ownsGraph: (host) => !!(host && host.closest('.hd-graph')),
-    // A graph outside the page's own (the glance's workflow card) goes straight to the Logs tab.
+    // A graph outside the page's own goes straight to the Logs tab.
     mayOpen: (tabs, owned) => !owned || logsTabShown(tabs),
     openDrawer({ screen, sec, r, target, toLogs }) {
       // The graph joins this section only once the Workflow tab is built, so cards are found from the screen.

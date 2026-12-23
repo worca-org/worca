@@ -38,7 +38,7 @@ import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { scheduleHref } from './scheduled-runs/schedule-links.mjs';
 import { runModel, groupModel, finishedNeedsYou, watchWhy } from '../../src/shared/run-model.mjs';
 import { runRing, groupRing, stepAt } from '../../src/shared/run-ring.mjs';
-import { LIVE } from '../../src/shared/run-status.mjs';
+import { LIVE, TERMINAL_SET } from '../../src/shared/run-status.mjs';
 import { pauseWord } from '../../src/shared/pause-words.mjs';
 import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { kindChip } from './run-kind.mjs';
@@ -145,11 +145,11 @@ function doneWord({ pr = null, checks = null, files = null, changes = null } = {
 }
 
 /** A live run's row: { icon, word, detail }. Branch order mirrors runs/step-model.mjs statusPill:
- *  parked-ness outranks a question, a question outranks the raw terminal status. */
+ *  parked-ness and an ended status (#1659) both outrank a question. */
 export function liveRowState(it) {
   const s = String((it && it.status) || '').toLowerCase();
   if (PARKED.has(s)) return parkedState(s, it.pauseReason, it.limitEngine, it.limitNote);
-  if (it.ask) return { icon: 'ask', word: askWord(it.ask), detail: '' };
+  if (it.ask && !TERMINAL_SET.has(s)) return { icon: 'ask', word: askWord(it.ask), detail: '' };
   if (FAILED.has(s)) return { icon: 'fail', word: it.failedStep ? `${it.failedStep} failed` : 'Failed', detail: '' };
   if (STOPPED.has(s)) return { icon: 'stop', word: 'Stopped', detail: '' };
   if (DONE.has(s)) return { icon: 'done', word: doneWord(it), detail: '' };
@@ -273,7 +273,7 @@ export function needsYou({ kind = 'live', status = '', ask = false, unread = fal
   if (s === 'paused') return true;
   if (prNeeds && s === 'done') return true;
   if (kind !== 'live') return false;
-  if (ask && s !== 'pausing' && s !== 'interrupted') return true;
+  if (ask && s !== 'pausing' && !TERMINAL_SET.has(s)) return true;   // TERMINAL_SET: interrupted, and every ended word (#1659)
   return !!unread && FAILED.has(s);
 }
 
@@ -593,7 +593,9 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
   // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
   const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}),
-    ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}) }));
+    ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}),
+    // The server's stop (not a growth stop) names this settled run: groupModel reads the sequence as stopped at it.
+    ...(g.stop && g.stop.reason === 'no-changes' && !mb.plans && mb.position === g.stop.position ? { stopHere: true } : {}) }));
   // `source` (a stack's start branch, set by runs/run-items.mjs runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
   const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || g.opens || null, memo: g.memo || null, grow: g.grow || null,
     source: g.source || null }, { now });

@@ -36,6 +36,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromeNoSandbox, findChrome } from '../../assets/deck-preview/chrome.mjs';
 import { chromeEnv } from '../../assets/promo-kit/tools/cdp.mjs';
+import { isolatedHomeEnv } from '../../src/core/isolated-home.mjs';
 
 const TREE = fileURLToPath(new URL('../../', import.meta.url));
 const LIST = new URL('../proofs.json', import.meta.url);
@@ -140,7 +141,7 @@ export function createProof({ checks = 0, capMs = 0, capCode = 2 } = {}) {
  *  the database and moves WORCA_HOME while it keeps running. */
 export async function startProofServer({ root = TREE, home, env = {}, seed } = {}) {
   if (!home) throw new Error('startProofServer needs a home folder of the proof\'s own: without one it would write into the real home');
-  const vars = { HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_MOCK: '1', ...env };
+  const vars = { ...isolatedHomeEnv(home), WORCA_MOCK: '1', ...env };
   for (const [name, value] of Object.entries(vars)) {
     if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }

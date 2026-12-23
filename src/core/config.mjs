@@ -1775,7 +1775,7 @@ export async function resolveRunConfig(projectDir, workflowId) {
 // ranks the legacy entry back in once the global one is gone).
 
 /** All project_config rows with parsed steps/customModels (raw, all projects). */
-function allProjectConfigRows() {
+export function allProjectConfigRows() {
   getDb();
   return prepare('SELECT project_key, steps, custom_models FROM project_config').all().map((r) => ({
     projectKey: r.project_key,

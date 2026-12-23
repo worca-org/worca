@@ -163,7 +163,6 @@ body.view-design .main{display:flex;flex-direction:column;overflow:hidden;paddin
 .dsc-round-err{flex-basis:100%;}
 .dsc-act{display:flex;align-items:center;gap:8px;padding:0 4px 6px;color:var(--ink-2);font-size:var(--fs-meta);}
 .dsc-note{margin:0 0 6px;padding:0 4px;color:var(--ink-2);font-size:var(--fs-meta);}
-.dsc-point[aria-pressed="true"]{background:var(--slate-bg);color:var(--slate-ink);}
 /* Made pictures (pictures.mjs) */
 .dsc-pics{display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px;}
 .dsc-pic{display:flex;flex-direction:column;gap:4px;min-width:0;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;font-size:var(--fs-meta);line-height:1.4;text-align:left;}

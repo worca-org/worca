@@ -4,7 +4,7 @@ import { glanceState } from '../run-glance.mjs';
 import { isGitRun, isNoProjectRun } from '../run-kind.mjs';
 import { changesCounts } from '../folder-changes.mjs';
 import { runHeadlineMs } from '../../../src/shared/run-elapsed.mjs';
-import { ENDED_SET } from '../../../src/shared/run-status.mjs';
+import { ENDED_SET, endedByRow } from '../../../src/shared/run-status.mjs';
 import { fmtDuration, fmtUsd } from '../../../src/shared/format.mjs';
 import { outcomeNote } from '../run-outcome.mjs';
 import { doneStatusWord } from '../../../src/shared/ship-words.mjs';
@@ -147,7 +147,7 @@ export function btnLabelEl(btn) { return btn.querySelector('.hd-btn-label') || b
 
 export function createDetailHead({ deps }) {
   const {
-    paintRerunCarrier, runLiveHere, paintFolderBars, paintWorkflowCard, hdPipelineRun, paintHdActions,
+    paintRerunCarrier, runLiveHere, paintFolderBars, hdPipelineRun, paintHdActions,
     hdCurrentRecord, hdWorkMode, hdChangesOf, hdCanTry, hdFolderMembers, paintMemberBars, groupHomeOf, paintGroupLine,
     paintRunPlace, rdCheckoutGroup, paintActionsRowValue, paintPageHead, stateLineChips, paintRunKindChip,
     paintHdHead, memoFor, hdModelRun, readyFor, paintLimitItem, paintResumeEngineItems, hdLiveRun, hdResumeReason,
@@ -210,17 +210,13 @@ export function createDetailHead({ deps }) {
     paintFolderBars(screen, { pipelineId: record.id, status: st.status, changes: record.target === 'workspace' || st.target === 'workspace' ? null : changes });
     paintMemberBars(screen, { pipelineId: record.id, status: st.status, members: hdFm });
     paintHdActions(screen, record, data);
-    // The Live workflow card, from the line the head just painted and the saved graph. The status
-    // (read only without a line) is the one the page shows (paintHdCards).
-    const base = screen._hdDecor || null;
-    paintWorkflowCard(screen, { run: st, stepper: st.stepper, steps: st.steps, decorFor: base ? (mode) => ({ ...base, mode }) : null,
-      status: String(hdShownStatus(hdPipelineRun(record), String((record && record.status) || st.status || '').toLowerCase()).status || '').toLowerCase() });
   }
   /** A finished saved run's header word, from the run model the Runs list and hdChip read (Ready to ship, In review,
    *  Merged, Needs you). A PR status never read is the model's own word, never "Ready to ship". */
   function hdDoneWord(record, data) {
     const rec = (deps.historyCache.historyAll || []).find((x) => x.id === record.id) || record;
     const m = runModel(hdModelRun(rec, data), { memo: memoFor(record.id) });
+    if (m.state === 'ready' && m.word === 'Done') return 'Done';   // finishedWords' git nothing-to-ship words
     return m.prUnknown ? m.word : doneStatusWord(m.state);
   }
   // A live run in this tab has the last word (its frames are newer than any row). A parked one only ends, and a stop from
@@ -228,8 +224,7 @@ export function createDetailHead({ deps }) {
   function hdShownStatus(tabRun, savedStatus) {
     if (!tabRun) return { status: savedStatus };
     if (tabRun.resumePending) return { status: tabRun.status, resumePending: true };
-    const ended = RD_TERMINAL.includes(savedStatus) && deps.HD_RESUMABLE.has(tabRun.status);
-    return { status: ended ? savedStatus : tabRun.status };
+    return { status: endedByRow(tabRun.status, savedStatus) || tabRun.status };
   }
   function paintHdLive(screen, record, data) {
     // Three exits (the busy return, the not-resumable return, the end): the model, then the row, has the last word after each.
@@ -529,11 +524,14 @@ export function createDetailHead({ deps }) {
     const same = (br.sameAsSource === true || record.sameAsSource === true) && (br.mergeBack || record.mergeBack)?.merged !== false;
     // Merged back: the hidden branch was fast-forwarded into the source and deleted, so never offer its name.
     const mergedBack = same && (br.mergeBack || record.mergeBack)?.merged === true;
-    base.textContent = dropped ? 'No branch: no changes in this project'
+    // A run that committed nothing: the header's state line says `Done · Nothing changed`, so the branch row stays empty
+    // (no "Merged into main" on a source-branch run either) and offers no branch to copy.
+    const nothing = st.nothingChanged === true || record.nothingChanged === true;
+    base.textContent = nothing ? '' : dropped ? 'No branch: no changes in this project'
       : (source ? (mergedBack ? `Merged into ${source}` : `${source} ${same ? '←' : '→'}`) : '');
-    base.hidden = !dropped && !source;
-    copyBtn.hidden = dropped || mergedBack || !feature;
-    if (feature && !dropped && !mergedBack) {
+    base.hidden = nothing || (!dropped && !source);
+    copyBtn.hidden = dropped || nothing || mergedBack || !feature;
+    if (feature && !dropped && !nothing && !mergedBack) {
       screen.querySelector('.hd-branch-name').textContent = feature;
       if (copyBtn.dataset.bound !== '1') {              // paintHdHeaderMeta re-runs (refreshHdFromRow)
         copyBtn.dataset.bound = '1';

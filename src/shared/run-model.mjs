@@ -22,7 +22,7 @@ import { runProgress, groupProgress, askWhat } from './run-progress.mjs';
 import { liveRoleRows } from './review/role-review.mjs';
 import { parseAzurePrUrl } from './azure-remote.mjs';
 import { parseBitbucketPrUrl } from './bitbucket-remote.mjs';
-import { ENDED_SET } from './run-status.mjs';
+import { openQuestion } from './run-status.mjs';
 import { clockAt } from './run-steps.mjs';
 import { pauseWord } from './pause-words.mjs';
 import { CREATE_PR_LABEL, VIEW_PR_LABEL, doneStatusWord } from './ship-words.mjs';
@@ -146,7 +146,7 @@ const prReasonLine = (pr) => (pr.count > 1 || pr.number == null ? pr.word : `${p
 function stateOf(run, pr) {
   const s = String(run.status || '');
   if (!s && run.ticket) return TICKET_STATE[run.ticket.status] || 'waiting';
-  if (run.pendingQuestion != null && !ENDED_SET.has(s)) return 'needs-you';
+  if (openQuestion(run)) return 'needs-you';
   if (s === 'created' || s === 'starting') return 'starting';
   if (PARKED.has(s)) return 'paused';
   if (s === 'error') return 'failed';
@@ -309,6 +309,9 @@ function workModeOf(r) {
 }
 /** A finished run whose teardown has not settled yet (chat widgets fixes C5). */
 const FINISHING = Object.freeze({ word: 'Finishing', line: 'Finishing' });
+/** The words a finished code run that committed nothing carries, in its line and on its Overview card. */
+export const NOTHING_CHANGED = 'Nothing changed';
+
 /** A finished run with nothing to ship (Projects, any way): a Folder run lands its changes through its Apply bar
  *  ("Applied · 14 files changed"), a run without a project leaves only its files, a git run where git is missing
  *  (`gitChrome: false`) shows no git chrome, and a git run in one project that changed nothing has no branch left (its
@@ -328,6 +331,7 @@ function finishedWords(r, mode) {
   // A workspace run's branch record mirrors its first member only: the others may have work to ship.
   const one = r.target !== 'workspace' && !(r.branches && typeof r.branches === 'object');
   const br = one && r.branch && typeof r.branch === 'object' ? r.branch : null;
+  if (r.nothingChanged === true) return { word: 'Done', line: `Done · ${NOTHING_CHANGED}` };   // a code run that committed nothing
   return br && br.branchDeleted ? { word: 'Done', line: 'Done' } : null;
 }
 
@@ -346,10 +350,10 @@ export function runModel(run, opts = {}) {
   // A round never does, through its watch or its PR (finishedNeedsYou, D8): its page reads In review, its chip stays.
   // Nor does a run whose PR another run on it already raises (`prDeduped`, set by the Runs list's D8 dedupe).
   const quiet = !!round || !!r.prDeduped;
-  const watchNeeds = !quiet && !!(watch && watch.stopped) && String(r.status || '') === 'done' && r.pendingQuestion == null
+  const watchNeeds = !quiet && !!(watch && watch.stopped) && String(r.status || '') === 'done'
     && !(pr && (pr.id === 'merged' || pr.id === 'closed'));
   // A refused merge back (a round's too, never quieted): the work is not where the run put it, so a person lands it.
-  const unmerged = String(r.status || '') === 'done' && r.pendingQuestion == null ? notMergedBackOf(r, pr) : null;
+  const unmerged = String(r.status || '') === 'done' ? notMergedBackOf(r, pr) : null;
   const state = watchNeeds || unmerged ? 'needs-you' : stateOf(r, quiet && pr && pr.needsYou ? { ...pr, needsYou: false } : pr);
   const mode = workModeOf(r);
   // Chat widgets fixes C5: a finished run whose teardown has not settled (the chat card's `finishing`) says so and offers
@@ -361,7 +365,7 @@ export function runModel(run, opts = {}) {
   // A PR-driven Needs you has no question to answer; its line is the chip's reason (QA 3) and its action View PR (D31).
   // `prNeeds` is every finished run's Needs you without a question: a refused merge back too (`notMergedBack` says
   // which; the run page's How to merge is its way on, so it has no model action).
-  const prNeeds = !!unmerged || (!quiet && state === 'needs-you' && r.pendingQuestion == null && (watchNeeds || !!(pr && pr.needsYou)));
+  const prNeeds = !!unmerged || (!quiet && state === 'needs-you' && !openQuestion(r) && (watchNeeds || !!(pr && pr.needsYou)));
   const actions = fin || unmerged ? [] : watchNeeds ? ['open-pr', 'ask-changes'] : prNeeds ? ['open-pr']
     // An interrupted run is never stopped: it archives, and resumes too unless it never can (no resume point, its project gone).
     : r.status === 'interrupted' ? (r.resumable === false ? ['archive'] : ['resume', 'archive'])
@@ -400,6 +404,7 @@ const sameBranch = (source, base) => source === base || source === `origin/${bas
  *   `pr`: the group's own PR when it shipped as one. `grow` (chat flow C15): a growing run sequence's growth; its
  *   planning run (a member with `plans: true`) is no run a person counts: "Run k of n" and the count read its build runs
  *   only, the planning run reads "Planning", and the count says Planning until the plans became runs.
+ *   A sequence member may carry `stopHere: true`: the server's stop names it (a settled run that delivered nothing).
  *   `source`: the branch the first run started from, given ONLY for a stack (every run started from the branch of the
  *   run before it: a run sequence, a Run-after chain without a fork). The last run's branch then holds the work of every
  *   run, so its PR merged into `source` (the PR's `base`) merged them all: the group is Merged and says so in `landed`
@@ -416,8 +421,12 @@ export function groupModel(group, opts = {}) {
   // A skipped run of a sequence is settled: never failed, never current, and no bar to a ready group (the total still lists it).
   const live = members.filter((_, i) => !(g.members[i] && g.members[i].skipped));
   const failed = live.find((m) => m.state === 'failed');
-  const current = failed || live.find((m) => LIVE.has(m.state)) || live.find((m) => m.state === 'waiting')
+  // `stopHere` (a sequence member): the server's stop names this settled run (it delivered nothing), so the group reads
+  // stopped at it. The last alternative: a run still waiting or working after it stays current.
+  const halted = g.kind === 'sequence' ? members.find((_, i) => g.members[i] && g.members[i].stopHere === true && !g.members[i].skipped) : null;
+  const before = failed || live.find((m) => LIVE.has(m.state)) || live.find((m) => m.state === 'waiting')
     || (live.every(doneLike) ? null : live.find((m) => m.state === 'stopped')) || null;
+  const current = before || halted || null;
   // A stack whose last run's PR is merged into the branch the first run started from (see `source` above).
   const lastPr = typeof g.source === 'string' && g.source && builds.length ? builds[builds.length - 1].pr : null;
   const landing = lastPr && lastPr.id === 'merged' && lastPr.base && sameBranch(g.source, lastPr.base)
@@ -425,7 +434,7 @@ export function groupModel(group, opts = {}) {
   let noShip = false;  // a settled sequence none of whose runs kept a branch: nothing to ship
   let landed = null;   // set only when the landing is what makes the group Merged (not its own PR, not every run's)
   let state;
-  if (current) state = current.state;
+  if (current) state = before ? current.state : 'stopped';
   // Every member settled while the plans are not runs yet: still growing, or a growth stop (held or failed).
   else if (planning) state = g.grow.state === 'pending' ? 'working' : 'stopped';
   else if (pr) state = pr.id === 'merged' ? 'merged' : pr.id === 'closed' ? 'ready' : 'in-review';

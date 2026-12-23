@@ -13,6 +13,7 @@ import { listRunPrIndex, readPrState, readMemberPrStates } from '../runs/run-rec
 import { parsePrRef, prRefMatches } from '../forge.mjs';
 import { watchFixRuns, watchFixRunOf } from '../pr-watch.mjs';
 import { DIFF_PATCH_FILE } from '../results.mjs';
+import { readDirections, directionStates } from '../directions.mjs';
 import { readRegularText } from '../regular-file.mjs';
 import { GUARDRAIL_PRESETS } from '../guardrails.mjs';
 import { buildCatalog } from './catalog.mjs';
@@ -110,6 +111,13 @@ export async function readRunMemory(row) {
   } catch { return null; }
 }
 
+/** The run's direction inbox as states (sent / delivered / consumed with times); [] when it has none or cannot be read. */
+export async function readRunDirections(row) {
+  try {
+    return directionStates(await readDirections(await runDirForRow(row)));
+  } catch { return []; }
+}
+
 /**
  * @param {{threadId:string}} opts  attachments are readable only for this thread (spec §6.4 read_attachment)
  */
@@ -147,7 +155,11 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     listRunArtifacts: (row, filter) => listRunArtifacts(row.id, filter),
     readRunArtifact: (row, rel) => resolveIndexedArtifactForRow(row, rel), // {rel, text}|null
     // Night mode decisions ride the progress report (the run store stays free of the night store).
-    readRunProgress: async (row) => ({ ...(await readRunProgress(row.id)), nightDecisions: readNightDecisions(row.id) }),
+    // The direction states ride along the same way: the ledger is a file of the run folder, not a table.
+    readRunProgress: async (row) => {
+      const p = await readRunProgress(row.id);
+      return p ? { ...p, nightDecisions: readNightDecisions(row.id), directions: await readRunDirections(row) } : p;
+    },
     // Ask forms (spec D9, ruling X17): a persisted form round as text for the model.
     // Injected, never imported — tools.mjs stays import-free by house rule.
     askProgress,

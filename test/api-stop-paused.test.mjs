@@ -132,6 +132,41 @@ test('a stale tab stopping a pipeline this server already resumed stops the live
   assert.equal(runs.get(resumed.body.runId).status, 'stopped');
 });
 
+// #1659: an ended status is final. The Stop dialog can be confirmed after the run finished, and a second tab or chat can
+// send a Stop for a run that has ended: it must rewrite nothing, and must not say it stopped anything.
+test('a Stop that arrives after the run ended changes nothing: finished and errored are refused, stopped answers ok', async () => {
+  const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  const { runId } = start.body;
+  const answered = new Set();
+  const entry = await until(async () => {
+    const e = runs.get(runId);
+    if (e?.status === 'done' && e.settled) return e;
+    const pq = e?.pendingQuestion;
+    if (pq && !answered.has(pq.id)) {
+      answered.add(pq.id);
+      const payload = pq.kind === 'gate' ? { decision: 'continue' }
+        : pq.kind === 'workflow' ? { decision: 'accept' }
+          : { answers: (pq.questions || []).map((q) => ({ id: q.id, choice: (q.options && q.options[0]) || 'yes' })) };
+      await req('POST', '/api/answer', { runId, id: pq.id, payload });
+    }
+    return null;
+  }, 60000, 'a finished run');
+  const pipelineId = entry.orch.state.id;
+  for (const status of ['done', 'error']) {
+    entry.status = status;       // 'error' on the same entry: the route's rule reads the entry
+    const r = await req('POST', '/api/stop', { runId });
+    assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'ENDED', 'the run has already finished'], status);
+    assert.equal(entry.status, status);
+  }
+  entry.status = 'stopped';
+  const before = entry.lastAction;
+  const again = await req('POST', '/api/stop', { runId });
+  assert.deepEqual([again.status, again.body.ok], [200, true], 'stopping a stopped run is no error');
+  assert.equal(entry.lastAction, before, 'and writes nothing');
+  assert.equal(rowOf(pipelineId).status, 'done');
+});
+
 test('neither a known runId nor a pipelineId: 400 unknown runId (unchanged)', async () => {
   const r = await req('POST', '/api/stop', { runId: 'nope' });
   assert.equal(r.status, 400);
@@ -339,5 +374,60 @@ test('a stop of this server still in flight is never settled early by a new tab,
   } finally {
     release();
     RunHarness.prototype._reattachMemoryForStop = memory;
+  }
+});
+
+// #1659: a stopped run's "is paused" notice closes: at once for a stop here, and on the next tick for `worca stop`.
+test('a stop closes the run\'s "is paused" notice, also with no entry, and one from a terminal on the next tick', async () => {
+  const mod = await import('../ui/server.mjs');
+  const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
+  const { addNotification } = await import('../src/core/notifications.mjs');
+  const open = (id) => getDb().prepare("SELECT COUNT(*) AS n FROM notifications WHERE pipeline_id = ? AND kind = 'run_paused' AND resolved_at IS NULL").get(id).n;
+  const note = (pipelineId) => addNotification({ kind: 'run_paused', pipelineId, projectDir: dir, title: 'Nightly', message: 'paused (error).' });
+  const a = await pausedViaApi();
+  note(a.pipelineId);
+  runs.delete(a.runId);
+  assert.equal(open(a.pipelineId), 1);
+  assert.equal((await req('POST', '/api/stop', { pipelineId: a.pipelineId })).status, 200);
+  assert.equal(open(a.pipelineId), 0, 'resolved by the stop itself');
+  const b = await pausedViaApi();
+  await until(() => runs.get(b.runId)?.settled, 30000, 'the pause has unwound');
+  note(b.pipelineId);
+  assert.equal(claimPausedForStop(b.pipelineId), true, 'another process stopped it');
+  await mod.schedulerTick();
+  assert.equal(open(b.pipelineId), 0, 'resolved by the tick');
+});
+
+// #1659: a run or resume whose launch rejects ends in error. A question it was waiting on is closed with it, so no
+// place (a hello, chat's /status, the chat's card) still asks the person.
+test('a launch that rejects closes its open question, as a run and as a resume', async () => {
+  const { RunHarness } = await import('../src/core/run-harness.mjs');
+  const { run, resume } = RunHarness.prototype;
+  const failing = async function failing() {
+    this.emit('question', { id: 'q1', kind: 'gate' });
+    throw new Error('boom');
+  };
+  try {
+    for (const via of ['run', 'resume']) {
+      let runId;
+      if (via === 'run') {
+        RunHarness.prototype.run = failing;
+        const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
+        assert.equal(start.status, 200, JSON.stringify(start.body));
+        runId = start.body.runId;
+      } else {
+        RunHarness.prototype.run = run;
+        const { pipelineId } = await pausedViaApi();
+        RunHarness.prototype.resume = failing;
+        const resumed = await req('POST', '/api/resume', { pipelineId, mock: true });
+        assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+        runId = resumed.body.runId;
+      }
+      await until(() => runs.get(runId)?.status === 'error', 30000, `${via}: the launch failed`);
+      assert.equal(runs.get(runId).pendingQuestion, null, via);
+    }
+  } finally {
+    RunHarness.prototype.run = run;
+    RunHarness.prototype.resume = resume;
   }
 });

@@ -10,6 +10,7 @@ import { buildCatalogue, buildModelPanel, CATALOGUE_VIEW_DEFAULT, catalogueFolde
 import { renderCatalogue, renderModelPanel } from './catalogue-view.mjs';
 import { loadCredentials } from '../credential-badges.mjs';
 import { engineLabel, MODEL_ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 import { deleteRefsSummary } from '../models-view.mjs';
 import { openMenu } from '../workflows/menu.mjs';
 import { createModelDialog, freshAddList } from './model-dialog.mjs';
@@ -180,13 +181,13 @@ export function createModelsView({ host: el, deps }) {
     // Model bridge: the Providers tab payload, an
     // in-flight Copilot sign-in, the import sheet and its list, and Copilot's
     // models list for the editor's datalist (fetched once per view load when
-    // connected; empty otherwise).
+    // connected; empty otherwise). agyVariants: the Antigravity models held once per effort (GET /api/models/agy-variants).
     // Importing is step 2 of Add model: its state lives in `dlg`, not here. copilotModels stays —
     // it feeds the editor's upstream-id datalist. justImported filters the list to what just landed.
     // openEditorOnLoad: Add model's options ({ where, engine }) from a picker on another page, opened once the catalog is here.
     // returnAfterAdd: { hash, onAdded } of a picker's Add model on another page (addModelOn, through openAddModelDialog's
     // `back`); the dialog's close hands it to a save, or goes back there on a cancel.
-    providers: null, signIn: null, copilotModels: [], justImported: null, openEditorOnLoad: null, returnAfterAdd: null,
+    agyVariants: [], providers: null, signIn: null, copilotModels: [], justImported: null, openEditorOnLoad: null, returnAfterAdd: null,
     // The model dialog while it is open (one modal, one screen at a time), else null:
     // { screen: 'step1'|'list'|'form'|'share', add: { where, provider, engine }, list: { provider, baseUrl, apiKey, ticked: Set,
     //   filter, payload: { endpoint, data, baseUrl, apiKey } | null } (provider: whose list it is; baseUrl/apiKey: what the
@@ -233,6 +234,7 @@ export function createModelsView({ host: el, deps }) {
       models: list(d.models), plugin: list(d.plugin), policy: list(d.policy),
       predefined: list(d.predefined), codex: list(d.codex), copilot: list(d.copilot),
       uses: obj(d.uses), hiddenBuiltins: obj(d.hiddenBuiltins),
+      agyVariants: mvState.agyVariants,
       providers: mvState.providers ?? null,
       legacy: pp ? list(state.config?.customModels) : [],
       projectName: pp ? pp.split('/').pop() : '',
@@ -338,8 +340,9 @@ export function createModelsView({ host: el, deps }) {
     try {
       // A selected project's team policy decides what its pickers hide (hiddenBuiltins): the catalogue asks for it.
       const pp = selectedProjectPath();
-      const [res, pres] = await Promise.all([
-        jsonResult('GET', pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), jsonResult('GET', '/api/providers'), loadCredentials(),
+      const [res, pres, agy] = await Promise.all([
+        jsonResult('GET', pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), jsonResult('GET', '/api/providers'),
+        jsonResult('GET', '/api/models/agy-variants'), loadCredentials(),
       ]);
       if (!res.status || !pres.status) throw new Error(refusalText(0, null, 'GET'));   // no answer to one: what both hold stays
       if (seq !== modelsLoadSeq) return modelsLoadNewest.then(() => false);
@@ -350,6 +353,7 @@ export function createModelsView({ host: el, deps }) {
       else setProvidersMsg('');
       if (!res.ok) { setModelsMsg(refusalText(res.status, res.data), 'err-inline'); return true; }
       mvState.data = res.data;
+      mvState.agyVariants = agy.ok && Array.isArray(agy.data.groups) ? agy.data.groups : [];
       renderModelsViewBody();
       // The Jobs tab's pickers list /api/config and its Test buttons read the catalogue's testable ids: it re-reads (a
       // window focus re-reads the catalogue there), with no readiness preflight.
@@ -423,6 +427,28 @@ export function createModelsView({ host: el, deps }) {
     }
   }
 
+  /** Merge an Antigravity model's effort-variant entries into one (POST /api/models/agy-merge) after a confirmation. It
+   *  reads the banner button's data-* (catalogue-view.mjs), so every value is text and `baseExists` is '1' or absent. */
+  async function mergeAgyVariantsFlow({ base, name, count, variants, baseExists, uses, efforts, loses }) {
+    const jobs = Number(uses);
+    const removed = Number(variants);
+    // With a base entry the variants merge into it ("Merge 1 effort variant of …"); without one the entries become one model.
+    const what = baseExists
+      ? `Merge ${plural(removed, 'effort variant')} of ${name} into the model "${base}", which then has efforts ${efforts}?`
+      : `Merge ${count} ${name} entries into one model "${base}" with efforts ${efforts}?`;
+    const them = removed === 1 && baseExists ? 'it' : 'them';
+    const kept = jobs === 1 ? `1 job that uses ${them} keeps its effort.` : jobs ? `${jobs} jobs that use ${them} keep their effort.` : '';
+    const ok = await confirmModal({ title: 'Merge Antigravity entries', message: [what, kept, loses].filter(Boolean).join(' '), confirmLabel: 'Merge' });
+    if (!ok) return;
+    try {
+      const done = await jsonFetch('POST', '/api/models/agy-merge', { base });
+      await loadModelsView();   // the reload clears the message line, so the result is set after it
+      setModelsMsg(`Merged into ${done.base}: ${plural(done.removed.length, 'entry', 'entries')} removed, ${plural(done.rewrittenPicks, 'job')} moved.`, '');
+    } catch (e) {
+      setModelsMsg(e.message, 'err-inline');
+    }
+  }
+
   // Live connectivity check — explicit user action -> POST /api/models/:id/test
   // (mirrors the chat-test handler). The state lives in `mvState.tests`, so a panel drawn
   // anew meanwhile still shows it; it paints the panel's own Test and result line instead of
@@ -487,9 +513,13 @@ export function createModelsView({ host: el, deps }) {
   }
 
   /** The Catalogue's own buttons: a chip picks a filter, Show all clears every narrowing, a group head folds or unfolds
-   *  its harness, its More opens the group menu, a sub-group's fix goes where the fix is, a row opens its side panel (the
-   *  same row again closes it). */
+   *  its harness, its More opens the group menu, a banner's Merge makes an Antigravity model's entries one, a sub-group's
+   *  fix goes where the fix is, a row opens its side panel (the same row again closes it). */
   function onModelsToolbarClick(t) {
+    if (t.classList.contains('mdl-agy-merge-go')) {
+      void mergeAgyVariantsFlow(t.dataset);
+      return true;
+    }
     if (t.classList.contains('filter-chip') && t.closest('.mv-filters')) {
       const key = t.dataset.filter || 'all';
       mvState.cat.filter = key;

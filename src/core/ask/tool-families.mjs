@@ -14,6 +14,7 @@
 // comes in through deps, so a file with tools in it can never write.
 import { commentToolFamily } from './comment-tools.mjs';
 import { gitToolFamily } from './git-tools.mjs';
+import { runInspectToolFamily } from './run-inspect-tools.mjs';
 import { metricsToolFamily } from './metrics-tools.mjs';
 import { policyToolFamily } from './policy-tools.mjs';
 import { awayToolFamily } from './away-tools.mjs';
@@ -36,7 +37,7 @@ import { panelTabToolFamily } from './panel-tab-tools.mjs';
 
 export const TOOL_FAMILIES = Object.freeze([
   'main', commentToolFamily, gitToolFamily,
-  'runFiles', metricsToolFamily, policyToolFamily, awayToolFamily, memoryToolFamily, scheduleToolFamily, sourceToolFamily,
+  'runFiles', runInspectToolFamily, metricsToolFamily, policyToolFamily, awayToolFamily, memoryToolFamily, scheduleToolFamily, sourceToolFamily,
   'presets', scriptToolFamily, composerToolFamily, designToolFamily, modelToolFamily, proxyToolFamily, projectToolFamily,
   actionsToolFamily, mcpToolFamily, webToolFamily, fileToolFamily, commandToolFamily,
   'showFiles', chatActionToolFamily, changesToolFamily,

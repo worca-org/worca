@@ -29,7 +29,7 @@ import { CAPABILITY_KEYS, describeUnattachableMcp, mcpProblems } from './capabil
 import { composeSpawnEnv, cleanRunEnv, carryRunScratch, writableRootsInWorcaHome } from './spawn.mjs';
 import { runEngineTurn, storedSessionOf, readMcpConfig, foldSystemPrompt, turnCapOf } from './turn.mjs';
 import { classifyEngineError } from '../recoverable-error.mjs';
-import { ARGV_INLINE_LIMIT } from './claude.mjs';
+import { ARGV_INLINE_LIMIT } from './claude-argv.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL, codexCachedRate } from '../list-prices.mjs';
 import { CODEX_DEFAULT_EFFORTS } from '../model-env.mjs';
 import { isCodexBuiltinId } from '../codex-catalog.mjs';

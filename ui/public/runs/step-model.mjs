@@ -387,7 +387,8 @@ export function createStepModel({ deps }) {
 
   // Status-pill copy map (committed — no '?'). Returns { family, text }.
   // pausing/paused are checked BEFORE the pendingQuestion state so an in-flight
-  // pause is never mislabeled "awaiting answers".
+  // pause is never mislabeled "awaiting answers". An ended status is final (#1659):
+  // it is read before a leftover question.
   function statusPill(r) {
     if (r.status === 'pausing') return { family: 'amber', text: 'Pausing…' };
     if (r.resumePending) return { family: 'amber', text: 'Resuming…' };
@@ -411,8 +412,6 @@ export function createStepModel({ deps }) {
     // Same family as `paused`: an interrupted run is parked and resumable, and
     // PAUSED_STATUSES already treats it that way.
     if (r.status === 'interrupted') return { family: 'amber', text: 'Interrupted' };
-    if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
-    if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
     if (r.status === 'done') {
       // Forced past open issues, or quiesced before End — not a plain success.
       const note = outcomeNote(r);
@@ -420,6 +419,8 @@ export function createStepModel({ deps }) {
     }
     if (r.status === 'stopped') return { family: 'red', text: 'Stopped' };
     if (r.status === 'error') return { family: 'red', text: 'Error' };
+    if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
+    if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
     // Running: the newest active agent names the pill. A run whose manifest has
     // not arrived yet has no active agent, so it reads plainly "Running".
     if (isGraphRun(r)) return activeCopy(r);
@@ -437,19 +438,16 @@ export function createStepModel({ deps }) {
   // so the glyph and the word can never disagree about why a run is parked.
   function runStatusMeta(r) {
     const { text: word } = statusPill(r);
-    // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and
-    // pendingQuestion is tested BEFORE done/stopped/error. onHello seeds
-    // pendingQuestion regardless of status, so terminal-plus-question is reachable
-    // on reload — and testing `done` first would put a green check beside the amber
-    // words "Paused · awaiting answers", suppressing the `sic-ask` "?" that is the
-    // only cue the user has to act.
+    // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and an ended status is tested BEFORE
+    // pendingQuestion — it is final (#1659): the server refuses an answer to a settled run, so a question left on
+    // one cannot be acted on.
     if (r.status === 'paused' || r.status === 'pausing' || r.status === 'interrupted') {
       return { family: 'amber', word, glyph: 'pause' };
     }
-    if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
     if (r.status === 'done') return { family: 'green', word, glyph: 'check' };
     if (r.status === 'stopped') return { family: 'red', word, glyph: 'square' };
     if (r.status === 'error') return { family: 'red', word, glyph: 'bang' };
+    if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
     return { family: 'blue', word, glyph: 'spin' };   // running / starting / created
   }
 

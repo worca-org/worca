@@ -324,7 +324,9 @@ function wireRun(entry) {
           resolvePending(entry, { reason: 'error' });
         }
       }
-      if (name === 'exec') {
+      // An exec means the run is at work, but never revives a settled or pausing one: a stop's frames are state:stopped …
+      // exec:error … state:stopped, and a hello sent between them must not read it as running (#1493, #1659).
+      if (name === 'exec' && entry.status !== 'pausing' && !SETTLED_RUN.has(String(entry.status || ''))) {
         entry.status = 'running';
       }
       // C7: what each agent does now, its newest tool line (noteActivity keeps a helper's line beside its agent's own).

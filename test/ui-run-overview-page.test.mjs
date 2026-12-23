@@ -110,16 +110,16 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   assert.ok(side, 'the Overview\'s short facts are in the nav');
   assert.equal(nav.lastElementChild, side, 'the short facts end the nav (run page restyle 12: no graphic in it)');
   const glance = screen.querySelector('.rd-glance');
-  assert.ok(glance.lastElementChild.matches('section.rov-card.rwf'), 'the Live workflow card is the glance\'s last card');
+  assert.ok(glance.lastElementChild.matches('.hd-ov-below'), 'no card follows the sheet');
 
-  // A tab rebuild (the run turns out to work on a folder) adopts the card again: the graph stays last.
+  // A tab rebuild (the run turns out to work on a folder) adopts the run card again.
   ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3), workMode: 'folder', branch: { workMode: 'folder', copyDir: '/tmp/worca/runs/x/repos/tax' } });
   await ctx.settle(8);
   const side2 = nav.querySelector(':scope > .hd-ov');
   assert.ok(side2 && side2 !== side, 'the Overview was rebuilt');
   assert.equal(nav.querySelectorAll(':scope > .hd-ov').length, 1);
   assert.equal(nav.lastElementChild, side2, 'after a rebuild the short facts still end the nav');
-  assert.ok(glance.lastElementChild.matches('.rwf'), 'and the Live workflow card is still the glance\'s last card');
+  assert.ok(glance.lastElementChild.matches('.hd-ov-below'), 'and still no card follows the sheet');
 
   // A line with no steps (R1): the old bar keeps the progress, the card's host stays hidden.
   const legacy = await live({ status: 'running', stepper: CHOOSING, steps: [], active: [] });
@@ -135,7 +135,7 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   assert.equal(old.screen.querySelectorAll('.rl').length, 1);
   const sNav = sSheet.querySelector(':scope > .rd-sheet-nav');
   assert.ok(sNav, 'the saved nav is the sheet\'s last child');
-  assert.ok(old.screen.querySelector('.hd-glance').lastElementChild.matches('section.rov-card.rwf'), 'the saved glance ends with the card too');
+  assert.ok(old.screen.querySelector('.hd-glance').lastElementChild.matches('.hd-ov-below'), 'the saved glance has no card after the sheet either');
   assert.ok(sNav.lastElementChild.matches('.hd-ov'), 'the saved page appends its short facts last');
 
   // 14px between the head row and the line on a narrow card (18px wide).
@@ -476,7 +476,7 @@ test('live, page: the anatomy of C1', async () => {
   const nav = sheet.querySelector(':scope > .rd-sheet-nav');
   assert.equal(nav.previousElementSibling, strip);
   assert.ok(nav.lastElementChild.matches('.hd-ov'), 'the short facts are the nav\'s last child');
-  assert.ok(screen.querySelector('.rd-glance').lastElementChild.matches('.rwf'), 'the Live workflow card ends the glance');
+  assert.ok(screen.querySelector('.rd-glance').lastElementChild.matches('.hd-ov-below'), 'no card follows the sheet');
   for (const gone of ['.rov-rest', '.rd-now-top', '.run-status', '.rd-nowlist', '.rd-stats', '.rd-banners', '.rd-facts', '.rd-exec-line', '.rd-live']) {
     assert.equal(screen.querySelector(gone), null, `no ${gone}`);
   }
@@ -1606,7 +1606,8 @@ test('saved, a run in this tab: Now and Result follow the run the head reads, an
 });
 
 test('saved, a parked run in this tab under a row that ended: Now reads the row\'s end', async () => {
-  // A stop from another tab or the CLI reaches only the row; the tab's paused run never hears of it (hdShownStatus).
+  // A stop from another tab or the CLI reaches only the row; no frame of this server ends the tab's paused run, so the
+  // next History list does (#1659).
   const paused = at(pipeline(), 'x:n_implementer:1:p1t3', { row: 'paused', status: 'paused', active: [] });
   const late = { pid: '', detail: null };
   const { ctx, pid, rec } = await saved(paused, {}, {
@@ -1623,7 +1624,7 @@ test('saved, a parked run in this tab under a row that ended: Now reads the row\
   late.detail = { ...DETAIL, state: { ...DETAIL.state, id: pid, ...paused, status: 'stopped' } };
   app.dispatch({ type: 'pipelines-changed' });
   await app.settle(12);
-  assert.equal(app.window.__np.getRun(runId).status, 'paused', 'the tab\'s run never heard of the stop');
+  assert.equal(app.window.__np.getRun(runId).status, 'stopped', 'settled from the History list: ended is final');
   assert.deepEqual(nowFacts(savedScreen()), { title: 'Where it stopped', count: ['', true], rows: [['Implementation', null, 'Stopped', false]] });
   noErrors();
 });

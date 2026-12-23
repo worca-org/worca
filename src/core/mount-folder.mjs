@@ -160,24 +160,30 @@ export function gitPathOf(root, rel) {
 /** Which file or folder stands at `p` (a link: the link itself), whatever its name; null when nothing does. */
 export const entryId = (p) => { try { const st = lstatSync(p); return `${st.dev}:${st.ino}`; } catch { return null; } };
 
+/** A path in a checkout in the `/` form its record has on every platform, the form git names it in too: `join` gives `\` on
+ *  Windows, and so do the records an older Worca wrote there. */
+export const toPosixRel = (p) => String(p).replace(/\\/g, '/');
+
 /** The files and folders beside the skills that Worca puts in a checkout, each with the kind its record has. */
 const INJECTED = { '.claude/rules/worca': 'memory', '.cursor/cli.json': 'engineConfig', '.cursor/mcp.json': 'engineConfig', '.agents/mcp_config.json': 'engineConfig' };
 
 /** Whether `e` is a record of something Worca itself puts in a checkout, as it writes one (assembleSkills, the memory
- *  copy, the engines' own files), with the path in this machine's own separators. */
-export function isInjectedRecord(e) {
+ *  copy, the engines' own files), with the path in `/` form. */
+function isInjectedRecord(e) {
   if (typeof e?.path !== 'string' || e.path.includes('\0')) return false;
   if (e.kind === 'claudeMdSection') return e.path === 'CLAUDE.md';                 // rescued, never removed
-  const parts = e.path.split(sep === '\\' ? /[\\/]/ : '/');
-  if (e.kind !== 'skill') { const at = parts.join('/'); return Object.hasOwn(INJECTED, at) && INJECTED[at] === e.kind; }
+  if (e.kind !== 'skill') return Object.hasOwn(INJECTED, e.path) && INJECTED[e.path] === e.kind;
+  const parts = e.path.split('/');
   return parts.length === 3 && (parts[0] === '.claude' || parts[0] === '.agents') && parts[1] === 'skills'
-    && !!parts[2] && parts[2] !== '.' && parts[2] !== '..' && !/[\\/]/.test(parts[2]);
+    && !!parts[2] && parts[2] !== '.' && parts[2] !== '..';
 }
 
-/** The mount records of a run.json. An agent can write that file, so a record of anything Worca does not put there is dropped. */
+/** The mount records of a run.json, their paths in `/` form. An agent can write that file, so a record of anything Worca does
+ *  not put there is dropped. */
 export function injectedRecordsOf(manifest) {
   const all = manifest?.injectedPaths;
   if (!all || typeof all !== 'object') return {};
+  const posix = (e) => (typeof e?.path === 'string' ? { ...e, path: toPosixRel(e.path) } : e);
   return Object.fromEntries(Object.entries(all).filter(([scope, list]) => Array.isArray(list) && !/^\.{0,2}$|[\\/]/.test(scope))
-    .map(([scope, list]) => [scope, list.filter(isInjectedRecord)]));
+    .map(([scope, list]) => [scope, list.map(posix).filter(isInjectedRecord)]));
 }

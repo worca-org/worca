@@ -316,7 +316,8 @@ the caller's zone) and so is a time in the past.
   example**, with Done under it once a run has started. Every row names its project or workspace.
   Problems (missed, failed, paused itself, run error) count towards the amber unread
   badge and resolve themselves when you act on them; a repeating schedule's misses and start failures also resolve
-  when it starts a run again, and its run errors when a run of it finishes. The unread badge still counts a problem
+  when it starts a run again, and its run errors when a run of it finishes. A "paused" problem resolves itself once
+  its run was stopped or finished. The unread badge still counts a problem
   that is no card any more (one older than 7 days) until it is read: it is an unread row in Done, and **Mark all
   read** clears it. Completed, late and skipped items arrive read. Notifications are purged after 90 days, ended tickets after 30.
 - **Links**: `#schedules/t:<ticketId>` opens one one-off run, chain member or chain head in place, and

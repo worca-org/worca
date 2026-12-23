@@ -16,7 +16,7 @@ const SEARCH = new Set(['grep', 'glob', 'search', 'find']);
 const COMMAND = new Set(['bash', 'shell', 'run_command', 'exec_command', 'local_shell']);
 const EDIT = new Set(['edit', 'write', 'multiedit', 'notebookedit', 'apply_patch']);
 const WEB = new Set(['webfetch', 'websearch', 'web_fetch', 'web_search']);
-const RUN = new Set(['get_run', 'get_run_diff', 'get_run_progress', 'track_run', 'list_run_artifacts', 'read_run_artifact',
+const RUN = new Set(['get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'track_run', 'list_run_artifacts', 'read_run_artifact',
   'get_run_checkout', 'pause_run', 'resume_run', 'propose_stop_run', 'set_run_away_mode']);
 const RUN_ID_RE = /^[0-9a-f][0-9a-f-]{7,63}$/i;
 
@@ -35,7 +35,7 @@ function toolActivity(name, input) {
   if (EDIT.has(k)) return 'Editing files…';
   if (WEB.has(k)) return 'Searching the web…';
   if (RUN.has(k)) {
-    const id = input && typeof input.id === 'string' ? input.id : '';
+    const id = input && typeof input.id === 'string' ? input.id : input && typeof input.runId === 'string' ? input.runId : '';
     return RUN_ID_RE.test(id) ? `Looking at run ${id.slice(0, 8)}…` : 'Looking at a run…';
   }
   if (k === 'list_runs') return 'Looking at runs…';

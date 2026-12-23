@@ -16,6 +16,7 @@ import {
   badgeOf, confirmDialog, go, detailHash, detailOn, historyFetch,
 } from './helpers/history-detail-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
+import { moment } from './helpers/run-line-fixtures.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
@@ -1297,4 +1298,52 @@ test('Rerun of …: a link to the direct source while it exists, plain text once
 
   const plain = await rerunRow(null)();
   assert.equal(plain.hidden, true, 'R-po-12: a source never shows its reruns');
+});
+
+// A run that committed nothing: the run page says so once and offers no way to ship (run-head.mjs nothingToShip).
+const NOTHING_ROW = { ...ROW, branch: null, survived: false, sourceBranch: 'main' };
+const nothingDetail = (over = {}) => ({ ...DETAIL, results: RESULTS, state: { ...DETAIL.state, ...moment(7), status: 'done', ...over,
+  branch: { source: 'main', feature: 'worca-cc/x', branchKept: false, branchDeleted: { reason: 'unchanged', at: '2026-01-01T00:00:00Z' } } } });
+const pageText = (ctx) => ctx.window.document.querySelector('#hist-detail').textContent;
+const stateLine = (ctx) => ctx.window.document.querySelector('#hist-detail .run-state-line').textContent.replace(/\s+/g, ' ').trim();
+const noShipControls = (ctx) => {
+  const doc = ctx.window.document;
+  assert.doesNotMatch(pageText(ctx), /Ready to ship|How to merge|Link remote|This run's branch|null/);
+  for (const sel of ['.rd-bar-result', '.rd-head-acts', '.rd-pr-slot']) {
+    for (const b of doc.querySelectorAll(`#hist-detail ${sel} button`)) assert.ok(b.hidden || b.closest('[hidden]'), `${sel} offers ${b.textContent}`);
+  }
+};
+
+test('a run that changed nothing says Nothing changed once and offers no way to ship', async () => {
+  const ctx = await bootDetail({ rows: [{ ...NOTHING_ROW, nothingChanged: true }], detail: nothingDetail({ nothingChanged: true }) });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
+  const doc = ctx.window.document;
+  assert.equal(doc.querySelector('#hist-detail .rov-lead .rov-headline').textContent.trim(), 'Done');
+  const sub = doc.querySelector('#hist-detail .rov-lead .rov-sub');
+  assert.equal(sub.hidden, false);
+  assert.equal(sub.textContent.trim(), 'Nothing changed');
+  assert.match(doc.querySelector('#hist-detail .run-state-step').textContent, / · Nothing changed/);
+  noShipControls(ctx);
+});
+
+test('a run whose branch was dropped as unchanged reads Done and offers no merge', async () => {
+  const ctx = await bootDetail({ rows: [NOTHING_ROW], detail: nothingDetail() });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done( · (?!Nothing)|$)/);
+  assert.equal(pageText(ctx).split('Nothing changed').length - 1, 0);
+  assert.match(ctx.window.document.querySelector('#hist-detail .rov-lead .rov-sub').textContent, /steps? passed/);
+  noShipControls(ctx);
+});
+
+test('the saved state\'s nothingChanged alone reaches the page model', async () => {
+  const ctx = await bootDetail({ rows: [NOTHING_ROW], detail: nothingDetail({ nothingChanged: true }) });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
+});
+
+test('the History row\'s nothingChanged alone reaches the page model (histRun row half)', async () => {
+  const ctx = await bootDetail({ rows: [{ ...NOTHING_ROW, nothingChanged: true }], detail: nothingDetail() });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
 });

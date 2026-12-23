@@ -1,5 +1,5 @@
 // src/core/engines/claude.mjs
-// The Claude Code adapter: argv (buildClaudeArgs and the --settings seam), the
+// The Claude Code adapter: argv (buildClaudeArgs and the --settings seam; its length is claude-argv.mjs's), the
 // GH #380 staging plan, the model env and wire model, the host-guard preamble,
 // and the stream-json line parser. Process supervision is engines/spawn.mjs;
 // the public entry point stays runClaude in src/core/claude-runner.mjs.
@@ -27,6 +27,7 @@ import { modelSlot } from '../broker-routing.mjs';
 import { pluginModelRoute, syncPluginSlots } from '../plugin-broker-slots.mjs';
 import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
+import { ARGV_INLINE_LIMIT, SUBAGENT_PROMPT_INLINE_LIMIT, argvLength, assertArgvWithinLimit, configuredEffortFlag, redactArgvForLog } from './claude-argv.mjs';
 import { openTryLog } from './try-log-redaction.mjs';
 import { pretendTryCarry, carryRedactValues, carryLines, carryStageOpts, carryEnv } from '../workflow-tests/try-carry.mjs';
 import { tryPayloadParts, addTryHooks, carriesFileSettings, settingsFilePlan, settingsCanary, stagingPrefixFor } from '../workflow-tests/try-spawn.mjs';
@@ -144,45 +145,6 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   return t.signIn || t.safety ? { hook: !!hook, settings, signIn: true } : { hook: !!hook, settings };
 }
 
-/**
- * Largest command line we hand to spawn() inline (GH #380). Windows caps the
- * whole CreateProcess command line at 32,767 chars and Linux caps a single
- * argument at 128 KiB, and a real task prompt (a 1000-line markdown plus the
- * rendered channel artifacts) sails past both — `spawn ENAMETOOLONG` / E2BIG at
- * the first node. Above this limit the prompt travels on stdin and the system
- * prompt / settings as files (planClaudeInvocation); below it the argv is
- * byte-identical to what it always was. The figure leaves ~12K of headroom
- * under the Windows cap for the exe path, quoting, and flags this measure
- * cannot see, and is deliberately platform-independent so the offload path is
- * exercised (and testable) everywhere, not only on Windows.
- *
- * Inline JSON, or the path of a file holding that same JSON when the invocation
- * is staged (GH #380 — the CLI accepts either).
- */
-export const ARGV_INLINE_LIMIT = 20000;
-
-/** Conservative size of the command line spawn() would build: every argument
- *  quoted and space-separated, after the binary. Over-counts slightly on
- *  purpose (a prompt with embedded quotes grows under Windows escaping). */
-export function argvLength(bin, args) {
-  return String(bin || '').length + args.reduce((n, a) => n + String(a).length + 3, 0);
-}
-
-const ARGV_VALUE_PREVIEW = 64;
-
-/** A copy of `args` safe to log: EVERY token longer than ARGV_VALUE_PREVIEW is
- *  shortened to a 64-char prefix + "…(<N> chars)". Token-level, not flag-aware, on
- *  purpose: an inline prompt, the `--settings` JSON (uncapped for a custom rule
- *  set), `--allowedTools`, `--mcp-config` — any free-text value buildClaudeArgs
- *  adds later — is capped without this list having to track it. Flags and short
- *  values pass through verbatim, so argv order is always preserved. Pure. */
-export function redactArgvForLog(args) {
-  return args.map((a) => {
-    const v = String(a);
-    return v.length > ARGV_VALUE_PREVIEW ? `${v.slice(0, ARGV_VALUE_PREVIEW)}…(${v.length} chars)` : v;
-  });
-}
-
 /** The spawn-failure Error: the OS message (superviseSpawn already appended the
  *  Windows npm-shim explanation when that is what actually went wrong). */
 function spawnFailure(err, prefix) {
@@ -257,8 +219,7 @@ const API_ERROR_TEXT_RE = /^API Error\b/;
  */
 export function buildEffortArgs(effort) {
   if (!effort) return [];
-  const flag = (process.env.WORCA_EFFORT_FLAG || '--effort').trim() || '--effort';
-  return [flag, String(effort)];
+  return [configuredEffortFlag(), String(effort)];
 }
 
 /**
@@ -410,7 +371,8 @@ export function buildClaudeArgs({
   //   promptViaStdin   -> bare `-p`; the prompt is written to the child's stdin
   //   systemPromptFile -> `--append-system-prompt-file <path>` (or `--system-prompt-file`) instead of the text
   //   settingsFile     -> `--settings <path>` instead of the inline JSON
-  const { promptViaStdin = false, systemPromptFile = null, settingsFile = null } = delivery;
+  //   appendSubagentSystemPromptFile -> `--append-subagent-system-prompt-file <path>` instead of the block text
+  const { promptViaStdin = false, systemPromptFile = null, settingsFile = null, appendSubagentSystemPromptFile = null } = delivery;
   const args = promptViaStdin ? ['-p'] : ['-p', prompt];
   args.push('--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode);
   if (resumeSessionId) args.push('--resume', resumeSessionId);
@@ -472,7 +434,13 @@ export function buildClaudeArgs({
     args.push('--max-budget-usd', String(maxBudgetUsd));
   }
   if (typeof appendSubagentSystemPrompt === 'string' && appendSubagentSystemPrompt) {
-    args.push('--append-subagent-system-prompt', appendSubagentSystemPrompt);
+    // Oversized blocks (the memory block) are staged to a file: the CLI refuses both
+    // flags together, so exactly one is ever emitted, in this same position.
+    if (typeof appendSubagentSystemPromptFile === 'string' && appendSubagentSystemPromptFile) {
+      args.push('--append-subagent-system-prompt-file', appendSubagentSystemPromptFile);
+    } else {
+      args.push('--append-subagent-system-prompt', appendSubagentSystemPrompt);
+    }
   }
   // --forward-subagent-text (session host spawns, M-11): the member's text reaches the host's stream, where the demux
   // re-roots it onto the member's row. Absent/false ⇒ nothing, so every other argv stays byte-identical.
@@ -500,14 +468,18 @@ export function buildClaudeArgs({
  * Decide how ONE invocation reaches the CLI (GH #380). Pure: no I/O.
  *  - inline (the common case): `args` is exactly buildClaudeArgs(opts); `stdin`
  *    null; `files` empty.
- *  - staged (argv over `limit`): the prompt goes on stdin (`-p` reads it — the
- *    model sees the exact text, unlike a "read this file" instruction), the
- *    system prompt and the settings JSON become files under `dir`, and no
- *    argument carries free text any more, so the argv is short by construction.
+ *  - staged: the prompt goes on stdin (`-p` reads it — the model sees the exact text,
+ *    unlike a "read this file" instruction), the system prompt and the settings JSON
+ *    become files under `dir`, and the sub-agent system prompt (the memory block) becomes
+ *    a file (`--append-subagent-system-prompt-file`) ONLY when it is over
+ *    SUBAGENT_PROMPT_INLINE_LIMIT and the CLI can read the file variant
+ *    (`subagentPromptFile`, Claude Code >= 2.1.281); otherwise that block stays inline and
+ *    the final-argv guard (assertArgvWithinLimit) bounds the line. `staged` is true when
+ *    the inline argv is over `limit` OR the block had to be filed.
  *  - a carried sign-in or the person's own guards (workflow tests 3b D71/D81, `signInSettings` / `safetySettings`): the
- *    settings always go in a file under `dir`; when the argv fits, only they move (the prompt stays inline, `staged` false).
+ *    settings always go in a file under `dir`; when the argv fits, only they move (the prompt AND system prompt stay inline, `staged` false).
  *  - agentsViaFile (session host spawns, C3): `files` holds `<dir>/agents.json` on BOTH branches, `--agents` names it,
- *    and `dir` is taken even when the argv is short. `staged` still means only "argv over the limit".
+ *    and `dir` is taken even when the argv is short.
  * @param {object} opts  the buildClaudeArgs options
  * @param {{bin?:string, dir?:string|(() => string), limit?:number}} [o]  `dir` may be a
  *   factory, called only when staging is actually needed (so the caller creates
@@ -526,15 +498,23 @@ export function planClaudeInvocation(opts, { bin = DEFAULT_BIN, dir = null, limi
     agentsEntry = { path: join(dir, 'agents.json'), content: JSON.stringify(agents) };
     opts = { ...opts, agents: undefined, agentsFile: agentsEntry.path };
   }
+  // The memory block is the one free-text token GH #380 left inline: an argv that fits
+  // is still too long once a large block rides it (Windows' 32,767-char command line),
+  // so a block over SUBAGENT_PROMPT_INLINE_LIMIT forces the full staged branch when the
+  // CLI can read the file variant (`subagentPromptFile`, Claude Code >= 2.1.281).
+  const block = typeof opts.appendSubagentSystemPrompt === 'string' ? opts.appendSubagentSystemPrompt : '';
+  const blockLarge = block.length > SUBAGENT_PROMPT_INLINE_LIMIT;
+  const canFileBlock = opts.subagentPromptFile === true;
+  const fileBlock = blockLarge && canFileBlock;
   const fileSettings = carriesFileSettings(opts);
   const inline = buildClaudeArgs(fileSettings ? { ...opts, signInSettings: null, safetySettings: null } : opts);
   const inlineLength = argvLength(bin, inline);
-  if (inlineLength <= limit && !fileSettings) return { args: inline, stdin: null, files: agentsEntry ? [agentsEntry] : [], staged: false, inlineLength };
-  if (!dir) throw new Error('planClaudeInvocation: a staging dir is required when the argv is over the limit or carries a sign-in');
+  if (inlineLength <= limit && !fileSettings && !fileBlock) return { args: inline, stdin: null, files: agentsEntry ? [agentsEntry] : [], staged: false, inlineLength };
+  if (!dir) throw new Error('planClaudeInvocation: a staging dir is required when the argv is over the limit, carries a sign-in, or stages the sub-agent system prompt');
   if (typeof dir === 'function') dir = dir();
   const payload = buildSettingsPayload(opts.permissionRules, { hostGuard: opts.hostGuard, extraSettings: opts.extraSettings, memoryLoadLog: opts.memoryLoadLog, readGuard: opts.readGuard, readGuardLog: opts.readGuardLog, tryGuard: opts.tryGuard, signInSettings: opts.signInSettings, safetySettings: opts.safetySettings, mainThreadGuard: opts.mainThreadGuard, writeGuard: opts.writeGuard });
   const files = agentsEntry ? [agentsEntry] : [];
-  if (inlineLength <= limit) return settingsFilePlan({ opts, dir, files, payload, inlineLength, buildArgs: buildClaudeArgs });   // D71/D81
+  if (inlineLength <= limit && !fileBlock) return settingsFilePlan({ opts, dir, files, payload, inlineLength, buildArgs: buildClaudeArgs });   // D71/D81
   const prompt = typeof opts.prompt === 'string' ? opts.prompt : '';
   const promptViaStdin = prompt.length > 0;             // an empty prompt stays `-p ''` — nothing to pipe
   let systemPromptFile = null;
@@ -547,7 +527,14 @@ export function planClaudeInvocation(opts, { bin = DEFAULT_BIN, dir = null, limi
     settingsFile = join(dir, 'settings.json');
     files.push({ path: settingsFile, content: JSON.stringify(payload.settings) });
   }
-  const args = buildClaudeArgs(opts, { promptViaStdin, systemPromptFile, settingsFile });
+  // Pushed LAST so the existing file-order pins (system prompt, settings) still hold.
+  // Byte-for-byte: no trim, no re-encode, no truncation.
+  let appendSubagentSystemPromptFile = null;
+  if (fileBlock) {
+    appendSubagentSystemPromptFile = join(dir, 'subagent-system-prompt.md');
+    files.push({ path: appendSubagentSystemPromptFile, content: opts.appendSubagentSystemPrompt });
+  }
+  const args = buildClaudeArgs(opts, { promptViaStdin, systemPromptFile, settingsFile, appendSubagentSystemPromptFile });
   return { args, stdin: promptViaStdin ? prompt : null, files, staged: true, inlineLength };
 }
 
@@ -565,7 +552,10 @@ export function stageClaudeInvocation(opts, { bin = DEFAULT_BIN, limit = ARGV_IN
   let plan;
   try {
     plan = planClaudeInvocation(o, { bin, limit, dir: makeDir });
-    for (const file of plan.files) writeFileSync(file.path, file.content, 'utf8');
+    // 0o600 like every peer engine that stages user prose (codex/copilot/opencode): the
+    // staging dir is per-spawn 0700, but the block file carries the user's role-note body,
+    // so keep it owner-only and let shareWithAgent widen group access where it must.
+    for (const file of plan.files) writeFileSync(file.path, file.content, { encoding: 'utf8', mode: 0o600 });
   } catch (err) {
     if (dir) rmSync(dir, { recursive: true, force: true });
     throw err;
@@ -577,7 +567,7 @@ export function stageClaudeInvocation(opts, { bin = DEFAULT_BIN, limit = ARGV_IN
  *  does), except over Worca's in-process bridge, which forwards no credential upstream and whose routing must hold. */
 export const carryOverModelEnv = (modelEnv) => !bridgeSpawnKey(modelEnv);
 
-export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, permissionMode, model, effort, onEvent, signal, bin, resumeSessionId, mcpConfigPath, mcpServerGrants, permissionRules, envScrub, envAllowlist, modelEnv, spawnEnv: runSpawnEnv, redactValues, disallowedTools, tools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages, maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, addDirs, agents, pluginDirs, extraSettings, memoryLoadLog, argvInlineLimit, asAgent, systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay, tryGuard, pluginsOff, runLoadsUserSettings, forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, execEnv }) { // billTo/spawnKind/runId/threadId are consumed by runViaBroker
+export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, permissionMode, model, effort, onEvent, signal, bin, resumeSessionId, mcpConfigPath, mcpServerGrants, permissionRules, envScrub, envAllowlist, modelEnv, spawnEnv: runSpawnEnv, redactValues, disallowedTools, tools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages, maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, subagentPromptFile, addDirs, agents, pluginDirs, extraSettings, memoryLoadLog, argvInlineLimit, asAgent, systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay, tryGuard, pluginsOff, runLoadsUserSettings, forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, execEnv }) { // billTo/spawnKind/runId/threadId are consumed by runViaBroker
   // MCP registry §5.5.3: with registry secrets in this spawn's env, every emit, the result text and the error
   // message leave redacted — wrapped once here, so the broker path (which calls runClaudeProcess) is covered too.
   const carry = pretendTryCarry({ pluginsOff, modelEnv, asAgent, cwd, settingSources, runLoadsUserSettings, permissionRules });   // D71/D81: redacted too
@@ -675,7 +665,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
         maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, addDirs, disallowedTools, agents,
         pluginDirs, extraSettings, memoryLoadLog, tryGuard: canary.tryGuard, ...carryStageOpts(carry),
         systemPromptMode, readGuard, noSessionPersistence, thinkingDisplay,
-        forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard,
+        forwardSubagentText, agentsViaFile, mainThreadGuard, writeGuard, subagentPromptFile,
       }, { bin: resolved.bin, limit });
     } catch (err) {
       rejectP(new Error(`Failed to stage the claude prompt files: ${err.message}`));
@@ -692,8 +682,17 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
     // M13: the try's connector-calls log, redacted once the LAST spawn writing to it has ended (try-log-redaction.mjs).
     const redactLog = tryGuard && typeof tryGuard.logFile === 'string' ? openTryLog(tryGuard.logFile, redactor) : () => {};
     try {
+      // The measurement names `resolved.bin`; the spawn below resolves the same binary through
+      // CLAUDE_CLI (allowNode false, so it carries no prefix args), so this stays conservative —
+      // do not "fix" the apparent mismatch and silently un-bound the guard.
+      assertArgvWithinLimit(resolved.bin, args);
       if (plan.staged) {
-        console.warn(`[worca] claude argv would be ${plan.inlineLength} chars (limit ${limit}): prompt on stdin, system prompt/settings as files`);
+        // Name the actual cause(s): the argv being over the limit and the block being filed are
+        // independent, and a small-enough argv can still stage because the block forced it.
+        const causes = [];
+        if (plan.inlineLength > limit) causes.push(`the inline argv would be ${plan.inlineLength} chars (limit ${limit})`);
+        if (plan.args.includes('--append-subagent-system-prompt-file')) causes.push('the sub-agent system prompt rides a file');
+        console.warn(`[worca] claude staged: ${causes.join('; ')}: prompt on stdin, system prompt/settings as files`);
       }
 
       // Scrub (guardrails), then the run-level env (wsmap D9: a fan-out node's

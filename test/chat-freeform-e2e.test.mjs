@@ -578,7 +578,8 @@ test('6c. sameAsSource Start records the source-branch run', async () => {
   const c = await cardOf(b.askThreadId, cardId);
   assert.equal(c.state, 'started');
   const pid = await waitFor(() => mod.runs.get(c.runId)?.pipelineId);
-  const row = await waitFor(() => { const r = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid); return r && r.branch ? r : null; });
+  // The row first holds only what the run was told (`start`); the set-up replaces it with the branch the run works on.
+  const row = await waitFor(() => { const r = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid); return r?.branch && JSON.parse(r.branch).source ? r : null; });
   const branch = JSON.parse(row.branch);
   assert.equal(branch.sameAsSource, true, row.branch);
   assert.notEqual(branch.feature, v.card.featureBranch);

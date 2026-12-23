@@ -58,15 +58,14 @@
 .sidebar.collapsed .nav-sect{align-self:stretch;height:1px;margin:10px 6px;padding:0;font-size:0;
   letter-spacing:0;background:var(--line);overflow:hidden;}
 
-/* On the rail a count rides the square's top-right corner, small. A zero is already
-   hidden; Runs shows one badge either way (updateNavCounts hides the live count behind
-   the Needs-you pill and writes both numbers into the button's title and aria-label),
-   and the Schedules grey number steps aside while its unread pill shows. */
-.sidebar.collapsed .nav-count{position:absolute;top:3px;right:2px;margin:0;font-size:var(--fs-caption);}
-.sidebar.collapsed .nav-count.n-amber{min-width:15px;height:15px;padding:0 4px;}
+/* On the rail a count rides the square's top-right corner, small, as a bare number (the
+   amber count carries no pill sizing here, sidebar.css draws it without a fill). A zero is
+   already hidden; Runs shows one badge either way (updateNavCounts hides the live count
+   behind the Needs-you number and writes both numbers into the button's title and
+   aria-label), and the Schedules grey number steps aside while its amber one shows. */
+.sidebar.collapsed .nav-count{position:absolute;top:3px;right:0;margin:0;font-size:var(--fs-caption);}
 .sidebar.collapsed .nav-count.n-grey:has(~ .nav-count.n-amber:not([hidden])){display:none;}
-/* Collapsed: the needs-you count is the amber number alone, in the square's top-right corner like the other counts
-   (it clears the 16px glyph, which ends 12px in from the square's right edge). */
+/* Collapsed: the needs-you count is the amber number alone, in the square's top-right corner like the other counts. */
 .sidebar.collapsed #nav-needs-count{gap:0;min-width:0;height:auto;padding:0;background:none;}
 .sidebar.collapsed #nav-needs-count .nav-count-n{font-size:var(--fs-caption);line-height:1;}
 

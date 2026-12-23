@@ -42,7 +42,7 @@ function setPrUnknown(x, unknown) {
 export function createHistoryCache({ host: el, deps }) {
   const {
     localStorage, state, inRunsView, paintHistory, rdRepaintOpenGlance, pokeAskRuns, reconcileLastRun,
-    updateNavCounts, hdSyncPr, scheduleRunsPaint, paintRunsList, refreshHdFromRow,
+    updateNavCounts, hdSyncPr, scheduleRunsPaint, paintRunsList, refreshHdFromRow, settleParkedFromHistory,
   } = deps;
 
   let historyAll = [];   // full /api/history dataset; client-side filter cache
@@ -156,12 +156,14 @@ export function createHistoryCache({ host: el, deps }) {
     } catch (e) {
       if (e.name === 'AbortError') return;                 // superseded; newer load owns the spinner
       if (token !== historyLoadToken) return;
+      historyInFlight = null;
       if (!historyAll.length) renderHistoryError(e.message);  // else keep the stale paint
       setHistoryLoading(false);
       historySeen = true;                                  // History answered (with an error): the list says so
       return;
     }
     if (token !== historyLoadToken) return;                // a newer load won the race -> drop
+    historyInFlight = null;                                // answered: no load is on its way
     // A 200 without a `pipelines` array (a proxy's page) paints as an empty History, as it always did, and decides nothing.
     const listed = Array.isArray(data.pipelines);
     const pipelines = carryHistoryPr(listed ? data.pipelines : []);
@@ -181,6 +183,8 @@ export function createHistoryCache({ host: el, deps }) {
     else if (listed) clearHistoryCache();
     requestHistoryPr(token);                               // Phase 2: ask server to push gh enrichment
     // NOTE: the spinner intentionally stays ON here; onHistoryPr (or the watchdog) clears it.
+    // Last: a fresh run list ends the parked copies whose saved row has ended (#1659). The cache paint never does.
+    if (listed) settleParkedFromHistory(pipelines);
   }
 
   // Loading affordance: the Runs list is aria-busy while History (re)loads.
@@ -272,27 +276,39 @@ export function createHistoryCache({ host: el, deps }) {
   }
   // pipelines-changed comes in bursts (a run's end writes several rows), and each History read lists every run. The first
   // change reloads at once and opens a short window; changes inside it only mark a reload owed, and the window's end does
-  // that one reload (on the Runs page only), which opens the next window. The lists in hand are stale from each change on.
+  // that one reload, which opens the next window. The lists in hand are stale from each change on.
+  // Off the Runs page a change reloads only when it can have outdated a row the badge, Activity and the Chats column count
+  // there too (`outdated`: runs/parked-copies.mjs historyMayBeOutdated, #1659), and its window is longer.
   let historyReloadTimer = null;
   let historyReloadOwed = false;
-  function historyChanged() {
+  let parkedReloadOwed = false;
+  function historyChanged({ outdated = false } = {}) {
     historyFresh = false;
     historyArchivedFresh = false;
     // Off the Runs page nothing reloads the Archived feed: drop it, so its next paint fetches afresh.
     if (!inRunsView() && historyArchived !== null) historyArchived = null;
-    if (historyReloadTimer) { historyReloadOwed = true; return; }
-    if (!inRunsView()) return;
+    // A window can end on another page than it opened on, so an outdating change is owed as one on the Runs page too.
+    if (historyReloadTimer) { historyReloadOwed = true; parkedReloadOwed ||= outdated; }
+    if (!inRunsView()) { if (outdated) reloadParkedHistory(); return; }
+    if (historyReloadTimer) return;
     reloadRunsHistory();
+    openHistoryReloadWindow();
+  }
+  /** Read History again off the Runs page: at once, or when the open window ends. */
+  function reloadParkedHistory() {
+    if (historyReloadTimer) { parkedReloadOwed = true; return; }
+    loadHistoryView({ force: true });
     openHistoryReloadWindow();
   }
   function openHistoryReloadWindow() {
     historyReloadTimer = setTimeout(() => {
-      historyReloadTimer = null;
-      if (!historyReloadOwed) return;
-      historyReloadOwed = false;
-      if (inRunsView()) { reloadRunsHistory(); openHistoryReloadWindow(); }
-      else if (historyArchived !== null) historyArchived = null;
-    }, testHookInt('historyReloadDelayMs', 400));
+      const [owed, parkedOwed] = [historyReloadOwed, parkedReloadOwed];
+      resetHistoryReload();
+      if (!owed && !parkedOwed) return;
+      if (inRunsView()) { reloadRunsHistory(); openHistoryReloadWindow(); return; }
+      if (historyArchived !== null) historyArchived = null;
+      if (parkedOwed) reloadParkedHistory();
+    }, testHookInt('historyReloadDelayMs', inRunsView() ? 400 : 1000));
     // A Node test runner would wait on it; a browser's timer id has no unref.
     if (historyReloadTimer && typeof historyReloadTimer.unref === 'function') historyReloadTimer.unref();
   }
@@ -301,6 +317,7 @@ export function createHistoryCache({ host: el, deps }) {
     clearTimeout(historyReloadTimer);
     historyReloadTimer = null;
     historyReloadOwed = false;
+    parkedReloadOwed = false;
   }
 
   // The Archived toggle's feed: fetched lazily on activation, and again on
@@ -358,8 +375,9 @@ export function createHistoryCache({ host: el, deps }) {
 
   return {
     ensureHistoryLoaded, writeHistoryCache, dropHistoryRun, dropArchivedRun, firstHistoryAsk, loadHistoryView,
-    onHistoryPr, patchHistoryPr, reloadRunsHistory, historyChanged, resetHistoryReload, loadHistoryArchived,
+    onHistoryPr, patchHistoryPr, reloadRunsHistory, historyChanged, reloadParkedHistory, resetHistoryReload, loadHistoryArchived,
     savedRunStanding,
+    get historyLoadToken() { return historyLoadToken; }, get historyLoading() { return !!historyInFlight; },
     get historyAll() { return historyAll; }, get historyArchived() { return historyArchived; },
     get historyArchivedError() { return historyArchivedError; }, get historyError() { return historyError; },
     get historyArchivedLoading() { return historyArchivedLoading; }, get historySeen() { return historySeen; },

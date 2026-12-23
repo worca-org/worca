@@ -62,7 +62,7 @@ import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync }
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
 import { availableParallelism } from 'node:os';
-import { defaultRoot, settingsFile, getWorcaRoot } from './home.mjs';
+import { defaultRoot, settingsFile, getWorcaRoot, homeGuarded, refuseRealHomeWrite } from './home.mjs';
 import {
   EFFORTS, effortsForEngine, defaultEffortsFor, MODEL_ENGINES, RUN_ENGINES, ASK_ENGINES, HELPER_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, SUBAGENT_MODELS, isReservedModelEnvKey, assertModelCost, envFlag, envOptIn,
   OPENCODE_ZEN_RE, AGY_FIXED_EFFORT_RE,
@@ -89,7 +89,7 @@ import { DEFAULT_PATTERN, DEFAULT_TYPES, TYPE_RE, patternProblem } from '../shar
 import { IMAGE_SERVICES, IMAGE_SHAPES, originOf } from '../shared/image-services.mjs';
 import { isObj } from '../shared/is.mjs';
 export { IMAGE_SERVICES, IMAGE_SHAPES };
-export { defaultRoot, settingsFile, getWorcaRoot };
+export { defaultRoot, settingsFile, getWorcaRoot, homeGuarded };
 
 /** Read settings synchronously. Missing/corrupt/non-object -> {}. Never throws. */
 export function readSettings() {
@@ -99,16 +99,6 @@ export function readSettings() {
   } catch {
     return {};
   }
-}
-
-/**
- * True under the node:test runner unless the test sandboxes HOME/USERPROFILE and says so with
- * WORCA_TEST_ALLOW_HOME_FALLBACK: settings.json lives under HOME, not WORCA_HOME, so without the sandbox the file is the
- * developer's own. A guarded reader then answers "unset", so their picks and keys never leak into a test, and a
- * guarded writer refuses.
- */
-export function homeGuarded() {
-  return !!process.env.NODE_TEST_CONTEXT && !process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
 }
 
 export const DEFAULT_RUN_ROOT_MODE = 'detached'; // Phase-5 flip landed; WORCA_RUN_ROOT=legacy is the §10 rollback
@@ -145,6 +135,7 @@ function expandTilde(p) {
  * dropped references (export's restore: the vault and its entries go as a whole).
  */
 async function persistSettings(settings, { beforeRename, release = true } = {}) {
+  refuseRealHomeWrite(settingsFile());
   // The vault references the file holds now, read synchronously (still nothing awaited before the write). Parsed only
   // when the text holds one, so a file without references costs one read and no parse.
   let before = [];
@@ -152,7 +143,7 @@ async function persistSettings(settings, { beforeRename, release = true } = {}) 
     const old = readFileSync(settingsFile(), 'utf8');
     if (release && old.includes('worca:vault:v1:')) before = settingsSecretRefs(JSON.parse(old));
   } catch { /* none (ENOENT), or unreadable: nothing to release */ }
-  mkdirSync(join(defaultRoot(), '.worca-cc'), { recursive: true }); // bootstrap dir
+  mkdirSync(dirname(settingsFile()), { recursive: true }); // bootstrap dir
   writeJsonAtomic(settingsFile(), settings, { mode: 0o600, beforeRename });   // owner-only: it holds provider keys
   if (before.length) await releaseDroppedSettingsRefs(refsDropped(before, settingsSecretRefs(settings)));
 }
@@ -1117,7 +1108,7 @@ export function awayPersonKey(person) {
 }
 
 export function awayPeopleFile() {
-  return join(defaultRoot(), '.worca-cc', 'away-people.json');
+  return join(dirname(settingsFile()), 'away-people.json');
 }
 
 function readAwayPeople() {
@@ -1159,6 +1150,7 @@ export async function setPersonNightModeToggle(person, v, { now = Date.now() } =
   assertNightModeToggleInput(v);
   const k = awayPersonKey(person);
   if (!awayPerPerson() || !k) return false;
+  refuseRealHomeWrite(awayPeopleFile());
   const all = readAwayPeople();
   all[k] = { toggle: v === 'here' ? 'auto' : v, ...(v === 'here' ? { hereSince: new Date(now).toISOString() } : {}) };
   writeJsonAtomic(awayPeopleFile(), all, { mode: 0o600 });

@@ -107,6 +107,8 @@ export function toPipelineRow(o) {
           tokens: o.tokens ?? {},
           // The reviewer ended the run: why, and which node said so. Only on a run it stopped.
           ...(o.reviewStop && typeof o.reviewStop.reason === 'string' ? { reviewStop: { reason: o.reviewStop.reason, nodeId: o.reviewStop.nodeId ?? null } } : {}),
+          // The run delivered nothing (a run with a build step, done, no commit): only when true.
+          ...(o.nothingChanged === true ? { nothingChanged: true } : {}),
           ...(typeof o.runEngine === 'string' && o.runEngine && o.runEngine !== 'claude' ? { runEngine: o.runEngine } : {}),
           // Every harness a run's steps used: only a run that used more than one (its state holds it then).
           ...(validEngines(o.runEngines) ? { runEngines: validEngines(o.runEngines) } : {}),
@@ -587,6 +589,17 @@ export function resolveRerunOf(id) {
   return { id: row.id, key: ws ? `workspaces/${ws}` : row.project_key, title: row.title ?? null, exists: true };
 }
 
+/** The step rows of a run, in insertion order, as the state's `steps` (rowToState reads them through this). */
+export function listRunSteps(pipelineId) {
+  return getDb().prepare(`
+    SELECT key, node_id, phase, step_index, cycle, status, started_at, updated_at,
+           active_ms, running_since, cost_usd, session_id, skills, graphify_count,
+           execution_id, exec_kind, agent_key, ended_at, exec_trigger, exec_result, exec_meta,
+           human_hours, human_signals
+    FROM pipeline_steps WHERE pipeline_id = ? ORDER BY rowid
+  `).all(pipelineId).map(stepRowToStep);
+}
+
 /**
  * Reconstruct the full state object (the old state.json shape the UI consumed)
  * from a pipelines row + its pipeline_steps rows. Inverse of toPipelineRow + the
@@ -630,13 +643,7 @@ export function rowToState(row) {
     // A retired v1 resume point was NULLed by the v2 upgrade: the run stays in
     // History with an honest status, but it can never be resumed again.
     resumable: row.resume_point != null,
-    steps: getDb().prepare(`
-      SELECT key, node_id, phase, step_index, cycle, status, started_at, updated_at,
-             active_ms, running_since, cost_usd, session_id, skills, graphify_count,
-             execution_id, exec_kind, agent_key, ended_at, exec_trigger, exec_result, exec_meta,
-             human_hours, human_signals
-      FROM pipeline_steps WHERE pipeline_id = ? ORDER BY rowid
-    `).all(row.id).map(stepRowToStep),
+    steps: listRunSteps(row.id),
     subAgents: listSubAgents(row.id),
     tags: readRunTags(row.id),
     labels: readRunLabels(row.id),
@@ -675,6 +682,7 @@ export function rowToState(row) {
     state.wireDeliveries = outcome.wireDeliveries ?? {};
     state.tokens = outcome.tokens ?? {};
     if (outcome.reviewStop && typeof outcome.reviewStop.reason === 'string') state.reviewStop = { ...outcome.reviewStop };
+    if (outcome.nothingChanged === true) state.nothingChanged = true;
     if (outcome.sessionHosts && typeof outcome.sessionHosts === 'object') state.sessionHosts = outcome.sessionHosts;
     if (outcome.progressFacts && typeof outcome.progressFacts === 'object' && !Array.isArray(outcome.progressFacts)) state.progressFacts = outcome.progressFacts;
     if (Array.isArray(outcome.execEnvReview)) state.execEnvReview = outcome.execEnvReview;
@@ -709,11 +717,13 @@ export function rowToState(row) {
 export const RUN_ENGINE_SQL = `COALESCE(
              json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.runEngine'),
              json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.claude.engine'))`;
-/** The done-run caveat columns for the History list: total open issues and whether End fired. */
+/** The outcome columns of the History list: total open issues, whether End fired, why the reviewer stopped the run, and
+ *  whether it changed nothing. */
 export const OUTCOME_NOTE_SQL = `(SELECT SUM(json_extract(o.value, '$.count'))
               FROM json_each(json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.openIssues')) AS o) AS open_issue_count,
            json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.endReached') AS end_reached,
-           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.reviewStop.reason') AS review_stop_reason`;
+           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.reviewStop.reason') AS review_stop_reason,
+           json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.nothingChanged') AS nothing_changed`;
 /** The engine a run ran on (D8): `outcome.runEngine` (written for a non-Claude run), else the
  *  resume point's `claude.engine` (a run from before the field), else 'claude'. */
 export function runEngineOfRow(row) {

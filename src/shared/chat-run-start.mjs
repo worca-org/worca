@@ -56,6 +56,7 @@ export const RUN_READER_TOOLS = Object.freeze({
   get_run: Object.freeze(['id']), track_run: Object.freeze(['id']), get_run_diff: Object.freeze(['id']),
   list_diff_comments: Object.freeze(['id']),
   get_run_progress: Object.freeze(['runId', 'id']), read_run_artifact: Object.freeze(['runId', 'id']),
+  get_run_logs: Object.freeze(['runId', 'id']), get_step_transcript: Object.freeze(['runId', 'id']), get_run_timeline: Object.freeze(['runId', 'id']),
 });
 
 /** The run a run reader names, by its full tool name and input → string | null (any other tool, or no id). */

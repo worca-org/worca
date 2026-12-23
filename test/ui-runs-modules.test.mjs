@@ -4,6 +4,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
 import { ACK_RUNS_KEY, createRunStore } from '../ui/public/runs/run-store.mjs';
+import { createParkedCopies, finishedResumeRefusal } from '../ui/public/runs/parked-copies.mjs';
 import { createLastRun } from '../ui/public/runs/last-run.mjs';
 import { createLogPane } from '../ui/public/runs/log-pane.mjs';
 import { createQuestionPanel } from '../ui/public/runs/question-panel.mjs';
@@ -37,6 +38,49 @@ test('the run store: one record per run, the older parked copy leaves, an acknow
   assert.deepEqual([[...s.lingering], JSON.parse(s.deps.localStorage.getItem(ACK_RUNS_KEY))], [[], ['b']]);
   const other = storeOf();
   assert.deepEqual([other.runs.size, other.acknowledged.size, other.helloSeeded], [0, 0, false], 'another store knows none of it');
+});
+
+test('dropped with its archived run: parked and ended copies, never one that still works unless any status is asked for', () => {
+  const s = storeOf();
+  for (const status of ['paused', 'interrupted', 'done', 'stopped', 'error', 'running', 'pausing', 'starting']) s.upsertRun({ runId: status, pipelineId: `p-${status}`, status });
+  assert.equal(s.dropParkedRuns(() => true), 5);
+  assert.deepEqual([...s.runs.keys()], ['running', 'pausing', 'starting']);
+  assert.equal(s.dropParkedRuns((r) => r.runId === 'starting', { anyStatus: true }), 1);
+});
+
+test('parked copies: a fresh History list ends the copies whose row has ended, with the row\'s own time, and no other', () => {
+  const runs = new Map(); const historyCache = { historyLoading: false, historyAll: [] };
+  const copy = (runId, status, more = {}) => runs.set(runId, { runId, pipelineId: `p-${runId}`, status, pauseReason: 'error', _finished: true, ...more });
+  const { deps, asked } = page.deps({ runs, historyCache, inRunsView: () => true, alertRun: (r) => r.runId, finishRun: (r, status) => { r.status = status; r.finishedAtMs = 1; } });
+  const c = createParkedCopies({ deps });
+  copy('a', 'paused'); copy('b', 'interrupted'); copy('c', 'paused', { resumePending: true }); copy('d', 'running'); copy('e', 'paused'); copy('f', 'paused');
+  const rows = [null, ...['a', 'b', 'c', 'd'].map((id) => ({ id: `p-${id}`, status: 'stopped', mtime: id === 'a' ? 77 : 0 })), { id: 'p-e', status: 'paused' }];
+  assert.equal(c.settleParkedFromHistory(rows), 2, 'f is not listed: absence proves nothing');
+  assert.deepEqual([...runs.values()].map((r) => r.status), ['stopped', 'stopped', 'paused', 'running', 'paused', 'paused']);
+  assert.deepEqual([runs.get('a').finishedAtMs, runs.get('b').finishedAtMs, runs.get('a').pauseReason], [77, 1, null]);
+  assert.equal(asked.filter((x) => x[0] === 'loadHistoryView').length, 1, 'one reload for the batch');
+  assert.equal(c.settleParkedFromHistory(rows), 0);
+});
+
+test('parked copies: the History rows in hand can be outdated by a parked row, a removed pipeline, a stale copy or a load on its way', () => {
+  const runs = new Map(); const historyCache = { historyLoading: false, historyAll: [null, { id: 'p1', status: 'done' }] };
+  const c = createParkedCopies({ deps: page.deps({ runs, historyCache }).deps });
+  assert.equal(c.historyMayBeOutdated(), false);
+  assert.equal(c.historyMayBeOutdated(new Set(['p1'])), true, 'a row of a removed pipeline');
+  runs.set('r', { runId: 'r', pipelineId: 'p1', status: 'paused' });
+  assert.equal(c.historyMayBeOutdated(), false, 'this server knows the run: its own frames come');
+  runs.get('r').staleBoot = true;
+  assert.equal(c.historyMayBeOutdated(), true);
+  runs.clear(); historyCache.historyLoading = true;
+  assert.equal(c.historyMayBeOutdated(), true);
+  historyCache.historyLoading = false; historyCache.historyAll = [{ id: 'p2', status: 'interrupted' }];
+  assert.deepEqual([c.historyMayBeOutdated(), c.parkedInHistory('p2'), c.parkedInHistory('p1')], [true, true, false]);
+});
+
+test('a Resume refused because the run has finished names its end; any other refusal names none', () => {
+  const said = (status) => ({ error: `pipeline is "${status}", not resumable` });
+  assert.deepEqual([finishedResumeRefusal(said('stopped'), 400), finishedResumeRefusal(said('done'), 409)], ['stopped', 'done']);
+  for (const [data, status] of [[said('running'), 409], [said('done'), 500], [null, 400], [{ error: 'taken' }, 409]]) assert.equal(finishedResumeRefusal(data, status), '');
 });
 
 test('the last run: reopened live while this tab knows it, saved after that, and forgotten with its run', () => {

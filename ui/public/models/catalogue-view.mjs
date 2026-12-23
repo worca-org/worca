@@ -4,6 +4,7 @@
 // the copy button's click.
 import { button, h as el } from '../dom.mjs';
 import { icon } from '../icons.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { copyButton } from '../copy-button.mjs';
 import { markTile, VENDOR_MARKS } from './brand-marks.mjs';
@@ -86,6 +87,23 @@ function modelRow(doc, r) {
   return row;
 }
 
+/** The merge banner's line. Without a base entry every entry is one effort; with one, the model itself is counted too. */
+function agyMergeText(m) {
+  if (!m.baseExists) return `${m.name} is in the catalogue ${m.count} times, once per effort.`;
+  return `${m.name} is in the catalogue ${m.count} times: the model and ${plural(m.variants ?? m.count - 1, 'effort variant')}.`;
+}
+
+/** div.mdl-note.mdl-agy-merge: one Antigravity model held once per effort, and the Merge that makes it one model. The
+ *  page's click (models-page.mjs) reads the button's data-*. */
+function agyMergeBanner(doc, m) {
+  const note = el(doc, 'div', 'mdl-note mdl-agy-merge');
+  note.append(el(doc, 'span', 'mdl-agy-merge-tx', agyMergeText(m)), button(doc, 'Merge', { size: 'sm', cls: 'mdl-agy-merge-go', data: {
+    base: m.base, name: m.name, count: m.count, variants: m.variants ?? m.count, baseExists: m.baseExists ? '1' : null,
+    uses: m.uses, efforts: (m.efforts || []).join(' · '), loses: m.loses || '',
+  } }));
+  return note;
+}
+
 /** section.mdl-grp: the harness head (fold toggle, More button) and, while open, its sub-groups and rows. */
 function harnessGroup(doc, g) {
   const sect = el(doc, 'section', 'mdl-grp');
@@ -111,6 +129,7 @@ function harnessGroup(doc, g) {
   if (g.open) {
     const body = el(doc, 'div', 'mdl-grp-body');
     if (g.emptyText) body.append(el(doc, 'div', 'mdl-note', g.emptyText));
+    for (const m of Array.isArray(g.agyMerge) ? g.agyMerge : []) body.append(agyMergeBanner(doc, m));
     for (const s of g.subs) {
       body.append(subHead(doc, g.engine, s));
       if (s.note) body.append(el(doc, 'div', 'mdl-note', s.note));
@@ -133,7 +152,8 @@ function harnessGroup(doc, g) {
  *       div.mdl-grp-head: button.row-btn.mdl-grp-toggle[aria-expanded] (chevron icon, harness markTile lg, span.mdl-grp-title,
  *         span.badge for nBuilt (> 0), customText, hiddenText; span.badge.slate "Default"; span.badge.blue "Beta";
  *         span.mdl-st.<tone> when state), button.btn.btn-sm.btn-quiet.btn-icon.mdl-grp-more[aria-label="More for <name>"] (icon more)
- *       div.mdl-grp-body only when open: div.mdl-note with emptyText when set, then per sub: div.mdl-sub-h[data-sub] (name, span.badge count, span.mdl-st.<tone>
+ *       div.mdl-grp-body only when open: div.mdl-note with emptyText when set, div.mdl-note.mdl-agy-merge per g.agyMerge entry
+ *         (span.mdl-agy-merge-tx + button.btn.btn-sm.mdl-agy-merge-go "Merge"), then per sub: div.mdl-sub-h[data-sub] (name, span.badge count, span.mdl-st.<tone>
  *         when state, button.btn.btn-sm.mdl-fix[data-row] with state.fix when fixRow; on the built-in sub the switch
  *         row: makeSwitch label "Hide built-in models", ariaLabel hide.ariaLabel, checked hide.on, inputClass
  *         'mv-hide-builtin', data { engine }), div.mdl-note when note,

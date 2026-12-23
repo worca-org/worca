@@ -1,6 +1,6 @@
 
 /* Runs redesign slice 4: the shared status block, member rows and the group page. The kind chip's one rule is in
-   history/history-detail-meta.css. */
+   design-system/badges.css. */
 .rd-title-row{display:flex;align-items:center;gap:8px;min-width:0;}
 /* the shared status block */
 .run-status{display:grid;gap:8px;min-width:0;}

@@ -478,6 +478,7 @@ async function schedulerTick({ now = Date.now() } = {}) {
     _lastScheduleSig = sig;
     // ...and `worca stop` settles paused runs from ITS process: settle the entries this server holds for them.
     ctx.settleStaleParkedEntries();
+    ctx.settleEndedPauseNotices();   // and close the "is paused" notice of every run that has ended
     _schedulerLastTickAt = Date.now();
     return out;
   } catch (err) {
@@ -501,7 +502,8 @@ async function sweepRunRetention(days) {
     for (const id of out.archived) await ctx.terminals.closeWhere((s) => s.runId === id, 'system', 'run archived').catch(() => {});
     if (out.archived.length) {
       console.log(`[worca-ui] retention: archived ${out.archived.length} run(s) older than ${days} day(s)${out.skipped.length ? `, kept ${out.skipped.length}` : ''}`);
-      ctx.emitChanged('pipelines-changed', 'updated');
+      // Named by pipeline, as every archive: a tab drops a parked copy it holds of one (#1659).
+      ctx.broadcast({ type: 'pipelines-changed', action: 'updated', removedPipelineIds: out.archived });
     }
     return out;
   } catch (err) { console.warn(`[worca-ui] retention: ${err?.message || err}`); return { archived: [], skipped: [] }; }

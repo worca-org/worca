@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { auditButtons, auditSizes, auditStray, auditType, BUTTON_SPEC, SIZE_SPEC, STRAY_SPEC, TYPE_SPEC } from './button-audit.mjs';
 import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 import { makeRecord } from '../test/fixtures/team-metrics/records.mjs';
+const [{ renderKit }, { COMPONENTS }, { SPECIMENS }] = await Promise.all(['render', 'registry', 'specimens'].map((m) => import(`./kit/${m}.mjs`)));   // the kit page (tools/kit) is the kitchen sink
 
 const ROOT = new URL('..', import.meta.url);
 const REPO = fileURLToPath(ROOT);
@@ -77,7 +78,7 @@ const strayReport = [];   // { state, theme, sig, rule, text }
 // Beside STRAY_ROOTS: the same action selector as test/ui-catalogue-rulebook.test.mjs (keep both in step).
 const FOOT = ['.confirm-actions', '.stop-actions', '.add-project-actions', '.mode-foot', '.report-head-actions', '.publish-actions',
   '.shipit-actions', '.mv-editor-btns', '.viewer-actions', '[data-card-actions]'].map((s) => `${s} .btn`).concat('#plugin-modal-close', '#engine-setup-close').join(', ');
-const DEBT = JSON.parse(readFileSync(new URL('../test/fixtures/design-debt.json', import.meta.url), 'utf8'));
+const DEBT = JSON.parse(readFileSync(new URL('../test/fixtures/ui-debt/guide-rules.json', import.meta.url), 'utf8'));
 const SIZE_AUDIT = `(${auditSizes})(document.body, ${JSON.stringify({ ...SIZE_SPEC, debt: DEBT.fieldSizeOverrides })}, null)`;
 const SIZE_STATES = new Set(['settings-general', 'settings-runs', 'settings-tags', 'settings-ask', 'settings-guardrails', 'settings-memory', 'settings-presets',
   'settings-models', 'settings-models-jobs', 'projects', 'projects-detail', 'workspaces', 'schedules', 'stats', 'team-metrics']);
@@ -85,7 +86,6 @@ const typeReport = [];   // { state, theme, sig, rule, got, text }
 const TYPE_AUDIT = `(${auditType})(document.body, ${JSON.stringify(TYPE_SPEC)}, null)`;
 // The type-audited states (Chat home is 'ask-sheet', the baseline's key). The shell is on every one of them.
 const TYPE_STATES = new Set(['new', 'running-list', 'running-detail', 'running-detail-details', 'history-detail', 'history-detail-details', 'ask-sheet']);
-const FIXTURE_FILE = new URL('test/fixtures/theme-kitchen-sink.html', ROOT);
 
 /** The i-th run page tab button in RD_TABS / HD_TABS order, whatever order the row draws them in (a page expression). */
 const TAB_ORDER = ['overview', 'task', 'diff', 'changes', 'artifacts', 'memory', 'actions', 'workflow', 'qa', 'clarify', 'logs', 'sessions', 'agents'];
@@ -223,7 +223,7 @@ async function setTheme([, attr, emulated]) {
   await ev(`document.documentElement.dataset.theme=${JSON.stringify(attr)};0`);
   await freeze('theme');
 }
-const fixture = readFileSync(FIXTURE_FILE, 'utf8');
+const fixture = `<section id="theme-kitchen" class="card">${renderKit({ components: COMPONENTS, specimens: SPECIMENS, pseudo: [] })}</section>`;
 async function injectKitchen() {
   await ev(`(()=>{const old=document.getElementById('theme-kitchen');if(old)old.remove();
     const host=document.querySelector('.main')||document.body;host.insertAdjacentHTML('beforeend',${JSON.stringify(fixture)});return 1;})()`);
@@ -670,7 +670,7 @@ const states = [
     }
   }],
   ['kitchen', async () => { await go('new'); await injectKitchen();
-    // The #ds-proof block (test/fixtures/theme-kitchen-sink.html): the filter chip, the stacked table and the divided row.
+    // The #ds-proof block (tools/kit/specimens.mjs): the filter chip, the stacked table and the divided row.
     const ds = await ev(`(() => { const q = (s) => document.querySelector('#ds-proof ' + s); const cs = (e) => getComputedStyle(e);
       const probe = document.createElement('div'); probe.style.background = 'var(--field)'; document.body.append(probe);
       const field = cs(probe).backgroundColor; probe.remove();
@@ -973,7 +973,7 @@ for (const [id, prepare, cleanup] of states) {
 // ---- outputs ------------------------------------------------------------------
 for (const t of Object.keys(report)) await writeFile(path.join(OUT, `theme-audit-${t}.json`), JSON.stringify(report[t], null, 1));
 log(`samples ${sampleCount}; violations light ${report.light.length} dark ${report.dark.length} system-dark ${report['system-dark'].length} system-light ${report['system-light'].length}; reports in ${OUT}`);
-if (cappedStates.length) console.warn(`WARN walker cap (8000 visible elements) hit in: ${cappedStates.join(', ')}`);
+proof.check(`the walker reads the whole kit page (its cap of 8000 visible elements was hit in: ${cappedStates.join(', ') || 'no state'})`, !cappedStates.some((s) => s.startsWith('kitchen/')));   // elements past the cap are not checked
 const dump = (list, n) => JSON.stringify(list.slice(0, n), null, 1);
 if (SNAPSHOT) { await writeFile(SNAPSHOT, JSON.stringify(identity)); log(`identity snapshot → ${SNAPSHOT}`); }
 if (COMPARE && !ONLY.length) {

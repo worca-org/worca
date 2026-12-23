@@ -46,9 +46,9 @@ export function progressWidth(f) {
 export function progressTone(st) {
   const s = String((st && st.status) || '');
   if (PARKED.has(s)) return 'amber';
-  if (st && st.pendingQuestion != null) return 'amber';
   if (s === 'done') return 'green';
   if (s === 'stopped' || s === 'error') return 'red';
+  if (st && st.pendingQuestion != null) return 'amber';
   return 'blue';
 }
 

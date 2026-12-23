@@ -95,7 +95,7 @@ import { changesCounts, renderCountsNode, applyBarModel, runChangesUrl, CHANGE_S
 import { ledgerRows } from '../../src/shared/run-steps.mjs';
 import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 import { runElapsedMs } from '../../src/shared/run-elapsed.mjs';
-import { ENDED_SET } from '../../src/shared/run-status.mjs';
+import { ENDED_SET, openQuestion } from '../../src/shared/run-status.mjs';
 import { fmtUsd, fmtUsd4, fmtDuration } from '../../src/shared/format.mjs';
 import { escapeHtml } from '../../src/shared/html.mjs';
 import { runLine, lineSteps } from '../../src/shared/run-line.mjs';
@@ -375,6 +375,7 @@ import { createQuestionPanel, disposeQpanel, disposeQpanelsIn } from './runs/que
 import { appendLog, copyLogToClipboard, createLogPane, flashLabel } from './runs/log-pane.mjs';
 import { createHistoryCache } from './history/history-cache.mjs';
 import { ACK_RUNS_KEY, createRunStore } from './runs/run-store.mjs';
+import { createParkedCopies, finishedResumeRefusal } from './runs/parked-copies.mjs';
 import {
   $, $$, coalesce, COMMENT_POKE_MS, cssEscape, estTitle, histEmpty, mcpApi, oneWrite, option, pluginApi, projectName,
   reportStatus, runScopeQuery, testHookInt, viewApi, workspaceIdOf, wsBasename,
@@ -1324,7 +1325,7 @@ const historyDetail = createHistoryDetail({
     leaveSavedRun: (...a) => leaveSavedRun(...a), landOnResumedRun: (...a) => landOnResumedRun(...a), rdModelRun: (...a) => rdModelRun(...a),
     withPrWatch: (...a) => withPrWatch(...a), updateNavCounts: (...a) => updateNavCounts(...a), readyFor: (...a) => readyFor(...a),
     paintRerunCarrier: (...a) => paintRerunCarrier(...a), runLiveHere: (...a) => runLiveHere(...a), paintLimitItem: (...a) => paintLimitItem(...a),
-    paintWorkflowCard: (...a) => paintWorkflowCard(...a), paintResumeEngineItems: (...a) => paintResumeEngineItems(...a),
+    paintResumeEngineItems: (...a) => paintResumeEngineItems(...a),
     personChip: (...a) => personChip(...a), paintMemberBars: (...a) => paintMemberBars(...a), groupHomeOf: (...a) => groupHomeOf(...a),
     paintAutoBadge: (...a) => paintAutoBadge(...a), openRunArtifact: (...a) => openRunArtifact(...a), paintGroupLine: (...a) => paintGroupLine(...a),
     paintRunPlace: (...a) => paintRunPlace(...a), rdCheckoutGroup: (...a) => rdCheckoutGroup(...a),
@@ -1444,15 +1445,12 @@ const {
 
 const taskTab = createTaskTab({
   deps: {
-    state, localStorage,
+    state,
     hdStoreKey: (...a) => hdStoreKey(...a), bindMarkdown: (...a) => bindMarkdown(...a), bindMarkdownReady: (...a) => bindMarkdownReady(...a),
-    hdScreenHash: (...a) => hdScreenHash(...a), paintGraphFor: (...a) => paintGraphFor(...a), destroyGraphMounts: (...a) => destroyGraphMounts(...a),
-    rdScreenHash: (...a) => rdScreenHash(...a), hdGoDetails: (...a) => hdGoDetails(...a), rdGoDetails: (...a) => rdGoDetails(...a),
     openRunArtifactPopup: (...a) => openRunArtifactPopup(...a),
-    get histDetailState() { return historyDetail.histDetailState; }, get GRAPH_MOUNTS() { return GRAPH_MOUNTS; }, get runDetailState() { return runDetailState; },
   },
 });
-const { rdMemoryRows, buildHdMemory, buildRdMemory, runTaskCard, paintWorkflowCard, paintTaskTab, buildHdTask } = taskTab;
+const { rdMemoryRows, buildHdMemory, buildRdMemory, runTaskCard, paintTaskTab, buildHdTask } = taskTab;
 
 const detailTabs = createDetailTabs();
 const { detailTabsOf, initDetailTabs, relayoutDetailTabs } = detailTabs;
@@ -1721,6 +1719,7 @@ const logPane = createLogPane({
   deps: {
     localStorage, maxLogLines: MAX_LOG_LINES,
     rdOpenRun: (...a) => rdOpenRun(...a), paintRdGraph: (...a) => paintRdGraph(...a), rdAppendLogFrame: (...a) => rdAppendLogFrame(...a),
+    bindMarkdown, bindMarkdownReady,
     get runDetailState() { return runDetailState; }, get liveLog() { return liveLog; }, get runPages() { return runPages; },
   },
 });
@@ -1736,13 +1735,22 @@ const historyCache = createHistoryCache({
     paintHistory: (...a) => paintHistory(...a), rdRepaintOpenGlance: (...a) => rdRepaintOpenGlance(...a), pokeAskRuns: (...a) => pokeAskRuns(...a),
     reconcileLastRun: (...a) => reconcileLastRun(...a), updateNavCounts: (...a) => updateNavCounts(...a), hdSyncPr: (...a) => hdSyncPr(...a),
     scheduleRunsPaint: (...a) => scheduleRunsPaint(...a), paintRunsList: (...a) => paintRunsList(...a),
-    refreshHdFromRow: (...a) => refreshHdFromRow(...a),
+    refreshHdFromRow: (...a) => refreshHdFromRow(...a), settleParkedFromHistory: (...a) => settleParkedFromHistory(...a),
   },
 });
 const {
   ensureHistoryLoaded, writeHistoryCache, dropHistoryRun, dropArchivedRun, firstHistoryAsk, loadHistoryView, onHistoryPr, patchHistoryPr,
-  reloadRunsHistory, historyChanged, resetHistoryReload, loadHistoryArchived, savedRunStanding,
+  reloadRunsHistory, historyChanged, reloadParkedHistory, resetHistoryReload, loadHistoryArchived, savedRunStanding,
 } = historyCache;
+
+const { endParkedCopy, settleFinishedParkedCopy, parkedInHistory, historyMayBeOutdated, settleParkedFromHistory } = createParkedCopies({
+  deps: {
+    runs, historyCache, router, inRunsView, loadHistoryView, rdHash: (...a) => rdHash(...a), onDone: (...a) => onDone(...a),
+    alertRun: (...a) => alertRun(...a), finishRun: (...a) => finishRun(...a), pokeAskRuns: (...a) => pokeAskRuns(...a),
+    scheduleGroupPagePaint: (...a) => scheduleGroupPagePaint(...a), rdHandOffOpen: (...a) => rdHandOffOpen(...a),
+    get alerts() { return alerts; }, get runDetailState() { return runDetailState; },
+  },
+});
 
 const memoryControllers = createMemoryControllers({
   host: el,
@@ -2567,8 +2575,9 @@ const DEDUP_RESET_FRAMES = new Set(['hello', 'flags', 'git']);
 /** What one frame does, by its type. Its own type wins over the family its prefix names (FRAME_FAMILIES). */
 const FRAMES = {
   hello(msg) {
-    conn.back();
-    onHello(msg);
+    const asked = historyCache.historyLoadToken;
+    conn.back();   // after a visible outage, off the Runs page, this reads History itself
+    onHello(msg, { historyAsked: historyCache.historyLoadToken !== asked });
     refreshRunningActions();
     void refreshUsage();
     if (terminalTool) terminalTool.onHello(msg);
@@ -2647,20 +2656,22 @@ const FRAMES = {
     refreshAllCounts();
     refreshBudget();
     void refreshUsage();
-    // An archive / delete names the parked live runs the server evicted; every tab drops its copies of them.
-    if (Array.isArray(msg.removedRunIds) && msg.removedRunIds.length) {
-      const gone = new Set(msg.removedRunIds);
-      dropParkedRuns((e) => gone.has(e.runId));
-    }
+    // An archive / delete names the parked live runs the server evicted, and the pipelines: every tab drops its copies
+    // of them, also one from before a server restart that the server holds no entry for.
+    const goneRuns = new Set(Array.isArray(msg.removedRunIds) ? msg.removedRunIds : []);
+    const gonePipelines = new Set(Array.isArray(msg.removedPipelineIds) ? msg.removedPipelineIds : []);
+    // Read before the drop: a dropped copy uncovers the History row it hid.
+    const outdated = historyMayBeOutdated(gonePipelines);
+    if (goneRuns.size || gonePipelines.size) dropParkedRuns((e) => goneRuns.has(e.runId) || gonePipelines.has(e.pipelineId));
     // A resume that lost the claim never ran: the server withdrew its entry, so the card (still `starting`) goes too.
     if (Array.isArray(msg.withdrawnRunIds) && msg.withdrawnRunIds.length) {
       const lost = new Set(msg.withdrawnRunIds);
       dropParkedRuns((e) => lost.has(e.runId), { anyStatus: true });
     }
     // The Archived feed, once loaded, goes stale on the same change: reloadRunsHistory refetches it while the Runs
-    // page is open; elsewhere it is dropped so the next Archived paint fetches afresh. Neither list is reloaded
-    // there, so neither may decide a remembered run is gone until it is (#1566).
-    historyChanged();
+    // page is open; elsewhere it is dropped so the next Archived paint fetches afresh, and History is reloaded only when
+    // its rows can be outdated (#1659). A list not reloaded may not decide a remembered run is gone until it is (#1566).
+    historyChanged({ outdated });
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     // The Schedules page's Done follows a run that finishes (its outcome): one reload a second at most.
@@ -2995,7 +3006,7 @@ function afterRunFrame(msg, heldRuns) {
 // hello greeting carries the server's authoritative run list. We upsert each
 // into our map, backfill-subscribe to non-terminal runs whose buffer we don't
 // yet have, and refresh whatever view is showing.
-function onHello(msg) {
+function onHello(msg, { historyAsked = false } = {}) {
   const ws = state.ws;
   const list = Array.isArray(msg.runs) ? msg.runs : [];
   const rebooted = !!(msg.bootId && state.serverBootId && state.serverBootId !== msg.bootId);
@@ -3014,7 +3025,7 @@ function onHello(msg) {
     runStore.helloSeeded = true;
     for (const r0 of list) {
       if (!r0 || !r0.runId) continue;
-      const terminal = isTerminalStatus(r0.status) && !r0.pendingQuestion;
+      const terminal = isTerminalStatus(r0.status) && !openQuestion(r0);
       if (terminal && !lingering.has(r0.runId)) acknowledged.add(r0.runId);
     }
     persistIdSet(ACK_RUNS_KEY, acknowledged);
@@ -3024,12 +3035,15 @@ function onHello(msg) {
     if (!r0 || !r0.runId) continue;
     const prev = runs.get(r0.runId);
     const prevQuestion = prev?.pendingQuestion || null;
+    const question = openQuestion(r0);
+    // A pause settled elsewhere while this tab's socket was down (a CLI stop): no done frame will close its alert.
+    const pauseEnded = prev?.status === 'paused' && RD_TERMINAL.includes(r0.status);
     // A finish this tab MISSED (socket down, laptop asleep, a throttled tab): a reconnect hello lists the run already
     // terminal, and no done frame will ever come (terminal runs are never subscribed below). Only a run the tab held
     // as live, or a new copy that supersedes a paused one it held (a scheduled resume, #792) — never a finished run
     // the tab never knew, and never on the first hello, which acknowledges every finished run above.
     // Read BEFORE the upsert: it overwrites prev's status and drops the superseded copy.
-    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !r0.pendingQuestion
+    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !question
       && (prev ? isLive(prev) : supersedesParkedCopy(r0.runId, r0.pipelineId));
     const rr = upsertRun({
       runId: r0.runId,
@@ -3037,7 +3051,7 @@ function onHello(msg) {
       projectDir: r0.projectDir,
       status: r0.status,
       startedAt: r0.startedAt,
-      pendingQuestion: r0.pendingQuestion || null,
+      pendingQuestion: question,
       kind: r0.kind || 'run',
       pipelineId: r0.pipelineId || null,
       pauseReason: r0.pauseReason || null,
@@ -3075,15 +3089,19 @@ function onHello(msg) {
     // Already pending when the page loaded: it counts on the badge but never notifies. A reconnect
     // hello can list a wait raised while the socket was down, so it notifies; one this tab has
     // already seen is deduplicated by tag, and so is the subscribe replay below.
-    if (r0.pendingQuestion) alerts.onQuestion(alertRun(rr), r0.pendingQuestion, { backfill: firstHello });
+    if (question) alerts.onQuestion(alertRun(rr), question, { backfill: firstHello });
     // Answered while the socket was down: the upsert cleared it without a question-resolved frame.
     else if (prevQuestion && prevQuestion.id != null) alerts.onResolved(alertRun(rr), { id: prevQuestion.id });
     // A pause is a wait too, under the same backfill rule.
-    if (r0.status === 'paused' && !r0.pendingQuestion) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    if (r0.status === 'paused' && !question) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    else if (pauseEnded) {
+      alerts.onResolved(alertRun(rr));
+      rr.finishedAtMs = null;   // the time of the pause, not of the end
+    }
 
     const nonTerminal =
       r0.status === 'starting' || r0.status === 'running' || r0.status === 'pausing' ||
-      r0.status === 'paused' || (r0.pendingQuestion != null);
+      r0.status === 'paused' || (question != null);
     // Backfill that run's buffered events exactly once per socket. (A paused run
     // is included so a reload replays its buffered log + last state snapshot —
     // otherwise its card shows no logs, no branch, and no frontier until resume.)
@@ -3138,6 +3156,9 @@ function onHello(msg) {
   // skip this; an open Runs view still re-loads to refresh its data.
   const first = firstHistoryAsk();
   if (inRunsView(cur) || first) { loadHistoryView(); void loadRunGroups(); }
+  // Elsewhere only when its rows can be outdated: only a saved row can say a parked run has since ended (#1659). Read
+  // at once: a hello comes once a connection, never in a burst.
+  else if (!historyAsked && historyMayBeOutdated()) { loadHistoryView({ force: true }); void loadRunGroups(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -5707,7 +5728,7 @@ questionPanel.wire();
 // fields (logLines/el) while keeping the model in the map so a duplicate
 // hello/event won't recreate it fresh.
 // ---------------------------------------------------------------------------
-function finishRun(r, status, frame) {
+function finishRun(r, status, frame, { reload = true } = {}) {
   if (r._finished) return;
   r._finished = true;
   r._finishedAs = status;   // onDone re-arms a run that finished as paused (it is stopped later)
@@ -5751,7 +5772,9 @@ function finishRun(r, status, frame) {
   // is looking at it, force-refetch so the just-finished pipeline surfaces with no
   // stale-cache flash (and re-triggers Phase-2 PR enrichment). A paused run's History
   // row is deduped behind its live row, so refreshing is still correct.
-  if (inRunsView()) loadHistoryView({ force: true });
+  if (reload && inRunsView()) loadHistoryView({ force: true });
+  // Elsewhere, a paused row of a run that has now ended would count again once its copy goes (#1659).
+  else if (reload && status !== 'paused' && parkedInHistory(r.pipelineId)) reloadParkedHistory();
 
   // Evict heavy fields ONLY for non-lingerers AND non-paused; lingerers + paused
   // keep their logLines so the open page and Resume have the log context.
@@ -11360,8 +11383,7 @@ async function stopRun(runId, btn, { pipelineId = '' } = {}) {
     if (pid) {
       for (const x of [...runs.values()]) {
         if (x.pipelineId !== pid || !isPaused(x) || (data && data.runId === x.runId)) continue;
-        x._finished = false;
-        finishRun(x, 'stopped');
+        endParkedCopy(x, 'stopped');
       }
     }
   } catch (e) {
@@ -11396,7 +11418,8 @@ async function pauseRun(runId, btn) {
       // Pause (C16 would otherwise keep it disabled if that status is 'running' again).
       if (err && err.code === 'CANNOT_PAUSE' && (err.status === 'pausing' || err.status === 'paused')) {
         const r0 = runs.get(runId);
-        if (r0) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
+        // The refusal can trail the frames that ended the run: an ended status is final (#1659).
+        if (r0 && !r0._finished && !RD_TERMINAL.includes(r0.status)) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
         if (btn) btn.dataset.awaitStatus = '1';
         return null;
       }
@@ -11619,28 +11642,6 @@ async function resumeRunFromCard(runId, btn, opts = {}) {
     notify({ tone: 'err', title: err.title || 'Could not resume the run', detail: err.message, key: `resume-${runId}`,
       action: { label: 'Retry', run: () => resumeRunFromCard(runId, btn && btn.isConnected ? btn : null, sent) } });
   }
-}
-
-// The /api/resume refusal for a row that is no longer parked (ui/server/resume.mjs resumeRun: 400, and the 409 race twin)
-// carries only its text. The status it names when the run has FINISHED ('done' | 'stopped' | 'error'), else ''.
-const NOT_RESUMABLE_RE = /^pipeline is "([a-z]+)", not resumable$/;
-function finishedResumeRefusal(data, status) {
-  if (status !== 400 && status !== 409) return '';
-  const m = NOT_RESUMABLE_RE.exec(String((data && data.error) || ''));
-  return m && RD_TERMINAL.includes(m[1]) ? m[1] : '';
-}
-
-// A paused copy whose run finished elsewhere: settle it as the server's settleStaleParked would (a done with the
-// row's real status). onDone re-arms a copy that finished as paused; finishRun marks it finished-unread, repaints,
-// and refreshes History, and an open run page hands off to the saved run once History lists it (rdHandOffOpen).
-// Otherwise open it, unless the caller resumes in place (the Runs row / chat card: navigate:false).
-function settleFinishedParkedCopy(r, status, { navigate = true } = {}) {
-  alerts.onResolved(alertRun(r));   // the pause no longer waits on anyone (onDone only resolves a re-armed copy)
-  onDone(r, { status });
-  if (!navigate || router.currentShownView === 'chat') return;
-  if (runDetailState.screen && runDetailState.runId === r.runId) return;   // its page is open: it hands off itself
-  location.hash = rdHash(r.runId);
-  loadHistoryView({ force: true });   // the saved row the run page hands off to
 }
 
 // Resume splits (the run page's bar and the saved run's): a click outside any split closes every
@@ -11954,8 +11955,8 @@ const RD_TABS = [
   {
     // Run page restyle 11 (C9, Q14): while questions wait, their count, in amber (attn); none once they are answered.
     key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
-    badge: (ctx) => (ctx.run.pendingQuestion ? String(questionCount(ctx.run.pendingQuestion)) : null),
-    attn: (ctx) => !!ctx.run.pendingQuestion,
+    badge: (ctx) => (openQuestion(ctx.run) ? String(questionCount(ctx.run.pendingQuestion)) : null),
+    attn: (ctx) => !!openQuestion(ctx.run),
     visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
@@ -12956,7 +12957,7 @@ function pipelineTabRuns() {
 // newest-created first within a group. STABLE while running: log activity
 // never reorders (orderKey is assigned once in makeRun, never bumped).
 function tabGroupRank(r) {
-  if (r.pendingQuestion != null) return 0;
+  if (openQuestion(r)) return 0;
   if (isLive(r)) return 1;
   return 2; // lingering finished
 }
@@ -12977,7 +12978,7 @@ function askRunSnapshot(r) {
     source: 'live', runId: r.runId, pipelineId: r.pipelineId || null, kind: r.kind || 'run',
     title: r.title || '', projectKey: null, workspaceId: r.workspaceId || null, projectDir: r.projectDir || '',
     projectNames: Array.isArray(r.projectNames) ? r.projectNames : null,
-    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: r.pendingQuestion || null,
+    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: openQuestion(r),
     ...(r.resumePending ? { resumePending: true } : {}),
     labels: Array.isArray(r.labels) ? r.labels : [],
     ...(isGitRun(r) ? {} : { workMode: workModeOf(r), changes: null }),
@@ -13068,7 +13069,7 @@ function chatReleaseQuestion(host) {
 function chatPaintQuestion(ref, host) {
   const panel = host && host.querySelector('.qpanel');
   const r = chatLiveRun(ref);
-  const pq = r && !r._finished ? r.pendingQuestion : null;
+  const pq = r && !r._finished ? openQuestion(r) : null;
   if (!panel || !pq) { chatReleaseQuestion(host); return null; }
   const key = chatQuestionKey(pq);
   if (panel.dataset.qid !== key || panel.dataset.qrun !== r.runId) {
@@ -13204,7 +13205,7 @@ const chatRunControls = {
   },
   answer(ref, questionId, payload) {
     const r = chatLiveRun(ref);
-    if (!r || !r.pendingQuestion) return Promise.resolve(false);
+    if (!openQuestion(r)) return Promise.resolve(false);
     if (questionId && r.pendingQuestion.id && r.pendingQuestion.id !== questionId) return Promise.resolve(false);
     return stepPost(r, payload);
   },
@@ -13480,11 +13481,6 @@ function destroyGraphMounts(root) {
     if (slot) { slot.m.destroy(); GRAPH_MOUNTS.delete(host); }
   }
   for (const host of root.querySelectorAll('.run-flow.auto-deciding-host')) dropAutoPlaceholder(host);
-  // The Live workflow cards' width observers (watchWorkflowWidth). `root` itself is never in the list, so the card's own
-  // destroyGraphMounts(card) keeps its observer.
-  for (const card of root.querySelectorAll('.rwf')) {
-    if (card._rwfRo) { card._rwfRo.disconnect(); card._rwfRo = null; }
-  }
 }
 
 // ── Step log drawer and the way to a step's log (./run-page/step-drawer.mjs, ./run-page/page-adapter.mjs) ──
@@ -14608,9 +14604,10 @@ function rdModelRun(r) {
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
   const prUnknown = !!(h && h.prUnknown);
   const merge = mergeBackFactsOf(h);                     // a refused merge back reads Needs you here too
-  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource
+  const nothingChanged = !!(h && h.nothingChanged);      // the live run carries no such fact: take History's
+  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource || nothingChanged
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
-      ...(prUnknown ? { prUnknown } : {}), ...merge } : base;
+      ...(prUnknown ? { prUnknown } : {}), ...(nothingChanged ? { nothingChanged } : {}), ...merge } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you
@@ -14794,8 +14791,6 @@ function paintRdGlance(screen, r, model) {
   paintMemberBars(screen, { pipelineId: live.pipelineId, status: live.status, members: rdFm });
   if ((folder || rdFm.length) && terminal) rdPaintTabBadges(screen, rdCtx(live));   // the saved counts land after the tabs were built (P5: a mixed run's Folder members too)
 
-  // Run page restyle 12 (C12): the Live workflow card, from the glance run (S15: an ended run's saved facts).
-  paintWorkflowCard(screen, { run: r, stepper: r.stepper, steps: r.steps, decorFor: (mode) => runDecorFor(r, mode), status: r.status });
   paintRdResult(screen, r);
 }
 
@@ -15027,7 +15022,7 @@ function paintRdCards(screen, r, m = null) {
     changes,
   }, { duration: fmtDuration, usd: fmtUsd }));
   paintRovNow(screen.querySelector('.rov-pair > .rov-now'), nowModel(
-    { steps: g.steps, stepper: g.stepper, active: g.active, pendingQuestion: g.pendingQuestion, status: g.status },
+    { steps: g.steps, stepper: g.stepper, active: g.active, pendingQuestion: openQuestion(g), status: g.status },
     { state: m ? m.state : '', models: nowModelLabels(g.stepper, g.runEngine, g.steps), now: Date.now(), roles: m ? m.roles : null,
       setup: { workMode: workModeOf(r), preflight: preflightOpen(g), stage: g.setupStage } }), { duration: fmtDuration });
   // Run 08 (C7): Result, once the run finished its work. A row whose data has not landed is left out: rdLoadData repaints
@@ -15230,7 +15225,7 @@ function notMergedWhyOf(rec) {
   const m = rec && rec.sameAsSource && Array.isArray(rec.mergeBack?.members) ? rec.mergeBack.members.find((x) => x && x.merged === false) : null;
   return m ? mergeBackWhy(m, { holder: mergeBackHolderName(m) }) : '';
 }
-function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [] }) {
+function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [], nothingChanged = false, branchGone = false }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncBar.syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
   const ws = !!rec && rec.target === 'workspace' && hasWsMembers(rec);
@@ -15281,6 +15276,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     pushState: (rec && rec.push) || null,
     // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
     published: ws ? null : published, baseLine: ws ? null : baseLine,
+    // A run with nothing to ship (run-head.mjs nothingToShip): its work was never committed, or teardown dropped its branch.
+    nothingChanged: !ws && ((!!rec && rec.nothingChanged === true) || nothingChanged), branchGone: !ws && branchGone,
     // Run page restyle (C17): the raw run the status line reads, and its pipeline id (a History run object has none).
     run, pipelineId,
     // Run page restyle 09 (C4): what the header state line says after the state (the project, the start time).
@@ -15349,8 +15346,6 @@ function paintRunHead(screen, f, h) {
   const home = screen.querySelector('.rd-sheet-head');
   // `screen` is the saved page's glance: the header is the run screen's.
   const root = screen.closest('.rd, .hd');
-  // Run page restyle 12 (C12): the Live workflow card reads this paint's line from the run screen, beside _headKept.
-  if (root) root._runLine = runLineNow;
   const line = root?.querySelector('.run-state-line');
   // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
   paintStateLine(line, m, { stageBar: stageBarOf(m), rest: true, facts: f.lineFacts,
@@ -15437,6 +15432,8 @@ function paintHdHead(screen, record, data) {
     canTry: hdCanTry(record, st, held.retained, held.provisional),
     tryIt: tryFactsOf(rec),                             // past Check out: its setup, then the first service
     published: screen._headPublish || null, baseLine: baseLineOf(record, data),
+    nothingChanged: st.nothingChanged === true,
+    branchGone: !!(st.branch && typeof st.branch === 'object' && st.branch.branchDeleted),
   });
   const now = () => [hdCurrentRecord(record), (historyDetail.histDetailState && historyDetail.histDetailState.screen === screen && historyDetail.histDetailState.data) || data];
   const h = headHandlers(glance, () => hdCurrentRecord(record), { kept, ctaCls: 'hd-g-pr', folderTotal: f.folder ? f.folder.total : 0,
@@ -15487,7 +15484,7 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
       if (id === 'push') return pushSourceFlow(b, rec);
       if (id === 'report') return openReportModal(rec.id);
       if (id === 'how-to-merge') return showViewer('How to merge', mergeBackText(rec));
-      if (id === 'merge-local') return showViewer('How to merge', `The work is on ${rec.branch}. To land it without a pull request, run this in the project's folder:\n\ngit switch ${rec.sourceBranch} && git merge ${rec.branch}`);
+      if (id === 'merge-local') return !rec.branch || !rec.sourceBranch ? undefined : showViewer('How to merge', `The work is on ${rec.branch}. To land it without a pull request, run this in the project's folder:\n\ngit switch ${rec.sourceBranch} && git merge ${rec.branch}`);
       if (id === 'link-remote') return openProjectGitModal(rec.projectKey, 'link', b);
       if (id === 'fix-conflicts') return resolvePrFlow(b, scopeOf(''), feed());
       if (id === 'discard-kept') return kept && kept.onDiscard(b);
@@ -15702,7 +15699,7 @@ function rovNeedFacts(screen, f, extra = {}) {
     const files = Array.isArray(r.execEnvReview) ? r.execEnvReview.filter((x) => x && typeof x.path === 'string') : [];
     const nw = r.networkWait && typeof r.networkWait === 'object' ? r.networkWait : null;
     return { ...common, status,
-      ask: r.pendingQuestion ? needAsk(r, r.pendingQuestion) : null,
+      ask: openQuestion(r) ? needAsk(r, r.pendingQuestion) : null,
       pause: NEED_PARKED.has(status) ? needPause(r, status, r.stepper) : null,
       end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs, reviewStop: (r.reviewStop || g.reviewStop || {}).reason || '' }) : null,
       base: null,
@@ -15728,7 +15725,7 @@ function rovNeedFacts(screen, f, extra = {}) {
   const files = Array.isArray(st.execEnvReview) ? st.execEnvReview.filter((x) => x && typeof x.path === 'string') : [];
   const decor = savedDecorOf(st);
   return { ...common, status,
-    ask: t && t.pendingQuestion ? needAsk(t, t.pendingQuestion) : null,
+    ask: openQuestion(t) ? needAsk(t, t.pendingQuestion) : null,
     pause,
     end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs, reviewStop: (st.reviewStop || {}).reason || '' }) : null,
     base: f.baseLine ? { canResolve: !!f.baseLine.canResolve, prOpen: !!f.baseLine.prOpen, fixing: !!f.baseLine.fixing, name: f.base || '' } : null,
@@ -16425,6 +16422,7 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
     canTry: hasOwnBranch(rec) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
+    branchGone: !!(r.branch && typeof r.branch === 'object' && r.branch.branchDeleted),
   });
   const h = headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
     const key = historyKeyForRun(r);
@@ -16478,7 +16476,7 @@ function paintRdQuestions(screen, r) {
   const host = screen.querySelector('.rd-questions');
   if (!host) return;
   const panel = host.querySelector('.qpanel');
-  const pq = r.pendingQuestion;
+  const pq = openQuestion(r);
   // REBUILD ONLY WHEN THE QUESTION IDENTITY CHANGES. renderQpanel is destructive
   // (`panel.innerHTML = ''`) and paintRunDetail runs on EVERY ws frame —
   // including `log` lines from OTHER runs, which arrive constantly while this run
@@ -16875,7 +16873,7 @@ function paintRdHeader(screen, r, m) {
 // first) is always one click away, and the Runs badge carries the count. What is
 // left is the phone roll-up: the hamburger's amber dot while the drawer is shut.
 function renderPipelineTabs() {
-  const needs = pipelineTabRuns().some((r) => r.pendingQuestion != null);
+  const needs = pipelineTabRuns().some((r) => openQuestion(r));
   const dot = $('#mbar-rollup'); if (dot) dot.hidden = !needs;
   $('#mbar-menu')?.setAttribute('aria-label', needs ? 'Menu: a pipeline needs your input' : 'Menu');
 }
@@ -16889,7 +16887,7 @@ function renderPipelineTabs() {
 // either way, and a #design/<id> row would then lead nowhere.
 function runsNeedsInput() {
   return {
-    live: pipelineTabRuns().map((r) => ({ runId: r.runId, pipelineId: r.pipelineId || '', status: r.status, ask: r.pendingQuestion != null, unread: isLingering(r),
+    live: pipelineTabRuns().map((r) => ({ runId: r.runId, pipelineId: r.pipelineId || '', status: r.status, ask: !!openQuestion(r), unread: isLingering(r),
       roundOf: runsRoundOf(r) })),   // a live fix round: its run is Working, not Needs you (runs-list needsYouItems, D5)
     history: Array.isArray(historyCache.historyAll) ? historyCache.historyAll : [],
     active: liveRuns().map((r) => ({ runId: r.runId })),
@@ -18193,7 +18191,7 @@ function paintRdAwayPill(screen, r) {
   const toggle = other ? (r.night.ownerToggle ?? d0.instanceToggle ?? d0.toggle) : d0.toggle;
   const hereSince = other ? (r.night.ownerToggle ? r.night.ownerHereSince : d0.instanceHereSince) ?? null : d0.hereSince ?? null;
   const d = describeRun({ config: d0.config, toggle, hereSince, now: Date.now(),
-    run: { ...(r.night || {}), waiting: r.pendingQuestion != null, done: RD_TERMINAL.includes(r.status) } });
+    run: { ...(r.night || {}), waiting: !!openQuestion(r), done: RD_TERMINAL.includes(r.status) } });
   pill.textContent = d.pill; pill.title = other ? `Follows ${owner}'s Away mode. ${d.reason}` : d.reason; pill.dataset.state = d.state;
 }
 /** settings-changed: refresh the user-level body and every cached project body, keeping the old ones until the new land. */

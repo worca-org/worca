@@ -26,11 +26,11 @@ async function finish() {
   await proof.shutdown();
 }
 
-// The page's own controls the boards draw (40px pills, Done's Load more among them, the row toggles, the calendar cells): the
-// button audit treats them like the other screen-specific controls BUTTON_SPEC.controls lists. Anything else on the
-// page is held to the one button component. "Cancel the N that wait" (the chain foot) is a decided
+// The page's own controls the boards draw (the row toggles, the calendar cells): the button audit treats them like the
+// other screen-specific controls BUTTON_SPEC.controls lists. Anything else on the page is held to the one button
+// component, the 40px pills (`.btn-pill`, Done's Load more among them) included. "Cancel the N that wait" (the chain foot) is a decided
 // label past the audit's three-word rule, like the exceptions auditButtons already names; nothing else is excused.
-const PAGE_CONTROLS = ['.sx-pill', '.sx-row-btn', '.sx-cal-day'];
+const PAGE_CONTROLS = ['.sx-row-btn', '.sx-cal-day'];
 const DECIDED_LABEL = /^Cancel the \d+ that waits?$/;
 
 // ---- homes: HOME holds settings.json, WORCA_HOME/.worca-cc the DB. Home B is the same HOME with an empty store.

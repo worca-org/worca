@@ -220,7 +220,6 @@ function needControl(doc, a, { need, h, row, primary }) {
     if (a.disabled) { if (el.tagName === 'A') el.setAttribute('aria-disabled', 'true'); else el.disabled = true; }
     return el;
   };
-  const press = (cls) => button(doc, null, { cls });
   if (a.kind === 'link' || a.kind === 'chev') {
     const href = a.id === 'details' ? '' : linkHref(a.href) || linkHref(typeof h.hrefOf === 'function' ? h.hrefOf(a) : '');
     let el;
@@ -229,7 +228,7 @@ function needControl(doc, a, { need, h, row, primary }) {
       el.className = 'rov-link';
       el.setAttribute('href', href);
       if (a.download) el.setAttribute('download', a.download);
-    } else el = press('link-btn rov-link');
+    } else el = button(doc, null, { cls: 'link-btn rov-link' });
     label(el);
     if (a.kind === 'chev') el.append(icon(doc, 'chevron', 14));
     common(el);
@@ -250,7 +249,7 @@ function needControl(doc, a, { need, h, row, primary }) {
   if (a.kind === 'switch') {
     const wrap = doc.createElement('label');
     wrap.className = 'rov-watch';
-    const sw = press(a.checked ? 'switch on' : 'switch');
+    const sw = button(doc, null, { cls: a.checked ? 'switch on' : 'switch' });
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(!!a.checked));
     sw.setAttribute('aria-label', 'Watch this pull request');
@@ -262,9 +261,9 @@ function needControl(doc, a, { need, h, row, primary }) {
     return wrap;
   }
   if (a.kind === 'split') {
-    const main = common(label(press(primary ? 'btn btn-primary' : 'btn')));
+    const main = common(label(button(doc, null, { cls: primary ? 'btn btn-primary' : 'btn' })));
     main.addEventListener('click', () => { if (!main.disabled) act(a.id, main, a); });
-    const caret = press(primary ? 'btn btn-icon btn-primary' : 'btn btn-icon');
+    const caret = button(doc, null, { cls: primary ? 'btn btn-icon btn-primary' : 'btn btn-icon' });
     caret.dataset.act = `${a.id}-more`;
     caret.setAttribute('aria-haspopup', 'menu');
     caret.setAttribute('aria-expanded', 'false');
@@ -283,7 +282,7 @@ function needControl(doc, a, { need, h, row, primary }) {
     split.append(main, caret);
     return split;
   }
-  const el = common(label(press(a.kind === 'primary' && primary ? 'btn btn-primary' : 'btn')));
+  const el = common(label(button(doc, null, { cls: a.kind === 'primary' && primary ? 'btn btn-primary' : 'btn' })));
   el.addEventListener('click', () => { if (!el.disabled) act(a.id, el, a); });
   return el;
 }

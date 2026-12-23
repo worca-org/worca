@@ -98,7 +98,7 @@ export function createHistoryDetail({ host: el, deps }) {
     confirmModal, alertRun, fmtResetAtLocal, pauseRun, showResumePending, seedResumedLog, postResume, resumeAsks,
     settleFinishedParkedCopy, openStopModal, paintHistory, openReportModal, hideViewer, latestPipelineRun, runAction,
     renderRunningView, leaveSavedRun, landOnResumedRun, rdModelRun, withPrWatch, updateNavCounts, readyFor,
-    paintRerunCarrier, runLiveHere, paintLimitItem, paintWorkflowCard, paintResumeEngineItems, personChip,
+    paintRerunCarrier, runLiveHere, paintLimitItem, paintResumeEngineItems, personChip,
     paintMemberBars, groupHomeOf, paintAutoBadge, openRunArtifact, paintGroupLine, paintRunPlace, rdCheckoutGroup,
     paintActionsRowValue, paintPageHead, stateLineChips, paintRunKindChip, paintResultCard, tasksDoneOf, resultFiles,
     nowModelLabels, paintHdHead, repaintRunNeed, openShipItModal, histPrEligible, paintHdPush, setCtaContent,
@@ -159,8 +159,7 @@ export function createHistoryDetail({ host: el, deps }) {
   const detailHead = createDetailHead({
     deps: {
       paintRerunCarrier: (...a) => paintRerunCarrier(...a), runLiveHere: (...a) => runLiveHere(...a), paintFolderBars: (...a) => paintFolderBars(...a),
-      paintWorkflowCard: (...a) => paintWorkflowCard(...a), hdPipelineRun: (...a) => hdPipelineRun(...a),
-      paintHdActions: (...a) => paintHdActions(...a), hdCurrentRecord: (...a) => hdCurrentRecord(...a), hdWorkMode: (...a) => hdWorkMode(...a),
+      hdPipelineRun: (...a) => hdPipelineRun(...a), paintHdActions: (...a) => paintHdActions(...a), hdCurrentRecord: (...a) => hdCurrentRecord(...a), hdWorkMode: (...a) => hdWorkMode(...a),
       hdChangesOf: (...a) => hdChangesOf(...a), hdCanTry: (...a) => hdCanTry(...a), hdFolderMembers: (...a) => hdFolderMembers(...a),
       paintMemberBars: (...a) => paintMemberBars(...a), groupHomeOf: (...a) => groupHomeOf(...a), paintGroupLine: (...a) => paintGroupLine(...a),
       paintRunPlace: (...a) => paintRunPlace(...a), rdCheckoutGroup: (...a) => rdCheckoutGroup(...a),
@@ -429,19 +428,18 @@ export function createHistoryDetail({ host: el, deps }) {
     screen.querySelector('.hd-title').textContent = data.state.title || rec.title || parsed.id;
     paintHistStatusIcon(screen.querySelector('.hd-sic'), { ...rec, status: data.state.status });
 
-    // The Workflow tab's graph. Scoped: the parked glance, and with it the Live workflow card's host, comes first here.
+    // The Workflow tab's graph.
     const flow = screen.querySelector('.hd-graph .run-flow');
     const st = data.state;
     // v2: the frozen state renders through the same reducer as the live one (History
     // carries `record` in the bag: that marks a saved page); v1: the untouched
-    // column painter, as a thunk. The bag without its mode is built once and kept on the screen,
-    // and each host takes its own copy: the tab's `monitor` here, the Live workflow card's per view (paintHdGlance).
-    screen._hdDecor = isGraphManifest(st.stepper) ? Object.assign(
+    // column painter, as a thunk.
+    const decor = isGraphManifest(st.stepper) ? Object.assign(
       decorFromState(st, { live: false, now: 0, subsOf: (id) => subAgentsForNode(st, id), modelLabel: graphModelLabel }),
       // `logs`: the run saved a log (HD_TABS' Logs tab shows), so a tray header has a log to open; its cards link the same way.
-      { run: st, runId: parsed.id, record: rec, logs: Array.isArray(data.artifacts) && data.artifacts.some((a) => a && a.kind === 'live-log') })
+      { run: st, runId: parsed.id, record: rec, logs: Array.isArray(data.artifacts) && data.artifacts.some((a) => a && a.kind === 'live-log'), mode: 'monitor' })
       : null;
-    paintGraphFor(flow, st.stepper, screen._hdDecor ? { ...screen._hdDecor, mode: 'monitor' } : null, st.steps);
+    paintGraphFor(flow, st.stepper, decor, st.steps);
 
     paintHdHeaderMeta(screen, rec, data);
     setupHdActions(screen, rec, data);

@@ -501,7 +501,7 @@ function ownRunStart({ deps = {}, ...over } = {}) {
     serverMockMode: () => true, parseMcpOptOut: () => ({ list: null }), knownMcpOptOut: async () => [], runSetupOf: async () => null,
     writeExtras: async () => [], memoryScopeKey, holdDefragScope, subscribe: (orch, name, fn) => orch.on(name, fn),
     chatActorReq: (email) => ({ headers: {}, worcaUser: { email } }), wireRun: tell('wired'), announceRun: tell('announced'),
-    syncKeepAwake: tell('awake'), broadcastFor: tell('frame'), afterRunSettled: tell('settled'), ...over,
+    syncKeepAwake: tell('awake'), broadcastFor: tell('frame'), resolvePending: tell('question closed'), afterRunSettled: tell('settled'), ...over,
   });
   ctx.broadcast = tell('to all');
   return { ctx, told, ...createRunStart(ctx, { requirementsRunSummary: () => null, brokerRefusalFor: async () => null, ...deps }) };
@@ -648,7 +648,7 @@ test('launchEntry: how a run ends, and what a resume that lost its claim does in
     const ok = await endOf(null, on);
     assert.deepEqual([ok.entry.status, ok.entry.settled, ok.entry.events, ok.seen, ok.told], ['running', true, [], ['ran'], settled]);
     const bad = await endOf(new Error('no disk'), on);
-    assert.deepEqual([bad.entry.status, bad.entry.events, bad.seen, bad.told], ['error', [{ runId: 'r1', type: 'error', message: 'no disk' }], ['ran'], [['frame'], ['awake'], ...settled]]);
+    assert.deepEqual([bad.entry.status, bad.entry.events, bad.seen, bad.told], ['error', [{ runId: 'r1', type: 'error', message: 'no disk' }], ['ran'], [['frame'], ['question closed'], ['awake'], ...settled]]);   // #1659: an ended run is asked nothing
   }
   const claim = await endOf(lost(), onLost);
   assert.deepEqual([claim.entry.status, claim.entry.events, claim.seen, claim.told], ['running', [], ['ran', 'lost, settled: true'], []], 'nothing is told: this entry never ran');

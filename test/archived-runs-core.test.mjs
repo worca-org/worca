@@ -189,3 +189,12 @@ test('E2/2.3: open issues and End-not-reached survive the row: rowToState and th
   assert.equal(by(quiet.id).openIssueCount, undefined);
   assert.equal(by(clean.id).openIssueCount, undefined);
 });
+
+// #1659: archive then restore keeps an ended status. A stopped run comes back stopped, never resumable.
+test('a stopped run archived and restored stays stopped, with no resume point', async () => {
+  const { id } = await seedPipeline(projectDir, { title: 'Stopped one', status: 'stopped' });
+  await archivePipeline({ projectDir, id });
+  await restorePipeline({ projectDir, id });
+  const row = getDb().prepare('SELECT status, archived_at, resume_point FROM pipelines WHERE id = ?').get(id);
+  assert.deepEqual({ ...row }, { status: 'stopped', archived_at: null, resume_point: null });
+});

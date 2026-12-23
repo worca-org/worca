@@ -2,6 +2,7 @@
 // of runs (group page card plan, Task 1). Pure, no DOM, no node: imports. The Runs-list row (plan 2) composes its line
 // from groupHeadline. `row` is runs-list.mjs groupRow's output: { model (groupModel), members[] (each with `model`,
 // `title`, `position`, `plans?`, `run?`, `startedAt?`), groupKind, stop?, grow? }.
+import { NOTHING_CHANGED } from './run-model.mjs';
 import { pauseWord } from './pause-words.mjs';
 import { CREATE_PR_LABEL, VIEW_PR_LABEL, VIEW_PRS_LABEL, doneStatusWord } from './ship-words.mjs';
 import { reviewReasonText, reviewerStopSentence, REVIEWER_STOP_WORDS } from './reviewer-stop-words.mjs';
@@ -215,7 +216,7 @@ export function groupHeadline(row, { at = null } = {}) {
   if (stop && stop.position === cur.position) {
     const last = (stop.waiting ?? after) === 0;
     const byReviewer = stop.reason === 'stopped' && reviewReasonFor(row, cur) ? ' by the reviewer' : '';
-    const headline = stop.reason === 'stopped' ? `Run ${k} was stopped${byReviewer}` : stop.reason === 'not-started' ? `Run ${k} could not start` : `Run ${k} failed`;
+    const headline = stop.reason === 'stopped' ? `Run ${k} was stopped${byReviewer}` : stop.reason === 'no-changes' ? `Run ${k} changed nothing` : stop.reason === 'not-started' ? `Run ${k} could not start` : `Run ${k} failed`;
     const sub = last ? (k === total && total > 1 ? 'the last run' : '') : `${stop.waiting ?? after} run${(stop.waiting ?? after) === 1 ? '' : 's'} wait${(stop.waiting ?? after) === 1 ? 's' : ''}`;
     return { headline: total === 1 && stop.reason === 'stopped' ? `Run 1 was stopped${byReviewer}` : headline, sub };
   }
@@ -331,7 +332,8 @@ export function groupCard(row, ctx = {}) {
     const when = cur.run && cur.run.stoppedAt ? at(cur.run.stoppedAt) : '';
     const where = stepOf(cur);
     const reviewReason = stop.reason === 'stopped' ? reviewReasonFor(row, cur) : '';
-    card.help = reviewReason ? `${reviewerStopSentence(reviewReason)}${waiting === 0 ? ' No run is queued after it.' : ''}`
+    card.help = stop.reason === 'no-changes' ? `Nothing was committed.${waiting === 0 ? ' No run is queued after it.' : ''}`
+      : reviewReason ? `${reviewerStopSentence(reviewReason)}${waiting === 0 ? ' No run is queued after it.' : ''}`
       : stop.reason === 'stopped'
       ? waiting === 0 ? `Stopped${when ? ` at ${when}` : ''}. No run is queued after it.`
         : `Stopped${when ? ` at ${when}` : ''}${where ? `${when ? ',' : ''} in ${where}` : ''}.`
@@ -415,7 +417,7 @@ export function memberLine(row, mb, ctx = {}) {
     const step = stepOf(mb);
     const rounds = Number(m.progress && m.progress.passes) || 0;
     return { ...base, mark: stop.reason === 'failed' ? 'failed' : 'stopped',
-      status: stop.reason === 'failed' ? `Failed${step ? ` at ${step}` : ''}${rounds > 1 ? ` · ${rounds} rounds` : ''}` : 'Could not start' };
+      status: stop.reason === 'failed' ? `Failed${step ? ` at ${step}` : ''}${rounds > 1 ? ` · ${rounds} rounds` : ''}` : stop.reason === 'no-changes' ? NOTHING_CHANGED : 'Could not start' };
   }
   switch (m.state) {
     case 'working': case 'starting': return { ...base, mark: 'working', status: stageWord(mb) || (m.state === 'starting' ? 'Starting' : 'Working') };

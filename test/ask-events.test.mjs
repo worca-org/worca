@@ -205,6 +205,10 @@ test('labelForTool: representative worca labels, Task/Agent → null, web tools 
   await checkRows([
     { name: 'labelForTool table', run: () => {
       assert.equal(labelForTool('mcp__worca__list_runs', {}), 'Finding runs');
+      assert.equal(labelForTool('mcp__worca__get_run_logs', { runId: 'abcdefghijklmnop' }), 'Reading the log of run abcdefghijkl');
+      assert.equal(labelForTool('mcp__worca__get_step_transcript', { runId: 'abcd1234' }), 'Reading a step of run abcd1234');
+      assert.equal(labelForTool('mcp__worca__get_run_timeline', { runId: 'abcd1234' }), 'Reading the timeline of run abcd1234');
+      assert.equal(labelForTool('mcp__worca__get_run_timeline', {}), 'Reading the timeline of a run');
       assert.equal(labelForTool('mcp__worca__get_run', { id: 'abcdefghijklmnop' }), 'Reading run abcdefghijkl');
       assert.equal(labelForTool('mcp__worca__list_mcp_servers', {}), 'Looking at MCP servers');
       assert.equal(labelForTool('mcp__worca__propose_mcp_change', {}), 'Proposing an MCP server change');

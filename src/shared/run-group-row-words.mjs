@@ -108,6 +108,8 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
   if (headline === 'Planning stopped') return { lead: headline, rest: compact([time]) };
   // A settled sequence that will still open its own pull request has no current run.
   if (m.opening) return { lead: headline, rest: compact([sub, time]) };
+  // Nothing to ship: every run is settled and none kept a branch, so there is no current run either.
+  if (m.noShip) return { lead: headline, rest: compact([time]) };
   const cur = currentOf(row);
   if (headline === 'Planning') {
     const plan = members(row).find((mb) => mb.plans);

@@ -109,7 +109,8 @@ export function createRunSequence({ id, title, projectKey, projectDir, sourceBra
 
 function pipelineRow(id) {
   return getDb().prepare(`SELECT id, status, resume_point, archived_at,
-    CASE WHEN json_valid(outcome) THEN json_extract(outcome, '$.reviewStop.reason') END AS review_stop_reason
+    CASE WHEN json_valid(outcome) THEN json_extract(outcome, '$.reviewStop.reason') END AS review_stop_reason,
+    CASE WHEN json_valid(outcome) THEN json_extract(outcome, '$.nothingChanged') END AS nothing_changed
     FROM pipelines WHERE id = ?`).get(String(id)) || null;
 }
 
@@ -135,6 +136,8 @@ export function sequenceFacts(id, { live = () => null, isLive = () => false, now
     return { position: m.position, title: m.title, state, run: pid, archived: !!(row && row.archived_at), ticketId: m.ticket_id || null, gate,
       dependsOn: parseList(m.depends_on).filter(Number.isInteger), attempts: parseList(m.attempts), ticket,
       reviewReason: row && typeof row.review_stop_reason === 'string' ? row.review_stop_reason : '',
+      // The planning run of a growing sequence is never flagged: growth builds on it whatever it committed.
+      ...(state === 'done' && row && row.nothing_changed === 1 && !(grow && m.position === 1) ? { nothingChanged: true } : {}),
       ...(grow && m.position === 1 ? { plans: true } : {}) };
   });
   return { seq, members, grow };

@@ -1,13 +1,15 @@
-// src/core/model-uses.mjs — who uses a model (U2b, PAN-6) and the clear a delete runs (PAN-7). A "use" is a job
-// whose stored pick names the model: a role, a step, a helper job, a Design job (user level, settings.json) or a
-// project's step or workflow node (config.mjs projectModelPicks). Not sources (L21): askModels,
-// workspaces.scan.scanModel, nightMode.deciderModel. config.mjs never imports this module.
-import { prepare } from './db.mjs';
-import { agentSteps, engineOfModel, projectModelPicks } from './config.mjs';
+// src/core/model-uses.mjs — who uses a model (U2b, PAN-6), the clear a delete runs (PAN-7) and the rewrite a merge of
+// models runs (agy-merge.mjs). A "use" is a job whose stored pick names the model: a role, a step, a helper job, a
+// Design job (user level, settings.json) or a project's step or workflow node (config.mjs projectModelPicks). Not
+// sources (L21): askModels, workspaces.scan.scanModel, nightMode.deciderModel. The rewrite moves those too, and what a
+// project's saved runs, presets and workflow graphs name. config.mjs never imports this module.
+import { prepare, tx } from './db.mjs';
+import { agentSteps, allProjectConfigRows, engineOfModel, NIGHT_MODE_KEY, PROJECT_SETTINGS_KEY, projectModelPicks } from './config.mjs';
 import { assertTestSettingsAccess, homeGuarded, readSettings, writeSettingsKeys } from './settings.mjs';
 import { HELPER_JOBS, DESIGN_JOBS } from '../shared/model-jobs.mjs';
 import { ROLE_LABELS, jobSlot } from '../shared/model-roles.mjs';
 import { flagEnabled } from './flags.mjs';
+import { parseJsonOr } from './json-file.mjs';
 import { isObj } from '../shared/is.mjs';
 
 const idOf = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -35,6 +37,10 @@ const clearNested = (top, engine, key) => (next) => {
   if (!Object.keys(next[top][engine]).length) delete next[top][engine];
   if (!Object.keys(next[top]).length) delete next[top];
 };
+// The pair names `to`'s model, and its effort when `to` has one; the entry's other keys stay.
+const setPair = (owner, key, to) => {
+  owner[key] = { ...owner[key], model: to.model, ...(to.effort ? { effort: to.effort } : {}) };
+};
 // memory.defrag also holds the defragment thresholds (writes, files, bytesPct, alwaysOnBytes): only the pick goes,
 // and defrag / memory only when left empty (as settings.mjs setMemoryDefragModel).
 const clearDefrag = (next) => {
@@ -44,8 +50,9 @@ const clearDefrag = (next) => {
   if (!Object.keys(next.memory).length) delete next.memory;
 };
 
-/** Every user-level pick in `s` that names a model: { top, model, use, clear(next) }. `top` is the settings key the
- *  clear rewrites; `stepLabel(key)` names a step. */
+/** Every user-level pick in `s` that names a model: { top, model, use, clear(next), rewrite(next, to) }. `top` is the
+ *  settings key the clear or the rewrite changes, `to` the { model, effort? } a rewrite puts there; `stepLabel(key)`
+ *  names a step. */
 function userPicks(s, stepLabel) {
   const picks = [];
   const nested = (top, kind, labelOf) => {
@@ -54,7 +61,7 @@ function userPicks(s, stepLabel) {
       if (!isObj(block)) continue;
       for (const [key, pair] of Object.entries(block)) {
         const model = pairModel(pair);
-        if (model) picks.push({ top, model, use: { kind, engine, key, label: labelOf(key, engine) }, clear: clearNested(top, engine, key) });
+        if (model) picks.push({ top, model, use: { kind, engine, key, label: labelOf(key, engine) }, clear: clearNested(top, engine, key), rewrite: (next, to) => setPair(next[top][engine], key, to) });
       }
     }
   };
@@ -67,8 +74,10 @@ function userPicks(s, stepLabel) {
     const top = key === 'memoryDefrag' ? 'memory' : jobSlot('claude', key);
     const pick = key === 'memoryDefrag' ? (isObj(s.memory) ? s.memory.defrag : null) : s[top];
     const model = modelOnly ? idOf(pick) : pairModel(pick);
-    const clear = key === 'memoryDefrag' ? clearDefrag : modelOnly ? (next) => { delete next[top]; } : (next) => dropPair(next, top);
-    if (model) picks.push({ top, model, use: { kind: 'helper', engine: 'claude', key, label: helperLabel('claude', key) }, clear });
+    const [clear, rewrite] = key === 'memoryDefrag' ? [clearDefrag, (next, to) => setPair(next.memory, 'defrag', to)]
+      : modelOnly ? [(next) => { delete next[top]; }, (next, to) => { next[top] = to.model; }]
+        : [(next) => dropPair(next, top), (next, to) => setPair(next, top, to)];
+    if (model) picks.push({ top, model, use: { kind: 'helper', engine: 'claude', key, label: helperLabel('claude', key) }, clear, rewrite });
   }
   nested('designModels', 'design', (key) => designLabel(key));
   return picks;
@@ -120,4 +129,137 @@ export async function clearModelUses(id) {
   // ONE write of the touched top-level keys; `undefined` deletes a key left empty.
   await writeSettingsKeys(Object.fromEntries([...new Set(hits.map((p) => p.top))].map((top) => [top, next[top]])));
   return hits.length;
+}
+
+/**
+ * Rewrites every USER-level pick whose model is a key of `map` (lower-cased id → `{ model, effort? }`): the model, and
+ * the effort when the target carries one. Beyond the picks `userPicks` finds (the ones a delete clears), it covers the
+ * source picks a delete does not touch: Chat (`askModels.<engine>`), Away mode's decider (`nightMode.deciderModel` /
+ * `deciderEffort`) and the workspace scan (`workspaces.scan.scanModel` / `scanEffort`). One settings write.
+ * @param {Map<string, {model: string, effort?: string}>} map
+ * @returns {Promise<number>} how many picks it rewrote
+ */
+export async function rewriteModelUses(map) {
+  assertTestSettingsAccess();
+  const settings = readSettings();
+  const next = structuredClone(settings);
+  const target = (model) => (map.get(idOf(model).toLowerCase()) || null);
+  const tops = new Set();
+  let count = 0;
+  for (const p of userPicks(settings, (key) => key)) {
+    const to = target(p.model);
+    if (!to) continue;
+    p.rewrite(next, to); tops.add(p.top); count += 1;
+  }
+  if (isObj(next.askModels)) {
+    for (const [engine, pair] of Object.entries(next.askModels)) {
+      const to = isObj(pair) ? target(pair.model) : null;
+      if (to) { setPair(next.askModels, engine, to); tops.add('askModels'); count += 1; }
+    }
+  }
+  if (isObj(next.nightMode)) {
+    const to = target(next.nightMode.deciderModel);
+    if (to) {
+      next.nightMode.deciderModel = to.model;
+      if (to.effort) next.nightMode.deciderEffort = to.effort;
+      tops.add('nightMode'); count += 1;
+    }
+  }
+  if (isObj(next.workspaces) && isObj(next.workspaces.scan)) {
+    const to = target(next.workspaces.scan.scanModel);
+    if (to) {
+      next.workspaces.scan.scanModel = to.model;
+      if (to.effort) next.workspaces.scan.scanEffort = to.effort;
+      tops.add('workspaces'); count += 1;
+    }
+  }
+  if (!count) return 0;
+  await writeSettingsKeys(Object.fromEntries([...tops].map((top) => [top, next[top]])));
+  return count;
+}
+
+/** Rewrites, in place, every `{ model }` object under `node` whose model is a key of `map` to its target (setPair's rule);
+ *  returns how many. A stored document is a tree, the depth is a guard. */
+function rewritePicksDeep(node, map, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 12) return 0;
+  let n = 0;
+  if (!Array.isArray(node) && typeof node.model === 'string') {
+    const to = map.get(node.model.trim().toLowerCase());
+    if (to) { node.model = to.model; if (to.effort) node.effort = to.effort; n += 1; }
+  }
+  for (const v of Object.values(node)) n += rewritePicksDeep(v, map, depth + 1);
+  return n;
+}
+
+/** Stored JSON columns that carry picks: saved runs, sequence members, presets, workflow graphs. Each row's project key
+ *  (SQL; NULL for a global row: a workflow graph, a global or workspace preset) decides the legacy carve-out, as for
+ *  steps and nodes: a project that keeps the id as its own legacy custom model keeps the picks of its rows. */
+const PICK_JSON_COLUMNS = [
+  { table: 'schedules', col: 'request', project: 'project_key' },
+  { table: 'scheduled_runs', col: 'request', project: 'project_key' },
+  { table: 'run_sequence_members', col: 'request', project: '(SELECT s.project_key FROM run_sequences s WHERE s.id = run_sequence_members.sequence_id)' },
+  { table: 'run_presets', col: 'setup', project: "CASE WHEN scope_kind = 'project' THEN scope_ref END" },
+  { table: 'workflows', col: 'graph', project: 'NULL' },
+];
+
+/**
+ * Rewrites every project-level pick whose model is a key of `map` (lower-cased id → `{ model, effort? }`) to the target
+ * (the effort too, when it has one): step picks (project_config.steps), a project's own harness picks
+ * (project_config.extra.settings stepModels / utilityModels / askModels), workflow node picks and per-role picks
+ * (config_workflow_nodes), each project's Away decider (project_config.extra.nightMode), and the stored JSON of saved
+ * runs, sequence members, presets and workflow graphs. A project whose legacy customModels carries the id keeps its
+ * picks, its saved runs, sequence members and project presets included (config.mjs refsForModelId's carve-out); a global
+ * row has none. One transaction; idempotent.
+ * @param {Map<string, {model: string, effort?: string}>} map
+ * @returns {{steps:number, nodes:number, deciders:number, settings:number, saved:number}}
+ */
+export function rewriteProjectModelPicks(map) {
+  const counts = { steps: 0, nodes: 0, deciders: 0, settings: 0, saved: 0 };
+  const rows = allProjectConfigRows();
+  const targets = new Map(rows.map((r) => {
+    const legacy = new Set(r.customModels.map((m) => m.id.toLowerCase()));
+    return [r.projectKey, new Map([...map].filter(([id]) => !legacy.has(id)))];
+  }));
+  const targetsOf = (projectKey) => targets.get(projectKey) ?? map;
+  /** The JSON `text` with its picks rewritten and how many, or null when it names none of the models. */
+  const rewritten = (text, own) => {
+    const lc = String(text || '').toLowerCase();
+    if (![...own.keys()].some((id) => lc.includes(id))) return null;
+    const doc = parseJsonOr(text, null, { accept: 'object' });
+    const count = rewritePicksDeep(doc, own);
+    return count ? { json: JSON.stringify(doc), count } : null;
+  };
+  tx(() => {
+    for (const { projectKey, steps } of rows) {
+      const own = targetsOf(projectKey);
+      const inSteps = rewritePicksDeep(steps, own);
+      if (inSteps) prepare('UPDATE project_config SET steps = ? WHERE project_key = ?').run(JSON.stringify(steps), projectKey);
+      counts.steps += inSteps;
+      const extra = parseJsonOr(prepare('SELECT extra FROM project_config WHERE project_key = ?').get(projectKey)?.extra, {}, { accept: 'object' });
+      const night = extra[NIGHT_MODE_KEY];
+      const decider = isObj(night) ? own.get(idOf(night.deciderModel).toLowerCase()) : null;
+      if (decider) {
+        night.deciderModel = decider.model;
+        if (decider.effort) night.deciderEffort = decider.effort;
+        counts.deciders += 1;
+      }
+      const inSettings = rewritePicksDeep(extra[PROJECT_SETTINGS_KEY], own);
+      counts.settings += inSettings;
+      if (decider || inSettings) prepare('UPDATE project_config SET extra = ? WHERE project_key = ?').run(JSON.stringify(extra), projectKey);
+    }
+    for (const n of prepare('SELECT rowid AS rid, project_key, model, roles FROM config_workflow_nodes WHERE model IS NOT NULL OR roles IS NOT NULL').all()) {
+      const own = targetsOf(n.project_key);
+      const to = own.get(idOf(n.model).toLowerCase());
+      if (to) counts.nodes += prepare('UPDATE config_workflow_nodes SET model = ?, effort = COALESCE(?, effort) WHERE rowid = ?').run(to.model, to.effort ?? null, n.rid).changes;
+      const roles = rewritten(n.roles, own);
+      if (roles) { prepare('UPDATE config_workflow_nodes SET roles = ? WHERE rowid = ?').run(roles.json, n.rid); counts.nodes += roles.count; }
+    }
+    for (const { table, col, project } of PICK_JSON_COLUMNS) {
+      for (const r of prepare(`SELECT rowid AS rid, ${col} AS body, ${project} AS pk FROM ${table}`).all()) {
+        const saved = rewritten(r.body, targetsOf(r.pk));
+        if (saved) { prepare(`UPDATE ${table} SET ${col} = ? WHERE rowid = ?`).run(saved.json, r.rid); counts.saved += saved.count; }
+      }
+    }
+  });
+  return counts;
 }

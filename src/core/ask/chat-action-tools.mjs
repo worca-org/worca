@@ -46,7 +46,7 @@ export function chatActionToolFamily({ deps, SCHEMA, str, parseJson, UUID_RE, As
       description: 'Ask to stop a run: puts a warning card in the chat, and the run stops only when the user presses Stop run on it. A stopped run cannot be resumed; its work so far stays on its branch. An interrupted run cannot be stopped (it stays resumable). Never claim a run stopped — the card says so. Only from your own turn.',
       inputSchema: CHAT_RUN_REF },
     { name: 'send_direction',
-      description: `Send a short direction to a live or paused run when the user asks ("tell it to skip the docs"): the run reads it at its next step (a paused run when it resumes). Sent right after this call; a receipt shows it and it cannot be taken back. text: at most ${Number(deps.chatActions?.directionMaxChars) || 4000} characters. Only from your own turn.`,
+      description: `Send a short direction to a live or paused run when the user asks ("tell it to skip the docs"): the run reads it at its next step (a paused run when it resumes). Sent right after this call; a receipt shows it and it cannot be taken back; get_run_progress then shows whether it was delivered and consumed. text: at most ${Number(deps.chatActions?.directionMaxChars) || 4000} characters. Only from your own turn.`,
       inputSchema: SCHEMA.obj({ runId: CHAT_RUN_ID, pipelineId: CHAT_PIPELINE_ID, projectKey: SCHEMA.s('scope to a project'),
         workspaceId: SCHEMA.s('scope to a workspace'), text: SCHEMA.s('the direction, in the user\'s words') }, ['text']) },
     { name: 'propose_pull_request',

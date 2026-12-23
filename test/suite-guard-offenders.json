@@ -216,7 +216,6 @@
   "test/run-event-tools.test.mjs": "",
   "test/run-head.test.mjs": "",
   "test/run-log-tail.test.mjs": "",
-  "test/run-workflow-card.test.mjs": "",
   "test/script-bench-dir-cwd.test.mjs": "",
   "test/secrets-start-prime.test.mjs": "",
   "test/secrets-status-api.test.mjs": "",

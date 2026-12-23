@@ -88,9 +88,8 @@ test('the rules that were folded into one part kept the look they had', () => {
   }
   // The run page's Sessions head and the project's readiness card head are two things with two names.
   assert.deepEqual(homes('.rs-head').map(([file]) => file), ['runs/run-page-sessions.css']);
-  // The workspace-home warnings are `hint ws-home-hint warn`: their own rule now loads after the folded `.hint.warn`, so
-  // it decides their colour and must say the same amber.
-  const wsWarn = homes('.ws-home-hint.warn');
-  assert.equal(wsWarn.length, 1);
-  assert.equal(wsWarn[0][1].color, look['.hint.warn'].color);
+  // The workspace-home warnings are `hint ws-home-hint warn`: the folded `.hint.warn` decides their colour, and no rule of
+  // their own says it a second time. It has two classes, so the one-class `.ws-home-hint` cannot repaint it.
+  assert.deepEqual(homes('.ws-home-hint.warn'), []);
+  assert.deepEqual(homes('.hint.warn').map(([, rule]) => rule.color), ['var(--amber-ink-strong)']);
 });

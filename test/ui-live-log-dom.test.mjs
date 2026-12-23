@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { realMarkdown } from './helpers/chat-links-boot.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -307,4 +308,46 @@ test('a thinking record renders a collapsed row that expands per row, survives a
 
   head(rows()[0]).click();
   assert.equal(body(rows()[0]).hidden, true, 'second click collapses');
+});
+
+test('an opened thinking row renders its markdown, sanitised, and keeps raw text for search', async () => {
+  const ctx = await bootLive({ hooks: { askMarkdown: realMarkdown } });
+  const { np, r, sec, pane } = await openLogs(ctx, 'r-think-md');
+  np.onLog(r, { ...THINK, text: '**Analyzing**\n\nUse `gemini.mjs` now.\n\n<img src=x onerror="window.__pwned=1">' });
+  await settle();
+  const row = pane.querySelector('.log-thinking');
+  const text = () => row.querySelector('.log-thinking-text');
+  assert.equal(row.querySelector('.log-thinking-head').textContent, 'Thinking — Analyzing');
+  row.querySelector('.log-thinking-head').click();
+  await new Promise((res) => setTimeout(res, 50)); // the lazy bundle resolves
+  assert.equal(text().classList.contains('artifact-markdown'), true);
+  assert.equal(text().querySelector('strong').textContent, 'Analyzing');
+  assert.equal(text().querySelector('code').textContent, 'gemini.mjs');
+  assert.equal(text().querySelector('img[onerror]'), null);
+  assert.equal(ctx.window.__pwned, undefined);
+  const box = sec.querySelector('.log-search');
+  box.value = 'Analyzing';
+  box.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  await new Promise((res) => setTimeout(res, 200));
+  assert.equal(pane.querySelectorAll('.log-thinking').length, 1, 'search still matches the raw text');
+  assert.equal(pane.querySelector('.log-thinking-body').hidden, false, 'open after the repaint');
+  assert.equal(pane.querySelector('.log-thinking-text').classList.contains('artifact-markdown'), true, 'rendered again on rebuild');
+});
+
+test('a thinking row collapsed before the markdown bundle resolves stays collapsed and throws nothing', async () => {
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const slow = async () => { await gate; return realMarkdown(); };
+  const ctx = await bootLive({ hooks: { askMarkdown: slow } });
+  const { np, r, pane } = await openLogs(ctx, 'r-think-slow');
+  np.onLog(r, { ...THINK, text: '**Slow**\nbody' });
+  await settle();
+  const head = pane.querySelector('.log-thinking-head');
+  head.click();
+  assert.equal(pane.querySelector('.log-thinking-text').textContent, '**Slow**\nbody', 'plain text while loading');
+  head.click();
+  release();
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(pane.querySelector('.log-thinking-body').hidden, true);
+  assert.equal(pane.querySelector('.log-thinking-text').classList.contains('artifact-markdown'), false, 'no late render into a collapsed row');
 });

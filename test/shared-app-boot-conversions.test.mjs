@@ -104,7 +104,7 @@ const BASELINE = {
   // siblings, and ui-run-tabs-more is newer than the record they are found in: each half has its own floor.
   'test/ui-onboarding-shell-shared.test.mjs': 10,
   'test/ui-run-artifacts-shared.test.mjs': 38,
-  'test/ui-run-tabs-more-shared.test.mjs': 17,
+  'test/ui-run-tabs-more-shared.test.mjs': 16,   // of 17: the Overview's workflow card is gone, and the test of its link with it (#2056)
 };
 
 // The batches that have landed, each by its helper family. A later batch appends its entry (and its BASELINE counts).

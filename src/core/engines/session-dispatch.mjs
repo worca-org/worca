@@ -51,7 +51,9 @@ const RUN_LEVEL_FIELDS = Object.freeze(['cwd', 'mcpConfigPath', 'mcpServerGrants
   // Workflow tests 3b, Task 5 (security review M5): a Pretend try's host spawn stays one (no user settings, the try guard).
   'pluginsOff', 'runLoadsUserSettings', 'tryGuard',
   // The run log's Thinking rows: a member's reasoning reaches the host's stream (--forward-subagent-text) with its text.
-  'thinkingDisplay']);
+  'thinkingDisplay',
+  // The file variant of a sub-agent system prompt: a host carrying an oversized block files it too (the member's CLI capability).
+  'subagentPromptFile']);
 /** M5: what else a Pretend try's host keeps (only its own MCP config, its sources, Worca's extra settings). Flag-off review:
  *  an ordinary host does not take them, so a session group behaves as it did before workflow tests. */
 const TRY_HOST_FIELDS = Object.freeze(['settingSources', 'strictMcpConfig', 'extraSettings']);

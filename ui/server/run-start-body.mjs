@@ -7,10 +7,12 @@ import { selectRunEngine } from '../../src/core/engines/index.mjs';
 import { checkFolderSize } from '../../src/core/folder-copy.mjs';
 import { isValidProfileId } from '../../src/core/plugin-config.mjs';
 import { getProjectByPath, nestedInRepoMessage, normalizeProjectPath } from '../../src/core/projects.mjs';
+import { continuedRoundOf, isConflictFixText } from '../../src/core/run-rounds.mjs';
 import { checkStartTags, checkTeamTotal } from '../../src/core/run-start-checks.mjs';
 import { resolveRunEngine } from '../../src/core/settings-cascade.mjs';
 import { sourcePlaceholderTitle } from '../../src/core/sources.mjs';
 import { projectKey } from '../../src/core/store.mjs';
+import { defaultBranchRef } from '../../src/core/worktree.mjs';
 import { engineRefusalFor } from '../../src/shared/engine-switch.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
@@ -147,6 +149,23 @@ export function fallbackRunTitle(effectivePrompt, source) {
   if (source && source.type === 'plugin') return sourcePlaceholderTitle(source);
   const text = (source && (source.prompt || source.promptText || source.promptFile)) || 'task';
   return proseHead(text, 80);
+}
+
+/**
+ * The round a start by hand or from the chat continues: a conflict fix on an earlier run's head branch is that run's next
+ * round (by: 'resolve'). Only the start's headline asks for one (its title, else the prompt's first line): a spec that
+ * mentions merge conflicts further down is new work. The number is held from here, so a start that is refused gives it
+ * back (releaseRound).
+ * @returns {Promise<{pipelineId: string, round: number, request: string, by: 'resolve'}|null>}
+ */
+export async function continuedRound(body, projectDir) {
+  const firstLine = () => (typeof body.prompt === 'string' ? body.prompt : '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+  const text = (typeof body.title === 'string' && body.title.trim()) || firstLine();
+  const head = body.sameAsSource === true ? body.sourceBranch : body.featureBranch;
+  if (typeof head !== 'string' || !isConflictFixText(text)) return null;
+  // The project's default branch is shared: a run on it continues nobody.
+  const baseBranch = (await defaultBranchRef(projectDir))?.branch;
+  return continuedRoundOf({ projectKey: projectKey(projectDir), head: head.trim(), baseBranch, text });
 }
 
 // A project's stored default tags, for the key:value write rule's grandfathering; [] for a workspace or an unknown dir.

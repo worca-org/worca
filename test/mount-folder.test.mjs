@@ -96,6 +96,9 @@ test('injectedRecordsOf keeps the records of what Worca puts in a checkout, what
   const bad = [{ path: 'src', kind: 'skill' }, { path: 'report', kind: 'memory' }, { path: '.claude/skills/..', kind: 'skill' }, { path: '../x/skills', kind: 'skill' },
     { path: 'CLAUDE.md', kind: 'memory' }, { path: '.claude/skills', kind: 'skill' }, { path: '.claude/rules/worca', kind: 'skill' }, { path: 7, kind: 'skill' }, null];
   assert.deepEqual(injectedRecordsOf({ injectedPaths: { a: [...ok, ...bad], '../b': ok, '': ok, '..': ok, c: 'x' } }), { a: ok });
+  const windows = (list) => list.map((r) => ({ ...r, path: r.path.split('/').join('\\') }));
+  assert.deepEqual(injectedRecordsOf({ injectedPaths: { a: windows(ok) } }), { a: ok }, 'what an older Worca wrote on Windows reads in the `/` form');
+  assert.deepEqual(injectedRecordsOf({ injectedPaths: { a: windows(bad.filter((r) => typeof r?.path === 'string')) } }), { a: [] });
   for (const none of [null, {}, { injectedPaths: null }, { injectedPaths: 'x' }]) assert.deepEqual(injectedRecordsOf(none), {});
 });
 

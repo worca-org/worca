@@ -28,6 +28,7 @@ import { GRAPH_BUILD_PLAN_WORKFLOW } from './graph/build-plan-workflow.mjs';
 import { GRAPH_SHAPER_WORKFLOW } from './graph/shaper-workflow.mjs';
 import { SHIPPED_SEEDS } from './graph/shipped-seeds.mjs';
 import { closeOldShaperWork, oldShaperActs, oldShaperWork } from './migrations/old-shaper.mjs';
+import { backfillResolveRounds } from './migrations/resolve-rounds.mjs';
 
 let _db = null; // the singleton handle, or null when closed/never-opened
 let _txDepth = 0; // guards against re-entrant tx(): node:sqlite has no nested BEGIN
@@ -45,7 +46,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 118;
+export const SCHEMA_VERSION = 119;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -2986,6 +2987,7 @@ export function migrate(db) {
     }
     // v118 (team metrics name a signed-in person by a key, dev's v113): pipelines.started_by_source — INCREMENTAL_COLUMNS,
     // added by the hoisted repairSchemaGaps (a database dev stamped 113 has it already).
+    if (current < 119) backfillResolveRounds(db);   // v119: old conflict-resolve runs become by:'resolve' rounds (data only)
     // Every shipped workflow still in an older shipped shape takes the current one (see v41). Refresh only: the INSERTs
     // stay on their own rungs.
     if (current < SCHEMA_VERSION) for (const { graph, fingerprints } of SHIPPED_SEEDS) refreshShippedSeed(db, graph, fingerprints);

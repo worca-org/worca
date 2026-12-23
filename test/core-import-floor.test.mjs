@@ -21,14 +21,20 @@ test('finding the data folder takes nothing but node modules', () => {
   assert.deepEqual(bare.filter((name) => !name.startsWith('node:')), []);
 });
 
+test('isolating a home takes nothing but node:path, so a preload can do it before anything reads the environment', () => {
+  const { modules, bare } = importClosure('src/core/isolated-home.mjs');
+  assert.deepEqual({ modules, bare }, { modules: [], bare: ['node:path'] });
+});
+
 test('the settings and the project registry hand on the same answers, not copies of them', () => {
-  for (const name of ['defaultRoot', 'settingsFile', 'getWorcaRoot']) assert.equal(settings[name], home[name], name);
+  for (const name of ['defaultRoot', 'settingsFile', 'getWorcaRoot', 'homeGuarded']) assert.equal(settings[name], home[name], name);
   assert.equal(projects.worcaHome, home.worcaHome);
 });
 
 test('the root is read fresh, and a settings file of an odd shape reads as no root', (t) => {
-  const { HOME } = process.env;
-  t.after(() => { if (HOME === undefined) delete process.env.HOME; else process.env.HOME = HOME; });
+  const { HOME, WORCA_SETTINGS_FILE } = process.env;
+  t.after(() => { for (const [k, v] of Object.entries({ HOME, WORCA_SETTINGS_FILE })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  delete process.env.WORCA_SETTINGS_FILE;   // it outranks HOME, and this test writes the file
   process.env.HOME = tmpDir('worca-cc-floor-');
   assert.equal(home.getWorcaRoot(), '', 'no file');
   mkdirSync(dirname(home.settingsFile()), { recursive: true });

@@ -33,6 +33,7 @@ import { checkRunOverlay, overlayWorkflowRefusal, parseRunOverlay } from '../../
 import { planAtStart } from '../../src/core/run-plan-start.mjs';
 import { presetRefusals } from '../../src/core/run-presets-check.mjs';
 import { readPreset } from '../../src/core/run-presets-store.mjs';
+import { releaseRound } from '../../src/core/run-rounds.mjs';
 import { checkBudget, checkGuardrailSet } from '../../src/core/run-start-checks.mjs';
 import { runExecEnvOpts } from '../../src/core/settings-cascade.mjs';
 import { isNoProjectWorkDir, projectKey } from '../../src/core/store.mjs';
@@ -45,7 +46,9 @@ import { setupFromBody } from '../../src/shared/run-presets.mjs';
 import { normaliseLabels } from '../../src/shared/run-labels.mjs';
 import { normaliseTags } from '../../src/shared/run-tags.mjs';
 import { errorResponse } from '../routes/http.mjs';
-import { answer, bad, earlyStartRefusal, fallbackRunTitle, normalizeRunSource, runEngineOpts, storedDefaultTags } from './run-start-body.mjs';
+import {
+  answer, bad, continuedRound, earlyStartRefusal, fallbackRunTitle, normalizeRunSource, runEngineOpts, storedDefaultTags,
+} from './run-start-body.mjs';
 import { createRunTargets } from './run-start-targets.mjs';
 
 const objectOr = (v) => (v && typeof v === 'object' ? v : null);
@@ -106,16 +109,20 @@ const targets = createRunTargets(ctx);
 async function startRun(body, origin) {
   // B2: a draining server starts nothing new (the scan arm and the scheduler come through here too).
   if (ctx.DRAIN.on) return answer(503, ctx.DRAIN_REFUSAL);
-  let start = null;
+  let start = null, started = false;
   try {
     start = await readStart(body || {}, origin);
     if (start.status) return start;
     const made = await (start.noProject ? targets.withoutProject : start.hasWorkspace ? targets.inWorkspace : targets.inProject)(start);
-    return made.orch ? await goLive(start, made) : made;
+    const out = made.orch ? await goLive(start, made) : made;
+    started = out.status < 300;
+    return out;
   } catch (err) {
     return errorResponse(err);
   } finally {
     start?.releaseScope?.();   // the run is registered by now, or there is none
+    // A refused conflict fix gives its round number back, so the next start does not skip it.
+    if (!started && start?.continued) releaseRound(start.continued.pipelineId, start.continued.round);
   }
 }
 
@@ -489,7 +496,12 @@ async function readStart(body, origin) {
   // #620 Resolve in a pipeline: the run it resolves.
   const resolveOf = typeof objectOr(origin.resolveOf)?.runId === 'string' ? origin.resolveOf : null;
   // A round of an earlier run (Ask for changes → Start round n, or a Watch PR fix run).
-  const roundOf = typeof objectOr(origin.roundOf)?.pipelineId === 'string' ? origin.roundOf : null;
+  const givenRound = typeof objectOr(origin.roundOf)?.pipelineId === 'string' ? origin.roundOf : null;
+  // A conflict fix a person or the chat starts on an earlier run's head branch is that run's next round too.
+  const continues = execProjectDir && !givenRound && !resolveOf && !sched && !internal?.ticket?.resumePipelineId && typeof body.rerunOf !== 'string'
+    && !origin.automation && !origin.prWatchRunId && startedBy !== 'pr-watch' && !workflowTest && !scanTarget && !memoryScope;
+  const continued = continues ? await continuedRound(body, execProjectDir) : null;
+  const roundOf = givenRound || continued;
   // A requirements start's ticket (Report back).
   const reportTo = typeof objectOr(origin.reportTo)?.plugin === 'string' && typeof origin.reportTo.taskId === 'string' ? origin.reportTo : null;
   // Run on the source branch (explicit flag — never inferred from feature === source): the run
@@ -497,7 +509,7 @@ async function readStart(body, origin) {
   // A Workspace scan or a memory defragment lands no work: the flag does not apply there.
   const sameAsSource = body.sameAsSource === true && !scanTarget && !memoryScope;
   // PR when the run finishes: these runs never open one through the finisher (src/shared/pr-auto.mjs PR_EXEMPT); a test try never does.
-  const prExempt = workflowTest ? 'workflow-test' : origin.automation ? 'automation' : origin.prWatchRunId || origin.startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : roundOf ? 'round' : scanTarget || memoryScope || capabilitiesOf(workflowId).runsAlone ? 'no-work' : sameAsSource ? 'same-as-source' : null;
+  const prExempt = workflowTest ? 'workflow-test' : origin.automation ? 'automation' : origin.prWatchRunId || origin.startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : givenRound ? 'round' : scanTarget || memoryScope || capabilitiesOf(workflowId).runsAlone ? 'no-work' : sameAsSource ? 'same-as-source' : null;
   // Smart run naming: a title that was given is kept (typed, or suggested on the form); read at start and at fire time.
   const smartNamingOn = flagEnabled('smartRunNaming');
   const titleLocked = (smartNamingOn && typeof body.title === 'string' && !!body.title.trim()) || !!planStart.plan;   // D9: a plan's title is kept
@@ -525,7 +537,7 @@ async function readStart(body, origin) {
     presetOwner, askLink, sched, budget, runId, planStart, title, extras, effectivePrompt, effectiveSource, attachedRequirements, mock,
     workflowId, guardrailsId, guardrailsNote, runEngine, execEnv: execEnvShape.opts, runOverlay, mcpOptOutList: optOut.list, memoryScope,
     noMemory, startPair, bodyHumanInLoop, nightMode, tagExempt, labels, reportTo, branch, titleLocked, prBody, prExempt, syncBody,
-    syncAllowed,
+    syncAllowed, continued,
   };
 }
 
@@ -621,6 +633,7 @@ function launchEntry(entry, start, { onClaimLost = null } = {}) {
       entry.status = 'error';
       entry.events.push(event);
       ctx.broadcastFor(entry, event);   // a tab would upsert a phantom run from this runId (app.js handleServerMessage)
+      ctx.resolvePending(entry, { reason: 'error' });   // an ended run is asked nothing (#1659)
       ctx.syncKeepAwake();
     })
     .finally(() => {

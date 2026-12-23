@@ -696,3 +696,31 @@ test('base-not-fetched reads as words: a ref, a base holding a slash, no ref; ot
   const line = runModel({ status: 'done', pr: ghPr(), watch: { status: 'needs-person', reason: 'base-not-fetched:upstream/dev', fixRuns: 0 } }).line;
   assert.match(line, /base commit is not in upstream\/dev/);
 });
+
+test('a git run with nothingChanged reads Done · Nothing changed; a folder run keeps its words', () => {
+  const git = runModel({ status: 'done', nothingChanged: true, branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS);
+  assert.equal(git.line, 'Done · Nothing changed');
+  assert.equal(runModel({ status: 'done', branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS).line, 'Done');
+  const folder = runModel({ status: 'done', nothingChanged: true, workMode: 'folder', changes: { counts: { added: 0, modified: 0, deleted: 0 } } }, OPTS);
+  assert.equal(folder.line, 'Finished · no files changed');
+});
+
+test('group: a sequence the server stopped at a settled run reads stopped, with no ship; skipped, middle and growth cases keep today\'s model', () => {
+  const halted = groupModel({ kind: 'sequence', members: [DONE, { ...DONE, stopHere: true }] }, OPTS);
+  assert.equal(halted.state, 'stopped');
+  assert.equal(halted.current, halted.members[1]);
+  assert.equal(halted.actions.includes('ship'), false);
+  assert.equal(halted.line, 'Stopped at run 2 of 2');
+  const skipped = groupModel({ kind: 'sequence', members: [DONE, { ...DONE, skipped: true }] }, OPTS);
+  assert.equal(skipped.state, 'ready');
+  const mid = groupModel({ kind: 'sequence', members: [{ ...DONE, stopHere: true }, { ticket: { status: 'scheduled', after: { index: 1 } } }] }, OPTS);
+  assert.equal(mid.state, 'waiting');
+  assert.equal(mid.current, mid.members[1]);
+  const one = groupModel({ kind: 'sequence', members: [{ ...DONE, stopHere: true }] }, OPTS);
+  assert.deepEqual([one.state, one.line], ['stopped', 'Stopped at run 1 of 1']);
+  const opens = groupModel({ kind: 'sequence', pr: { opensItself: true }, members: [DONE, { ...DONE, stopHere: true }] }, OPTS);
+  assert.equal(opens.state, 'stopped');
+  // A failed member flagged stopHere stays failed: the flag is only the last alternative.
+  const failed = groupModel({ kind: 'sequence', members: [DONE, { ...R({ status: 'error', steps: [row('n_review', 'error')] }), stopHere: true }] }, OPTS);
+  assert.deepEqual([failed.state, failed.line], ['failed', 'Run 2 of 2 · failed']);
+});

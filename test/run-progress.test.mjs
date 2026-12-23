@@ -435,6 +435,9 @@ test('small helpers: ordinal, progressWidth, progressTone, askWhat, constants', 
       assert.equal(progressTone(null), 'blue');
       assert.equal(progressTone({ status: 'running' }), 'blue');
       assert.equal(progressTone({ status: 'running', pendingQuestion: {} }), 'amber');
+      assert.equal(progressTone({ status: 'done', pendingQuestion: {} }), 'green', 'an ended status is final: a leftover question is not read');
+      assert.equal(progressTone({ status: 'stopped', pendingQuestion: {} }), 'red');
+      assert.equal(progressTone({ status: 'error', pendingQuestion: {} }), 'red');
     } },
     { name: 'askWhat', run: () => {
       assert.equal(askWhat(null), '');

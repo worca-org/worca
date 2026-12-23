@@ -33,7 +33,7 @@ const ALWAYS = ['list_projects', 'list_branches', 'list_workflows', 'list_runs',
   'propose_workflow', 'read_attachment',
   'list_diff_comments', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment',
   'open_worktree', 'list_worktrees', 'remove_worktree', 'git',
-  'list_run_artifacts', 'read_run_artifact', 'get_run_progress',
+  'list_run_artifacts', 'read_run_artifact', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline',
   'get_team_metrics', 'list_team_metrics_runs', 'push_team_metrics', 'propose_metrics_change',
   'get_team_policy', 'propose_policy_change',
   'get_away_mode', 'set_away_now', 'set_run_away_mode', 'propose_away_mode_change',
@@ -177,7 +177,7 @@ test('without a list the core tools are all there is: no family tool is listed o
   for (const list of [undefined, null, []]) {
     const core = joined(list);
     assert.deepEqual(names(core), ['list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff', 'track_run',
-      'propose_run', 'propose_workflow', 'read_attachment', 'list_run_artifacts', 'read_run_artifact', 'get_run_progress']);
+      'propose_run', 'propose_workflow', 'read_attachment', 'list_run_artifacts', 'read_run_artifact']);
     assert.equal(await refusal(core, 'list_memory'), 'unknown tool: list_memory');
   }
 });
@@ -185,7 +185,7 @@ test('without a list the core tools are all there is: no family tool is listed o
 test('a list may name the places of the core groups; a group it leaves out comes first', () => {
   const one = () => ({ defs: [def('one')], handlers: { one: async () => 1 } });
   const two = () => ({ defs: [def('two')], handlers: { two: async () => 2 } });
-  const runFiles = ['list_run_artifacts', 'read_run_artifact', 'get_run_progress'];
+  const runFiles = ['list_run_artifacts', 'read_run_artifact'];
   const main = names(joined([])).filter((n) => !runFiles.includes(n));
   assert.deepEqual(names(joined([one, two])), [...main, ...runFiles, 'one', 'two']);
   assert.deepEqual(names(joined(['runFiles', one, 'main', two])), [...runFiles, 'one', ...main, 'two']);

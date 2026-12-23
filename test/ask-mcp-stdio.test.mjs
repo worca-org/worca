@@ -125,6 +125,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   const [project] = await addProject({ name: 'mcpdemo', path: projectDir });
   const seeded = await seedPipeline(projectDir, { title: 'Seeded', status: 'done', prompt: 'seed prompt' });
   await writeFile(join(seeded.dir, 'diff-patch.patch'), 'diff --git a/a.txt b/a.txt\n+++ b/a.txt\n+hello\n', 'utf8');
+  await writeFile(join(seeded.dir, 'live-log.ndjson'), '{"ts":"2026-01-01T00:00:01Z","source":"planner","level":"info","text":"I read the code"}\n', 'utf8');
   const thread = createThread();
   updateThread(thread.id, { context: { pinned: true, projectKey: project.key } });
   const msg = appendMessage(thread.id, { role: 'user', text: 'x' });
@@ -144,17 +145,18 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
     { jsonrpc: '2.0', id: 8, method: 'foo/bar' },
     { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'propose_workflow', arguments: { projectKey: project.key, shape: { name: 'Two step', taskKind: 'plan-complete-small', stages: [{ agent: 'implementer' }] } } } },
     { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'list_memory', arguments: {} } },
+    { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'get_run_logs', arguments: { runId: seeded.id } } },
   ];
   // argv wins over env: env points at a bogus base, argv at the real one
   const r = await runChild(['--home', home, '--thread', thread.id], calls, { env: { WORCA_HOME: '/nonexistent/base', WORCA_ASK_THREAD_ID: other.id, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '', WORCA_ASK_TABS: '', ASK_TABS_TOKEN: '', WORCA_ASK_WIDGETS: '', WORCA_ASK_TURN: '' } });   // a shell's WORCA_ASK_WEB / command or tab bridge / widget switch must not grow the pin
   assert.equal(r.code, 0, `exit 0 (stderr: ${r.err})`);
   const msgs = r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  assert.deepEqual(msgs.map((m) => m.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(msgs.map((m) => m.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.equal(msgs[0].result.protocolVersion, '2025-11-25');
   assert.deepEqual(msgs[1].result.tools.map((t) => t.name), ['list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff', 'track_run', 'propose_run', 'propose_workflow', 'propose_scope_switch', 'read_attachment',
     'list_diff_comments', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment',
     'open_worktree', 'list_worktrees', 'remove_worktree', 'git',
-    'list_run_artifacts', 'read_run_artifact', 'get_run_progress',
+    'list_run_artifacts', 'read_run_artifact', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline',
     'get_team_metrics', 'list_team_metrics_runs', 'push_team_metrics', 'propose_metrics_change',
     'get_team_policy', 'propose_policy_change', 'get_away_mode', 'set_away_now', 'set_run_away_mode', 'propose_away_mode_change',
     'list_memory', 'read_memory', 'remember', 'forget',
@@ -184,6 +186,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   const proposal = JSON.parse(msgs[6].result.content[0].text);
   assert.equal(proposal.ok, true);
   assert.equal(proposal.card.projectKey, project.key);
+  assert.match(JSON.parse(msgs[11].result.content[0].text).text, /\[planner\] I read the code/, 'the child brings the readers of the run log');
   assert.deepEqual(msgs[7].result, { content: [{ type: 'text', text: 'error: get_run: run not found' }], isError: true });
   assert.equal(msgs[8].error.code, -32601);
   const wf = JSON.parse(msgs[9].result.content[0].text);

@@ -113,6 +113,7 @@ test('lastRunLine: Fri, Dec 4 at 17:00, finished in 18 min; Today at 02:00, fini
   assert.equal(lastRunLine({ at: at(L(11, 2)), outcome: 'stopped' }, now, tz), 'Today at 02:00, was stopped');
   assert.equal(lastRunLine({ at: at(L(11, 2)), outcome: 'running' }, now, tz), 'Today at 02:00, is running');
   assert.equal(lastRunLine({ at: at(L(11, 2)), outcome: 'paused' }, now, tz), 'Today at 02:00, is paused');
+  assert.equal(lastRunLine({ at: at(L(11, 2)), outcome: 'interrupted' }, now, tz), 'Today at 02:00, was interrupted');
   assert.equal(lastRunLine({ at: at(L(11, 2)), outcome: 'failed' }, now, tz), 'Today at 02:00, could not start');
   assert.equal(lastRunLine(null, now, tz), '');
 });
@@ -125,6 +126,7 @@ test('outcomeWords: every outcome, resolved missed is muted, Started late by you
   assert.deepEqual(o({ outcome: 'failed' }), { text: 'Could not start', tone: 'red' });
   assert.deepEqual(o({ outcome: 'stopped' }), { text: 'Stopped', tone: 'muted' });
   assert.deepEqual(o({ outcome: 'paused' }), { text: 'Paused', tone: 'amber' });
+  assert.deepEqual(o({ outcome: 'interrupted' }), { text: 'Interrupted', tone: 'amber' });
   assert.deepEqual(o({ outcome: 'running' }), { text: 'Running now', tone: 'ink' });
   assert.deepEqual(o({ outcome: 'gone' }), { text: 'Started', tone: 'muted' });
   assert.deepEqual(o({ outcome: 'skipped' }), { text: 'Skipped', tone: 'muted' });

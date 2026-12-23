@@ -29,6 +29,7 @@ import {
   updatePipelineTitle, appendAudit, appendAuditById, writeState, writeClarify, readPipelineExtras, pipelineRowStamp,
 } from './runs/run-record.mjs';
 import { slugify } from '../shared/slug.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
 import { recordArtifact } from './runs/artifact-index.mjs';
 import {
   claimPipelineOwnership, touchHeartbeat, clearPipelineOwnership, HEARTBEAT_INTERVAL_MS, claimPausedForStop,
@@ -1195,7 +1196,8 @@ export class RunHarness extends EventEmitter {
   /** Abort the run; marks state stopped and kills any child via the signal. `by` = who
    *  asked (identity.mjs actor), recorded as state.lastAction before the status event. */
   stop(by = null) {
-    if (this.state.status === 'done' || this.state.status === 'stopped') return;
+    // An ended run is final (#1659): a late stop (a mailbox command, Ctrl+C) during its teardown changes nothing.
+    if (ENDED_SET.has(this.state.status)) return;
     this._recordAction('stop', by);
     this._setStatus('stopped');
     // No inbox summary here: stop() only REQUESTS the abort. The run loop then
@@ -1800,6 +1802,9 @@ export class RunHarness extends EventEmitter {
         await this._assembleContext(resolvedSkills);
       } else {
         await this._resolveSkillsLegacy();     // skills registry §4.3: the mount needs only pipeline.dir
+        // Legacy runs have no assembly, which is where detached mode records the run's capabilities. The
+        // spawn capability (the file variant of the memory block) still has to be probed here.
+        await this._recordCapabilities();
       }
       this._checkAbort();
       // 3f) Agent memory: mount the store twice — the read-only rules copy into
@@ -1830,6 +1835,7 @@ export class RunHarness extends EventEmitter {
       if (dispatched === 'paused') return await this._completePaused();
       if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
+      this._checkAbort();   // a stop during it is final: 'done' is never written over it (#1659)
 
       // 9) Done.
       return await this._finishDone();
@@ -2051,6 +2057,7 @@ export class RunHarness extends EventEmitter {
         if (rp.manifest) rp.manifest = manifestWithoutEngines(rp.manifest);
         if (this.state.stepper) this.state.stepper = manifestWithoutEngines(this.state.stepper);
       }
+      this._checkAbort();   // a stop during the setup above is final: no 'running' follows it (#1493)
       this.state.resumePoint = runningPoint(rp);
       this._setStatus('running');
       await this._persist();
@@ -2128,6 +2135,8 @@ export class RunHarness extends EventEmitter {
         // Skills registry §4.3: a legacy run has no assembly, so its set skills are re-resolved and
         // the mount rebuilt here (the detached re-assembly above does both inside _assembleContext).
         await this._resolveSkillsLegacy({ resume: true });
+        // Same reason as a fresh legacy run: the spawn capability is probed even without an assembly.
+        await this._recordCapabilities();
       }
 
       // Agent memory on resume (§5): capture what the interrupted execution wrote, then mount
@@ -2142,6 +2151,7 @@ export class RunHarness extends EventEmitter {
       if (dispatched === 'paused') return await this._completePaused();
       if (dispatched === 'stopped') return await this._settleStopped();
       await this._finalizeWorkspaceScan();   // Workspace scan workflows only (wf_workspace_scan, wf_workspace_resynth): create/update the workspace (D6)
+      this._checkAbort();   // a stop during it is final: 'done' is never written over it (#1659)
 
       return await this._finishDone();
     } catch (err) {
@@ -2219,6 +2229,8 @@ export class RunHarness extends EventEmitter {
     // No row yet (topology, preflight, tool detection): the LAUNCH site. Its only
     // enactable verdict is a terminal error — there is nothing to resume into.
     else if (launch) this._launchVerdict(err);
+    // A stop that landed while the failure was being paused is final: 'error' is never written over it (#1659).
+    if (this.state.status === 'stopped') return await this._settleStopped();
     this._setStatus('error');
     await this._finalizeDirections();   // report an unread inbox on every terminal outcome
     const message = err?.message || String(err);
@@ -3594,8 +3606,14 @@ export class RunHarness extends EventEmitter {
    * unprobed.
    */
   async _recordCapabilities() {
-    if (!this.runRoot) return;
+    // The sub-agent-prompt-file capability is a property of the SPAWN, not of the manifest: it gates
+    // whether an oversized memory block is filed instead of riding the command line, so it must be
+    // probed in every run-root mode. Legacy run-root mode has no run root to write (this.runRoot is
+    // null), and before this it skipped the whole method — leaving a Windows legacy run carrying the
+    // block inline, the exact population the argv bug hit. Assigned before the manifest-only writes.
     if (this.claude.mock) {
+      this._subagentPromptFile = false;
+      if (!this.runRoot) return;
       await updateRunManifest(this.runRoot, {
         capabilities: { mcpGrants: MCP_GRANT_MODE, mcpConfig: null, version: null, probed: false },
       });
@@ -3604,12 +3622,17 @@ export class RunHarness extends EventEmitter {
     // The probe asks the `claude` binary: a run none of whose steps is on Claude Code spawns no claude (and
     // this.claude.bin is another engine's binary), so its MCP config is never dropped on what claude says.
     if (!this._harnessPlan().engines.includes('claude')) {
+      this._subagentPromptFile = false;
+      if (!this.runRoot) return;
       await updateRunManifest(this.runRoot, {
         capabilities: { mcpGrants: MCP_GRANT_MODE, mcpConfig: null, version: null, probed: false, engine: this.claude.engine },
       });
       return;
     }
     const caps = await this._claudeCaps();
+    // The file variant of a sub-agent system prompt: a large memory block rides a file only on a CLI that reads it.
+    this._subagentPromptFile = caps.subagentPromptFile === true;
+    if (!this.runRoot) return;     // legacy run-root mode: no manifest to write, but the spawn capability is set
     // Workflow tests 3a (D56): a try's hook answers with a structured deny only on a CLI known to read it.
     if (this.opts.workflowTest === true) this._tryGuardStructured = tryProfileOf(this).readsStructuredDeny(caps.version);
     // The run log's Thinking rows: a pipeline spawn asks for the reasoning's text, on a CLI that takes the flag.
@@ -6526,6 +6549,8 @@ export class RunHarness extends EventEmitter {
     // builds a new orchestrator, so this one never dispatches again).
     this._mcpClosed = true;
     await this._mcpTail;
+    // A stop is final (#1659): one that landed while the pause was unwinding is never written over with 'paused'.
+    if (this.state.status === 'stopped') return await this._settleStopped();
     // D7: a pause that landed BEFORE run()'s setup finished (a converted setup failure,
     // or a user pause racing one — run()'s pause branch catches a plain error while
     // 'pausing') must replay that setup on resume; a completed setup never leaves a
@@ -6575,6 +6600,9 @@ export class RunHarness extends EventEmitter {
       this._pauseToken ||= randomUUID();
     }
     this._setStatus('paused');
+    // A stop can land in any await below (the control mailbox timer runs until the run's finally), so this is checked
+    // again before the pause is written and before it is announced. Not once another harness has taken the row over.
+    const stopped = () => this.state.status === 'stopped' && !this._rowHandedOff();
     await this._parkExecEnv();   // remote: sync, then the sandbox waits (held) for a resume
     const consequences = pauseConsequences(this.pauseReason);
     // An error pause: the failed step's notes exist only in the writable copy (it threw before its own sync), and an
@@ -6585,7 +6613,10 @@ export class RunHarness extends EventEmitter {
       await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
       this._memoryFrame(before);
     }
+    if (stopped()) return await this._settleStopped();
     const persisted = await this._persist();
+    // Before the handoff is latched: the row just written may already say stopped, and a latched harness writes no more.
+    if (stopped()) return await this._settleStopped();
     // From here a resume may build a new harness on this row: a late write from this one (the run
     // title outlives a pause) checks the row is still its own first (_rowHandedOff). Only once the
     // row carries this pause's token: a failed write left the row running, and a point-less pause
@@ -6603,7 +6634,8 @@ export class RunHarness extends EventEmitter {
     // artifact the retired error path produced. Never throws (spec §7.5).
     // No memory sync here: it ran before the row became resumable (above).
     if (consequences.stagesResults) await this._buildResults({ stage: true, syncMemory: false });
-    if (consequences.reportsToSource) await this._reportToSource();
+    if (consequences.reportsToSource && !stopped()) await this._reportToSource();
+    if (stopped()) return await this._settleStopped();
     const payload = {
       status: 'paused',
       pipelineDir: this.pipeline.dir,

@@ -22,7 +22,7 @@ import {
   stripClaudeMdFence, removeRunMcpConfig, RETAIN_REASONS, rescueModifiedMounts, removeInjectedPaths,
   updateRunManifest, removeRunScratch, scanStrayEntries, copyRunManifestTo, rmGuarded, appendRunManifestWarnings,
 } from './run-manifest.mjs';
-import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
+import { writesProjectOf, nothingChangedOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { removeWorktree, snapshotWorktreePatch, deleteBranchIfAt } from './worktree.mjs';
 import { removingWorktreesIn } from './worktree-registry.mjs';
 import { tryProfileOf } from './workflow-tests/try-profile.mjs';
@@ -276,6 +276,7 @@ export async function teardownRunRoot(host) {
   if (host.runRootMode !== 'detached') {
     if (host.isWorkspace) await host._teardownWorktreeAll();
     else await host._teardownWorktree();
+    if (noteNothingChanged(host)) await host._persist();
     return;
   }
   // The agents make worktrees of any member's repository anywhere below the run root, the scratch folder included.
@@ -394,7 +395,22 @@ async function teardownDetached(host) {
       }
     }
   }
+  noteNothingChanged(host);
   await host._persist();
+}
+
+/**
+ * Record `state.nothingChanged` on a done run that had a build step and delivered nothing: every branch record the teardown
+ * just wrote says so (nothingChangedOf). A fact beside the status, which it never changes; a Run after and a run sequence
+ * read it. The caller persists it.
+ * @returns {boolean} true when the run was noted
+ */
+function noteNothingChanged(host) {
+  if (host.state.status !== 'done') return false;
+  const records = host.isWorkspace ? Object.values(host.state.branches || {}) : [host.state.branch];
+  if (!nothingChangedOf({ manifest: host.state.stepper, workMode: host.workMode, scan: host._isWorkspaceScan(), records })) return false;
+  host.state.nothingChanged = true;
+  return true;
 }
 
 /**

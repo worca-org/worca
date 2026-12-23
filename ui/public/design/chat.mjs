@@ -333,7 +333,10 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
     unpin(p.id, p.path);
     paintPins();
   }
-  function paintPoint() { pointBtn.setAttribute('aria-pressed', String(pointing)); }
+  function paintPoint() {
+    pointBtn.setAttribute('aria-pressed', String(pointing));
+    pointBtn.classList.toggle('is-picked', pointing);
+  }
   pointBtn.addEventListener('click', () => {
     pointing = !pointing;
     paintPoint();

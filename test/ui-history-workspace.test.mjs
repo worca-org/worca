@@ -208,3 +208,17 @@ test('detail: a kept workspace branch still paints source → feature with a cop
   assert.equal(doc.querySelector('#hist-detail .hd-branch-name').textContent, 'worca-cc/kept-w2');
   assert.equal(doc.querySelector('#hist-detail .hd-base').textContent, 'main →');
 });
+
+test('detail: a run that changed nothing leaves the branch row empty (the state line says it once)', async () => {
+  const detail = { ...PIPELINE_DETAIL, state: { ...PIPELINE_DETAIL.state, target: 'workspace', nothingChanged: true,
+    branch: { source: 'main', feature: 'worca-cc/kept-w2', sameAsSource: true } } };
+  const { window, showDetail, settle } = await boot({
+    fetchHandler: (u) => (/\/api\/workspaces\/.+\/runs\/w2$/.test(u)
+      ? Promise.resolve({ ok: true, status: 200, json: async () => detail }) : null),
+  });
+  showDetail(WKS_KEY, 'w2');
+  await settle(6);
+  const base = window.document.querySelector('#hist-detail .hd-base');
+  assert.equal(base.hidden, true);
+  assert.doesNotMatch(base.textContent, /Nothing changed/);
+});

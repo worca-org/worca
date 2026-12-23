@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSystemPrompt, _runOptsForTests as runOpts } from '../src/core/phases.mjs';
-import { buildClaudeArgs, memoryDirsFromPrompt } from '../src/core/claude-runner.mjs';
+import { buildClaudeArgs, memoryDirsFromPrompt, planClaudeInvocation } from '../src/core/claude-runner.mjs';
 
 const BLOCK = '## Worca memory\nintro\nGlobal — /m/global:\n';
 
@@ -71,4 +71,27 @@ test('buildClaudeArgs: the block rides --append-subagent-system-prompt by exact 
   assert.equal(args[args.indexOf('--append-subagent-system-prompt') + 1], BLOCK);
   assert.deepEqual(buildClaudeArgs(base), buildClaudeArgs({ ...base, appendSubagentSystemPrompt: undefined }));
   assert.ok(!buildClaudeArgs(base).includes('--append-subagent-system-prompt'));
+});
+
+test('runOpts: the memory block is staged to a file only when the CLI can read it', () => {
+  const base = { projectDir: '/w', claudeOpts: {}, node: { key: 'planner', tools: [] } };
+  const call = { role: 'planner', prompt: 'p', systemPrompt: 's', allowedTools: ['Read'] };
+  const withFlag = runOpts({ ...base, memoryBlock: BLOCK, subagentPromptFile: true }, call);
+  assert.equal(withFlag.subagentPromptFile, true);
+  const without = runOpts({ ...base, memoryBlock: BLOCK }, call);
+  assert.equal('subagentPromptFile' in without, false, 'a ctx without the capability carries no field: every other run is unchanged');
+  // A small block without the capability keeps today's inline argv byte-for-byte.
+  const smallPlan = planClaudeInvocation({ ...without, permissionMode: 'acceptEdits' }, { dir: '/stage' });
+  assert.equal(smallPlan.staged, false);
+  assert.ok(smallPlan.args.includes('--append-subagent-system-prompt'));
+  assert.ok(!smallPlan.args.includes('--append-subagent-system-prompt-file'));
+  // The path closes: an oversized block + the capability rides a file instead of the command line.
+  const BIG = 'x'.repeat(40_000);
+  const opts = runOpts({ ...base, memoryBlock: BIG, subagentPromptFile: true }, call);
+  const plan = planClaudeInvocation({ ...opts }, { dir: '/stage' });
+  assert.equal(plan.staged, true);
+  assert.ok(plan.args.includes('--append-subagent-system-prompt-file'));
+  assert.ok(!plan.args.includes('--append-subagent-system-prompt'));
+  const filed = plan.files.find((f) => f.path.endsWith('subagent-system-prompt.md'));
+  assert.equal(filed.content, BIG, 'the block rides the file byte-for-byte');
 });

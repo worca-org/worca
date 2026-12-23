@@ -76,10 +76,23 @@ export function isThinkingRec(rec) {
   return rec?.kind === THINKING_KIND && rec.level !== 'artifact';
 }
 
-/** The first non-blank line of a reasoning text, trimmed and clipped to `max` characters with a trailing `…`. */
+/** One line of markdown as plain words: the block marker (`#`, `>`, bullet, `1.`) and the inline markers
+ *  (`**x**`, `__x__`, `` `x` ``, and `*x*` / `_x_` only at a word edge) dropped. A rule line (`---`) is ''. */
+export function plainMarkdownLine(line) {
+  let s = String(line ?? '').trim();
+  if (/^[-*_=#]+$/.test(s)) return '';
+  s = s.replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)/, '');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/`([^`]+)`/g, '$1');
+  s = s.replace(/(^|[^\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])/g, '$1$2');
+  s = s.replace(/(^|[^\w])_([^_\s](?:[^_]*[^_\s])?)_(?![\w])/g, '$1$2');
+  return s.trim();
+}
+
+/** The first line of a reasoning text that has words, markdown markers stripped, clipped to `max` characters with a trailing `…`. */
 export function thinkingExcerpt(text, max = 120) {
   if (typeof text !== 'string') return '';
-  const first = text.split('\n').map((l) => l.trim()).find(Boolean) || '';
+  let first = '';
+  for (const l of text.split('\n')) { first = plainMarkdownLine(l); if (first) break; }
   return first.length > max ? `${first.slice(0, max)}…` : first;
 }
 

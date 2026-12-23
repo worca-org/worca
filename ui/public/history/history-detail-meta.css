@@ -3,10 +3,8 @@
    classes its own two colours (`.hd-diff .diff-add|.diff-del`, history-detail-diff-tab.css). */
 .diff-add{color:var(--green-ink);}
 .diff-del{color:var(--red-ink);}
-/* Project / run kind chips (Projects, any way): one look everywhere (runs list heads, run meta, Projects, scope).
+/* Project / run kind chips (Projects, any way): the colour of each kind; the chip itself is design-system/badges.css.
    Modifiers stay scoped to .kind-chip: bare .kind / .kind-* belong to .team-chip, the Ask card and the artifact viewer. */
-.kind-chip{display:inline-flex;align-items:center;height:18px;gap:4px;padding:0 6px;flex:none;border:0;
-  background:var(--field);color:var(--ink-2);white-space:nowrap;vertical-align:middle;}   /* corners and type: the one chip rule (:is(.badge,…)) */
 .kind-chip.kind-git{background:var(--blue-bg);color:var(--blue-ink-strong);}
 .kind-chip.kind-folder{background:var(--teal-bg);color:var(--teal-ink-strong);}
 .kind-chip.kind-none{background:var(--slate-bg);color:var(--slate-ink);}

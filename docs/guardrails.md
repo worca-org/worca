@@ -309,7 +309,16 @@ not seen; the fixed keys and hooks have no such window. `http.sslCAInfo` is left
   its source has no protected side to check, so a rename below git's 50%
   similarity threshold, a plain copy, or credential lines an agent pasted into
   a harmless file arrive as an ordinary add under a name no pattern matches.
-  Redaction (`src/core/ask/redact.mjs`) is the second line for those. Per-turn `--max-turns` and
+  Redaction (`src/core/ask/redact.mjs`) is the second line for those.
+  **What the log tools return.** `get_run_logs`, `get_step_transcript` and
+  `get_run_timeline` read one file of the run folder, `live-log.ndjson` (the
+  Logs tab), opened through the same link-refusing reader as the artifacts. It
+  holds what the agents said, their reasoning and a one-line description of each
+  tool call and whether it worked; it does not hold tool output, a call's full
+  input or the prompt. Each record is stripped of terminal escapes and redacted by
+  pattern before any page is cut, and continuation lines are indented so a message
+  cannot forge a log line. A secret no pattern knows, or one split across two
+  records, is not removed. Per-turn `--max-turns` and
   `--max-budget-usd` caps are configurable in Settings → Chat.
   **Chat worktrees.** The assistant can open read-only **detached** git checkouts of
   any registered project ref (or a run's feature branch) under
@@ -320,6 +329,19 @@ not seen; the fixed keys and hooks have no such window. `http.sslCAInfo` is left
   chat checkout can never block a pipeline run. They are the assistant's only view
   into a repository: the native `Read`/`Grep`/`Glob` tools see the checkout as
   files, and the `git` tool serves history, diffs and search.
+  **Freeing an idle chat checkout at the limit.** The 15-checkout cap is shared by every
+  chat. When all 15 slots are used, `open_worktree` frees one checkout, the oldest that
+  meets all of these: it belongs to another chat; that chat and the checkout have been
+  unchanged for an hour (`ASK_LIMITS.worktreeCapIdleMs`); `git status --porcelain
+  --untracked-files=all --ignore-submodules=none` is empty; no commit reachable from its
+  HEAD, or made in it per its HEAD reflog, is held by no branch, remote branch or tag; its
+  git folder has no non-empty `modules` folder and no `locked` file; no path the index
+  records as a gitlink (mode 160000) holds a `.git` folder of its own; and no terminal is
+  open in it. A check that cannot be read keeps the checkout. The times and the terminals
+  are read again right before the removal. Ignored files (build output, a `.env`) are not
+  in `git status`, so they go with a freed checkout. When nothing qualifies, the error names
+  the chats that hold slots, by id, and points to the Worktrees list of the chat that holds
+  one.
   **What the native file tools can reach; an accepted trade-off.** The chat runs
   `--tools Task,Read,Grep,Glob` under `dontAsk` (never Bash/Write/Edit, so nothing
   it reads can be turned into a write). Granting `Read` scoped to the worktree

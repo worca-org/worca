@@ -48,7 +48,7 @@ import { CAPABILITY_KEYS } from './capabilities.mjs';
 import { composeSpawnEnv, cleanRunEnv } from './spawn.mjs';
 import { runEngineTurn, storedSessionOf, readMcpConfig, foldSystemPrompt, turnCapOf } from './turn.mjs';
 import { classifyEngineError } from '../recoverable-error.mjs';
-import { ARGV_INLINE_LIMIT } from './claude.mjs';
+import { ARGV_INLINE_LIMIT } from './claude-argv.mjs';
 import { projectFileOwned, writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { makeChatDescriptor } from './chat-descriptor.mjs';
 export { excludeLine } from './project-files.mjs';
