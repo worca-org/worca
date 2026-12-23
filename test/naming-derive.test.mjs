@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveBranchName, uniqueBranch, legacyBranchHint, mockSuggestion } from '../src/core/naming.mjs';
+import { deriveBranchName, uniqueBranch, legacyBranchHint, mockSuggestion, givenTitleLocked } from '../src/core/naming.mjs';
 import { suggestBranchName } from '../src/core/worktree.mjs';
 
 test('flag off: deriveBranchName is exactly suggestBranchName', () => {
@@ -33,4 +33,12 @@ test('uniqueBranch: an 80-character colliding name still gets the short id', asy
   assert.notEqual(out, name);
   assert.ok(out.length <= 80);
   assert.ok(out.endsWith('-a1b2c3d4'));
+});
+
+test('givenTitleLocked: flag on, a given title is kept; empty or blank is generated; flag off never locks', () => {
+  const on = { flagEnabled: () => true };
+  const off = { flagEnabled: () => false };
+  assert.equal(givenTitleLocked('My title', on), true);
+  for (const t of ['', '   ', undefined, null, 42]) assert.equal(givenTitleLocked(t, on), false, String(t));
+  assert.equal(givenTitleLocked('My title', off), false);
 });

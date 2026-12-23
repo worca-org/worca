@@ -59,7 +59,7 @@ Flag `smartRunNaming`, with a card in Settings › Runs.
 - **Model:** Models › Jobs › Helper jobs › Run naming (Claude Code); unset, the cheapest ready Claude model at its lowest effort.
 - **Starts without the form** (chat run cards, `worca run` without `--branch`, presets, task-source runs) never call the model: they use the pattern with the first type.
 - **Collision rule:** a branch Worca derived gets `-` plus the short id when it already exists locally; a branch the person typed is kept verbatim and may reuse an existing branch.
-- **Title rule:** while the flag is on, a title that is given (typed or suggested) is kept; an empty title still gets today's generated title.
+- **Title rule:** while the flag is on, a title that is given (typed or suggested on the form, or `worca run --title`) is kept; an empty title still gets today's generated title.
 - **Fallback:** when the model is unavailable the title stays empty and the branch shows today's name.
 - **Cost:** recorded as a utility cost and shown in Statistics as "Naming". It is never billed to a run and does not count toward budgets.
 - **Project override:** Project › Settings › Runs can override the pattern and the types.

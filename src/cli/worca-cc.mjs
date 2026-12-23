@@ -4147,6 +4147,8 @@ async function main() {
   const execResolved = resolveRunExecEnv({ explicit: flags.execEnv || null, projectDir, engine: runEngine, workMode: cliMode.workMode });
   if (execResolved.fallback) process.stderr.write(`worca: ${execResolved.fallback}.\n`);
   const execEnv = selectExecEnv(execResolved.execEnv);
+  // Smart run naming's title rule, as on the New run form: with the flag on, a `--title` is kept (no generated title).
+  const titleGiven = (await import('../core/naming.mjs')).givenTitleLocked(flags.title);
   const buildOrch = async (plan = planRun) => (await import('../core/engine-select.mjs')).createOrchestratorFor({
     projectDir,
     workMode: cliMode.workMode,
@@ -4156,6 +4158,7 @@ async function main() {
     title: flags.title || plan?.title || undefined,
     extras: plan ? plan.extras : extras,
     ...(plan ? { planRef: plan.ref, titleLocked: true } : {}),   // D9: a plan's title is kept
+    ...(titleGiven ? { titleLocked: true } : {}),
     workflowId: flags.workflow || undefined,
     template: row,
     memoryScope: flags.memoryScope || undefined,

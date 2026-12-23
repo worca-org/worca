@@ -20,6 +20,13 @@ export function deriveBranchName({ prompt, title, pipelineId, ticket = '', proje
   return sanitizeBranchName(renderBranch(cfg, { type: cfg.types[0], slug, ticket, id: shortOf(pipelineId) }));
 }
 
+/** The title rule (docs/feature-flags.md › Smart run naming): while the flag is on, a title that was given (typed, or
+ *  suggested on the form, or `worca run --title`) is kept and no title is generated; empty, it is generated as today.
+ *  Flag off: never locked here (a plan's title is locked by its own caller, D9). One rule for the server and the CLI. */
+export function givenTitleLocked(title, deps = {}) {
+  return (deps.flagEnabled || flagEnabled)('smartRunNaming') && typeof title === 'string' && !!title.trim();
+}
+
 /** An existing local branch is never silently reused for a name WE derived: append -shortId. */
 export async function uniqueBranch(projectDir, name, pipelineId, list = listLocalBranches) {
   const have = new Set(await list(projectDir));
