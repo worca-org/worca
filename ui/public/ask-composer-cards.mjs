@@ -161,7 +161,7 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
     const m = c.manifest;
     if (!m || !m.graph || !Array.isArray(m.graph.nodes) || !m.graph.nodes.length) return null;
     return renderAutoProposal({ name: c.name || '', manifest: { version: 2, graph: m.graph }, nodes: {}, order: null },
-      { doc, order: ['graph'], editableName: false, pick: false, canvas: true, chips: false,
+      { doc, order: ['graph'], editableName: false, pick: false, chips: false,
         descriptionOf: describeKey, onExpand: () => openBuild(b) });
   }
   /** D10: every command / code a script step runs, shown as the Import dialog shows them (app.js gvConfirmScriptImport:

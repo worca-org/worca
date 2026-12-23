@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { confirmDialog, cancelDialog, dialogText } from './helpers/confirm-modal.mjs';
 import { proposalFor, WEB_TASK } from './helpers/auto-proposal-fixture.mjs';
 import { runPageOn, helloRun, runPanel } from './helpers/run-page-boot.mjs';
+import { wellTemplate } from '../ui/public/graph/proposal-host.mjs';
+import { manifestPortsFn, manifestTemplate } from '../src/shared/graph/manifest.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
@@ -114,7 +116,12 @@ test('a revise that fails to POST leaves the panel usable and records no echo', 
 });
 
 test('Cancel run asks first, then posts cancel; a kept run posts nothing; resolving the question disposes the graph', async () => {
-  const ctx = await boot(); const panel = await openWf(ctx);
+  const ctx = await boot();
+  const observers = [];
+  ctx.window.ResizeObserver = class { constructor() { this.disconnected = false; this.t = []; observers.push(this); } observe(t) { this.t.push(t); } unobserve() {} disconnect() { this.disconnected = true; } };
+  const panel = await openWf(ctx);
+  const wellObs = () => observers.filter((o) => o.t.some((t) => t.classList?.contains('ask-wfcard-graph')));
+  assert.ok(wellObs().length > 0 && wellObs().every((o) => !o.disconnected), 'the well observes its host while the question is open');
   panel.querySelector('.wf-cancel').click(); await settle(ctx.window);
   assert.equal(ctx.window.document.getElementById('confirm-modal').classList.contains('hidden'), false, 'the confirm opened (cancelDialog asserts nothing itself)');
   assert.equal(dialogText(ctx.window).title, 'Cancel this run?'); assert.equal(dialogText(ctx.window).confirmLabel, 'Cancel run');
@@ -128,6 +135,7 @@ test('Cancel run asks first, then posts cancel; a kept run posts nothing; resolv
   assert.ok(panel.classList.contains('hidden'));
   assert.equal(panel.classList.contains('qpanel-workflow'), false, 'clearQpanel drops the arm class — else the delegates would swallow a later clarify Submit in this card (A34)');
   assert.equal(panel.__wf, null);
+  assert.ok(wellObs().every((o) => o.disconnected), 'the well\'s ResizeObserver is disconnected');
 });
 
 test('B5: the cost line is max(Σ auto-classify rows, proposal.costUsd) — rows that undercount after a resume never hide the spend', async () => {
@@ -139,4 +147,102 @@ test('B5: the cost line is max(Σ auto-classify rows, proposal.costUsd) — rows
   ctx.dispatch({ type: 'state', runId: RUN_ID, status: 'running', steps: [], stepper: DECIDING, subAgents: [{ id: 'auto-classify-2', label: 'Auto workflow (round 2)', subagentType: 'auto-classify', status: 'finished', nodeId: 'preflight', uiPhase: 'preflight', stepKey: 'x:preflight:1', costUsd: 0.01 }] });
   ask(ctx, proposalFor(WEB_TASK, { round: 2 })); await settle(ctx.window);
   assert.equal(factOf(panelOf(ctx), 'Classifier cost'), '≈ $0.02 · 2 rounds');
+});
+
+// ---- the canvas well + popup (the run page draws the proposal like the run monitor)
+const nodeOf = (root, id) => root.querySelector(`[data-node-id="${id}"]`);
+const xyOf = (el) => { const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(el.style.transform); return m ? `translate(${m[1]}px, ${m[2]}px)` : null; };
+const wantTpl = (p) => wellTemplate(manifestTemplate(p.manifest), manifestPortsFn(p.manifest), { restack: true, band: true });
+
+test('the proposal is drawn on the canvas layout; the Expand button opens the popup, which uses it too', async () => {
+  const ctx = await boot(); const panel = await openWf(ctx); const p = proposalFor();
+  const doc = ctx.window.document;
+  const well = panel.querySelector('.ask-wfcard-graph');
+  assert.ok(well.querySelector('.gv-stage.gv-monitor') && !panel.querySelector('.gv-flow') && !panel.querySelector('.wf-preview'));
+  assert.equal(well.getAttribute('role'), 'group');
+  for (const n of wantTpl(p).nodes) assert.equal(xyOf(nodeOf(well, n.id)), `translate(${n.x}px, ${n.y}px)`, `${n.id} on the canvas layout`);
+  const expand = well.querySelector('[data-nav="expand"]');
+  assert.equal(expand.getAttribute('aria-label'), 'Open a larger view');
+  expand.focus(); expand.click(); await settle(ctx.window);
+  const pops = doc.querySelectorAll('.wf-pop');
+  assert.equal(pops.length, 1);
+  const pop = pops[0];
+  assert.ok(pop.querySelector('.gv-stage') && !pop.querySelector('.gv-flow'));
+  for (const n of wantTpl(p).nodes) assert.equal(xyOf(nodeOf(pop, n.id)), `translate(${n.x}px, ${n.y}px)`, `${n.id} in the popup`);
+  pop.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(doc.querySelector('.wf-pop'), null, 'Escape closes the popup');
+  assert.equal(doc.activeElement, expand, 'focus returns to Expand');
+});
+
+test('the popup reads the edited tunables', async () => {
+  const ctx = await boot(); const panel = await openWf(ctx); const p = proposalFor();
+  const row = panel.querySelector(`.qtune tr[data-node-id="${p.order[1]}"]`);
+  const model = row.querySelector('select[aria-label^="Model"]'); model.value = 'claude-opus-5-5'; model.dispatchEvent(new ctx.window.Event('change'));
+  panel.querySelector('[data-nav="expand"]').click(); await settle(ctx.window);
+  const chips = [...ctx.window.document.querySelectorAll(`.wf-pop [data-node-id="${p.order[1]}"] .nband .bchip`)].map((c) => c.textContent);
+  assert.equal(chips[0], 'Opus 5.5');
+});
+
+test('clicks inside the well stay in the well', async () => {
+  const ctx = await boot(); const panel = await openWf(ctx);
+  const doc = ctx.window.document; let seen = 0;
+  doc.getElementById('run-detail').addEventListener('click', () => { seen += 1; });
+  const well = panel.querySelector('.ask-wfcard-graph');
+  well.querySelector('[data-nav="in"]').click();
+  const wheel = new ctx.window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 });
+  let wheelSeen = 0; doc.getElementById('run-detail').addEventListener('wheel', () => { wheelSeen += 1; });
+  well.querySelector('.gv-stage').dispatchEvent(wheel);
+  assert.equal(wheelSeen, 1, 'a wheel still bubbles (the chat transcript notes scroll intent from it)');
+  assert.equal(wheel.defaultPrevented, false, 'a plain vertical wheel still scrolls the page');
+  const stage = well.querySelector('.gv-stage');
+  const ev = (type) => new ctx.window.MouseEvent(type, { bubbles: true, clientX: 10, clientY: 10 });
+  stage.dispatchEvent(ev('pointerdown')); stage.dispatchEvent(ev('pointerup'));
+  assert.equal(seen, 0);
+});
+
+test('a wide proposal opens fitted, then pans from its start edge', async () => {
+  const ctx = await boot();
+  const base = proposalFor();
+  const bn = base.manifest.graph.nodes;
+  const task = bn.find((n) => n.kind === 'task'); const end = bn.find((n) => n.kind === 'end'); const planner = bn.find((n) => n.key === 'planner');
+  const ids = Array.from({ length: 12 }, (_, i) => `a${i}`);
+  const nodes = [{ ...task, x: 60 }, ...ids.map((id, i) => ({ ...planner, id, label: id, x: 380 + 320 * i, config: {} })), { ...end, x: 380 + 320 * 12 }];
+  const endIn = end.ports.inputs[0].id;
+  const wires = ids.map((id, i) => ({ id: `w${i}`, from: i ? { node: ids[i - 1], port: 'plan' } : { node: task.id, port: 'task' }, to: { node: id, port: 'task' }, loop: false }));
+  wires.push({ id: 'wend', from: { node: ids[11], port: 'plan' }, to: { node: end.id, port: endIn }, loop: false });
+  const p = { ...base, manifest: { ...base.manifest, graph: { nodes, wires } }, order: ids, nodes: {} };
+  helloRun(ctx, { runId: RUN_ID, stepper: DECIDING });
+  ctx.go(`running/${RUN_ID}`); await settle(ctx.window);
+  const orig = ctx.window.Element.prototype.getBoundingClientRect;
+  ctx.window.Element.prototype.getBoundingClientRect = function () { return this.classList?.contains('gv-stage') ? { left: 0, top: 0, width: 600, height: 300, right: 600, bottom: 300 } : orig.call(this); };
+  ask(ctx, p); await settle(ctx.window);
+  const panel = panelOf(ctx);
+  const world = panel.querySelector('.ask-wfcard-graph .gv-world');
+  const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(world.style.transform);
+  assert.ok(m, `world transform: ${world.style.transform}`);
+  const [x, , z] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  assert.ok(Math.abs(z - 0.3) < 1e-9, `a 12-stage chain at 600px fits down to the 0.3 floor (z ${z})`);
+  const taskEl = nodeOf(panel, 'n_task');
+  const tx = Number(/translate\(([-\d.]+)px/.exec(taskEl.style.transform)[1]);
+  assert.ok(tx * z + x >= 0 - 1e-6, 'the Task card starts inside the well');
+});
+
+test('Fit fills the popup: it magnifies a small graph past 1x (up to 2.5x) and centres the padded bounds', async () => {
+  const ctx = await boot(); const panel = await openWf(ctx);
+  const proto = ctx.window.HTMLElement.prototype;
+  const cw = Object.getOwnPropertyDescriptor(proto, 'clientWidth'); const ch = Object.getOwnPropertyDescriptor(proto, 'clientHeight');
+  const big = (d, v) => ({ configurable: true, get() { return this.classList.contains('wf-pop-canvas') ? v : d?.get ? d.get.call(this) : 0; } });
+  Object.defineProperty(proto, 'clientWidth', big(cw, 6000)); Object.defineProperty(proto, 'clientHeight', big(ch, 3000));
+  try {
+    panel.querySelector('[data-nav="expand"]').click(); await settle(ctx.window);
+    const pop = ctx.window.document.querySelector('.wf-pop');
+    pop.querySelector('[aria-label="Fit workflow to view"]').click();
+    const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(pop.querySelector('.gv-world').style.transform);
+    assert.ok(m, 'a transform is set');
+    const z = Number(m[3]);
+    assert.ok(z > 1 && z <= 2.5, `z ${z} magnifies past 1x`);
+  } finally {
+    if (cw) Object.defineProperty(proto, 'clientWidth', cw); else delete proto.clientWidth;
+    if (ch) Object.defineProperty(proto, 'clientHeight', ch); else delete proto.clientHeight;
+  }
 });

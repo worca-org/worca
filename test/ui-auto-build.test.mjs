@@ -42,9 +42,9 @@ test('auto build: the trace advances on its timing and stop() cancels; assembly 
       assert.equal(buildTrace(doc, { mode: 'shape' }).el.querySelectorAll('.st-label')[1].textContent, 'Checking the shape');
     } },
     { name: 'assembly: nodes reveal in placement order 140 ms apart, a wire only once both ends are shown, badges + match last; reduced motion lands at once', run: () => {
-      const h = renderAutoProposal(proposalFor(), { doc, width: 702 });
+      const h = renderAutoProposal(proposalFor(), { doc });
       const f = fakeWin();
-      const order = h.graph.flowLayout().order;
+      const order = h.order;
       const done = []; playAssembly(h, { win: f.win, onDone: () => done.push(1) });
       const hidden = () => order.filter((id) => h.graph.nodeEl(id).classList.contains('is-hid')).length;
       assert.equal(hidden(), order.length, 'everything starts hidden');
@@ -61,26 +61,10 @@ test('auto build: the trace advances on its timing and stop() cancels; assembly 
       assert.equal(h.parts.graph.querySelectorAll('.is-hid').length, 0, 'nothing stays hidden');
       h.destroy();
       const r = fakeWin({ reduced: true });
-      const h2 = renderAutoProposal(proposalFor(), { doc, width: 702 });
+      const h2 = renderAutoProposal(proposalFor(), { doc });
       const done2 = []; playAssembly(h2, { win: r.win, onDone: () => done2.push(1) });
       assert.equal(r.timers.length, 0); assert.deepEqual(done2, [1]); assert.equal(h2.parts.graph.querySelectorAll('.is-hid').length, 0);
       h2.destroy();
     } },
   ]);
-});
-
-test('auto build on a canvas well: the cards land in reading order (handle.order) — a canvas view has no flow layout', () => {
-  const h = renderAutoProposal(proposalFor(), { doc, canvas: true });
-  assert.equal(h.graph.flowLayout(), null, 'precondition: no flow layout to read');
-  const f = fakeWin();
-  const done = []; playAssembly(h, { win: f.win, onDone: () => done.push(1) });
-  const hidden = () => h.order.filter((id) => h.graph.nodeEl(id).classList.contains('is-hid')).length;
-  assert.equal(hidden(), h.order.length, 'everything starts hidden');
-  f.run(0);
-  assert.equal(hidden(), h.order.length - 1);
-  assert.ok(!h.graph.nodeEl(h.order[0]).classList.contains('is-hid'), 'the leftmost card lands first');
-  f.run(h.order.length * 140 + 420);
-  assert.equal(hidden(), 0); assert.deepEqual(done, [1]);
-  assert.equal(h.parts.graph.querySelectorAll('.is-hid').length, 0, 'nothing stays hidden');
-  h.destroy();
 });

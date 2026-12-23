@@ -7,6 +7,7 @@ import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { chatCardBuilder, composerAddons } from '../ui/public/chat/extensions.mjs';
 import { buildRunQuestionCard } from '../ui/public/chat/run-question-card.mjs';
+import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
@@ -586,3 +587,22 @@ test('app.js registers the "→ run" composer add-on', async () => {
   assert.ok(composerAddons().some((a) => a.id === 'direction'));
 });
 
+
+test('the chat run-question card mounts the canvas well, and its wheel still reaches the transcript', async () => {
+  const ctx = await bootApp();
+  helloRun(ctx, { runId: RUN_ID, pipelineId: PID, title: 'Fix login' });
+  ctx.dispatch(STATE());
+  ctx.dispatch({ type: 'question', runId: RUN_ID, id: 'auto-1', kind: 'workflow', workflow: proposalFor() });
+  await ctx.settle();
+  const doc = ctx.window.document;
+  const host = doc.createElement('div'); host.className = 'chat-rc-q';
+  host.innerHTML = '<div class="qpanel hidden"></div>';
+  doc.body.appendChild(host);
+  let wheelSeen = 0; host.addEventListener('wheel', () => { wheelSeen += 1; });
+  const q = ctx.window.__np.chatRunControls.paintQuestion({ runId: RUN_ID, pipelineId: PID }, host);
+  assert.equal(q.kind, 'workflow');
+  const well = host.querySelector('.ask-wfcard-graph');
+  assert.ok(well && well.querySelector('.gv-stage.gv-monitor') && !host.querySelector('.gv-flow'));
+  well.querySelector('.gv-stage').dispatchEvent(new ctx.window.WheelEvent('wheel', { bubbles: true, deltaY: 30 }));
+  assert.equal(wheelSeen, 1);
+});

@@ -57,7 +57,7 @@ export function scheduleTrace(trace, { win = globalThis, mode = 'task' } = {}) {
 
 /**
  * Reveal a mounted proposal's graph in placement order. `handle` = renderAutoProposal's return: `order` (the
- * placement order — a canvas well's reading order, a flow view's rows) and its `graph` view (nodeEl, wiresEl, world,
+ * placement order — a canvas well's reading order) and its `graph` view (nodeEl, wiresEl, world,
  * template; flowLayout().order when the handle names no order). Returns cancel() — which LANDS everything (used when
  * the card element is dropped mid-build).
  */

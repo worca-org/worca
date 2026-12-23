@@ -3,67 +3,33 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderAutoProposal, proposalLoops, proposalBands, fingerprintLine, AUTO_PROPOSAL_ORDER_QPANEL } from '../ui/public/auto-proposal.mjs';
 import { proposalFor, WEB_TASK } from './helpers/auto-proposal-fixture.mjs';
-import { FLOW_PAD_Y, FLOW_SCALE, flowPerRow } from '../src/shared/graph/flow-layout.mjs';
-import { NODE_W } from '../src/shared/graph/geometry.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { wellTemplate, readingOrder } from '../ui/public/graph/proposal-host.mjs';
 import { manifestPortsFn, manifestTemplate } from '../src/shared/graph/manifest.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const xy = (el) => { const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(el.style.transform); return { x: Number(m[1]), y: Number(m[2]) }; };
 
-test('proposal body: card order, real graph rows agree with p.order, 4-per-row at 702px / 1 at 310px, and a bare relayout() keeps the construction width', async () => {
-  await checkRows([
-    { name: 'body parts in card order, real graph at chat scale: 4 cards per row in a 702px host, 1 per row in 310', run: () => {
-      const p = proposalFor();
-      const h = renderAutoProposal(p, { doc, width: 702 });
-      assert.deepEqual([...h.el.children].map((c) => c.className.split(' ')[0]), ['ask-wfcard-namewrap', 'ask-wfcard-reason', 'ask-wfcard-signals', 'ask-wfcard-fp', 'ask-wfcard-graph', 'ask-wfcard-loops', 'ask-wfcard-match', 'ask-wfcard-meta']);
-      const stage = h.parts.graph.querySelector('.gv-stage.gv-static.gv-flow');
-      assert.ok(stage); assert.equal(stage.style.getPropertyValue('--gv-scale'), '0.65'); assert.equal(stage.style.getPropertyValue('--gv-node-w'), `${NODE_W * FLOW_SCALE}px`);
-      const lay = h.graph.flowLayout();
-      const per = flowPerRow(702);
-      assert.equal(lay.perRow, per);
-      const firstRow = lay.order.slice(0, per).map((id) => xy(h.graph.nodeEl(id)));
-      assert.ok(lay.rows[0].top > FLOW_PAD_Y, 'the first row sits under its label row');
-      assert.deepEqual(firstRow.map((q) => q.y), Array(per).fill(lay.rows[0].top));
-      assert.deepEqual(firstRow.map((q) => q.x), lay.order.slice(0, per).map((id) => lay.positions[id].x));
-      assert.deepEqual(firstRow.map((q) => q.x), Array.from({ length: per }, (_, i) => 20 + i * (NODE_W + 40) * FLOW_SCALE));
-      assert.equal(lay.order[0], p.manifest.graph.nodes.find((n) => n.kind === 'task').id, 'Task first');
-      assert.deepEqual(lay.order.slice(1, 1 + p.order.length), p.order, 'agents in dispatch order');
-      assert.deepEqual(lay.order.filter((id) => p.nodes[id]), p.order, 'the graph rows and the tunables table (p.order) agree — A5 rank-first must reproduce the proposal order');
-      assert.equal(lay.order.at(-1), p.manifest.graph.nodes.find((n) => n.kind === 'end').id, 'End last');
-      assert.equal(h.parts.graph.style.height, `${lay.height}px`);
-      assert.equal(h.parts.graph.querySelectorAll('.nband').length, p.order.length, 'one band per agent');
-      assert.ok([...h.parts.graph.querySelectorAll('.bchip.model')].some((c) => c.textContent === 'Sonnet 5'));
-      assert.ok([...h.parts.graph.querySelectorAll('.wbadge .wmax')].every((b) => /^≤\d+$/.test(b.textContent)));
-      const aria = h.parts.graph.getAttribute('aria-label');
-      assert.match(aria, /^Workflow graph: Task → /);
-      assert.ok(aria.includes(' → OR → End'), 'every card in placement order, the valve included');
-      h.destroy();
-      const narrow = renderAutoProposal(p, { doc, width: 310 });
-      assert.equal(narrow.graph.flowLayout().perRow, 1);
-      assert.ok(narrow.graph.flowLayout().order.every((id) => xy(narrow.graph.nodeEl(id)).x === 20));
-      narrow.destroy();
-    } },
-    { name: 'a bare relayout() keeps the construction width when the host still measures 0', run: () => {
-      // The host that supplies an explicit `width` is the one whose element is not attached yet,
-      // so clientWidth is 0 there — a bare relayout() must not fall through to the 702 default and
-      // undo the width the host asked for.
-      const p = proposalFor();
-      const h = renderAutoProposal(p, { doc, width: 310 });
-      assert.equal(h.graph.flowLayout().perRow, 1);
-      h.relayout();
-      assert.equal(h.graph.flowLayout().perRow, 1, 'still one card per row');
-      h.relayout(702);
-      assert.equal(h.graph.flowLayout().perRow, flowPerRow(702), 'an explicit width still wins');
-      h.destroy();
-    } },
-  ]);
+test('proposal body: card order, the canvas well\'s reading order agrees with p.order, the bands and the aria label', () => {
+  const p = proposalFor();
+  const h = renderAutoProposal(p, { doc });
+  assert.deepEqual([...h.el.children].map((c) => c.className.split(' ')[0]), ['ask-wfcard-namewrap', 'ask-wfcard-reason', 'ask-wfcard-signals', 'ask-wfcard-fp', 'ask-wfcard-graph', 'ask-wfcard-loops', 'ask-wfcard-match', 'ask-wfcard-meta']);
+  assert.ok(h.parts.graph.querySelector('.gv-stage.gv-monitor') && !h.parts.graph.querySelector('.gv-flow'));
+  assert.equal(h.parts.graph.getAttribute('role'), 'group');
+  assert.equal(h.order[0], p.manifest.graph.nodes.find((n) => n.kind === 'task').id, 'Task first');
+  assert.deepEqual(h.order.filter((id) => p.nodes[id]), p.order, 'the reading order and the tunables table (p.order) agree');
+  assert.ok(h.order.includes(p.manifest.graph.nodes.find((n) => n.kind === 'end').id), 'End placed');
+  assert.equal(h.parts.graph.querySelectorAll('.nband').length, p.order.length, 'one band per agent');
+  assert.ok([...h.parts.graph.querySelectorAll('.bchip.model')].some((c) => c.textContent === 'Sonnet 5'));
+  assert.ok([...h.parts.graph.querySelectorAll('.wbadge .wmax')].every((b) => /^≤\d+$/.test(b.textContent)));
+  const aria = h.parts.graph.getAttribute('aria-label');
+  assert.match(aria, /^Workflow graph: Task → /);
+  assert.ok(aria.includes('OR') && aria.includes('End'), 'every card, the valve included');
+  h.destroy();
 });
 
 test('chips, fingerprint, loops (through the OR valve), match line, meta; name editing updates the match line', () => {
   const p = proposalFor();
-  const h = renderAutoProposal(p, { doc, width: 702, order: AUTO_PROPOSAL_ORDER_QPANEL, rounds: 2, costUsd: 0.04 });
+  const h = renderAutoProposal(p, { doc, order: AUTO_PROPOSAL_ORDER_QPANEL, rounds: 2, costUsd: 0.04 });
   assert.deepEqual([...h.el.children].map((c) => c.className.split(' ')[0]).slice(0, 4), ['ask-wfcard-reason', 'ask-wfcard-signals', 'ask-wfcard-fp', 'ask-wfcard-namewrap'], 'the question-panel order puts the name after the fingerprint');
   assert.deepEqual([...h.parts.signals.children].map((c) => c.textContent), ['prompt', 'medium', 'web UI']);
   assert.equal(h.parts.fp.textContent, 'fingerprintweb-ui likely (react); tests: jsdom');
@@ -89,11 +55,13 @@ test('chips, fingerprint, loops (through the OR valve), match line, meta; name e
 
 test('a matched proposal reads "Same as your saved workflow"; an empty graph mounts nothing; helpers are pure', () => {
   const p = proposalFor(WEB_TASK, { match: { id: 'wf_x', name: 'Web feature' } });
-  const h = renderAutoProposal(p, { doc, width: 702 });
+  const h = renderAutoProposal(p, { doc });
   assert.ok(h.parts.match.classList.contains('is-hit')); assert.match(h.parts.match.textContent, /Same as your saved workflow "Web feature"/);
   h.destroy();
   const empty = renderAutoProposal({ round: 1, name: 'x', manifest: { graph: { nodes: [], wires: [] } }, nodes: {}, order: [] }, { doc });
   assert.equal(empty.graph, null);
+  assert.equal(empty.well, null);
+  assert.doesNotThrow(() => empty.relayout());
   assert.equal(fingerprintLine({ signals: ['fingerprint: node 22 · npm'], fingerprint: 'top-level: a' }), 'node 22 · npm');
   assert.equal(fingerprintLine({ fingerprint: 'top-level: a' }), 'top-level: a');
   assert.equal(fingerprintLine({}), '');
@@ -126,7 +94,7 @@ test('workspace proposal: target chip first with member names, "per project" ban
 test('canvas (the chat cards): a pannable well at the template\'s x/y (Auto: restacked for its chips), chips still repaint in place, relayout never moves a card, Expand reaches the host; chips off is the canvas card verbatim', () => {
   const p = proposalFor();
   const opened = [];
-  const h = renderAutoProposal(p, { doc, canvas: true, pick: true, onExpand: () => opened.push(1) });
+  const h = renderAutoProposal(p, { doc, pick: true, onExpand: () => opened.push(1) });
   const g = h.parts.graph;
   assert.ok(g.classList.contains('ask-wfcard-graph') && g.classList.contains('gv-well'));
   assert.equal(g.getAttribute('role'), 'group', 'a well with buttons is a group, not an image');
@@ -142,22 +110,23 @@ test('canvas (the chat cards): a pannable well at the template\'s x/y (Auto: res
   h.setNodeTunables(id, { model: 'claude-opus-5-5', effort: 'max' });
   assert.equal(h.graph.nodeEl(id).querySelector('.bchip.model').textContent, 'Opus 5.5');
   const cards = want.nodes.map((n) => h.graph.nodeEl(n.id).style.transform);
-  h.relayout(310); h.relayout(1200); h.relayout();
+  h.relayout(); h.relayout();
   assert.deepEqual(want.nodes.map((n) => h.graph.nodeEl(n.id).style.transform), cards, 'relayout never moves a card (no flow rows)');
   assert.equal(typeof h.setDescriptions, 'function');
   g.querySelector(':scope > .gv-nav [data-nav="expand"]').click();
   assert.deepEqual(opened, [1]);
-  const b = renderAutoProposal(p, { doc, canvas: true, chips: false });
+  const b = renderAutoProposal(p, { doc, chips: false });
   assert.equal(b.parts.graph.querySelector('.nband'), null, 'chips off: the canvas card (its model in the label row)');
   assert.equal(b.parts.graph.querySelector('[data-nav="expand"]'), null, 'no onExpand: no Expand');
   for (const n of manifestTemplate(p.manifest).nodes) assert.equal(b.graph.nodeEl(n.id).style.transform, `translate(${n.x}px, ${n.y}px)`, 'chips off: the template x/y verbatim');
   h.destroy(); b.destroy();
   assert.equal(g.querySelector('.gv-stage'), null);
   assert.equal(g.classList.contains('gv-well'), false);
-  const flow = renderAutoProposal(p, { doc, width: 702 });
-  assert.equal(flow.well, null, 'the default (the run page\'s question panel) stays the flow rendering');
-  assert.equal(flow.parts.graph.getAttribute('role'), 'img');
-  assert.equal(flow.setDescriptions, undefined);
-  assert.deepEqual(flow.order, flow.graph.flowLayout().order);
-  flow.destroy();
+});
+
+test('canvas passes expandLabel to the well', () => {
+  const h = renderAutoProposal(proposalFor(), { doc, onExpand: () => {}, expandLabel: 'Open a larger view' });
+  const b = h.parts.graph.querySelector('[data-nav="expand"]');
+  assert.equal(b.getAttribute('aria-label'), 'Open a larger view');
+  assert.equal(b.title, 'Open a larger view');
 });
