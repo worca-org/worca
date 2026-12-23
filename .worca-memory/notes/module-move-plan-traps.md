@@ -1,7 +1,7 @@
 ---
 name: module-move-plan-traps
-description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness, ask/tools.mjs or artifacts.mjs, adds a folder under ui
-updated: 2026-12-23T00:25:14.593Z
+description: Before planning, refining or building a change that moves code out of app.js, ui/server.mjs, run-harness or ask/tools.mjs, imports the run store, adds a folder
+updated: 2026-12-23T01:55:39.251Z
 author: Denislav Prinov
 ---
 
@@ -42,8 +42,11 @@ Found 2026-12-22 on the cleanup plan 4 of 4 (read only, checkpoint `1e8086ce6`).
   nothing commits the checkouts and Archive removes them. Register every checkout still there, then tear down.
 - **`resolveIdentity` answers `local` for any object that is no request, without an error**: a start path that loses the
   request is recorded and billed as `local`, and no test goes red.
-- **Splitting artifacts.mjs:** `rowToState` -> `listSubAgents`, `readRunProgress` -> `readPipelineExtras`, `writeState` ->
-  `toPipelineRow`. State, parts and record cycle unless `readRunProgress` lives with the lookups.
+- **The run store is `src/core/runs/`; `artifacts.mjs` only hands it on, for the tests.** Code in src, ui and tools imports the file that
+  holds the name (`slugify`: `src/shared/slug.mjs`), or `test/runs-import-floor.test.mjs` goes red.
+- **A value read once at the top becomes a second lookup in the extracted part.** `readRoots(thread)` looked the design up again after two
+  awaits; deleted in between, the turn failed with a 500. A fuzz of
+  old against new does not show it. Pin each lookup of a moved part with the row deleted before the call.
 - **A doc comment is not always the next function's.** In a file that grew by insertion, a new function often lands between a function's JSDoc
   and the function (five times in artifacts.mjs), so a cut by "comment plus the next declaration" sends the doc to the wrong module.
   Read the comments that stand in a row before cutting. Split with a script (acorn for the declarations, eslint-scope for the free names of each
