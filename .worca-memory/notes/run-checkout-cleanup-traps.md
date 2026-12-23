@@ -1,8 +1,8 @@
 ---
 name: run-checkout-cleanup-traps
 description: Before changing how a run's checkouts, branches or Folder copies are removed or kept (teardown, Archive, boot sweep, prune) or what results.json says after a ch
-paths: src/core/worktree.mjs, src/core/pipeline-delete.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/results.mjs, src/core/runs/run-state.mjs, test/worktree.test.mjs, test/run-harness-lost-member.test.mjs
-updated: 2026-12-23T07:11:02.413Z
+paths: src/core/worktree.mjs, src/core/worktree-registry.mjs, src/core/checkout.mjs, ui/routes/runs/runs.mjs, src/core/pipeline-delete.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/results.mjs, src/core/runs/run-state.mjs, test/worktree.test.mjs, test/run-harness-lost-member.test.mjs
+updated: 2026-12-23T08:06:15.878Z
 author: Denislav Prinov
 ---
 
@@ -11,7 +11,7 @@ Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with 
 - **`git worktree prune` acts on the whole repository.** It drops the registration of EVERY worktree whose folder cannot be seen now: a
   person's own on an unmounted disk or in a moved folder too. That registration is the only thing that makes `git branch -D` refuse. A
   prune before a branch delete therefore loses commits a person made on the run's branch, and Archive calls it a success.
-  - Drop one entry only: `forgetGoneWorktrees(projectDir, { dir, branch })` (`worktree.mjs`). Git's refusal on the branch then becomes
+  - Drop one entry only: `forgetGoneWorktrees(projectDir, { dir, branch })` (`worktree-registry.mjs`). Git's refusal on the branch then becomes
     the warning.
   - **Never do that with `git worktree remove --force <path>`, not even after an `lstat` said "gone".** Git deletes what stands at the
     path when it runs and follows a link; its only check is a `.git` file there that names the entry, which an agent can copy. A
@@ -19,7 +19,9 @@ Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with 
     `<git common dir>/worktrees/<id>`, through an open parent (`removeTreeEntry`); keep it when it holds `locked`. Pin it with a `git`
     stand-in on PATH that plants the link right before the real call.
   - A prune also hid leftovers that now need their own step: worktrees an agent made BELOW the checkout or run root (list them before
-    the removal, drop them after), and a kept checkout deleted by hand (`freeBranchCheckout` and resolve-pipeline refuse for good).
+    the removal, drop them after: `removingWorktreesIn(root, projectDirs, remove)`), and a kept checkout deleted by hand
+    (`forgetDeletedCheckouts` before every "who holds this branch" look: Watch PR, Resolve, merge back, Update branch, Sync, terminals).
+  - Branches go LAST in an archive: a worktree an agent made anywhere in the run root can hold one until that root is gone.
   - **"The run's own recorded path" is no safe key alone:** Check out puts a PERSON's checkout at the same `br.worktreeDir` and stamps
     `br.checkout`. Archive drops the entry only without that stamp (`goneCheckoutOf`, `pipeline-delete.mjs`).
   - `checkoutRecordsFor` is no guard: it skips a checkout whose folder does not exist. The automatic archive asks
@@ -38,5 +40,8 @@ Found 2026-12-23 in the review of cleanup plan 4 of 4. Each one was proven with 
   window in a test, hook `fs.promises.readdir` on the store's `pipelines` folder, or `rename` into the person's folder.
 - **A stamp written before the work is a claim, not a proof.** With `archived_at` set first, a reader that takes it for "the files are
   gone" (`alreadyArchived`, `purgePipeline`) strands them after a server stop. Look at the disk, or finish the work again.
+- **`changes.state === 'pending'` misses the copy that was never listed** (no `changes` record at all). A confirm text, an audit line or
+  a "close the terminals first" that tests `pending` alone is silent about lost work: ask `folderApplyRetainFor(row)` on the server and
+  `hasUnappliedCopy` (`ui/public/folder-changes.mjs`) in the page.
 - A probe in a bare node script needs `await gitState()` (`src/core/git-available.mjs`) first, or every git call answers
   "git is not installed" and both trees look alike.
