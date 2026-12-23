@@ -13,7 +13,7 @@ Chips: Chat
 
 Pull requests (add each number when it opens):
 
-- Chat: free an idle checkout safely at the checkout limit (#1591)
+- Chat: free an idle checkout safely at the checkout limit (#2060)
 
 ## Thinking rows show their formatting
 
