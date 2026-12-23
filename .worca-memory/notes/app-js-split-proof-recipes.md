@@ -1,8 +1,8 @@
 ---
 name: app-js-split-proof-recipes
-description: Before moving code out of ui/public/app.js into a feature module, writing a fake-host test for one, or claiming in a row's name or a report that a guard is pinn
-paths: ui/public/**, test/ui-*-modules.test.mjs, test/helpers/fake-host.mjs
-updated: 2026-12-22T23:37:58.264Z
+description: Before moving code out of ui/public/app.js or ask-panel.mjs into a feature module, writing a fake-host test for one, or claiming in a row's name or a report tha
+paths: ui/public/**, test/ui-*-modules.test.mjs, test/chat-*.test.mjs, test/helpers/fake-host.mjs
+updated: 2026-12-23T00:17:57.693Z
 author: Denislav Prinov
 ---
 
@@ -47,3 +47,15 @@ file: the files that name the changed module do not show it.
 the old `app.js`. Compare the text per address, then the text and the refused writes per button press; load the page again only when it
 did not come back to its first state (an hour otherwise). A difference that shows in BOTH directions is a race the app already had:
 model and project names that arrive after the page was painted, and `historyKeyForRun` giving a new project run a workspace's key.
+
+**A sweep that says "red" can be red for the wrong reason** (ask-panel split, 2 of 114). A break that is no valid code, or a row that hangs until
+the time limit, ends with exit 1 as well, and one of the two hid a guard no row held. Print the number of tests and the name of the failed row
+per break: `tests 1` with a file path for a name, or no number at all, proves nothing.
+
+**A ticket guard (`gen === st.loadGen`) is not pinned by "ask A, then B".** The code behind it often checks the id as well (`wantThread !== id`), so
+the row stays green without the ticket. Ask the SAME id twice, let the first fail and the second answer.
+
+**Old and new in Chrome without Playwright:** a scratch script that takes the tree as an argument imports `<tree>/tools/lib/cdp.mjs`
+(`createProof`, `startProofServer({ root, home, env, seed })`, `launchChrome` with the real HOME, `connectCdp`). Run it on the worktree and on a
+`git archive HEAD` copy with `node_modules` linked, both at once (30 s). For the chat: `MOCK_SLOW` in the message with
+`WORCA_MOCK_SLOW_MS: 2500`, or the reply is over before the second message can wait; the waiting list paints the newest first.
