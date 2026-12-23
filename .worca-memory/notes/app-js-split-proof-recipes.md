@@ -2,7 +2,7 @@
 name: app-js-split-proof-recipes
 description: Before moving code out of ui/public/app.js or ask-panel.mjs into a feature module, writing a fake-host test for one, or claiming in a row's name or a report tha
 paths: ui/public/**, test/ui-*-modules.test.mjs, test/chat-*.test.mjs, test/requirements-*.test.mjs, test/helpers/fake-host.mjs
-updated: 2026-12-23T00:21:55.584Z
+updated: 2026-12-23T03:33:56.765Z
 author: Denislav Prinov
 ---
 
@@ -39,6 +39,9 @@ the side-by-side walk: held run groups dropped ("This group no longer exists"), 
 cached for good. For each list or lookup compare the old `catch`, then ask for the field (`ok && Array.isArray(data.groups)`) before
 painting or caching. Pin it with `CUT_OFF` of `test/helpers/fake-host.mjs` after a good answer. A lost READ also needs its method:
 `refusalText(status, data, 'GET')`, or the person is told to check what was changed.
+A lost WRITE needs a title that claims nothing: `failedTitle(statusOrError, 'Not saved', 'It may not have been saved')` (action-errors.mjs).
+It knows a lost answer by `status: 0` or by the words of http.mjs. A wrapper that rethrows `new Error(text)` or returns
+`{ error: 'network error' }` makes it a refusal again (about 200 sites had one or the other).
 Such a guard reds app tests whose fake leaves the list out: `shared-app-boot.mjs` answers any unknown address with `{ projects: [], … }`,
 which used to WIPE the groups of the row before. Make the fake answer `{ groups: [] }` as the server does, and run every `useSharedApp`
 file: the files that name the changed module do not show it.
