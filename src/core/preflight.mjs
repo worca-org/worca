@@ -453,8 +453,8 @@ export const _testing = {
 
 /**
  * The executable to spawn for the configured Claude `bin` on THIS host: `bin`
- * unchanged off Windows or when a real .exe is reachable; the npm package's
- * native claude.exe when the only PATH hit is npm's shim. See cli-resolve.mjs.
+ * unchanged off Windows or when the first usable PATH folder holds a real .exe;
+ * the npm package's native claude.exe when it holds npm's shim. See cli-resolve.mjs.
  * @param {string} [bin]
  * @param {object} [opts] injectable platform/pathEnv/exists/isNativeExe
  * @returns {{bin:string, source:'as-is'|'exe'|'npm'|'shim-exe', note:string|null}}

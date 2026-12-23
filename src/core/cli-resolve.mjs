@@ -7,6 +7,10 @@
 // shim (or is named by it), else `node <entry script>` parsed out of npm's
 // cmd-shim. Engine-neutral: per-engine facts arrive as a CliSpec
 // (src/core/engines/cli-specs.mjs). Off Windows every path is `as-is`, no I/O.
+//
+// A bare name follows PATH order: the first folder with a usable CLI wins, whether
+// an .exe or a shim that resolves (within one folder the .exe wins). A folder named
+// in the spec's `lastResortDirs` is used only when no other folder has a usable one.
 import { existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 
@@ -102,6 +106,9 @@ function candidatePaths(shim, spec, arch) {
   return out;
 }
 
+const pathDirs = (pathEnv) => String(pathEnv).split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+const dirName = (d) => baseOf(String(d).replace(/[\\/]+$/, ''));
+
 function probe(bin, spec, opts) {
   const pathEnv = opts.pathEnv ?? (process.env.PATH ?? '');
   const exists = opts.exists ?? existsSync;
@@ -111,56 +118,87 @@ function probe(bin, spec, opts) {
   const ok = (p) => { try { return !!exists(p); } catch { return false; } }; // a probe error is "absent"
   const isNative = (p) => { try { return !!native(p); } catch { return false; } };
   const name = String(bin ?? '').trim();
-  const out = { name, shims: [], exe: false, placeholder: null, firstCandidate: null,
-    resolved: { bin, prefixArgs: [], source: 'as-is', note: null, shim: null } };
+  const asIs = { bin, prefixArgs: [], source: 'as-is', note: null, shim: null };
+  const out = { name, shims: [], exe: false, placeholder: null, firstCandidate: null, lastResort: false, resolved: asIs };
   if (/\.(exe|com)$/i.test(name)) { out.exe = true; out.resolved.source = 'exe'; return out; }
   const explicitPath = /[\\/]/.test(name);
   const shimExt = /\.(cmd|bat|ps1)$/i.test(name);
-  const stems = explicitPath ? [name]
-    : String(pathEnv).split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean).map((d) => join(d, name));
-  let native1 = null;
-  for (const stem of stems) {
-    if (!shimExt && ok(stem + '.exe')) { out.exe = true; out.resolved = { bin, prefixArgs: [], source: 'exe', note: null, shim: null }; return out; }
-    for (const ext of shimExt ? [''] : SHIM_EXTS) {
-      const shim = stem + ext;
-      if (!ok(shim)) continue;
-      out.shims.push(shim);
-      if (native1 || out.placeholder) continue;   // the first shim whose directory holds a candidate decides
-      const cands = candidatePaths(shim, spec, arch);
-      if (cands.length && !out.firstCandidate) out.firstCandidate = cands[0];
+  const label = spec.label;
+  const noteFor = (exe) => `using the npm-installed ${label} binary ${exe} ("${name}" on PATH is npm's .cmd shim, which Node cannot spawn directly)`;
+
+  // What this folder's shims resolve to, or null. The first shim whose directory holds a native candidate
+  // uses it; else the folder's first shim is parsed.
+  const fromShims = (shims) => {
+    const shim = shims[0];
+    let native1 = null;
+    for (const s of shims) {
+      const cands = candidatePaths(s, spec, arch);
+      if (cands.length) out.firstCandidate ??= cands[0];
+      let held = false;
       for (const c of cands) {
         if (!ok(c)) continue;
+        held = true;
         if (isNative(c)) { native1 = c; break; }
         out.placeholder ??= c;
       }
+      if (held) break;
     }
-  }
-  const shim = out.shims[0] ?? null;
-  out.resolved.shim = shim;
-  const label = spec.label;
-  const noteFor = (exe) => `using the npm-installed ${label} binary ${exe} ("${name}" on PATH is npm's .cmd shim, which Node cannot spawn directly)`;
-  if (native1) { out.resolved = { bin: native1, prefixArgs: [], source: 'npm', note: noteFor(native1), shim }; return out; }
-  if (!shim) return out;
-  let parsed = null;
-  try { parsed = parseShim(readFile(shim), extname(shim)); } catch { parsed = null; }
-  if (parsed?.kind === 'exe') {
-    const t = targetPath(shim, parsed.target);
-    if (ok(t)) {
-      if (isNative(t)) { out.resolved = { bin: t, prefixArgs: [], source: 'shim-exe', note: noteFor(t), shim }; return out; }
-      out.placeholder ??= t;
-    }
-  } else if (parsed?.kind === 'node' && spec.allowNode !== false) {
-    const t = targetPath(shim, parsed.target);
-    if (ok(t)) {
-      let node = join(dirname(shim), 'node.exe');
-      if (!ok(node)) {
-        node = String(pathEnv).split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean)
-          .map((d) => join(d, 'node.exe')).find(ok) ?? (opts.execPath ?? process.execPath);
+    if (native1) return { bin: native1, prefixArgs: [], source: 'npm', note: noteFor(native1), shim };
+    let parsed = null;
+    try { parsed = parseShim(readFile(shim), extname(shim)); } catch { parsed = null; }
+    if (parsed?.kind === 'exe') {
+      const t = targetPath(shim, parsed.target);
+      if (ok(t)) {
+        if (isNative(t)) return { bin: t, prefixArgs: [], source: 'shim-exe', note: noteFor(t), shim };
+        out.placeholder ??= t;
       }
-      out.resolved = { bin: node, prefixArgs: [t], source: 'node', shim,
-        note: `running ${label} as node ${t} ("${name}" on PATH is npm's .cmd shim, which Node cannot spawn directly)` };
+    } else if (parsed?.kind === 'node' && spec.allowNode !== false) {
+      const t = targetPath(shim, parsed.target);
+      if (ok(t)) {
+        let node = join(dirname(shim), 'node.exe');
+        if (!ok(node)) node = pathDirs(pathEnv).map((d) => join(d, 'node.exe')).find(ok) ?? (opts.execPath ?? process.execPath);
+        return { bin: node, prefixArgs: [t], source: 'node', shim,
+          note: `running ${label} as node ${t} ("${name}" on PATH is npm's .cmd shim, which Node cannot spawn directly)` };
+      }
     }
+    return null;
+  };
+
+  const dirs = explicitPath ? [null] : pathDirs(pathEnv);
+  const lastResortDirs = (spec.lastResortDirs ?? []).map((d) => d.toLowerCase());
+  let bareHit = null; // the file Windows would start for the bare name: the first .com/.exe on PATH
+  let fallback = null;
+  let winner = null;
+  for (const dir of dirs) {
+    const stem = dir === null ? name : join(dir, name);
+    const lastResort = dir !== null && lastResortDirs.includes(dirName(dir));
+    let found = null;
+    if (!shimExt) {
+      if (!explicitPath && !bareHit && ok(stem + '.com')) bareHit = stem + '.com';
+      if (ok(stem + '.exe')) {
+        bareHit ??= stem + '.exe';
+        found = { file: stem + '.exe' };
+      }
+    }
+    if (!found) {
+      const shims = (shimExt ? [''] : SHIM_EXTS).map((ext) => stem + ext).filter(ok);
+      out.shims.push(...shims);
+      if (shims.length) found = fromShims(shims);
+    }
+    if (!found) continue;
+    if (!lastResort) { winner = found; break; }
+    fallback ??= found;
   }
+  out.lastResort = !winner && !!fallback;
+  winner ??= fallback;
+  out.resolved.shim = out.shims[0] ?? null;
+  if (!winner) return out;
+  if (!winner.file) { out.resolved = { ...winner, shim: out.shims[0] }; return out; }
+  out.exe = true;
+  // The bare name is enough only when Windows would start the chosen file for it.
+  const byName = explicitPath || bareHit === winner.file;
+  out.resolved = { bin: byName ? bin : winner.file, prefixArgs: [], source: 'exe', shim: null,
+    note: byName ? null : `using ${winner.file} ("${name}" alone would start ${bareHit}, earlier on PATH)` };
   return out;
 }
 
@@ -176,7 +214,10 @@ function stillThere(r) {
  * What to spawn for `bin` on THIS host. See the module header. Pure with injected
  * platform/pathEnv/exists/isNativeExe/readFile/arch/execPath; the uninjected
  * resolution is memoised per spec+bin+PATH, successful resolutions only (so a CLI
- * installed while the server runs is picked up by the next check).
+ * installed while the server runs is picked up by the next check). An .exe or a
+ * last-resort pick is not memoised: another install can change which file is right.
+ * For source 'exe', `bin` is the name as given, or the .exe's full path when the
+ * name alone would start a different file.
  * @returns {{bin:string, prefixArgs:string[], source:'as-is'|'exe'|'npm'|'shim-exe'|'node', note:string|null, shim:string|null}}
  */
 export function resolveCliBin(bin, spec = GENERIC_CLI, opts = {}) {
@@ -189,8 +230,8 @@ export function resolveCliBin(bin, spec = GENERIC_CLI, opts = {}) {
     if (stillThere(hit)) return hit;
     _resolveCache.delete(key);   // the CLI moved or was removed while the server ran: probe again
   }
-  const { resolved } = probe(bin, spec, opts);
-  if (!injected && resolved.source !== 'as-is') _resolveCache.set(key, resolved);
+  const { resolved, lastResort } = probe(bin, spec, opts);
+  if (!injected && !lastResort && !['as-is', 'exe'].includes(resolved.source)) _resolveCache.set(key, resolved);
   return resolved;
 }
 
@@ -306,7 +347,7 @@ function cliReadyNow(bin, spec, opts) {
     const hint = explainUnspawnableCli(name, spec, o);
     if (hint) return { ready: false, bin: name, hint };
     const r = resolveCliBin(name, spec, o);
-    if (r.source !== 'as-is') return { ready: true, bin: r.source === 'exe' ? name : r.bin, hint: null };
+    if (r.source !== 'as-is') return { ready: true, bin: r.bin, hint: null };
     if (hasSep(name) || isAbs(name)) return { ready: exists(name), bin: name, hint: null };
     const hit = findOnPath(name, pathEnv, exists, ['.exe', ''], ';');
     return { ready: !!hit, bin: hit || name, hint: null };

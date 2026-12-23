@@ -55,7 +55,7 @@ test('the spawned CLI: migrate, status, status --check, doctor, a refused export
   writeFakeState(state, { state: 'available' });
   seedLiterals({ home: worca, worca: home, tag: TAG });
   const env = { ...process.env, HOME: worca, USERPROFILE: worca, WORCA_HOME: worca, NODE_TEST_CONTEXT: 'child-v8',
-    WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state, WORCA_TEST_STORE_TIMEOUT_MS: '300' };
+    WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state };
   delete env.WORCA_FLAGS;
   delete env.WORCA_HOST_PID;
   const outs = [];
