@@ -205,6 +205,8 @@ function claudeBlock(b, mcpNames, cwd) {
   return { ...b, name: claudeToolName(b.name, mcpNames), input: absolutePaths(b.input, cwd) };
 }
 
+const QWEN_API_ERROR_RE = /^\s*\[API Error:/;
+
 /**
  * stream-json lines in, normalized events out, through the Claude normalizer: each frame is rewritten first (the
  * session id engine-qualified, tool names in Claude's vocabulary). push(line|object) returns the events for that
@@ -225,7 +227,9 @@ export function createQwenNormalizer({ mcpNames = [], cwd = null } = {}) {
     const raw = { ...evt };
     if (typeof raw.session_id === 'string' && raw.session_id) raw.session_id = QWEN_SESSION_PREFIX + raw.session_id;
     if (raw.type === 'assistant' && Array.isArray(raw.message?.content)) raw.message = { ...raw.message, content: raw.message.content.map((b) => claudeBlock(b, mcpNames, cwd)) };
-    const out = claude({ type: raw.type, raw });
+    // Qwen prints a provider failure as ordinary assistant text, `[API Error: …]`: the CLI talking, not the model
+    // (the Claude normalizer does the same for its `<synthetic>` replies).
+    const out = claude({ type: raw.type, raw }).map((e) => (e.type === 'text' && e.from === 'assistant' && QWEN_API_ERROR_RE.test(e.text) ? { ...e, from: 'cli' } : e));
     for (const e of out) if (e.type === 'text' && e.from === 'assistant' && e.parentId === null) texts.push(e.text);
     if (raw.type !== 'result') return out;
     if (raw.is_error) {

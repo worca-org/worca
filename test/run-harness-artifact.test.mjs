@@ -172,3 +172,14 @@ test('_landRunArtifacts: a mock run never lands a profile, whether mock comes fr
     assert.equal((await landHarness(false))?.summary, 'from a run');
   } finally { restore(); }
 });
+
+test('a failed extra copy logs one warn line per file, naming it', () => {
+  const h = Object.create(RunHarness.prototype);
+  const lines = [];
+  h._log = (source, level, text) => lines.push({ source, level, text });
+  h._logExtrasFailed([]);
+  h._logExtrasFailed(undefined);
+  assert.deepEqual(lines, []);
+  h._logExtrasFailed([{ path: '/x/gone.md', code: 'ENOENT' }]);
+  assert.deepEqual(lines, [{ source: 'orchestrator', level: 'warn', text: 'Could not copy the attached file "/x/gone.md" (ENOENT); the run starts without it.' }]);
+});

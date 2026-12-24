@@ -1,9 +1,8 @@
 // ui/public/graph/run-hosts.mjs   (depth 3 below the repo root)
 //
-// The four run-graph HOSTS. One renderer (view.mjs) + one decor pass
-// (run-decor.mjs) mounted with per-host mode, zoom clamp, wheel policy and
-// sizing. `focus` is the Live workflow card's step view (run page restyle 12): look-only
-// like `static`, framed on the running steps rather than the whole graph. Nothing here knows about the
+// The two run-graph HOSTS: `monitor` (the Workflow tab) and `card` (the chat run
+// card). One renderer (view.mjs) + one decor pass (run-decor.mjs) mounted with
+// per-host mode, zoom clamp, wheel policy and sizing. Nothing here knows about the
 // app's run model — app.js hands it a manifest + a decor bag and gets clicks back.
 //
 // Measurement: `viewport` is a FUNCTION `() => ({left, top, width, height})`
@@ -15,8 +14,6 @@ import { createGraphView } from './view.mjs';
 import { applyDecor, manifestAgents, manifestNodes, manifestPortsFn, manifestTemplate } from './run-decor.mjs';
 import { fitBounds, ZOOM_STEP } from '../../../src/shared/graph/geometry.mjs';
 
-export const STATIC_HOST_H = 300;      // D5: the Running list card's graph height
-export const STATIC_INSET = 32;        // wrap padding allowance on both axes (16 each side)
 export const DETAIL_MIN_H = 360, DETAIL_MAX_H = 600, DETAIL_PAD_H = 48;
 export const HINT_TEXT = 'drag to pan · ⌘/ctrl+scroll to zoom';
 /** px of monitor canvas the nav cluster owns: 30px button + 12px inset + 12px air.
@@ -31,13 +28,8 @@ export const NAV_BTNS = [
   ['out', 'Zoom out', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12h14" stroke-linecap="round"></path></svg>'],
   ['center', 'Fit graph to view', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="2.5"></rect><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"></circle></svg>'],
 ];
-/** Air around the focused cards, in world px, so their edges and glow clear
- *  the step view's 20px edge band (runs/run-chrome.css: the neighbours beyond are what fades). */
+/** Air around the followed cards, in world px, so their edges and glow clear the well's edge. */
 export const FOCUS_PAD = 24;
-/** The share of the well (each axis) the whole graph is fitted into while nothing runs yet. The step view's dotted
- *  ground (runs/run-chrome.css `.rwf[data-view="step"] .rwf-well::before` mask) is clear up to the same fraction
- *  of its radius, so such a fit stays on the clear ground. */
-export const FOCUS_CLEAR = 0.6;
 /** Chat P3 `card` host (the chat run card's graph well, U9): the Workflows rendering at a chat zoom. The well width
  *  picks the zoom between CARD_ZOOM_MIN and CARD_ZOOM (CARD_ZOOM_NARROW under CARD_NARROW_W px). #959: the floor is
  *  the 0.3 every host shares, so the graph is fitted into the well; only a graph wider than that at 0.3× pans. The
@@ -47,7 +39,7 @@ export const CARD_ZOOM = 0.74, CARD_ZOOM_NARROW = 0.6, CARD_ZOOM_MIN = 0.3, CARD
 export const CARD_MIN_H = 200, CARD_MAX_H = 480, CARD_PAD = 16, CARD_FOLLOW_IDLE_MS = 5000;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-/** The nodes the Live view frames: the running steps; else the step a pause or
+/** The nodes a card host's camera follows: the running steps; else the step a pause or
  *  stop parked; else `prev` (between two steps the camera stays put); else []
  *  (nothing to follow yet: the whole graph). */
 export function focusNodeIds(decor, prev = []) {
@@ -59,7 +51,7 @@ export function focusNodeIds(decor, prev = []) {
   return Array.isArray(prev) ? prev : [];
 }
 
-/** The Live view's framing (05 §4.8): `view.bounds(FOCUS_PAD, ids)` ∪ the header segment ABOVE it, for every session
+/** The followed nodes' framing (05 §4.8): `view.bounds(FOCUS_PAD, ids)` ∪ the header segment ABOVE it, for every session
  *  with a member in `ids`. The frame grows upward to the strip and never sideways: the strip spans every member, and
  *  its full width would zoom the running step out of focus. No session in focus: exactly `view.bounds`. */
 export function focusBoundsFor(view, ids, specs = []) {
@@ -82,14 +74,6 @@ export function fitInto(b, vw, vh, { zoomMin = 0.3 } = {}) {
   return { x: f.tx, y: f.ty, z: f.z };
 }
 
-/** The Live view's camera while a step runs (or is parked): the step(s) at 1×, centred, the way the run page's Live
- *  view showed them before it moved into the card's narrow right column. Only when they do not fit the whole box at
- *  1× (parallel steps) does it zoom out, just enough to keep them all in. `b` is focusBoundsFor's box, `r` the host's. */
-export function focusZoomOn(b, r) {
-  const z = Math.max(0.3, Math.min(1, r.width / b.w, r.height / b.h));
-  return { x: r.width / 2 - (b.x + b.w / 2) * z, y: r.height / 2 - (b.y + b.h / 2) * z, z };
-}
-
 /** The node-id set as a string — a change of it is the ONE structural change
  *  short of a new run (the manifest is never rewritten mid-run, spec §5.8). */
 const nodeSig = (stepper) => manifestNodes(stepper).map((n) => n.id).join(',');
@@ -100,15 +84,14 @@ export function mountRunGraph(hostEl, opts = {}) {
     fill = false, onSessionClick = null, sessionVerified = undefined, sessionsOn = undefined } = opts;
   const wrap = hostEl.closest('.run-flow-wrap') || hostEl.parentElement || hostEl;
   const win = doc.defaultView || globalThis;
-  const isStatic = mode === 'static', isFocus = mode === 'focus', isCard = mode === 'card';
-  const isMonitor = !isStatic && !isFocus && !isCard;
-  const zoomMin = 0.3, zoomMax = isMonitor ? 1.6 : isCard ? CARD_ZOOM : 1;
+  const isCard = mode === 'card', isMonitor = !isCard;
+  const zoomMin = 0.3, zoomMax = isCard ? CARD_ZOOM : 1.6;
   const cardLinks = nodeClicks && isMonitor && !!onRowClick;   // only a monitor host takes clicks
   // A session tray's header opens that session (Task 57): monitor hosts that were handed the callback only.
   const sessionLinks = isMonitor && typeof onSessionClick === 'function';
 
   let view = null, stepper = null, decor = null, runId = null, expanded = null, ro = null, lastFit = null, bound = false, nav = null;
-  let focus = [];   // focus + card hosts: the node ids the camera frames (focusNodeIds)
+  let focus = [];   // card hosts: the node ids the camera frames (focusNodeIds)
   let touchedAt = 0;   // card hosts: when the user last panned or zoomed (0 = not since this run's first fit)
   let followPending = false;   // card hosts: the running node moved while the user was looking around — follow when idle
   // The last width `view.readRect()` reported. A host inside a `display:none`
@@ -126,33 +109,6 @@ export function mountRunGraph(hostEl, opts = {}) {
     const t = view.getTransform();
     return Math.abs(t.x - lastFit.x) < 0.5 && Math.abs(t.y - lastFit.y) < 0.5 && Math.abs(t.z - lastFit.z) < 1e-6;
   };
-
-  // Static (the Running list card): fit BOTH axes into (width − 32, 300 − 32),
-  // 0.3–1×. CSS scrollable overflow only extends rightwards, so a graph that is
-  // wider than the card even at the 0.3 floor is LEFT-aligned and the host is
-  // widened inline; the wrap's own `overflow-x:auto` (.run-flow-wrap) then scrolls it natively.
-  function fitStatic() {
-    // FIRST, before ANY measurement: `.gv-stage` is `inset:0` inside
-    // `.run-flow.gv-host`, so `view.readRect()` returns the HOST's box — including
-    // the inline width this very function writes on the wide branch. Leaving it on
-    // would make the next fit measure the widened host, take the centred branch,
-    // clear the width, and take the wide branch again: consecutive fits oscillate.
-    hostEl.style.width = '';
-    const r = view.readRect();
-    if (!(r.width > 0)) return;                 // hidden host (0×0): nothing to fit into
-    const b = view.bounds(16);
-    if (!b) return;
-    const vw = Math.max(1, r.width - STATIC_INSET), vh = STATIC_HOST_H - STATIC_INSET;
-    const f = fitInto(b, vw, vh, { zoomMin });
-    const sw = b.w * f.z;
-    if (sw > vw) {
-      hostEl.style.width = `${Math.ceil(sw + STATIC_INSET)}px`;
-      view.setTransform({ x: 16 - b.x * f.z, y: 16 + f.y, z: f.z });
-    } else {
-      hostEl.style.width = '';
-      view.setTransform({ x: 16 + f.x, y: 16 + f.y, z: f.z });
-    }
-  }
 
   // Monitor (the detail pages), two-pass: the WIDTH decides the zoom, the zoom
   // decides the host height (clamp 360..600 via --run-host-h on the wrap), then
@@ -190,7 +146,7 @@ export function mountRunGraph(hostEl, opts = {}) {
     paintNav();
   }
   /** The cluster's only state: a button that cannot move is disabled. Guarded —
-   *  a static host never builds a cluster, and destroy() drops it. */
+   *  a card host never builds a cluster, and destroy() drops it. */
   function paintNav() {
     if (!nav || !view) return;
     const z = view.getTransform().z;
@@ -221,22 +177,6 @@ export function mountRunGraph(hostEl, opts = {}) {
       else if (btn.dataset.nav === 'out') zoomStep(1 / ZOOM_STEP);
       else fit();                                 // Center = zoom-to-fit, and it re-arms the auto re-fit
     });
-  }
-
-  // Focus (the Live workflow card's step view): the running steps' cards, padded,
-  // at 1× and centred (focusZoomOn); nothing running yet fits the whole graph into
-  // the clear middle of the host (FOCUS_CLEAR per axis). The host never resizes
-  // itself — the card's CSS owns its box.
-  function fitFocus() {
-    const r = view.readRect();
-    if (!(r.width > 0) || !(r.height > 0)) return;
-    const fb = focus.length ? focusBoundsFor(view, focus, view.sessionSpecs()) : null;
-    if (fb) { view.setTransform(focusZoomOn(fb, r)); return; }
-    const b = view.bounds(FOCUS_PAD);
-    if (!b) return;
-    const cw = r.width * FOCUS_CLEAR, ch = r.height * FOCUS_CLEAR;
-    const f = fitInto(b, cw, ch, { zoomMin });
-    view.setTransform({ x: f.x + (r.width - cw) / 2, y: f.y + (r.height - ch) / 2, z: f.z });
   }
 
   /** Card hosts: false while the user panned or zoomed less than CARD_FOLLOW_IDLE_MS ago — the camera stays put. */
@@ -282,11 +222,11 @@ export function mountRunGraph(hostEl, opts = {}) {
 
   function fit() {
     if (!view || !stepper) return;
-    if (isFocus) fitFocus(); else if (isStatic) fitStatic(); else if (isCard) fitCard(); else fitMonitor(true);
+    if (isCard) fitCard(); else fitMonitor(true);
     lastFit = view.getTransform();
     paintNav();
   }
-  /** The size pass without the transform (monitor only; static hosts never grow). */
+  /** The size pass without the transform (monitor only). */
   function sizeHost() {
     if (!view || !stepper || !isMonitor) return;
     fitMonitor(false);
@@ -326,9 +266,9 @@ export function mountRunGraph(hostEl, opts = {}) {
     // padding box, not the wrap — `.gv-host` / `.gv-wrap-*` (style.css) reset it.
     hostEl.classList.add('gv-host');
     wrap.classList.add('gv-wrap', `gv-wrap-${mode}`);
-    // A focus host renders its cards as the static one does: look, don't touch. A card host is a pannable stage:
+    // A card host is a pannable stage:
     // the view's monitor mode (cards take pointer events; the nav binds drag + ⌘/ctrl-wheel zoom).
-    view = createGraphView(hostEl, { mode: isFocus ? 'static' : isCard ? 'monitor' : mode, doc, raf, viewport,
+    view = createGraphView(hostEl, { mode: isCard ? 'monitor' : mode, doc, raf, viewport,
       portsFn: manifestPortsFn(stepper), agents: manifestAgents(stepper), zoomMin, zoomMax,
       // The label row names the model the step RAN with: the manifest cell's resolved `model`
       // (project node pick > team default > authored), not the template's authored config.model.
@@ -368,13 +308,6 @@ export function mountRunGraph(hostEl, opts = {}) {
     const rectW = view.readRect().width || 0;
     const revealed = rectW > 0 && !(lastRectW > 0);
     lastRectW = rectW;
-    if (isFocus) {
-      const next = focusNodeIds(decor, focus);
-      const moved = next.join(',') !== focus.join(',');
-      focus = next;
-      if (structural || revealed || moved) fit();
-      return;
-    }
     if (isCard) {
       // Follow the running nodes (focusNodeIds) — unless the user is looking somewhere else (cardFollows). A move seen
       // inside the idle window is remembered (followPending), so the first update after it catches up even when the
@@ -487,7 +420,7 @@ export function mountRunGraph(hostEl, opts = {}) {
     }
     // jsdom has no ResizeObserver — guard through the document's window (P5's idiom).
     if (typeof win.ResizeObserver === 'function') {
-      ro = new win.ResizeObserver(() => { if (isMonitor || isCard) refit(); else fit(); });
+      ro = new win.ResizeObserver(refit);
       ro.observe(wrap);
     }
   }
@@ -501,11 +434,10 @@ export function mountRunGraph(hostEl, opts = {}) {
     if (nav) { nav.remove(); nav = null; }
     if (view) { view.destroy(); view = null; }   // view.destroy() tears every nav down
     hostEl.classList.remove('gv-host', 'gv-sess-links');
-    wrap.classList.remove('gv-wrap', 'gv-wrap-static', 'gv-wrap-monitor', 'gv-wrap-focus', 'gv-wrap-card');
+    wrap.classList.remove('gv-wrap', 'gv-wrap-monitor', 'gv-wrap-card');
     touchedAt = 0;
     followPending = false;
     wrap.style.removeProperty('--run-host-h');
-    hostEl.style.width = '';
     hostEl.innerHTML = '';
     lastFit = null;
     lastRectW = 0;

@@ -1179,3 +1179,20 @@ test('PATCH /api/config: a node\'s engine sets, an absent one keeps, a bad one i
   const step = await post('/api/config', { projectDir: proj, step: 'planner', model: 'gpt-5.5', engine: 'codex' });
   assert.equal(step.body.config.steps.planner.engine, 'codex');
 });
+
+test('GET /api/models/agy-variants and POST /api/models/agy-merge: a missing base is a 400, an unknown one is refused, a merge answers the models', async () => {
+  const { status, body } = await jfetch('/api/models/agy-variants');
+  assert.deepEqual([status, body], [200, { groups: [] }]);
+  const missing = await post('/api/models/agy-merge', {});
+  assert.deepEqual([missing.status, missing.body.error], [400, 'base is required']);
+  const unknown = await post('/api/models/agy-merge', { base: 'nope' });
+  assert.ok(unknown.status >= 400, JSON.stringify(unknown.body));
+  assert.match(unknown.body.error, /no Antigravity effort variants of "nope"/);
+  for (const e of ['low', 'high']) assert.equal((await post('/api/models', { id: `gemini-4-route-${e}`, label: `Route (${e}) (AGY)`, engine: 'gemini' })).status, 200);
+  assert.equal((await jfetch('/api/models/agy-variants')).body.groups[0].base, 'gemini-4-route');
+  const done = await post('/api/models/agy-merge', { base: 'gemini-4-route' });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual(done.body.removed.sort(), ['gemini-4-route-high', 'gemini-4-route-low']);
+  assert.ok(done.body.models.some((m) => m.id === 'gemini-4-route'));
+  assert.equal(done.body.models.some((m) => /route-(low|high)$/.test(m.id)), false);
+});

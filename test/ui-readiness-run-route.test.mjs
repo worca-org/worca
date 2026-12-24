@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
-import { stubHome, STUB_BIN, STUB_MARKER, restoreStubEnv } from './helpers/stub-engine-env.mjs';   // FIRST: sets HOME + the stub engine before any bin is read
+import { STUB_BIN, STUB_MARKER, restoreStubEnv } from './helpers/stub-engine-env.mjs';   // FIRST: sets HOME + the stub engine before any bin is read
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { DEFAULT_BIN } from '../src/core/engines/claude.mjs';
@@ -15,7 +15,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { writeGraphWorkflow, deleteWorkflow } from '../src/core/workflows.mjs';
 import { readinessRunInfo, READINESS_SETUP_WORKFLOW_ID, READINESS_CHECK_WORKFLOW_ID } from '../src/core/repo-readiness/projects.mjs';
 
-useTempHome(after);
+const scratchHome = useTempHome(after);
 
 let srv, mod, base, prevMock, prevKill, project, dir;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -41,8 +41,9 @@ after(async () => {
 });
 
 test('the file runs in the scratch home and every engine spawn is the stub', () => {
-  assert.equal(homedir(), stubHome);
-  assert.equal(process.env.HOME, stubHome);
+  // useTempHome moves HOME to its own scratch home (after the stub's, which only covered the imports).
+  assert.equal(homedir(), scratchHome);
+  assert.equal(process.env.HOME, scratchHome);
   assert.equal(DEFAULT_BIN, STUB_BIN, 'the engine bin the runner spawns is the stub, fixed at import');
 });
 

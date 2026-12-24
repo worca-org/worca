@@ -114,7 +114,7 @@ test('a run waiting on its plan: today\'s top bar and layout, the card never fol
   click(ctx, barMore);
 });
 
-test('every width: the card is one column of stretched cards (run 06: no 70:30 split); the Live workflow card is no fog', () => {
+test('every width: the card is one column of stretched cards (run 06: no 70:30 split), no fogged graphic', () => {
   const css = readStyleCss();
   // Run page restyle run 06: the Overview is one column at every width. A grid or a centred column would size each
   // card to its content (the details strip, an inline-size container, to nothing).
@@ -125,21 +125,11 @@ test('every width: the card is one column of stretched cards (run 06: no 70:30 s
   }
   // Now or Result beside Where the work is: the pair wraps to one column when there is no room.
   assert.ok(cssRules(css).some((r) => r.sel === '.rov-pair' && r.media === '' && /(^|;)\s*flex-wrap:wrap\s*(;|$)/.test(r.body)), '.rov-pair wraps');
-  // Run page restyle 12: the fogged graphic is gone. The Live workflow card is the glance's last card, and no rule hides
-  // it: the old Shaper's shaped wait left with the old Shaper.
+  // Run page restyle 12: the fogged graphic is gone, and the old Shaper's shaped wait left with the old Shaper.
   assert.doesNotMatch(css, /data-live=/);
   assert.doesNotMatch(css, /rd-live/, 'no .rd-live rule left');
-  const rules = cssRules(css);
-  // Any rule whose subject is the card itself, under any host (a container query too), counts.
-  const hidesCard = (r) => r.sel.split(',').some((s) => /\.rwf(?![\w-])[^\s>+~]*$/.test(s.trim())) && /(^|;)\s*display:\s*none/.test(r.body);
-  assert.deepEqual(rules.filter(hidesCard).map((r) => `${r.media} ${r.sel}`.trim()), [], 'no rule hides the card');
   assert.doesNotMatch(css, /data-shaper-wait/);
-  // The step view's camera glides only over a mount already placed (its first fit jumps), and no mask sits on the cards'
-  // stage: a masked element is the backdrop root of the cards' glass, which would stop blurring the dots.
-  const glide = rules.filter((r) => /\.rwf\b/.test(r.sel) && /\.gv-world\b/.test(r.sel) && /(^|;)\s*transition:\s*transform/.test(r.body));
-  assert.ok(glide.length, 'the step view glides');
-  for (const r of glide) assert.match(r.sel, /\.rwf-well\[data-placed\]/, r.sel);
-  assert.deepEqual(rules.filter((r) => /\.rwf\b/.test(r.sel) && /\.gv-stage\b/.test(r.sel) && /mask/.test(r.body)).map((r) => r.sel), []);
+  assert.doesNotMatch(css, /\.rwf\b/, 'no workflow card rule left');
   // The title keeps a readable width: the header row wraps the controls under it instead of squeezing it to "Merg…".
   assert.match(css, /:is\(\.rd-row1,\.hd-row1\):has\(> \.rd-bar-end\)\{flex-wrap:wrap;/);
   // 330px: the unboxed header is 50px wider than the boxed one was, so a lower basis would keep the controls beside a

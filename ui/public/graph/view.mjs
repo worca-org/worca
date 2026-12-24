@@ -835,7 +835,7 @@ export function createGraphView(host, {
    *  template, with this view's footer rows (only the view knows them), UNIONED
    *  with the routed wire vertices — a backward detour or a lane offset leaves
    *  the card union, and a fit must never clip it (D9). `ids` narrows it to those
-   *  cards alone (the glance's Live view frames the running steps, not the wires). */
+   *  cards alone (the chat run card's camera frames the running steps, not the wires). */
   function bounds(pad = 0, ids = null) {
     if (!current || !current.nodes.length) return null;
     if (Array.isArray(ids)) {

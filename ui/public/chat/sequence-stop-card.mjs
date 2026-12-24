@@ -64,7 +64,7 @@ export function buildSequenceStopCard(block, ctx) {
   const head = make(doc, 'div', 'ask-seqstop-head');
   const dot = doc.createElement('span');
   // C9: the mark is stateMark's — failed for a failure or a run that never started, stopped for a stop; the words are C8's.
-  const { mark } = stateMark(card.reason === 'stopped' ? 'stopped' : 'failed');
+  const { mark } = stateMark(card.reason === 'stopped' || card.reason === 'no-changes' ? 'stopped' : 'failed');
   paintStatusDot(dot, MARK_DOTS[mark]);
   const grown = !!card.grow && isGrowStop(card);
   const why = typeof card.reviewReason === 'string' ? card.reviewReason : '';

@@ -14,6 +14,10 @@ test('activityOf: plain words per tool family; arguments never show', () => {
   assert.equal(activityOf(tool('WebSearch', { query: 'q' })), 'Searching the web…');
   assert.equal(activityOf(tool('mcp__worca__get_run', { id: '1234abcd-5678-90ef-0000-000000000000' })), 'Looking at run 1234abcd…');
   assert.equal(activityOf(tool('mcp__worca__get_run_diff', { id: 'not a run id; rm -rf /' })), 'Looking at a run…');
+  for (const t of ['get_run_logs', 'get_step_transcript', 'get_run_timeline']) {
+    assert.equal(activityOf(tool(`mcp__worca__${t}`, { runId: '1234abcd' })), 'Looking at run 1234abcd…', t);
+    assert.equal(activityOf(tool(`mcp__worca__${t}`, {})), 'Looking at a run…', t);
+  }
   assert.equal(activityOf(tool('mcp__worca__list_runs')), 'Looking at runs…');
   assert.equal(activityOf(tool('mcp__worca__propose_run', { prompt: 'p' })), 'Preparing a proposal…');
   assert.equal(activityOf(tool('mcp__worca__list_projects')), 'Checking worca…');

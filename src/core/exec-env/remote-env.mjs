@@ -646,6 +646,15 @@ export class RemoteExecEnv {
       await this._sh(`rm -f -- ${removed.map((h) => shq(this.sb(h))).join(' ')}`);
       for (const h of removed) { this._uploaded.delete(h); this._known.delete(this.sb(h)); }
     }
+    // An append-only file is never replaced: the sandbox may hold a line the last pull has not seen (an agent appends
+    // between the pull and this upload), and an overwrite would erase it on both sides.
+    for (const p of [...changed.keys()]) {
+      if (!APPEND_ONLY.has(p.split(sep).pop())) continue;
+      const sig = changed.get(p);      // taken before the merge reads the host file: a line the host adds meanwhile changes the signature, so the next sync sends it
+      changed.delete(p);
+      await this._mergeAppendOnly(p);
+      this._uploaded.set(p, sig);      // no `_known`: the next pull re-reads the sandbox copy and merges
+    }
     if (!changed.size) return;
     const paths = [...changed.keys()];
     await this._ensureDirs([...new Set(paths.map((p) => dirname(p)))]);
@@ -653,6 +662,30 @@ export class RemoteExecEnv {
     for (const [p, sig] of changed) this._uploaded.set(p, sig);
     const snap = await this._snapshot();      // what the sandbox now holds is "known" (no echo download)
     for (const p of paths) { const s = snap[this.sb(p)]; if (s) this._known.set(this.sb(p), s); }
+  }
+
+  /** Merge both copies of an append-only file in place: the lines the sandbox has and the host lacks are appended to
+   *  the host, the lines the host has and the sandbox lacks are appended to the sandbox. Never a replacement. */
+  async _mergeAppendOnly(host) {
+    const sbp = this.sb(host);
+    await this._ensureDirs([dirname(host)]);
+    const exists = (await this._sh(`[ -f ${shq(sbp)} ] && echo yes; true`)).trim() === 'yes';
+    const theirs = exists ? (await this._get(sbp, MAX_FILE_BYTES)).toString('utf8') : '';
+    const mine = await readFile(host, 'utf8');
+    const lines = (t) => t.split('\n').filter((l) => l.trim());
+    const hostHas = new Set(lines(mine)); const sbHas = new Set(lines(theirs));
+    const toHost = lines(theirs).filter((l) => !hostHas.has(l));
+    if (toHost.length) await appendFile(host, `${mine && !mine.endsWith('\n') ? '\n' : ''}${toHost.join('\n')}\n`);
+    const toSandbox = lines(mine).filter((l) => !sbHas.has(l));
+    // An agent's last line may lack its newline; the next record appended there would be glued to it, so end it now,
+    // even when there is nothing to send.
+    const lead = theirs && !theirs.endsWith('\n') ? '\n' : '';
+    if (!toSandbox.length && !lead) return;
+    const stage = `${this.work}/append-only-${++this._seq}`;
+    await this._putHost(stage, Buffer.from(`${lead}${toSandbox.length ? `${toSandbox.join('\n')}\n` : ''}`));
+    // A copy the agent made read-only cannot be appended to: rebuild it beside itself and swap it in.
+    const tmp = `${sbp}.merge-${this._seq}`;
+    await this._sh(`{ cat ${shq(this.sb(stage))} >> ${shq(sbp)} 2>/dev/null || { cat ${shq(sbp)} ${shq(this.sb(stage))} > ${shq(tmp)} && mv -f ${shq(tmp)} ${shq(sbp)}; }; }; rc=$?; rm -f -- ${shq(this.sb(stage))} ${shq(tmp)}; exit $rc`);
   }
 
   // ── spawning ──

@@ -96,7 +96,8 @@ import { reviewerStopSentence } from '../../src/shared/reviewer-stop-words.mjs';
 import { remoteOnlyNames } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
-import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
+import { telemetrySlotHtml, paintTelemetry, fmtBytes } from './run-telemetry-view.mjs';
+import { addedExtrasName, extrasUploadName, uniqueExtrasNames } from '../../src/shared/extras-names.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
 import { paintSessionsTab, sessionsTabVisible, sessionsBadge, sessionRowLine, sessionRowEl } from './run-sessions-view.mjs';
 import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycleState, projectLogRecord, isThinkingRec, thinkingExcerpt } from './log-line.mjs';
@@ -127,12 +128,10 @@ import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow, endedByRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
-import { runScreenNarrow } from './run-width.mjs';
-import { workflowCard, workflowOpenStored, setWorkflowOpen } from './run-workflow-card.mjs';
 import { paintRovHeadline, paintRovNums, progressNums, setNumeral, paintRovNeed, nowModel, paintRovNow, stepRunMs, resultModel, paintRovResult } from './run-overview.mjs';
 import { runNeed } from './run-needs.mjs';
 import { renderAskChanges } from './chat/ask-changes.mjs';
@@ -174,7 +173,7 @@ import { createMcpView, mountProjectMcp, paintMcpResolution, paintAskMcpBlock, s
 import { createAskPanel } from './ask-panel.mjs';
 import { pageChips, pageScopeOf } from './ask-page-chips.mjs';
 import { createAskSide, sideTier } from './ask-side.mjs';
-import { ATTACH_MAX_MESSAGE_BYTES } from './attach-files.mjs';
+import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64, canReadFile, sameFile } from './attach-files.mjs';
 // worca Chat P2: the receipt, stop and pull-request cards (registered below, before the chat mounts).
 import { registerChatActionCards, refreshChatPrWatch } from './chat/action-cards.mjs';
 import { registerScopeSwitchCard } from './chat/scope-switch-card.mjs';
@@ -307,7 +306,6 @@ import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
 import { coerceAgentIcon, coerceDraftIcon } from '../../src/shared/graph/agent-icon.mjs';
 import { createAgentIconPicker } from './agent-icon-picker.mjs';
-import { stepOrder } from '../../src/shared/graph/steps.mjs';
 import { SESSION_DEFAULT_LABEL, sessionStartNotices } from '../../src/shared/graph/sessions.mjs';
 import { isBrowsableKind } from '../../src/shared/artifact-kinds.mjs';
 // artifact-view-media.mjs re-exports artifact-view.mjs's whole surface and widens
@@ -1790,8 +1788,9 @@ function handleServerMessage(msg) {
   if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
-    conn.back();
-    onHello(msg);
+    const asked = historyLoadToken;
+    conn.back();   // after a visible outage, off the Runs page, this reads History itself
+    onHello(msg, { historyAsked: historyLoadToken !== asked });
     refreshRunningActions();
     void refreshUsage();
     if (terminalTool) terminalTool.onHello(msg);
@@ -1916,11 +1915,13 @@ function handleServerMessage(msg) {
     refreshAllCounts();
     refreshBudget();
     void refreshUsage();
-    // An archive / delete names the parked live runs the server evicted; every tab drops its copies of them.
-    if (Array.isArray(msg.removedRunIds) && msg.removedRunIds.length) {
-      const gone = new Set(msg.removedRunIds);
-      dropParkedRuns((e) => gone.has(e.runId));
-    }
+    // An archive / delete names the parked live runs the server evicted, and the pipelines: every tab drops its copies
+    // of them, also one from before a server restart that the server holds no entry for.
+    const goneRuns = new Set(Array.isArray(msg.removedRunIds) ? msg.removedRunIds : []);
+    const gonePipelines = new Set(Array.isArray(msg.removedPipelineIds) ? msg.removedPipelineIds : []);
+    // Read before the drop: a dropped copy uncovers the History row it hid.
+    const outdated = historyMayBeOutdated(gonePipelines);
+    if (goneRuns.size || gonePipelines.size) dropParkedRuns((e) => goneRuns.has(e.runId) || gonePipelines.has(e.pipelineId));
     // A resume that lost the claim never ran: the server withdrew its entry, so the card (still `starting`) goes too.
     if (Array.isArray(msg.withdrawnRunIds) && msg.withdrawnRunIds.length) {
       const lost = new Set(msg.withdrawnRunIds);
@@ -1930,7 +1931,10 @@ function handleServerMessage(msg) {
     // page is open; elsewhere it is dropped so the next Archived paint fetches afresh. Neither list is reloaded
     // there, so neither may decide a remembered run is gone until it is (#1566).
     if (inRunsView()) reloadRunsHistory();
-    else { historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null; }
+    else {
+      historyFresh = false; historyArchivedFresh = false; if (state.historyArchived !== null) state.historyArchived = null;
+      if (outdated) reloadParkedHistory();   // the badge, Activity and the Chats column show here too (#1659)
+    }
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     // The Schedules page's Done follows a run that finishes (its outcome): one reload a second at most.
@@ -2299,7 +2303,7 @@ function handleServerMessage(msg) {
 // hello greeting carries the server's authoritative run list. We upsert each
 // into our map, backfill-subscribe to non-terminal runs whose buffer we don't
 // yet have, and refresh whatever view is showing.
-function onHello(msg) {
+function onHello(msg, { historyAsked = false } = {}) {
   const ws = state.ws;
   const list = Array.isArray(msg.runs) ? msg.runs : [];
   const rebooted = !!(msg.bootId && state.serverBootId && state.serverBootId !== msg.bootId);
@@ -2318,7 +2322,7 @@ function onHello(msg) {
     helloSeeded = true;
     for (const r0 of list) {
       if (!r0 || !r0.runId) continue;
-      const terminal = isTerminalStatus(r0.status) && !r0.pendingQuestion;
+      const terminal = isTerminalStatus(r0.status) && !openQuestion(r0);
       if (terminal && !lingering.has(r0.runId)) acknowledged.add(r0.runId);
     }
     persistIdSet(ACK_RUNS_KEY, acknowledged);
@@ -2328,12 +2332,15 @@ function onHello(msg) {
     if (!r0 || !r0.runId) continue;
     const prev = runs.get(r0.runId);
     const prevQuestion = prev?.pendingQuestion || null;
+    const question = openQuestion(r0);
+    // A pause settled elsewhere while this tab's socket was down (a CLI stop): no done frame will close its alert.
+    const pauseEnded = prev?.status === 'paused' && RD_TERMINAL.includes(r0.status);
     // A finish this tab MISSED (socket down, laptop asleep, a throttled tab): a reconnect hello lists the run already
     // terminal, and no done frame will ever come (terminal runs are never subscribed below). Only a run the tab held
     // as live, or a new copy that supersedes a paused one it held (a scheduled resume, #792) — never a finished run
     // the tab never knew, and never on the first hello, which acknowledges every finished run above.
     // Read BEFORE the upsert: it overwrites prev's status and drops the superseded copy.
-    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !r0.pendingQuestion
+    const missedFinish = !firstHello && RD_TERMINAL.includes(r0.status) && !question
       && (prev ? isLive(prev) : supersedesParkedCopy(r0.runId, r0.pipelineId));
     const rr = upsertRun({
       runId: r0.runId,
@@ -2341,7 +2348,7 @@ function onHello(msg) {
       projectDir: r0.projectDir,
       status: r0.status,
       startedAt: r0.startedAt,
-      pendingQuestion: r0.pendingQuestion || null,
+      pendingQuestion: question,
       kind: r0.kind || 'run',
       pipelineId: r0.pipelineId || null,
       pauseReason: r0.pauseReason || null,
@@ -2379,15 +2386,19 @@ function onHello(msg) {
     // Already pending when the page loaded: it counts on the badge but never notifies. A reconnect
     // hello can list a wait raised while the socket was down, so it notifies; one this tab has
     // already seen is deduplicated by tag, and so is the subscribe replay below.
-    if (r0.pendingQuestion) alerts.onQuestion(alertRun(rr), r0.pendingQuestion, { backfill: firstHello });
+    if (question) alerts.onQuestion(alertRun(rr), question, { backfill: firstHello });
     // Answered while the socket was down: the upsert cleared it without a question-resolved frame.
     else if (prevQuestion && prevQuestion.id != null) alerts.onResolved(alertRun(rr), { id: prevQuestion.id });
     // A pause is a wait too, under the same backfill rule.
-    if (r0.status === 'paused' && !r0.pendingQuestion) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    if (r0.status === 'paused' && !question) alerts.onPaused(alertRun(rr), r0.pauseReason, { backfill: firstHello });
+    else if (pauseEnded) {
+      alerts.onResolved(alertRun(rr));
+      rr.finishedAtMs = null;   // the time of the pause, not of the end
+    }
 
     const nonTerminal =
       r0.status === 'starting' || r0.status === 'running' || r0.status === 'pausing' ||
-      r0.status === 'paused' || (r0.pendingQuestion != null);
+      r0.status === 'paused' || (question != null);
     // Backfill that run's buffered events exactly once per socket. (A paused run
     // is included so a reload replays its buffered log + last state snapshot —
     // otherwise its card shows no logs, no branch, and no frontier until resume.)
@@ -2437,6 +2448,9 @@ function onHello(msg) {
   // when boot lands on another view (e.g. New pipeline). Reconnects
   // skip this; an open Runs view still re-loads to refresh its data.
   if (inRunsView(cur) || !historyBooted) { loadHistoryView(); void loadRunGroups(); }
+  // Elsewhere only when its rows can be outdated: only a saved row can say a parked run has since ended (#1659). Read
+  // at once: a hello comes once a connection, never in a burst.
+  else if (!historyAsked && historyMayBeOutdated()) { loadHistoryView({ force: true }); void loadRunGroups(); }
   historyBooted = true;
 }
 
@@ -2640,13 +2654,15 @@ function dropSupersededPaused(r) {
 // keeps its glance/Details mode and tab and REPLACES the dead address, so Back never lands on it (replaceRoute
 // rewrites the hash at once, so the bounce check in renderRunningView already sees the new id). The Chat run
 // panel follows in place, on a microtask: never remount it in the middle of upsertRun / onHello.
-// An archived or deleted run's parked (paused / interrupted) live copies leave this tab's runs Map, as the server's
-// leave its (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in
-// Running as a ghost card. `drop(e)` picks the entries; the caller repaints.
+// An archived or deleted run's live copies leave this tab's runs Map, as the server's parked ones leave its
+// (dropParkedEntries, ui/server.mjs): buildRunsModel lists every live row, so one left behind stays in the list as a
+// ghost card. Parked (paused / interrupted) copies and ended ones, which a finish or a settle from History leaves
+// lingering (#1659); never a copy that is still working, unless `anyStatus` (a withdrawn resume's `starting` card).
+// `drop(e)` picks the entries; the caller repaints.
 function dropParkedRuns(drop, { anyStatus = false } = {}) {
   let n = 0;
   for (const [id, e] of runs) {
-    if ((!anyStatus && e.status !== 'paused' && e.status !== 'interrupted') || !drop(e)) continue;
+    if (!(anyStatus || e.status === 'paused' || e.status === 'interrupted' || RD_TERMINAL.includes(e.status)) || !drop(e)) continue;
     alerts.onResolved(alertRun(e));
     runs.delete(id);
     if (state.selectedRunId === id) state.selectedRunId = '';
@@ -2654,6 +2670,62 @@ function dropParkedRuns(drop, { anyStatus = false } = {}) {
   }
   if (n) { renderPipelineTabs(); updateNavCounts(); }
   return n;
+}
+
+// The question a run still asks, or null. An ended status is final (#1659): a run that is done, stopped or in error is
+// asked nothing (the server refuses an answer), so a question left on it is not read.
+function openQuestion(r) {
+  const s = r && r.status;
+  return s === 'done' || s === 'stopped' || s === 'error' ? null : (r && r.pendingQuestion) || null;
+}
+
+// A parked copy whose run ended where no frame of this server reaches it (this tab's own stop, or a saved ended row):
+// end it here. `endedAtMs`: the row's own end time, so an older stop never reads as finished now.
+function endParkedCopy(r, status, endedAtMs = 0, { reload = true } = {}) {
+  alerts.onResolved(alertRun(r));   // the pause no longer waits on anyone
+  r.pauseReason = null;
+  r.pauseDetail = null;
+  r._finished = false;
+  finishRun(r, status, undefined, { reload });
+  if (endedAtMs > 0) r.finishedAtMs = endedAtMs;
+}
+
+// A run this tab holds from before a server restart, still paused or interrupted: the new server sends no frame for it.
+function hasStaleParked() {
+  return [...runs.values()].some((r) => r.staleBoot && r.pipelineId && (r.status === 'paused' || r.status === 'interrupted'));
+}
+
+// A History row read as parked. The badge, Activity and the Chats column count these on every page, with or without a
+// copy of the run in this tab.
+const isParkedRow = (p) => !!p && (p.status === 'paused' || p.status === 'interrupted');
+
+// Whether a change can have outdated the History rows in hand: a parked row (only a new read says whether its run has
+// since ended), a row of a removed pipeline (`gone`), a stale parked copy, or a load still on its way, whose answer may
+// predate the change.
+function historyMayBeOutdated(gone = new Set()) {
+  return !!historyInFlight || hasStaleParked() || state.historyAll.some((p) => isParkedRow(p) || gone.has(p.id));
+}
+
+// Settle this tab's parked copies of the runs a fresh History list reads as ended. A run the list does not name
+// settles nothing: absence proves nothing. Returns how many copies were settled.
+function settleParkedFromHistory(rows) {
+  const byId = new Map(rows.map((p) => [p && p.id, p]));
+  const ended = [];
+  for (const r of runs.values()) {
+    const row = r.pipelineId && !r.resumePending ? byId.get(r.pipelineId) : null;
+    const status = row ? endedByRow(r.status, row.status) : '';
+    if (status) ended.push({ r, status, at: Number(row.mtime) || 0 });
+  }
+  for (const { r, status, at } of ended) {
+    endParkedCopy(r, status, at, { reload: false });
+    pokeAskRuns(r.runId, 'state');   // the chat's run lines and cards read the copy
+  }
+  if (ended.length) {
+    scheduleGroupPagePaint();
+    rdHandOffOpen();                  // an open #running page moves to the saved run
+    if (inRunsView()) loadHistoryView({ force: true });   // as any finish does, once for the batch
+  }
+  return ended.length;
 }
 
 function followSupersedingRun(fromId, r) {
@@ -5765,6 +5837,16 @@ const cloneLogViewSeg = () => {
 // the person opened stays open. Per row; a History refetch re-projects its records and collapses them again.
 const expandedThinking = new WeakSet();
 
+// Paint an OPENED row's text as markdown through the page's sanitised pipeline. Until the bundle is ready (or if it
+// fails) the plain text stays; once ready the row upgrades in place, if it is still attached and still open.
+function paintThinkingText(textEl, rec) {
+  if (textEl.dataset.md === '1') return;
+  if (bindMarkdown(textEl, rec.text)) { textEl.dataset.md = '1'; return; }
+  void bindMarkdownReady().then((ok) => {
+    if (ok && textEl.isConnected && expandedThinking.has(rec)) paintThinkingText(textEl, rec);
+  });
+}
+
 function buildThinkingBody(rec) {
   const body = document.createElement('div');
   body.className = 'log-thinking-body';
@@ -5777,6 +5859,7 @@ function buildThinkingBody(rec) {
   text.textContent = String(rec.text ?? '');
   body.append(note, text);
   body.hidden = !expandedThinking.has(rec);
+  if (!body.hidden) paintThinkingText(text, rec);
   return body;
 }
 
@@ -5804,6 +5887,7 @@ function buildThinkingMsg(rec) {
     body.hidden = !open;
     head.setAttribute('aria-expanded', String(open));
     if (open) expandedThinking.add(rec); else expandedThinking.delete(rec);
+    if (open) paintThinkingText(body.querySelector('.log-thinking-text'), rec);
   });
   msg.append(head, body);
   return msg;
@@ -6402,7 +6486,7 @@ function onQuestion(r, msg) {
   r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads pendingQuestion
   // A new question supersedes any half-finished answer attempt.
   r._answering = false;
-  alerts.onQuestion(alertRun(r), msg);
+  if (openQuestion(r)) alerts.onQuestion(alertRun(r), msg);   // a replay for a run that has ended notifies nobody
 }
 
 // The `?` glyph used in the panel head. Built fresh each call (a node can only
@@ -7286,7 +7370,7 @@ function clearQpanel(r) {
 // fields (logLines/el) while keeping the model in the map so a duplicate
 // hello/event won't recreate it fresh.
 // ---------------------------------------------------------------------------
-function finishRun(r, status, frame) {
+function finishRun(r, status, frame, { reload = true } = {}) {
   if (r._finished) return;
   r._finished = true;
   r._finishedAs = status;   // onDone re-arms a run that finished as paused (it is stopped later)
@@ -7330,7 +7414,9 @@ function finishRun(r, status, frame) {
   // is looking at it, force-refetch so the just-finished pipeline surfaces with no
   // stale-cache flash (and re-triggers Phase-2 PR enrichment). A paused run's History
   // row is deduped behind its live row, so refreshing is still correct.
-  if (inRunsView()) loadHistoryView({ force: true });
+  if (reload && inRunsView()) loadHistoryView({ force: true });
+  // Elsewhere, a paused row of a run that has now ended would count again once its copy goes (#1659).
+  else if (reload && status !== 'paused' && state.historyAll.some((p) => isParkedRow(p) && p.id === r.pipelineId)) reloadParkedHistory();
 
   // Evict heavy fields ONLY for non-lingerers AND non-paused; lingerers + paused
   // keep their logLines so the open page and Resume have the log context.
@@ -7381,7 +7467,7 @@ function onError(r, msg) {
 // Form: source toggle, file loading
 // ---------------------------------------------------------------------------
 // The Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the plan is, and the request beside it.
-const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)) });
+const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)), onListChange: () => renderExtrasPills() });
 if (el.planPane) el.planPane.appendChild(planPane.el);
 const planRequestEl = planPane.el.querySelector('[data-plan-request]');
 
@@ -7413,10 +7499,11 @@ function syncSourceToggle() {
   el.markdownPane.classList.toggle('hidden', plugin || val !== 'markdown');
   if (el.planPane) el.planPane.classList.toggle('hidden', plugin || val !== 'plan');
   if (el.pluginSourcePane) el.pluginSourcePane.classList.toggle('hidden', !plugin);
-  refreshMentionHighlights();
+  renderExtrasPills();
   void refreshPlanRefusal();
 }
 el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));
+for (const t of ['change', 'input', 'click']) planPane.el.addEventListener(t, () => renderExtrasPills());
 
 // Segmented Task-source toggle. The .seg buttons are the visible control; the
 // hidden radios (input[name="source"]) remain the source of truth read at submit.
@@ -7779,26 +7866,38 @@ el.mdFile.addEventListener('change', async () => {
 // Selected extra files live in this array, not in the <input>: a FileList is
 // read-only, and both per-file removal and re-picking the same file after a
 // removal need mutable state. The input is only the OS picker trigger.
+// Each entry is { file, name }: the name is fixed when the file is added, and is the one uploaded.
 let extrasFiles = [];
 // The files ride base64 in the POST /api/run body, whose JSON window (ui/server.mjs) is sized for one
 // chat message's attachments; a pick past it is refused here with a clear note, not the parser's bare 413.
 const EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
 let extrasRefusal = '';   // the last pick's refusal, shown in the note until the list changes again
 
+/** The names the run will give the picked files: the names fixed when they were added, then what the server's writeExtras
+ *  computes from the same list. The plan's picked files are reserved while the Source is "plan" (the plan copy's own
+ *  name is not: the form has no sha256). */
+function shownExtrasNames() {
+  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+  const plan = src === 'plan' && !state.activePluginSource ? planPane.value() : null;
+  const reserved = Array.isArray(plan?.files) ? plan.files : [];
+  return uniqueExtrasNames(extrasFiles.map((e) => e.name), reserved);
+}
+
 function renderExtrasPills() {
   el.extrasPills.textContent = '';
   el.extrasPills.hidden = extrasFiles.length === 0;
-  for (const f of extrasFiles) {
+  const shown = shownExtrasNames();
+  for (const [i, f] of extrasFiles.entries()) {
     const pill = document.createElement('span');
     pill.className = 'extra-pill';
     const name = document.createElement('span');
     name.className = 'extra-pill-name';
-    name.textContent = f.name;
-    name.title = f.name;
+    name.textContent = shown[i];
+    name.title = `${shown[i]} · ${fmtBytes(f.file.size) || '0 B'}`;
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'extra-pill-x';
-    x.setAttribute('aria-label', `Remove ${f.name}`);
+    x.setAttribute('aria-label', `Remove ${shown[i]}`);
     x.append(icon(document, 'x', 12));
     x.addEventListener('click', () => {
       extrasFiles = extrasFiles.filter((e) => e !== f);
@@ -7815,19 +7914,40 @@ function renderExtrasPills() {
   refreshMentionHighlights();
 }
 
+// Picks are applied one after another: a pick whose same-name file may be unreadable is checked first (canReadFile), and
+// a later pick or a Start waits for it. extrasQueued counts the picks not finished, so an idle pick is applied at once.
+let extrasAdding = Promise.resolve();
+let extrasQueued = 0;
+
+async function addPickedExtras(picked) {
+  try {
+    const refused = [];
+    for (const f of picked) {
+      let target = extrasFiles.find((e) => sameFile(e.file, f)) || null;
+      if (!target) {
+        // An edited file picked again: the earlier pick of that name can no longer be read, so the new one replaces it.
+        for (const e of extrasFiles) {
+          if (e.file.name === f.name && !(await canReadFile(e.file))) { target = e; break; }
+        }
+      }
+      const at = target ? extrasFiles.indexOf(target) : -1;   // found again: it may have been removed meanwhile
+      const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.file.size), 0);
+      if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
+      if (at >= 0) extrasFiles[at] = { file: f, name: extrasFiles[at].name };   // newest wins, the name stays
+      else extrasFiles.push({ file: f, name: addedExtrasName(extrasFiles.map((e) => e.name), extrasUploadName(f.name, extrasFiles.length)) });
+    }
+    if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
+    try { renderExtrasPills(); } catch { /* a failed paint must not stall the picks queued behind this one */ }
+  } finally {
+    extrasQueued -= 1;
+  }
+}
+
 el.extras.addEventListener('change', () => {
   const picked = el.extras.files ? [...el.extras.files] : [];
-  const refused = [];
-  for (const f of picked) {
-    const at = extrasFiles.findIndex((e) => e.name === f.name);
-    const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.size), 0);
-    if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
-    if (at >= 0) extrasFiles[at] = f; // same name re-picked: newest wins
-    else extrasFiles.push(f);
-  }
-  if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
   el.extras.value = ''; // so picking the same file again still fires `change`
-  renderExtrasPills();
+  extrasQueued += 1;
+  extrasAdding = extrasQueued > 1 ? extrasAdding.then(() => addPickedExtras(picked)) : addPickedExtras(picked);
 });
 
 // #687: a started (or scheduled) run takes its TASK with it — title, prompt, markdown, the loaded
@@ -7994,7 +8114,7 @@ function applyMention(name) {
 
 function refreshMentionPopup(ta) {
   const tok = mentionTokenAt(ta);
-  const names = extrasFiles.map((f) => f.name);
+  const names = shownExtrasNames();
   if (!tok || !names.length) return closeMentionPopup();
   const q = tok.token.toLowerCase();
   // Prefix matches first, then substring matches — both case-insensitive.
@@ -8106,8 +8226,7 @@ let mentionIndex = { byFirstChar: new Map() };
 
 function rebuildMentionIndex() {
   const byFirstChar = new Map();
-  for (const f of extrasFiles) {
-    const n = f && f.name;
+  for (const n of shownExtrasNames()) {
     if (!n) continue;
     const bucket = byFirstChar.get(n[0]);
     if (bucket) bucket.push(n); else byFirstChar.set(n[0], [n]);
@@ -8337,19 +8456,19 @@ function fileToBase64(file) {
   });
 }
 
-// Collect the selected extra files as [{ name, dataBase64 }] for upload.
+// Collect the selected extra files as { extras: [{ name, dataBase64 }] } for upload, each under the name its pill
+// shows, or { unreadable: shownName } for the first file that can no longer be read (edited on disk after the pick).
 async function collectExtras() {
-  const files = [...extrasFiles];
+  const shown = shownExtrasNames();
   const out = [];
-  for (const f of files) {
+  for (const [i, e] of [...extrasFiles].entries()) {
     try {
-      const dataBase64 = await fileToBase64(f);
-      out.push({ name: f.name, dataBase64 });
+      out.push({ name: shown[i], dataBase64: bytesToBase64(new Uint8Array(await e.file.arrayBuffer())) });
     } catch {
-      /* skip unreadable file */
+      return { unreadable: shown[i] };
     }
   }
-  return out;
+  return { extras: out };
 }
 
 // ---------------------------------------------------------------------------
@@ -16706,7 +16825,7 @@ el.form.addEventListener('submit', async (e) => {
     cardAlert(newFormCard(), { title: scheduling ? 'Not scheduled' : 'Run not started', detail });
     return { ok: false };
   };
-  const submittedTask = snapshotTask();   // #687: cleared once the server accepts it
+  let submittedTask = snapshotTask();   // #687: cleared once the server accepts it
 
   await withButton(el.startBtn, async () => {
     // Guard the whole in-flight window: applyBudgetToNewView also drives
@@ -16717,12 +16836,15 @@ el.form.addEventListener('submit', async (e) => {
     if (el.startMore) el.startMore.disabled = true;
     // Upload the selected extra files' bytes; the server writes them to a temp
     // dir and the orchestrator copies them into the pipeline's extras/ folder.
-    let extras = [];
-    try {
-      extras = await collectExtras();
-    } catch {
-      extras = [];
+    await extrasAdding;   // a pick still being checked lands first; the task sent is the list as it then is
+    submittedTask = { ...submittedTask, extras: [...extrasFiles] };   // typed fields stay as sent; only the list is refreshed
+    const collected = await collectExtras();
+    if (collected.unreadable) {
+      startSubmitInFlight = false;
+      if (el.startMore) el.startMore.disabled = false;
+      return notStarted(`Could not read the attached file "${collected.unreadable}". Attach it again or remove it.`);
     }
+    const extras = collected.extras;
     if (extras.length) body.extras = extras;
 
     try {
@@ -20884,6 +21006,7 @@ function catalogueData() {
     models: list(d.models), plugin: list(d.plugin), policy: list(d.policy),
     predefined: list(d.predefined), codex: list(d.codex), copilot: list(d.copilot),
     uses: obj(d.uses), hiddenBuiltins: obj(d.hiddenBuiltins),
+    agyVariants: list(mvState.agyVariants),
     providers: mvState.providers ?? null,
     legacy: pp ? list(state.config?.customModels) : [],
     projectName: pp ? pp.split('/').pop() : '',
@@ -21593,8 +21716,8 @@ async function readModelsView(seq) {
   try {
     // A selected project's team policy decides what its pickers hide (hiddenBuiltins): the catalogue asks for it.
     const pp = selectedProjectPath();
-    const [res, pres] = await Promise.all([fetch(pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), fetch('/api/providers'), loadCredentials()]);
-    const [data, pdata] = await Promise.all([safeJson(res), safeJson(pres)]);
+    const [res, pres, , ares] = await Promise.all([fetch(pp ? `/api/models?projectDir=${encodeURIComponent(pp)}` : '/api/models'), fetch('/api/providers'), loadCredentials(), fetch('/api/models/agy-variants').catch(() => null)]);
+    const [data, pdata, adata] = await Promise.all([safeJson(res), safeJson(pres), ares && ares.ok ? safeJson(ares) : null]);
     if (seq !== modelsLoadSeq) return modelsLoadNewest.then(() => false);
     // The Providers tab's payload first, so a failed catalogue read still lets that tab draw. A failed read
     // says so on the tab's own line and leaves the payload null (the tab then draws no card).
@@ -21603,6 +21726,7 @@ async function readModelsView(seq) {
     else setProvidersMsg('');
     if (!res.ok) { setModelsMsg(data.error || `HTTP ${res.status}`, 'err-inline'); return true; }
     mvState.data = data;
+    mvState.agyVariants = adata && Array.isArray(adata.groups) ? adata.groups : [];
     renderModelsViewBody();
     // The Jobs tab's pickers list /api/config and its Test buttons read the catalogue's testable ids: it re-reads (a
     // window focus re-reads the catalogue there), with no readiness preflight.
@@ -22904,6 +23028,10 @@ function redrawCatalogue(find) {
  *  its harness, its More opens the group menu, a sub-group's fix goes where the fix is, a row opens its side panel (the
  *  same row again closes it). */
 function onModelsToolbarClick(t) {
+  if (t.classList.contains('mdl-agy-merge-go') && t.dataset.base) {
+    void mergeAgyVariantsFlow(t.dataset);
+    return true;
+  }
   if (t.classList.contains('filter-chip') && t.closest('.mv-filters')) {
     const key = t.dataset.filter || 'all';
     mvState.cat.filter = key;
@@ -23015,6 +23143,34 @@ function onModelPanelClick(ev) {
     } else if (act === 'duplicate') void duplicateModelFlow(id);
     else if (act === 'copy') void editPluginCopyFlow(panel.plugin, id);
     else if (act === 'promote') void promoteModelFlow(id);
+  }
+}
+
+/** "1 job that uses it keeps its effort." / "2 jobs that use them keep their effort." */
+const jobsKeep = (n, obj) => (n === 1 ? `1 job that uses ${obj} keeps its effort.` : `${n} jobs that use ${obj} keep their effort.`);
+
+/** Merge an Antigravity model's effort-variant entries into one (POST /api/models/agy-merge) after a confirmation. */
+async function mergeAgyVariantsFlow({ base, name, count, variants, baseExists, uses, efforts, loses }) {
+  const n = Number(uses) || 0;
+  const k = Number(variants) || Number(count) || 0;
+  // With a base entry the variants merge into it ("Merge 1 effort variant of …"); without one the entries become one model.
+  const what = baseExists
+    ? `Merge ${k === 1 ? '1 effort variant' : `${k} effort variants`} of ${name} into the model "${base}", which then has efforts ${efforts}?`
+    : `Merge ${count} ${name} entries into one model "${base}" with efforts ${efforts}?`;
+  const ok = await confirmModal({
+    title: 'Merge Antigravity entries',
+    message: `${what}${n ? ` ${jobsKeep(n, k === 1 && baseExists ? 'it' : 'them')}` : ''}${loses ? ` ${loses}` : ''}`,
+    confirmLabel: 'Merge',
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch('/api/models/agy-merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base }) });
+    const body = await safeJson(res);
+    if (!res.ok) { setModelsMsg(body.error || `HTTP ${res.status}`, 'err-inline'); return; }
+    await loadModelsView();   // the reload clears the message line, so the result is set after it
+    setModelsMsg(`Merged into ${body.base}: ${body.removed.length} entries removed, ${body.rewrittenPicks} job${body.rewrittenPicks === 1 ? '' : 's'} moved.`, '');
+  } catch (e) {
+    setModelsMsg(e.message, 'err-inline');
   }
 }
 
@@ -23458,8 +23614,7 @@ async function stopRun(runId, btn, { pipelineId = '' } = {}) {
     if (pid) {
       for (const x of [...runs.values()]) {
         if (x.pipelineId !== pid || !isPaused(x) || (data && data.runId === x.runId)) continue;
-        x._finished = false;
-        finishRun(x, 'stopped');
+        endParkedCopy(x, 'stopped');
       }
     }
   } catch (e) {
@@ -23494,7 +23649,8 @@ async function pauseRun(runId, btn) {
       // Pause (C16 would otherwise keep it disabled if that status is 'running' again).
       if (err && err.code === 'CANNOT_PAUSE' && (err.status === 'pausing' || err.status === 'paused')) {
         const r0 = runs.get(runId);
-        if (r0) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
+        // The refusal can trail the frames that ended the run: an ended status is final (#1659).
+        if (r0 && !r0._finished && !RD_TERMINAL.includes(r0.status)) { r0.pausePending = true; applyServerStatus(r0, err.status); repaintPending(r0); }
         if (btn) btn.dataset.awaitStatus = '1';
         return null;
       }
@@ -25644,6 +25800,21 @@ let historyBooted = false;                // first-connect guard: background-loa
 // historySeen (an error sets it too), only this may decide that a remembered run is gone.
 let historyFresh = false;
 
+// Off the Runs page History is re-read at most once a second: the first change at once, and one more read for whatever
+// arrived meanwhile (#1659).
+const PARKED_RELOAD_MS = testHookInt('parkedReloadMs', 1000);
+let parkedReloadTimer = null;
+let parkedReloadDue = false;
+function reloadParkedHistory() {
+  if (parkedReloadTimer) { parkedReloadDue = true; return; }
+  void loadHistoryView({ force: true });
+  parkedReloadTimer = setTimeout(() => {
+    parkedReloadTimer = null;
+    if (parkedReloadDue) { parkedReloadDue = false; reloadParkedHistory(); }
+  }, PARKED_RELOAD_MS);
+  if (typeof parkedReloadTimer?.unref === 'function') parkedReloadTimer.unref();
+}
+
 async function loadHistoryView({ force = false } = {}) {
   const token = ++historyLoadToken;       // any earlier resolved fetch/push is now stale
   historyFresh = false;                   // a load is on its way: the rows in hand decide nothing until it answers
@@ -25670,12 +25841,14 @@ async function loadHistoryView({ force = false } = {}) {
   } catch (e) {
     if (e.name === 'AbortError') return;                 // superseded; newer load owns the spinner
     if (token !== historyLoadToken) return;
+    historyInFlight = null;
     if (!state.historyAll.length) renderHistoryError(e.message);  // else keep the stale paint
     setHistoryLoading(false);
     historySeen = true;                                  // History answered (with an error): the list says so
     return;
   }
   if (token !== historyLoadToken) return;                // a newer load won the race -> drop
+  historyInFlight = null;                                // answered: no load is on its way
   if (!res.ok) {
     if (!state.historyAll.length) renderHistoryError((data && data.error) || `HTTP ${res.status}`);
     setHistoryLoading(false);
@@ -25700,6 +25873,8 @@ async function loadHistoryView({ force = false } = {}) {
   else if (listed) clearHistoryCache();
   requestHistoryPr(token);                               // Phase 2: ask server to push gh enrichment
   // NOTE: the spinner intentionally stays ON here; onHistoryPr (or the watchdog) clears it.
+  // Last: a fresh run list ends the parked copies whose saved row has ended (#1659). The cache paint never does.
+  if (listed) settleParkedFromHistory(pipelines);
 }
 
 // Loading affordance: the Runs list is aria-busy while History (re)loads.
@@ -26953,19 +27128,18 @@ async function loadHistDetailScreen(screen, record, parsed, ship = null) {
   screen.querySelector('.hd-title').textContent = data.state.title || rec.title || parsed.id;
   paintHistStatusIcon(screen.querySelector('.hd-sic'), { ...rec, status: data.state.status });
 
-  // The Workflow tab's graph (I9). Scoped: the parked glance, and with it the Live workflow card's host, comes first here.
+  // The Workflow tab's graph (I9).
   const flow = screen.querySelector('.hd-graph .run-flow');
   const st = data.state;
   // v2: the frozen state renders through the same reducer as the live one (History
   // carries `record` in the bag for the keyed artifact route); v1: the untouched
-  // column painter, as a thunk. Run page restyle 12 (C12): the bag without its mode is built once and kept on the screen,
-  // and each host takes its own copy: the tab's `monitor` here, the Live workflow card's per view (paintHdGlance).
-  screen._hdDecor = isGraphManifest(st.stepper) ? Object.assign(
+  // column painter, as a thunk.
+  const decor = isGraphManifest(st.stepper) ? Object.assign(
     decorFromState(st, { live: false, now: 0, subsOf: (id) => subAgentsForNode(st, id), modelLabel: graphModelLabel }),
     // `logs`: the run saved a log (HD_TABS' Logs tab shows), so a tray header has a log to open; its cards link the same way.
-    { run: st, runId: parsed.id, record: rec, logs: Array.isArray(data.artifacts) && data.artifacts.some((a) => a && a.kind === 'live-log') })
+    { run: st, runId: parsed.id, record: rec, logs: Array.isArray(data.artifacts) && data.artifacts.some((a) => a && a.kind === 'live-log'), mode: 'monitor' })
     : null;
-  paintGraphFor(flow, st.stepper, screen._hdDecor ? { ...screen._hdDecor, mode: 'monitor' } : null, st.steps);
+  paintGraphFor(flow, st.stepper, decor, st.steps);
 
   paintHdHeaderMeta(screen, rec, data);
   setupHdActions(screen, rec, data);
@@ -28030,11 +28204,17 @@ function focusGroupHead() {
 const shipMemberOf = (mb) => { const pr = mb.model && mb.model.pr;
   return { position: mb.position, stacks: mb.stacks, pr: pr && pr.url ? { url: pr.url, state: pr.id === 'closed' ? 'CLOSED' : 'OPEN' } : null }; };
 async function openChainShip(row, { opener = null } = {}) {
-  const last = row.members[row.members.length - 1];
+  // A run sequence ships only the runs that kept a branch; its base is the sequence's source branch (what One ships into).
+  const shipped = row.groupKind === 'sequence' ? row.members.filter((mb) => mb.canPr) : row.members;
+  if (!shipped.length) throw new Error('No run kept a branch to ship.');
+  const last = shipped[shipped.length - 1];
   const projectKey = last.projectKey || row.members[0].projectKey || '';
-  const base = await groupShipBase(last.pipelineId, projectKey);
+  const base = (row.groupKind === 'sequence' && row.source) || await groupShipBase(last.pipelineId, projectKey);
+  // A run sequence opens on its own mode (the server group's pr.mode); a Run-after chain keeps stacked.
+  const seqMode = row.groupKind === 'sequence' ? ((state.runGroups || []).find((g) => g && g.id === row.groupId) || {}).pr?.mode : null;
   openShipItGroupModal({ kind: 'chain', id: row.groupId, title: row.title, projectKey, base,
-    members: row.members.map(shipMemberOf) },
+    ...(seqMode === 'one' || seqMode === 'stacked' ? { suggested: seqMode } : {}),
+    members: shipped.map(shipMemberOf) },
     { opener, refocus: focusGroupHead });
 }
 /** Slice 3: a user group's dialog: N separate by default. One waits on GET /api/run-groups/:id/combine, which also names
@@ -28341,6 +28521,7 @@ function paintHdPush(screen, record) {
   if (btn) btn.hidden = true;
   if (!record || !record.sameAsSource) return false;
   if (record.mergeBack?.merged === false) return false;   // not merged back: the work is on its own branch, a PR lands it
+  if (record.nothingChanged === true) return true;   // nothing to push (run-head.mjs: the head offers no Push either)
   if (!btn || record.target === 'workspace' || !record.sourceBranch || !record.mergeBack || record.mergeBack.merged !== true) return true;
   btn.hidden = false;
   // The label stays short (a long branch would widen the button past the card); the tooltip names the branch.
@@ -28470,11 +28651,6 @@ function paintHdGlance(screen, record, data) {
   paintFolderBars(screen, { pipelineId: record.id, status: st.status, changes: record.target === 'workspace' || st.target === 'workspace' ? null : changes });
   paintMemberBars(screen, { pipelineId: record.id, status: st.status, members: hdFm });
   paintHdActions(screen, record, data);
-  // Run page restyle 12 (C12): the Live workflow card, from the line the head just painted and the saved graph. The status
-  // (read only without a line) is the one the page shows (paintHdCards).
-  const base = screen._hdDecor || null;
-  paintWorkflowCard(screen, { run: st, stepper: st.stepper, steps: st.steps, decorFor: base ? (mode) => ({ ...base, mode }) : null,
-    status: String(hdShownStatus(hdPipelineRun(record), String((record && record.status) || st.status || '').toLowerCase()).status || '').toLowerCase() });
 }
 
 // Detail-header PR control from the record's tri-state (undefined = enrichment
@@ -28688,6 +28864,7 @@ const hdModelRun = (record, data) => {
 function hdDoneWord(record, data) {
   const rec = (state.historyAll || []).find((x) => x.id === record.id) || record;
   const m = runModel(hdModelRun(rec, data), { memo: memoFor(record.id) });
+  if (m.state === 'ready' && m.word === 'Done') return 'Done';   // finishedWords' git nothing-to-ship words
   return m.prUnknown ? m.word : doneStatusWord(m.state);
 }
 /** Runs redesign slice 4 (D4): the finished page's bar buttons, decided by the run model. */
@@ -28730,8 +28907,7 @@ function paintHdActions(screen, record, data) {
 function hdShownStatus(tabRun, savedStatus) {
   if (!tabRun) return { status: savedStatus };
   if (tabRun.resumePending) return { status: tabRun.status, resumePending: true };
-  const ended = RD_TERMINAL.includes(savedStatus) && HD_RESUMABLE.has(tabRun.status);
-  return { status: ended ? savedStatus : tabRun.status };
+  return { status: endedByRow(tabRun.status, savedStatus) || tabRun.status };
 }
 function paintHdLive(screen, record, data) {
   // Three exits (the busy return, the not-resumable return, the end): the model, then the row, has the last word after each.
@@ -29333,11 +29509,15 @@ function paintHdHeaderMeta(screen, record, data) {
   const same = (br.sameAsSource === true || record.sameAsSource === true) && (br.mergeBack || record.mergeBack)?.merged !== false;
   // Merged back: the hidden branch was fast-forwarded into the source and deleted, so never offer its name.
   const mergedBack = same && (br.mergeBack || record.mergeBack)?.merged === true;
-  base.textContent = dropped ? 'No branch: no changes in this project'
+  // A run on its source branch that committed nothing: say so once, instead of "Merged into main".
+  const nothing = st.nothingChanged === true || record.nothingChanged === true;
+  // A run that committed nothing: the header's state line says `Done · Nothing changed` (run-head.mjs gives it no ready
+  // head), so the branch row stays empty and offers no branch to copy.
+  base.textContent = nothing ? '' : dropped ? 'No branch: no changes in this project'
     : (source ? (mergedBack ? `Merged into ${source}` : `${source} ${same ? '←' : '→'}`) : '');
-  base.hidden = !dropped && !source;
-  copyBtn.hidden = dropped || mergedBack || !feature;
-  if (feature && !dropped && !mergedBack) {
+  base.hidden = nothing || (!dropped && !source);
+  copyBtn.hidden = dropped || nothing || mergedBack || !feature;
+  if (feature && !dropped && !nothing && !mergedBack) {
     screen.querySelector('.hd-branch-name').textContent = feature;
     if (copyBtn.dataset.bound !== '1') {              // paintHdHeaderMeta re-runs (refreshHdFromRow)
       copyBtn.dataset.bound = '1';
@@ -32200,9 +32380,8 @@ function hdChecks(r) {
 // One level (no separate glance): the run card is the Overview tab's body. Moves the screen's card (.rd-glance) into
 // `sec`, puts the Overview's own blocks (`side`: the blocks the canvas does not draw, each in the card shell, run page
 // restyle run 08, D22) at the end of the card's nav, and `below` right under the sheet, full width (empty since its Memory
-// changes became the Memory tab, run page restyle 11; run-card.css hides it then), so the Live workflow card (.rwf, run
-// page restyle 12) stays the card's last. A screen without the card gets both alone. A rebuild swaps only the Overview's
-// own parts:
+// changes became the Memory tab, run page restyle 11; run-card.css hides it then). A screen without the card gets both
+// alone. A rebuild swaps only the Overview's own parts:
 // the card stays attached, so a field being edited in it (Edit cost tags) keeps its focus.
 function adoptRunCard(sec, side, below) {
   const glance = sec.closest('.rd, .hd')?.querySelector('.rd-glance') || null;
@@ -32400,109 +32579,7 @@ function runTaskCard(prompt, chips, { plan = false } = {}) {
   card.appendChild(body);
   return card;
 }
-/** Run page restyle 12 (C10-C12): the Live workflow card, the Overview's last card on both run screens at every
- *  width. `screen` is the run screen (.rd or .hd); `args` this paint's run: `stepper`, `steps`,
- *  `decorFor(mode)` (the graph's bag for one host mode; null without one) and `status` (read only without a line). The
- *  words come from the line paintRunHead kept on the screen (`_runLine`, S3) and the switch's one stored choice (D15).
- *  One host: the whole graph (`static`) or, on a narrow screen while the run goes, the running step (`focus`). A host's
- *  mode is fixed at mount, so a view change remounts it (D16). Every paint calls paintGraphFor: a tab rebuild destroys
- *  the mount behind the painter's back. The well's `data-placed` marks a paint over the mount already there, so the
- *  first fit after a mount jumps and only later camera moves glide (run-chrome.css). */
-function paintWorkflowCard(screen, args) {
-  const card = screen && screen.querySelector('.rwf');
-  if (!card || !args) return;
-  card._rwfArgs = args;                                     // the switch and the width observer repaint from these
-  const saved = screen.classList.contains('hd');
-  if (!card._rwfBound) bindWorkflowCard(screen, card, saved);
-  const { stepper, steps, decorFor, status } = args;
-  const graph = isGraphManifest(stepper) && typeof decorFor === 'function';
-  const narrow = runScreenNarrow(screen);
-  card._rwfNarrow = narrow;
-  const input = { graph, status, line: screen._runLine || null, narrow, stored: workflowOpenStored(localStorage) };
-  const mode = workflowCard(input).view === 'step' ? 'focus' : 'static';
-  const decor = graph ? decorFor(mode) : null;
-  // The steps the line counts (agents and scripts, stepOrder): the decor also rates the End card and the helper cards.
-  const ids = graph ? stepOrder(stepper).map((x) => x.id) : [];
-  const rated = (decor && decor.status) || {};
-  const m = workflowCard({ ...input, count: ids.length,
-    ran: ids.filter((id) => rated[id] !== 'pending' && rated[id] !== 'skipped').length,
-    running: ids.filter((id) => rated[id] === 'active').length });
-
-  const text = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
-  card.hidden = !m.show;
-  if (card.dataset.view !== m.view) card.dataset.view = m.view;
-  const openWord = m.open ? '1' : '0';
-  if (card.dataset.open !== openWord) card.dataset.open = openWord;
-  text(card.querySelector('.rwf-head .rov-title'), m.title);
-  const statusEl = card.querySelector('.rwf-status');
-  text(statusEl, m.statusText);
-  statusEl.hidden = !m.statusText;
-  text(card.querySelector('.rwf-caption'), m.caption);
-  // The Workflow tab's address on this screen.
-  const hash = saved ? (histDetailState ? hdScreenHash('details', 'workflow') : '') : (runDetailState && runDetailState.runId ? rdScreenHash('details', 'workflow') : '');
-  for (const a of card.querySelectorAll('.rwf-link-head, .rwf-link')) if (a.getAttribute('href') !== `#${hash}`) a.setAttribute('href', `#${hash}`);
-  card.querySelector('.rwf-link-head').hidden = !(m.open && m.view === 'whole');   // one link per view (spec I10)
-  card.querySelector('.rwf-foot').hidden = m.view !== 'step';
-  const toggle = card.querySelector('input.rwf-toggle');
-  if (toggle.checked !== m.open) toggle.checked = m.open;
-  if (toggle.getAttribute('aria-label') !== m.switchLabel) toggle.setAttribute('aria-label', m.switchLabel);
-  const well = card.querySelector('.rwf-well');
-  const label = ['Workflow graph.', m.statusText].filter(Boolean).join(' ');
-  if (well.getAttribute('aria-label') !== label) well.setAttribute('aria-label', label);
-
-  const on = m.show && m.open;
-  card.querySelector('.rwf-body').hidden = !on;
-  if (!on) {
-    destroyGraphMounts(card);
-    well.removeAttribute('data-placed');
-  } else {
-    const want = `gv-wrap-${mode}`;
-    if ([...well.classList].some((c) => c.startsWith('gv-wrap-') && c !== want)) destroyGraphMounts(card);
-    const host = well.querySelector('.run-flow');
-    const placed = well.classList.contains(want) && GRAPH_MOUNTS.has(host);
-    paintGraphFor(host, stepper, decor, steps);
-    well.toggleAttribute('data-placed', placed);
-  }
-  watchWorkflowWidth(screen, card);
-}
-/** The card's switch (the product's, C10) and its two links, bound once per card. The switch stores the one choice for
- *  every run (D15) and repaints this card only: no animation, no timer. A plain click on a link opens the Workflow tab in
- *  place (rdGoDetails / hdGoDetails: the panel keeps its own address); a modified one opens natively. */
-function bindWorkflowCard(screen, card, saved) {
-  card._rwfBound = true;
-  const sw = makeSwitch(document, { label: '', inputClass: 'rwf-toggle' });
-  card.querySelector('.rwf-acts').append(sw.row);
-  sw.input.addEventListener('change', () => {
-    setWorkflowOpen(sw.input.checked, localStorage);
-    paintWorkflowCard(screen, card._rwfArgs);
-  });
-  for (const a of card.querySelectorAll('.rwf-link-head, .rwf-link')) {
-    a.append(icon(document, 'chevron', 14));
-    a.addEventListener('click', (e) => {
-      if ((e.button != null && e.button !== 0) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      if (saved) hdGoDetails('workflow'); else rdGoDetails('workflow');
-    });
-  }
-}
-/** One ResizeObserver per card on the run screen: the view follows the screen's width across 760px (C13). It releases
- *  itself once the screen is gone; a hidden screen (width 0) changes nothing; destroyGraphMounts releases it with the
- *  screen or a tab rebuild, and the next paint makes a fresh one. */
-function watchWorkflowWidth(screen, card) {
-  if (card._rwfRo || typeof window.ResizeObserver !== 'function') return;
-  const ro = new window.ResizeObserver(() => {
-    if (!screen.isConnected) {
-      ro.disconnect();
-      if (card._rwfRo === ro) card._rwfRo = null;
-      return;
-    }
-    if (!(screen.getBoundingClientRect().width > 0)) return;
-    if (runScreenNarrow(screen) !== card._rwfNarrow) paintWorkflowCard(screen, card._rwfArgs);
-  });
-  ro.observe(screen);
-  card._rwfRo = ro;
-}
-if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { paintWorkflowCard, runMemoryOf });
+if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { runMemoryOf });
 
 /** The run's setup as it started (GET /api/pipelines/:id/setup), once per run per page load: it never changes. */
 const runSetupCache = new Map();   // pipelineId → Promise<setup | null>
@@ -32891,8 +32968,8 @@ const RD_TABS = [
   {
     // Run page restyle 11 (C9, Q14): while questions wait, their count, in amber (attn); none once they are answered.
     key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
-    badge: (ctx) => (ctx.run.pendingQuestion ? String(questionCount(ctx.run.pendingQuestion)) : null),
-    attn: (ctx) => !!ctx.run.pendingQuestion,
+    badge: (ctx) => (openQuestion(ctx.run) ? String(questionCount(ctx.run.pendingQuestion)) : null),
+    attn: (ctx) => !!openQuestion(ctx.run),
     visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
@@ -33401,7 +33478,7 @@ function buildRdQa(sec, ctx) {
       sec.innerHTML = '';
       const empty = document.createElement('div');
       empty.className = 'rd-empty';
-      empty.textContent = r.pendingQuestion ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
+      empty.textContent = openQuestion(r) ? 'The question waiting for you is on the run screen.' : 'No questions asked so far.';
       sec.appendChild(empty);
       return;
     }
@@ -34808,7 +34885,7 @@ function overviewRuns() {
 // newest-created first within a group. STABLE while running: log activity
 // never reorders (orderKey is assigned once in makeRun, never bumped).
 function tabGroupRank(r) {
-  if (r.pendingQuestion != null) return 0;
+  if (openQuestion(r)) return 0;
   if (isLive(r)) return 1;
   return 2; // lingering finished
 }
@@ -34894,7 +34971,7 @@ function askRunSnapshot(r) {
     source: 'live', runId: r.runId, pipelineId: r.pipelineId || null, kind: r.kind || 'run',
     title: r.title || '', projectKey: null, workspaceId: r.workspaceId || null, projectDir: r.projectDir || '',
     projectNames: Array.isArray(r.projectNames) ? r.projectNames : null,
-    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: r.pendingQuestion || null,
+    status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: openQuestion(r),
     ...(r.resumePending ? { resumePending: true } : {}),
     labels: Array.isArray(r.labels) ? r.labels : [],
     ...(isGitRun(r) ? {} : { workMode: workModeOf(r), changes: null }),
@@ -34985,7 +35062,7 @@ function chatReleaseQuestion(host) {
 function chatPaintQuestion(ref, host) {
   const panel = host && host.querySelector('.qpanel');
   const r = chatLiveRun(ref);
-  const pq = r && !r._finished ? r.pendingQuestion : null;
+  const pq = r && !r._finished ? openQuestion(r) : null;
   if (!panel || !pq) { chatReleaseQuestion(host); return null; }
   const key = chatQuestionKey(pq);
   if (panel.dataset.qid !== key || panel.dataset.qrun !== r.runId) {
@@ -35320,8 +35397,7 @@ function statusPill(r) {
   // Same family as `paused`: an interrupted run is parked and resumable, and
   // PAUSED_STATUSES (app.js:10286) already treats it that way.
   if (r.status === 'interrupted') return { family: 'amber', text: 'Interrupted' };
-  if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
-  if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
+  // An ended status is final (#1659): it is read before a leftover question.
   if (r.status === 'done') {
     // E2/2.3: forced past open issues, or quiesced before End — not a plain success.
     const note = outcomeNote(r);
@@ -35329,6 +35405,8 @@ function statusPill(r) {
   }
   if (r.status === 'stopped') return { family: 'red', text: 'Stopped' };
   if (r.status === 'error') return { family: 'red', text: 'Error' };
+  if (r.pendingQuestion != null) return { family: 'amber', text: r.pendingQuestion.kind === 'workflow' ? 'Paused · your decision' : 'Paused · awaiting answers' };
+  if (r.status === 'starting') return { family: 'peach', text: 'Starting' };
   // Running: the newest active agent names the pill. A run whose manifest has
   // not arrived yet has no active agent, so it reads plainly "Running".
   if (isGraphRun(r)) return activeCopy(r);
@@ -35346,19 +35424,16 @@ function statusPill(r) {
 // so the glyph and the word can never disagree about why a run is parked.
 function runStatusMeta(r) {
   const { text: word } = statusPill(r);
-  // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and
-  // pendingQuestion is tested BEFORE done/stopped/error. onHello seeds
-  // pendingQuestion regardless of status, so terminal-plus-question is reachable
-  // on reload — and testing `done` first would put a green check beside the amber
-  // words "Paused · awaiting answers", suppressing the `sic-ask` "?" that is the
-  // only cue the user has to act.
+  // BRANCH ORDER MIRRORS statusPill: parked-ness outranks the raw status, and an ended status is tested BEFORE
+  // pendingQuestion — it is final (#1659): the server refuses an answer to a settled run, so a question left on
+  // one cannot be acted on.
   if (r.status === 'paused' || r.status === 'pausing' || r.status === 'interrupted') {
     return { family: 'amber', word, glyph: 'pause' };
   }
-  if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
   if (r.status === 'done') return { family: 'green', word, glyph: 'check' };
   if (r.status === 'stopped') return { family: 'red', word, glyph: 'square' };
   if (r.status === 'error') return { family: 'red', word, glyph: 'bang' };
+  if (r.pendingQuestion != null) return { family: 'amber', word, glyph: 'ask' };
   return { family: 'blue', word, glyph: 'spin' };   // running / starting / created
 }
 
@@ -35725,11 +35800,6 @@ function destroyGraphMounts(root) {
     if (slot) { slot.m.destroy(); GRAPH_MOUNTS.delete(host); }
   }
   for (const host of root.querySelectorAll('.run-flow.auto-deciding-host')) dropAutoPlaceholder(host);
-  // The Live workflow cards' width observers (watchWorkflowWidth). `root` itself is never in the list, so the card's own
-  // destroyGraphMounts(card) keeps its observer.
-  for (const card of root.querySelectorAll('.rwf')) {
-    if (card._rwfRo) { card._rwfRo.disconnect(); card._rwfRo = null; }
-  }
 }
 
 /** The ONE writer of a run's log filter from outside its own bar (footer rows;
@@ -37036,7 +37106,7 @@ function groupProjectAnchor({ members = [] } = {}) {
 }
 /** A group (a Run-after chain from schedulesView, or a user group / run sequence from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null, opens = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -37061,6 +37131,8 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
       : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? scheduleHref({ ticketId: m.ticketId }) : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
       ...(m.plans ? { plans: true } : {}),       // chat flow C15: a growing sequence's planning run, counted by no reader
+      ...(m.skipped ? { skipped: true } : {}),   // a skipped run of a sequence is settled (groupModel)
+      ...(m.canPr != null ? { canPr: m.canPr } : {}),   // a sequence's run that kept a branch the PR can come from
       projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
       stacks: m.stacks,                         // one ship flow: a chain run started from the previous run's branch
       ticketId: m.ticketId || null, runId: r ? r.runId : '', kind: r ? 'live' : m.pipelineId ? 'hist' : 'sched', run,
@@ -37088,12 +37160,15 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
     ...(grow ? { grow } : {}),     // chat flow C15: a growing run sequence's growth (its stop's sentence, its count)
     // A stack's start branch (a run sequence's sourceBranch, an unforked chain's `source`): the last run's PR merged
     // into it means every run is merged (run-model.mjs groupModel `landed`).
-    ...(source ? { source } : {}) };
+    ...(source ? { source } : {}),
+    // A run sequence's own pull request ({ mode, opensItself }): groupModel reads it as Opening, not Ready to ship.
+    ...(opens ? { opens } : {}) };
 }
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null,
-    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null }));
+    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null,
+    opens: g.kind === 'sequence' && g.pr ? { mode: g.pr.mode, opensItself: g.pr.opensItself === true } : null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -37254,14 +37329,14 @@ function scheduleGroupPagePaint() {
 /** D12, Known bug 7: the group page's question, answered through the one question delegate. */
 function paintGroupQuestion(slot, mb) {
   const r = mb && mb.runId ? runs.get(mb.runId) : null;
-  if (!r || !r.pendingQuestion) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
+  if (!openQuestion(r)) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
   if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
   if (!slot.__offQ) {
     // chatLiveRun follows the pipeline's newest run (as chatPaintQuestion does), so an answer after a resume goes to
     // the run that asks, not to the runId the slot was first painted for.
     const cur = () => chatLiveRun({ runId: slot.__runId, pipelineId: slot.__pipelineId });
     slot.__offQ = delegateQuestion(slot, {
-      question: () => { const c = cur(); return (c && c.pendingQuestion) || null; },
+      question: () => openQuestion(cur()),
       send: (payload) => { const c = cur(); if (c) void postAnswer(c, payload); },
     });
   }
@@ -37293,8 +37368,9 @@ function groupAction(row, id, btn) {
   switch (id) {
     case 'stop': case 'archive': return runBulkAction(id, [rowTarget(row)]);
     case 'ship': {
-      // Plan 04 C11: a run sequence opens its own PR; its row offers no Create PR, and a stray press opens nothing.
-      if (row.groupKind === 'sequence') return undefined;
+      // A stray press opens nothing: the model alone says whether the group offers Create PR (a sequence that will
+      // still open its own pull request does not).
+      if (!row.model.actions.includes('ship')) return undefined;
       // One ship flow: a chain and a user group ship through the group Create PR dialog. The slot's own Create PR
       // passes no button; a head button (a partly shipped group) passes itself.
       const slot = document.querySelector('#group-detail .gpage-card .rd-pr-slot');
@@ -37350,6 +37426,7 @@ const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
   ...(p && p.prUnknown ? { prUnknown: true } : {}),
   ...(p && p.reviewStop && typeof p.reviewStop.reason === 'string' ? { reviewStop: { reason: p.reviewStop.reason } } : {}),
+  ...((p && p.nothingChanged === true) || (st && st.nothingChanged === true) ? { nothingChanged: true } : {}),
   ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
@@ -39003,9 +39080,10 @@ function rdModelRun(r) {
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
   const prUnknown = !!(h && h.prUnknown);
   const merge = mergeBackFactsOf(h);                     // a refused merge back reads Needs you here too
-  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource
+  const nothingChanged = !!(h && h.nothingChanged);      // the live run carries no such fact: take History's
+  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource || nothingChanged
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
-      ...(prUnknown ? { prUnknown } : {}), ...merge } : base;
+      ...(prUnknown ? { prUnknown } : {}), ...(nothingChanged ? { nothingChanged } : {}), ...merge } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you
@@ -39197,8 +39275,6 @@ function paintRdGlance(screen, r) {
   paintMemberBars(screen, { pipelineId: live.pipelineId, status: live.status, members: rdFm });
   if ((folder || rdFm.length) && terminal) rdPaintTabBadges(screen, rdCtx(live));   // the saved counts land after the tabs were built (P5: a mixed run's Folder members too)
 
-  // Run page restyle 12 (C12): the Live workflow card, from the glance run (S15: an ended run's saved facts).
-  paintWorkflowCard(screen, { run: r, stepper: r.stepper, steps: r.steps, decorFor: (mode) => runDecorFor(r, mode), status: r.status });
   paintRdResult(screen, r);
 }
 
@@ -39633,7 +39709,7 @@ function notMergedWhyOf(rec) {
   const m = rec && rec.sameAsSource && Array.isArray(rec.mergeBack?.members) ? rec.mergeBack.members.find((x) => x && x.merged === false) : null;
   return m ? mergeBackWhy(m, { holder: mergeBackHolderName(m) }) : '';
 }
-function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [] }) {
+function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [], nothingChanged = false, branchGone = false }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
   const ws = !!rec && rec.target === 'workspace' && hasWsMembers(rec);
@@ -39684,6 +39760,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     pushState: (rec && rec.push) || null,
     // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
     published: ws ? null : published, baseLine: ws ? null : baseLine,
+    // A run with nothing to ship (run-head.mjs nothingToShip): its work was never committed, or teardown dropped its branch.
+    nothingChanged: !ws && ((!!rec && rec.nothingChanged === true) || nothingChanged), branchGone: !ws && branchGone,
     // Run page restyle (C17): the raw run the status line reads, and its pipeline id (a History run object has none).
     run, pipelineId,
     // Run page restyle 09 (C4): what the header state line says after the state (the project, the start time).
@@ -39752,8 +39830,6 @@ function paintRunHead(screen, f, h) {
   const home = screen.querySelector('.rd-sheet-head');
   // `screen` is the saved page's glance: the header is the run screen's.
   const root = screen.closest('.rd, .hd');
-  // Run page restyle 12 (C12): the Live workflow card reads this paint's line from the run screen, beside _headKept.
-  if (root) root._runLine = runLineNow;
   const line = root?.querySelector('.run-state-line');
   // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
   paintStateLine(line, m, { stageBar: stageBarOf(m), rest: true, facts: f.lineFacts,
@@ -39840,6 +39916,8 @@ function paintHdHead(screen, record, data) {
     canTry: hdCanTry(record, st, held.retained, held.provisional),
     tryIt: tryFactsOf(rec),                             // past Check out: its setup, then the first service
     published: screen._headPublish || null, baseLine: baseLineOf(record, data),
+    nothingChanged: st.nothingChanged === true,
+    branchGone: !!(st.branch && typeof st.branch === 'object' && st.branch.branchDeleted),
   });
   const now = () => [hdCurrentRecord(record), (histDetailState && histDetailState.screen === screen && histDetailState.data) || data];
   const h = headHandlers(glance, () => hdCurrentRecord(record), { kept, ctaCls: 'hd-g-pr', folderTotal: f.folder ? f.folder.total : 0,
@@ -39890,7 +39968,7 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
       if (id === 'push') return pushSourceFlow(b, rec);
       if (id === 'report') return openReportModal(rec.id);
       if (id === 'how-to-merge') return showViewer('How to merge', mergeBackText(rec));
-      if (id === 'merge-local') return showViewer('How to merge', `The work is on ${rec.branch}. To land it without a pull request, run this in the project's folder:\n\ngit switch ${rec.sourceBranch} && git merge ${rec.branch}`);
+      if (id === 'merge-local') return !rec.branch || !rec.sourceBranch ? undefined : showViewer('How to merge', `The work is on ${rec.branch}. To land it without a pull request, run this in the project's folder:\n\ngit switch ${rec.sourceBranch} && git merge ${rec.branch}`);
       if (id === 'link-remote') return openProjectGitModal(rec.projectKey, 'link', b);
       if (id === 'fix-conflicts') return resolvePrFlow(b, scopeOf(''), feed());
       if (id === 'discard-kept') return kept && kept.onDiscard(b);
@@ -40832,6 +40910,7 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
     canTry: hasOwnBranch(rec) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
+    branchGone: !!(r.branch && typeof r.branch === 'object' && r.branch.branchDeleted),
   });
   const h = headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
     const key = historyKeyForRun(r);
@@ -40885,7 +40964,7 @@ function paintRdQuestions(screen, r) {
   const host = screen.querySelector('.rd-questions');
   if (!host) return;
   const panel = host.querySelector('.qpanel');
-  const pq = r.pendingQuestion;
+  const pq = openQuestion(r);
   // REBUILD ONLY WHEN THE QUESTION IDENTITY CHANGES. renderQpanel is destructive
   // (`panel.innerHTML = ''`) and paintRunDetail runs on EVERY ws frame —
   // including `log` lines from OTHER runs, which arrive constantly while this run
@@ -41282,7 +41361,7 @@ function paintRdHeader(screen, r) {
 // first) is always one click away, and the Runs badge carries the count. What is
 // left is the phone roll-up: the hamburger's amber dot while the drawer is shut.
 function renderPipelineTabs() {
-  const needs = pipelineTabRuns().some((r) => r.pendingQuestion != null);
+  const needs = pipelineTabRuns().some((r) => openQuestion(r));
   const dot = $('#mbar-rollup'); if (dot) dot.hidden = !needs;
   $('#mbar-menu')?.setAttribute('aria-label', needs ? 'Menu: a pipeline needs your input' : 'Menu');
 }
@@ -43807,7 +43886,12 @@ async function applyAskPrefill() {
   renderExtrasPills();
   if (Array.isArray(p.extras) && p.extras.length) {
     const toBytes = (b64) => Uint8Array.from(window.atob(String(b64 || '')), (c) => c.charCodeAt(0));
-    extrasFiles = p.extras.filter((e) => e && e.name).map((e) => new window.File([toBytes(e.dataBase64)], String(e.name)));
+    const held = [];
+    for (const e of p.extras.filter((x) => x && x.name)) {
+      const file = new window.File([toBytes(e.dataBase64)], String(e.name));
+      held.push({ file, name: addedExtrasName(held.map((h) => h.name), extrasUploadName(file.name, held.length)) });
+    }
+    extrasFiles = held;
     renderExtrasPills();
   }
   // BEFORE loadWorkflowsInto: that call renders the workflow config, which reveals the Memory

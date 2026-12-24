@@ -66,7 +66,7 @@ export const answerFieldOpen = (root) => !!root && !!root.querySelector('.qpanel
 
 /** A run waiting on any question of its own: the host's bar draws Answer for it (plan 08, slice 08-6: the plain twin of
  *  the old step-card test, with no Shaper arm). */
-export const plainAsk = (r) => !!r && !!r.pendingQuestion;
+export const plainAsk = (r) => !!r && !!r.pendingQuestion && !['done', 'stopped', 'error'].includes(r.status);
 
 /** The run's waiting question has drawn its form in `root` (a shown host with a shown question panel). */
 export const plainFormDrawn = (root, r) => plainAsk(r) && !!root && !root.hidden && !!root.querySelector('.qpanel:not(.hidden)');

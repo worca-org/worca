@@ -6,16 +6,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-test('verify:run-monitor keeps the one-level proof (1d) and the Live workflow card (1e)', () => {
+test('verify:run-monitor keeps the one-level proof (1d), and no workflow card check', () => {
   const src = readFileSync(new URL('../tools/verify-run-monitor-cdp.mjs', import.meta.url), 'utf8');
   for (const needle of ["check('1d'", '1d one level', '#run-detail .rd-details .rd-glance .rd-sheet',
-    "one.mode === 'details'", '/overview/i', 'strayGlance', ':scope > .rd-glance:not([hidden])',
-    "check('1e'", "main=q('.rov-where > .rd-sheet-main')", "strip=q('.rd-sheet.rov > .rov-strip')",
-    'lg.top >= lg.leadBottom', 'lg.top >= lg.mainBottom', 'lg.top >= lg.stripBottom',
-    // Run page restyle 12: the Live workflow card, its whole graph in a 300px well, the step view at a 700px pane.
-    '.rwf[data-view="whole"] .rwf-well .gv-world .node', 'well.h - 300', '.rwf[data-view="step"]']) {
+    "one.mode === 'details'", '/overview/i', 'strayGlance', ':scope > .rd-glance:not([hidden])']) {
     assert.ok(src.includes(needle), needle);
   }
+  for (const gone of ["check('1e'", '.rwf', 'STATIC_HOST_H', 'run-workflow-']) assert.ok(!src.includes(gone), `no workflow card left to prove: ${gone}`);
   // Run page restyle run 06: one column, so the graph is no longer beside the details.
   for (const gone of ['1d graph beside the card', '1d graph under the details', '.rd-live-switch', 'rd-live.is-in', 'lg.left >= lg.mainRight', '.rov-rest',
     '.rd-sheet-nav > .rd-live']) {

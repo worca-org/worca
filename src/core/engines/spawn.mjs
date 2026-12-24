@@ -134,6 +134,9 @@ export function composeSpawnEnv({ envScrub, envAllowlist, prefixes, runEnv, over
   // and the overlay, so a value set on purpose survives: the MCP server env an adapter hands over as a raw run env
   // (codexMcpOverrides: an Ask chat's worca server keeps the chat's home).
   let env = { ...(scrubbedEnv ?? process.env), WORCA_HOME: agentHome() };
+  // A scratch UI's settings file travels to the agent (a scrubbed env would drop it, and a `worca` command the agent runs
+  // would then write the person's real settings file). Unset outside a scratch start.
+  if (process.env.WORCA_SETTINGS_FILE) env.WORCA_SETTINGS_FILE = process.env.WORCA_SETTINGS_FILE;
   if (runEnv) env = { ...env, ...runEnv };
   // Workflow tests 3b (D71): a Pretend try's carried sign-in (string values of sign-in keys only, readUserSignIn): over the
   // ambient and run env. Task 5 (I3, D71b): over the model env too (`signInOverModel`), where a normal every-source run puts

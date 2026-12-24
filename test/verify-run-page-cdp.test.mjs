@@ -35,25 +35,21 @@ test('it reads six widths on the full page (no chat panel since the chat flow\'s
     ['both states', /\[\s*'live',\s*'finished'\s*\]/],
     ['24 states', /states === 24/],
     ['one media call for theme and motion', /Emulation\.setEmulatedMedia[\s\S]*prefers-reduced-motion/],
-    ['the drawn default per load', /removeItem\('worca-cc\.run\.showWorkflow'\)/],
     ['the width corrected', /fits\(w, target\)/],
   ]), []);
   for (const gone of ['chat-beside', 'chat-sheet', 'tool-tab']) assert.ok(!src.includes(gone), `no chat panel host left: ${gone}`);
 });
 
-test('it runs the seven checks on every state, and the switch once', () => {
+test('it runs the six checks on every state, and no workflow card check', () => {
   const src = source();
   assert.deepEqual(missing(src, [
-    ...[1, 2, 3, 4, 5, 6, 7].map((n) => [`check ${n}`, new RegExp(`check\\(${n}, `)]),
+    ...[1, 2, 3, 4, 5, 6].map((n) => [`check ${n}`, new RegExp(`check\\(${n}, `)]),
     ['the header in C1\'s order', /'rd-resume-split', 'hd-resume-split'/],
     ['Link remote, no remote', /Link remote/],
-    ['the step view\'s 20px band', /19\.5/],
-    ['the switch on the title\'s line', /switchMid/],
     ['the page errors, as run-monitor listens', /Runtime\.consoleAPICalled/],
-    ['a real click on the switch', /Input\.dispatchMouseEvent/],
-    ['a reload keeps it off', /Page\.reload/],
     ['the verdict', /ALL CHECKS PASSED/],
   ]), []);
+  for (const gone of ['.rwf', 'showWorkflow', 'check(7, ']) assert.ok(!src.includes(gone), `no workflow card left to prove: ${gone}`);
 });
 
 test('it runs sandboxed: a temp HOME, the mock engine, its own ports, the project registered, no Welcome', () => {

@@ -19,7 +19,7 @@ export const RUN_EVENT_PARENT_REFUSED = Object.freeze(['change_setting', 'pause_
 // files or the chat's attachments and calls out to nothing; or it only posts a card; or it is a widget tool or show_files.
 export const RUN_EVENT_TOOLS_ALLOWED = Object.freeze([
   // Runs and their files.
-  'get_run', 'get_run_diff', 'get_run_progress', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',
+  'get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',
   'list_running_actions', 'list_people',
   // The chat's own.
   'read_attachment', 'list_diff_comments', 'list_worktrees', 'list_blocks', 'read_output', 'read_file', 'grep', 'glob',
@@ -166,7 +166,7 @@ function sequenceStoppedLines(event) {
   const head = `[worca event] run sequence ${flat(event.sequenceId)} "${clip(flat(event.title), TITLE_MAX)}" stopped`;
   if (event.grow) return [`${head}: ${flat(event.text)}`, 'Its card offers the answers; only the person decides.'];
   const why = event.reason === 'stopped' && typeof event.reviewReason === 'string' ? clip(reviewReasonText(flat(event.reviewReason)), LINE_MAX) : '';
-  const how = why ? `it was stopped by the reviewer: ${endSentence(why)}` : event.reason === 'stopped' ? 'it was stopped.' : event.reason === 'not-started' ? 'it could not start.' : 'it failed.';
+  const how = why ? `it was stopped by the reviewer: ${endSentence(why)}` : event.reason === 'stopped' ? 'it was stopped.' : event.reason === 'not-started' ? 'it could not start.' : event.reason === 'no-changes' ? 'it finished without changing anything.' : 'it failed.';
   const member = `"${clip(flat(event.memberTitle), TITLE_MAX)}": ${how}`;
   if (event.planning) return [`${head} at its planning run, ${member}`, 'Its card offers Retry and Cancel the rest; only the person decides.'];
   const waiting = count(event.waiting);

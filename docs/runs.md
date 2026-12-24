@@ -74,9 +74,7 @@ Every finished run keeps its full record, with one tab for each part:
   each a way into its tab. The **Details** strip holds the group, where the agents ran
   (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
   started); the findings, the Perspective checklists and the skills follow, each in its own card.
-  Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once. The **Live
-  workflow** card ends it (**Workflow** once the run ended): the run's workflow graph, with a switch to show or hide it
-  that is remembered for every run.
+  Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once.
 - **Task**: the task the run was started with. A run given a plan shows it first: the plan file's name, where it came
   from (*from* the run that wrote it, linked; *in the project*; *pasted*; or *from a run that no longer exists*), and
   **Open the plan**, which opens the run's own copy. A run given only a plan shows no prompt.
@@ -223,7 +221,7 @@ job that is stuck, is stopped as before.
 
 Each run works in its own git worktree on its own `worca-cc/…` branch. Agents never edit your checkout, and runs side
 by side don't collide. When a run ends, its work is committed to that branch and the worktree is removed. The branch
-stays. A run that changed no file in the project leaves no branch behind. A worktree isolates changes, not the host:
+stays. A run that changed no file in the project leaves no branch behind; its run page and the Runs list read "Nothing changed". A worktree isolates changes, not the host:
 natively, agents run as your user and can reach whatever you can (see [Guardrails](guardrails.md)).
 
 A run whose agent steps all say `"writesProject": false` in their sidecars, and that has no script step, commits
@@ -279,7 +277,7 @@ scheduled card keeps the fixed branch it had when it was scheduled.
 Waiting, Finished, **Ready to ship** (finished, no PR yet) or Archived, and groups runs by project or by date. More in [The Runs list](runs-list.md).
 
 A live run's page shows its state and current step, the time ticking, its cost and the files it changed. Its Overview leads with a one-line status bar: one stop per workflow step, the step it is on, work sent back, and the task cells of a step that fans out. The
-**Workflow** tab shows the running step inside its graph, and so does the Overview's **Live workflow** card: the whole graph, or on a narrow screen the running step alone, with the steps before and after it. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
+**Workflow** tab shows the running step inside its graph. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
 streams every step with search, and at Expert you can filter by source, level, step and cycle. A **Thinking** row holds the model's reasoning as its harness reports it (on Claude Code, a summary); it opens to the full text. The reasoning is kept with the run's log (`live-log.ndjson`), with secrets redacted like other model text, so anyone who can open the run's Logs can read it and it stays as long as the run does.
 
 The top bar's **Activity** pill counts what needs you and what is running. To hear about it outside the tab, turn

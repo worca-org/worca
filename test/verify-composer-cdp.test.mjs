@@ -20,6 +20,14 @@ test('the sandbox is set before the server import', () => {
   assert.ok(set >= 0 && set < imp, 'HOME is assigned before the server import');
 });
 
+// A toast on screen is placed again (rect reads) on the frame after any DOM change, the ghost wire's included.
+test('check (2) clears the toasts before it starts counting rect reads', () => {
+  const s = src();
+  const clear = s.indexOf("querySelectorAll('#toasts > .toast')");
+  const count = s.indexOf('window.__gb=0');
+  assert.ok(clear > 0 && clear < count, 'toasts are removed before the counter is armed');
+});
+
 test('Chrome gets the real HOME back', () => {
   const s = src();
   assert.match(s, /REAL_ENV/);

@@ -145,7 +145,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   assert.deepEqual(msgs[1].result.tools.map((t) => t.name), ['list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff', 'track_run', 'propose_run', 'propose_workflow', 'propose_scope_switch', 'read_attachment',
     'list_diff_comments', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment',
     'open_worktree', 'list_worktrees', 'remove_worktree', 'git',
-    'list_run_artifacts', 'read_run_artifact', 'get_run_progress',
+    'list_run_artifacts', 'read_run_artifact', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline',
     'get_team_metrics', 'list_team_metrics_runs', 'push_team_metrics', 'propose_metrics_change',
     'get_team_policy', 'propose_policy_change', 'get_away_mode', 'set_away_now', 'set_run_away_mode', 'propose_away_mode_change',
     'list_memory', 'read_memory', 'remember', 'forget',

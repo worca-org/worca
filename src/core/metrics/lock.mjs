@@ -18,7 +18,7 @@
 //     The `.break` mutex only removes breaker-vs-breaker races, not holder-vs-breaker; the
 //     window is sub-millisecond and only reachable after `staleMs` (2 min) of apparent silence
 //     from a live process. Do not attempt to close this window.
-import { open, readFile, writeFile, rm, stat, mkdir } from 'node:fs/promises';
+import { open, readFile, writeFile, rename, rm, stat, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -85,10 +85,16 @@ export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs =
       // One heartbeat at a time, and release() awaits the in-flight one: otherwise a write that
       // finishes after release()'s rm recreates the lock with a live pid and pins the slug for
       // LOCK_STALE_MS (reproduced 11/400 with heartbeatMs:1).
+      // The beat writes a temp file and renames it over the lock: a plain writeFile truncates
+      // first, so a reader could see an empty lock mid-beat ("Unexpected end of JSON input").
+      const tmp = `${file}.${token}.beat`;
+      const rewrite = async () => {
+        try { await writeFile(tmp, body(), { mode }); await rename(tmp, file); } catch (e) { await rm(tmp, { force: true }); throw e; }
+      };
       const beat = setInterval(() => {
         if (released || beating) return;
         beating = ours()
-          .then((y) => (y && !released ? writeFile(file, body()) : null))
+          .then((y) => (y && !released ? rewrite() : null))
           .catch(() => {})
           .finally(() => { beating = null; });
       }, heartbeatMs);

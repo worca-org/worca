@@ -163,3 +163,26 @@ test('API: bulk Archive waits for a run still in its teardown, then reclaims its
   assert.ok(wrote, 'the archive ran only after the teardown wrote its last file');
   assert.equal(existsSync(dir), false, 'the run dir is gone, not re-created by the teardown');
 });
+
+// #1659: after a server restart a tab holds a paused copy the server has no entry for, so `removedRunIds` is empty. The
+// frames name the pipelines too, and the tab drops its copy by that.
+test('API: archive and delete name removedPipelineIds with no server entry; a skipped target and restore name none', async () => {
+  const seed = async (title) => (await seedPipeline(PROJECT, { status: 'stopped', title })).id;
+  const [a, d, one] = [await seed('Bulk archived'), await seed('Bulk deleted'), await seed('Single archived')];
+  runs.set('r-busy', { id: 'r-busy', pipelineId: 'p-busy', status: 'running', title: 'Busy run', orch: { stop() {} } });
+  const tab = listen();
+  const sent = () => tab.frames.filter((f) => f.type === 'pipelines-changed' && f.removedPipelineIds !== undefined).splice(0).map((f) => f.removedPipelineIds);
+  const last = () => sent().at(-1);
+  await post('/api/runs/bulk', { action: 'archive', targets: [{ pipelineId: a }, { runId: 'r-busy', pipelineId: 'p-busy' }] });
+  assert.deepEqual(last(), [a], 'archived, not the skipped live one');
+  await post('/api/runs/bulk', { action: 'restore', targets: [{ pipelineId: a }] });
+  assert.deepEqual(last(), [], 'restore removes nothing');
+  await post('/api/runs/bulk', { action: 'delete', targets: [{ pipelineId: d }] });
+  assert.deepEqual(last(), [d]);
+  await post('/api/runs/bulk', { action: 'stop', targets: [{ pipelineId: 'no-such-run' }] });
+  assert.deepEqual(last(), [], 'stop removes nothing');
+  const r = await fetch(`${base}/api/runs/${one}?projectKey=${projectKey(PROJECT)}`, { method: 'DELETE' });
+  assert.equal(r.status, 200, await r.text());
+  assert.deepEqual(last(), [one], 'the run\'s own Archive names it too');
+  tab.close();
+});

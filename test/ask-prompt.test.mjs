@@ -1269,7 +1269,7 @@ test('renderWidgetsSection says the nine things in order (01-4: the button line;
 const RUNS_SECTION = [
   '## Runs you started',
   'Every run this chat follows has a card beside the chat that Worca keeps current: where it is, who works and on what, what it waits for, and at the end the result with its next step. Do not repeat that card in words, and do not write a widget that shows the same.',
-  '- While a run works, answer what the person asks about it from get_run and get_run_progress.',
+  '- While a run works, answer what the person asks about it from get_run, get_run_progress and get_run_timeline; when a step looks stuck, read get_step_transcript or get_run_logs.',
   '- A run\'s question is on its own card in the chat. Only the person answers it.',
   '- When a run ends, say in one or two sentences what it produced or why it stopped, then offer the one next step that fits and is not on its card already: building the plans it wrote, a fix for what failed, the follow-up the person asked for. Offer it as a widget button, or as a card with confirm.',
   '- A widget about one run names it with about, so it sits with that run\'s card.',
@@ -1283,7 +1283,7 @@ test('chat flow C17: the Runs section, exact, right after the Widgets section', 
   assert.equal(p.split('## Runs you started').length - 1, 1, 'once');
   assert.ok(!buildSystemPrompt(CATALOG).includes('## Runs you started'), 'only with the widgets switch');
   assert.ok(!buildSystemPrompt(CATALOG).includes('The card shows one file the run wrote'), 'the file line too (C11)');
-  for (const tool of ['get_run', 'get_run_progress']) assert.match(ASK_SYSTEM_RULES, new RegExp(`\\b${tool}\\b`), `${tool} is a tool rule 1 names`);
+  for (const tool of ['get_run', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline']) assert.match(ASK_SYSTEM_RULES, new RegExp(`\\b${tool}\\b`), `${tool} is a tool rule 1 names`);
 });
 
 test('chat flow C18: the chat\'s words about a followed run name its line in the reply and its card beside the chat', () => {

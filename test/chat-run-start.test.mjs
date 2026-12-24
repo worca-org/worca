@@ -113,7 +113,7 @@ test('toolReadsOutside: the seven tools that answer with another server\'s text 
     'list_team_metrics_runs', 'get_team_policy']) {
     assert.equal(toolReadsOutside(`mcp__worca__${t}`, {}), true, t);
   }
-  for (const t of ['list_branches', 'get_run', 'get_run_progress', 'read_run_artifact', 'get_run_diff']) {
+  for (const t of ['list_branches', 'get_run', 'get_run_progress', 'read_run_artifact', 'get_run_diff', 'get_run_logs', 'get_step_transcript', 'get_run_timeline']) {
     assert.equal(toolReadsOutside(`mcp__worca__${t}`, {}), false, t);
   }
 });
@@ -163,16 +163,16 @@ test('threadReadOutside: a marked chat, an old reply\'s web_fetch, an old open_t
   assert.equal(threadReadOutside(undefined, undefined), false);
 });
 
-test('runReaderId: the six run readers by their id, runId first where the tool takes it', () => {
+test('runReaderId: the nine run readers by their id, runId first where the tool takes it', () => {
   assert.deepEqual(Object.keys(RUN_READER_TOOLS).sort(),
-    ['get_run', 'get_run_diff', 'get_run_progress', 'list_diff_comments', 'read_run_artifact', 'track_run']);
+    ['get_run', 'get_run_diff', 'get_run_logs', 'get_run_progress', 'get_run_timeline', 'get_step_transcript', 'list_diff_comments', 'read_run_artifact', 'track_run']);
   assert.ok(Object.isFrozen(RUN_READER_TOOLS));
   assert.equal(runReaderId('mcp__worca__get_run', { id: ' r1 ' }), 'r1');
   for (const t of ['track_run', 'get_run_diff', 'list_diff_comments']) {
     assert.equal(runReaderId(`mcp__worca__${t}`, { id: 'r2' }), 'r2', t);
     assert.equal(runReaderId(`mcp__worca__${t}`, { runId: 'r2' }), null, `${t} takes id only`);
   }
-  for (const t of ['get_run_progress', 'read_run_artifact']) {
+  for (const t of ['get_run_progress', 'read_run_artifact', 'get_run_logs', 'get_step_transcript', 'get_run_timeline']) {
     assert.equal(runReaderId(`mcp__worca__${t}`, { runId: 'a', id: 'b' }), 'a', t);
     assert.equal(runReaderId(`mcp__worca__${t}`, { id: 'b' }), 'b', t);
     assert.equal(runReaderId(`mcp__worca__${t}`, { runId: '  ', id: 'b' }), 'b', `${t}: a blank runId gives way`);

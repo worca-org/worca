@@ -233,7 +233,7 @@ test('applyDecor band order is fan → strip → exec → result with one pip/re
 });
 
 // ── the host adapters ─────────────────────────────────────────────────────────
-import { mountRunGraph, STATIC_HOST_H, HINT_TEXT } from '../ui/public/graph/run-hosts.mjs';
+import { mountRunGraph, HINT_TEXT } from '../ui/public/graph/run-hosts.mjs';
 
 function mountHost(mode, w = 800, extra = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
@@ -242,7 +242,7 @@ function mountHost(mode, w = 800, extra = {}) {
   const host = window.document.querySelector('.run-flow');
   const m = mountRunGraph(host, { mode, doc: window.document, raf: (fn) => { fn(); return 1; },
     // `viewport` is a FUNCTION, handed verbatim to createGraphView (view.readRect() calls it).
-    viewport: () => ({ left: 0, top: 0, width: w, height: mode === 'static' ? STATIC_HOST_H : 520 }),
+    viewport: () => ({ left: 0, top: 0, width: w, height: 520 }),
     onRowClick: (...a) => calls.push(['row', ...a]),
     onGateClick: (...a) => calls.push(['gate', ...a]),
     onResultClick: (...a) => calls.push(['result', ...a]), ...extra });
@@ -258,63 +258,16 @@ const xform = (world) => {
 };
 const zoomOf = (world) => (xform(world) || { z: NaN }).z;
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} ≠ ${b}`);
-// A graph 2400 + NODE_W + 2×16 pad wide (nodes at x 0 and 2400) in an 800px card.
-const WIDE = { ...MANIFEST, graph: { nodes: [MANIFEST.graph.nodes[0], { ...MANIFEST.graph.nodes[1], x: 2400 }], wires: MANIFEST.graph.wires } };
 // A vertically stacked graph: the HEIGHT (not the width) decides the fit.
 const TALL = { ...MANIFEST, graph: { nodes: [MANIFEST.graph.nodes[0], { ...MANIFEST.graph.nodes[1], x: 0, y: 500 }], wires: MANIFEST.graph.wires } };
 
-test('the static host fit: centres a graph that fits at ≤1×, left-aligns and widens past the 0.3 floor, and is capped by STATIC_HOST_H', async () => {
-  await checkRows([
-    { name: 'the static host centres a graph that fits (width−32 × 300−32) at ≤ 1×, stamps its classes, reads the manifest for its headers and binds no listeners', run: async () => {
-      calls = [];
-      const { m, host, wrap, window } = mountHost('static');
-      m.update('run1', MANIFEST, decorFromState(RUN()));
-      const world = host.querySelector('.gv-world');
-      assert.ok(world, 'the world is rendered');
-      // bounds(16) into 768×268 → z clamped to 1; centred, then inset by 16.
-      const t = xform(world);
-      const b = m.view.bounds(16);
-      assert.equal(t.z, 1, 'fit never magnifies past 1×');
-      near(t.x, 16 + (768 - b.w) / 2 - b.x, 'x = 16 + (768 − b.w)/2 − b.x');
-      near(t.y, 16 + (268 - b.h) / 2 - b.y, 'y = 16 + (268 − b.h)/2 − b.y');
-      assert.equal(host.style.width, '', 'a graph that fits leaves the host at the wrap width');
-      assert.equal(host.classList.contains('gv-host'), true, 'the host drops the v1 flex box (style.css .run-flow.gv-host)');
-      assert.deepEqual([...wrap.classList], ['run-flow-wrap', 'gv-wrap', 'gv-wrap-static']);
-      assert.equal(wrap.querySelector('.rg-hint'), null, 'no hint chip on a static host');
-      // Headers come from the MANIFEST (History renders with the registry absent).
-      const head = host.querySelector('[data-node-id="n_a"] .nlabel');
-      assert.ok(head.querySelector('.ltile').classList.contains('h-violet'), 'the tile carries the manifest colour');
-      assert.equal(head.querySelector('.tt').textContent, 'Planner');
-      const before = world.style.transform;
-      host.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: 10, clientY: 10, bubbles: true }));
-      assert.equal(world.style.transform, before, 'static mode never reacts to pointers');
-    } },
-    { name: 'a graph wider than the card at the 0.3 floor is LEFT-aligned and widens the host so the wrap scrolls natively', run: async () => {
-      calls = [];
-      const { m, host } = mountHost('static');
-      m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-      const t = xform(host.querySelector('.gv-world'));
-      near(t.z, 0.3, 'the floor');
-      // sw = 2652 × 0.3 = 795.6 > 768 → host width = ceil(795.6 + 32); x = 16 − b.x·z = 16 + 16×0.3.
-      assert.equal(host.style.width, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`);
-      near(t.x, 20.8, 'left-aligned at the 16px inset, not centred');
-    } },
-    { name: 'the static fit is capped by STATIC_HOST_H, not just by the width', run: async () => {
-      calls = [];
-      const { m, host } = mountHost('static');
-      m.update('run1', TALL, decorFromState(RUN({ stepper: TALL })));
-      const z = zoomOf(host.querySelector('.gv-world'));
-      assert.ok(z < 0.5, `a 500px-tall graph must shrink to fit 300−32px, got ${z}`);
-    } },
-  ]);
-});
-
-test('the RENDERED footers feed the fit: each extra band on the bottom card shrinks the static zoom', () => {
+test('the RENDERED footers feed the fit: each extra band on the bottom card shrinks the zoom', () => {
   const base = { stepper: TALL, status: 'running', steps: [], active: [], endReached: false,
     result: null, warnings: [], wireDeliveries: {}, tokens: {}, gate: null };
   const zoomFor = (decor) => {
     calls = [];
-    const { m, host } = mountHost('static');
+    // A `fill` host fits both axes into its own box, so the height decides.
+    const { m, host } = mountHost('monitor', 800, { fill: true, viewport: () => ({ left: 0, top: 0, width: 800, height: 268 }) });
     m.update('run1', TALL, decor);
     return zoomOf(host.querySelector('.gv-world'));
   };
@@ -387,9 +340,9 @@ test('nodeClicks: a card that has run opens its running (else latest) execution;
   assert.deepEqual(calls[2], ['row', 'x:n_a:2', 'n_a']);
 });
 
-test('nodeClicks is opt-in and monitor-only: History (no flag) and static hosts leave cards untouched', () => {
+test('nodeClicks is opt-in and monitor-only: History (no flag) and card hosts leave cards untouched', () => {
   const st = RUN({ steps: [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, status: 'done', activeMs: 1000, costUsd: 0.1 }] });
-  for (const [mode, extra] of [['monitor', {}], ['static', { nodeClicks: true }]]) {
+  for (const [mode, extra] of [['monitor', {}], ['card', { nodeClicks: true }]]) {
     calls = [];
     const { m, host, window } = mountHost(mode, 800, extra);
     m.update('run1', MANIFEST, decorFromState(st));
@@ -427,14 +380,6 @@ test('destroy() unbinds everything, gives the host back untouched, and re-arms b
   await checkRows([
     { name: 'destroy() unbinds everything and gives the host and the wrap back untouched', run: async () => {
       calls = [];
-      const { m, host, wrap, window } = mountHost('static');
-      m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-      assert.equal(host.style.width, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`);
-      m.destroy();
-      assert.equal(host.querySelector('.gv-world'), null, 'the view is torn down');
-      assert.equal(host.style.width, '', 'the inline width is cleared');
-      assert.deepEqual([...host.classList], ['run-flow']);
-      assert.deepEqual([...wrap.classList], ['run-flow-wrap']);
       const mon = mountHost('monitor');
       mon.m.update('run1', MANIFEST, decorFromState(RUN()));
       const stage = mon.m.view.stage;
@@ -442,12 +387,14 @@ test('destroy() unbinds everything, gives the host back untouched, and re-arms b
       assert.equal(mon.wrap.querySelector('.rg-hint'), null, 'the hint chip is gone');
       assert.equal(mon.wrap.style.getPropertyValue('--run-host-h'), '', 'the host height is released');
       assert.deepEqual([...mon.wrap.classList], ['run-flow-wrap']);
-      stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 9, button: 0, bubbles: true }));
+      stage.dispatchEvent(new mon.window.PointerEvent('pointerdown', { pointerId: 9, button: 0, bubbles: true }));
       // `buttons: 1`: onMove drops a button-less move before it can ever add .panning
       // (D17), so without it this would pass against a live, non-destroyed nav.
-      mon.window.document.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 9, buttons: 1, clientX: 200, clientY: 200, bubbles: true }));
+      mon.window.document.dispatchEvent(new mon.window.PointerEvent('pointermove', { pointerId: 9, buttons: 1, clientX: 200, clientY: 200, bubbles: true }));
       assert.equal(stage.classList.contains('panning'), false, 'the nav listeners are gone');
       assert.equal(mon.wrap.querySelector('.gv-nav'), null, 'the cluster is gone too');
+      assert.equal(mon.host.querySelector('.gv-world'), null, 'the view is torn down');
+      assert.deepEqual([...mon.host.classList], ['run-flow']);
     } },
     { name: 'destroy() re-arms bind(): a re-mounted host delegates clicks again', run: async () => {
       calls = [];
@@ -463,50 +410,22 @@ test('destroy() unbinds everything, gives the host back untouched, and re-arms b
   ]);
 });
 
-// A host whose measured width TRACKS the inline width the static fit writes —
-// what a browser really does (`.gv-stage` is `inset:0` inside `.run-flow.gv-host`,
-// so view.readRect() returns the host's own box). The constant viewport above
-// cannot see the oscillation this pins.
-function mountLiveWidthHost(w = 800) {
-  const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
-  const { window } = dom;
-  const host = window.document.querySelector('.run-flow');
-  const m = mountRunGraph(host, { mode: 'static', doc: window.document, raf: (fn) => { fn(); return 1; },
-    viewport: () => ({ left: 0, top: 0, width: parseFloat(host.style.width) || w, height: STATIC_HOST_H }) });
-  return { window, host, m };
-}
-
-test('the static fit is idempotent: it clears its own inline width BEFORE measuring', () => {
-  calls = [];
-  const { m, host } = mountLiveWidthHost();
-  m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-  const w1 = host.style.width;
-  assert.equal(w1, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`, 'the wide fixture overflows the card, so the host is widened inline');
-  const t1 = xform(host.querySelector('.gv-world'));
-  m.fit();
-  assert.equal(host.style.width, w1, 'a second fit measures the CARD, not the width it just wrote');
-  assert.deepEqual(xform(host.querySelector('.gv-world')), t1, 'so the transform is stable too');
-  m.fit();
-  assert.equal(host.style.width, w1, 'and a third');
-});
-
-test('a hidden host (0×0) is never fitted — on EITHER host — and the first paint that sees a box re-fits it', () => {
+test('a hidden host (0×0) is never fitted, and the first paint that sees a box re-fits it', () => {
   calls = [];
   // `display:none` (compact density, a closed detail screen) measures 0×0 in
   // every engine; jsdom's injected viewport says the same.
-  const hidden = (mode) => {
+  const hidden = () => {
     const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
     const { window } = dom;
     const wrap = window.document.querySelector('.run-flow-wrap');
     const host = window.document.querySelector('.run-flow');
     const box = { width: 0 };
-    const m = mountRunGraph(host, { mode, doc: window.document, raf: (fn) => { fn(); return 1; },
-      viewport: () => ({ left: 0, top: 0, width: box.width,
-        height: box.width ? (mode === 'static' ? STATIC_HOST_H : 520) : 0 }) });
+    const m = mountRunGraph(host, { mode: 'monitor', doc: window.document, raf: (fn) => { fn(); return 1; },
+      viewport: () => ({ left: 0, top: 0, width: box.width, height: box.width ? 520 : 0 }) });
     return { window, wrap, host, m, box };
   };
 
-  const mon = hidden('monitor');
+  const mon = hidden();
   mon.m.update('run1', MANIFEST, decorFromState(RUN()));
   assert.deepEqual(xform(mon.host.querySelector('.gv-world')), { x: 0, y: 0, z: 1 },
     "a 0-width monitor host keeps the view's identity transform: no fit ran");
@@ -518,13 +437,6 @@ test('a hidden host (0×0) is never fitted — on EITHER host — and the first 
   assert.equal(mon.wrap.style.getPropertyValue('--run-host-h'), '360px', 'the reveal re-fits the host');
   assert.equal(zoomOf(mon.host.querySelector('.gv-world')), 1, 'and lays the graph out for the real box');
 
-  const stat = hidden('static');
-  stat.m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-  assert.deepEqual(xform(stat.host.querySelector('.gv-world')), { x: 0, y: 0, z: 1 }, 'the static fitter bails on 0×0 too');
-  assert.equal(stat.host.style.width, '', 'and writes no inline width off a 0-width measurement');
-  stat.box.width = 800;
-  stat.m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-  assert.equal(stat.host.style.width, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`, 'the reveal fits the card');
 });
 
 // ── app.js: version arms ────────────────────────────────────────────────────
@@ -1150,7 +1062,7 @@ test('a log-line artifact click carries its kind, so an extension-less plan rend
   assert.ok(bare.classList.contains('kind-text'), [...bare.classList].join(' '));
 });
 
-// ── the focus host (the glance's Live view) ───────────────────────────────────
+// ── the followed nodes (the card host's camera) ───────────────────────────────
 import { focusNodeIds } from '../ui/public/graph/run-hosts.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 
@@ -1172,18 +1084,18 @@ const running = (...ids) => ({
   active: ids.map((id) => ({ nodeId: id, executionId: `x:${id}:1` })),
 });
 
-function mountFocus(w = 600, h = 400) {
+function mountLine(w = 600, h = 400) {
   const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
   const { window } = dom;
   const wrap = window.document.querySelector('.run-flow-wrap');
   const host = window.document.querySelector('.run-flow');
-  const m = mountRunGraph(host, { mode: 'focus', doc: window.document, raf: (fn) => { fn(); return 1; },
+  const m = mountRunGraph(host, { mode: 'monitor', doc: window.document, raf: (fn) => { fn(); return 1; },
     viewport: () => ({ left: 0, top: 0, width: w, height: h }) });
   return { window, wrap, host, m };
 }
 
 test('view.bounds(pad, ids) measures only the named nodes', () => {
-  const { m } = mountFocus();
+  const { m } = mountLine();
   m.update('run1', LINE, decorFromState(lineRun()));
   const all = m.view.bounds(0);
   const one = m.view.bounds(0, ['n_c']);

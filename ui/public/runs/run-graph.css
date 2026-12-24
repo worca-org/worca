@@ -12,10 +12,10 @@
 /* cancelled; they are kept so the v2 box model is stated in ONE place.        */
 /* ========================================================================== */
 /* Host: the v1 flex column becomes an absolute box the .gv-stage (inset:0)
-   fills, so the stage rect === the wrap's padding box. A static host may be
-   widened inline (native horizontal scroll, D5); monitor wraps never scroll. */
+   fills, so the stage rect === the wrap's padding box; monitor wraps never
+   scroll. */
 .run-flow.gv-host{position:absolute;top:0;left:0;bottom:0;width:auto;min-width:100%;padding:0;margin:0;display:block;gap:0;}
-/* The Auto deciding placeholder (spec §7.3). The host never gets gv-host/gv-wrap-static
+/* The Auto deciding placeholder (spec §7.3). The host never gets gv-host/gv-wrap
    (mountRunGraph adds those), so it supplies its own box; (0,2,0) beats the base .run-flow. */
 .run-flow.auto-deciding-host{display:flex;align-items:center;justify-content:center;min-height:120px;padding:24px;width:auto;}
 .auto-deciding{gap:12px;}

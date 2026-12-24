@@ -103,6 +103,8 @@ const DONE = new Set(['done', 'complete', 'completed']);
 const FAILED = new Set(['error', 'failed']);
 const STOPPED = new Set(['stopped', 'aborted']);
 const PARKED = new Set(['paused', 'pausing', 'interrupted']);
+// An ended status is final (#1659): it outranks a leftover question, a parked copy and a paused notice.
+const ENDED = new Set([...DONE, ...FAILED, ...STOPPED]);
 // A pause names its cause, like statusPill ("Paused · cost limit") but short enough for a row.
 // error / recoverable / a manual pause read plain "Paused".
 const PAUSE_WORDS = Object.freeze({
@@ -145,11 +147,11 @@ function doneWord({ pr = null, checks = null, files = null, changes = null } = {
 }
 
 /** A live run's row: { icon, word, detail }. Branch order mirrors app.js statusPill:
- *  parked-ness outranks a question, a question outranks the raw terminal status. */
+ *  parked-ness and an ended status both outrank a question. */
 export function liveRowState(it) {
   const s = String((it && it.status) || '').toLowerCase();
   if (PARKED.has(s)) return parkedState(s, it.pauseReason, it.limitEngine, it.limitNote);
-  if (it.ask) return { icon: 'ask', word: askWord(it.ask), detail: '' };
+  if (it.ask && !ENDED.has(s)) return { icon: 'ask', word: askWord(it.ask), detail: '' };
   if (FAILED.has(s)) return { icon: 'fail', word: it.failedStep ? `${it.failedStep} failed` : 'Failed', detail: '' };
   if (STOPPED.has(s)) return { icon: 'stop', word: 'Stopped', detail: '' };
   if (DONE.has(s)) return { icon: 'done', word: doneWord(it), detail: '' };
@@ -265,6 +267,15 @@ export function dedupeByPr(rows, { prOnly = () => true, urls = prUrlsOf, at = ()
   return { kept: rows.filter((r) => !dropped.has(r)), dropped };
 }
 
+/** The end a saved History row puts on a tab's parked copy of its run: 'done' | 'stopped' | 'error', or '' for none.
+ *  A parked copy only ends, and a stop from another tab, the CLI or after a server restart reaches only the row. A
+ *  `pausing` or running copy is live on the server: its own frames come. */
+export function endedByRow(tabStatus, savedStatus) {
+  const tab = String(tabStatus || '').toLowerCase();
+  const saved = String(savedStatus || '').toLowerCase();
+  return (tab === 'paused' || tab === 'interrupted') && (saved === 'done' || saved === 'stopped' || saved === 'error') ? saved : '';
+}
+
 /** Needs you: a question or gate, a pause (cost caps included), a failed run nobody opened yet, and a finished run
  *  whose PR has failing checks or conflicts with no fix run on it (`prNeeds`, D31). */
 export function needsYou({ kind = 'live', status = '', ask = false, unread = false, prNeeds = false } = {}) {
@@ -273,7 +284,7 @@ export function needsYou({ kind = 'live', status = '', ask = false, unread = fal
   if (s === 'paused') return true;
   if (prNeeds && s === 'done') return true;
   if (kind !== 'live') return false;
-  if (ask && s !== 'pausing' && s !== 'interrupted') return true;
+  if (ask && s !== 'pausing' && s !== 'interrupted' && !ENDED.has(s)) return true;
   return !!unread && FAILED.has(s);
 }
 
@@ -583,8 +594,8 @@ export function costTitle(r) {
   return r.cost == null ? 'Cost unknown' : `Cost ${fmtUsd(r.cost)}`;
 }
 
-/** The group model's kind: a run sequence keeps its own (it offers no chain Create PR, plan 04 C11); a user group and a
- *  Run-after chain read as a chain. */
+/** The group model's kind: a run sequence keeps its own (no Start now or Cancel from the list, plan 04 D17, and its
+ *  Opening state while it will still open its own PR); a user group and a Run-after chain read as a chain. */
 const modelKind = (k) => (k === 'sequence' ? k : 'chain');
 
 /** A server group's groupModel, as its list row reads it (groupRow), and the runs it was built from (`runs`, in order). */
@@ -592,9 +603,12 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   // The badge reads GET /api/run-groups' groups as sent: their members carry a top-level status, no `run`.
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
   // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
-  const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}) }));
+  const runs = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}),
+    ...(mb.skipped ? { skipped: true } : {}), ...(mb.canPr === false ? { canPr: false } : {}),
+    // The server's stop (not a growth stop) names this settled run: groupModel reads the sequence as stopped at it.
+    ...(g.stop && g.stop.reason === 'no-changes' && !mb.plans && mb.position === g.stop.position ? { stopHere: true } : {}) }));
   // `source` (a stack's start branch, set by app.js runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
-  const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || null, memo: g.memo || null, grow: g.grow || null,
+  const model = groupModel({ kind: modelKind(g.groupKind), title: g.title, members: runs, pr: g.pr || g.opens || null, memo: g.memo || null, grow: g.grow || null,
     source: g.source || null }, { now });
   return { model, runs };
 }
@@ -620,6 +634,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
     // Plan 04 C10: a stopped run sequence takes the failed icon when no member says more.
     needsIcon: NEEDS_ICON.find((ic) => members.some((mb) => mb.needs && NEEDS_ICON_OF[mb.model.state] === ic)) || (g.stop ? NEEDS_ICON_OF.failed : ''),
     model, count: model.count.text, members,
+    ...(g.source ? { source: g.source } : {}),
     ring: groupRing(model, runs),   // its runs' average, in the form of the group's state
     costUsd: groupCostUsd(g, g.liveCost || {}, g.costMemo || null),
     memberKeys: new Set(members.flatMap((mb) => [mb.pipelineId && `p:${mb.pipelineId}`, mb.ticketId && `t:${mb.ticketId}`, mb.runId && `r:${mb.runId}`]).filter(Boolean)),

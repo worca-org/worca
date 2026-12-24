@@ -246,17 +246,6 @@ test('a deep link into the last tab: lit in its place when wide, drawn just befo
   } })));
 });
 
-/** A v2 manifest: without a graph the Live workflow card is hidden (run page restyle 12). */
-const CARD_MANIFEST = { version: 2, template: { id: 'wf', name: 'WF' }, graph: { nodes: [{ id: 'n_impl', kind: 'agent', key: 'implementer',
-  label: 'Implement', color: 'blue', x: 0, y: 0, ports: { inputs: [], outputs: [], await: true } }], wires: [] } };
-test('the card\'s link opens Workflow in its table place', async () => {
-  const p = await openLive({ state: { stepper: CARD_MANIFEST } });
-  click(p.window, p.doc.querySelector('#run-detail .rwf-link-head'));
-  await p.ctx.settle(6);
-  assert.equal(p.active(), 'workflow');
-  allOnLine(p, LIVE_ROW);
-});
-
 test('a menu pick opens the tab, puts it in the address and focuses it; Esc returns to More', async () => {
   const p = await openLive({ layout: true });
   p.resize(NARROW);
@@ -395,7 +384,7 @@ test('the run headers have no box and sit on the body\'s edges; .pd-header keeps
   assert.doesNotMatch(css('history/detail-header.css'), /\.hd-header,\s*\.pd-header/, 'the shared box rule is split');
   const pd = rule('history/detail-header.css', '.pd-header');
   assert.deepEqual([pd.background, pd.border, pd['border-radius'], pd.padding], ['var(--panel)', '1px solid var(--line)', 'var(--r-card)', '20px 24px 18px']);
-  assert.equal(rule('runs/running-detail-tab.css', '.tabs > .tab[data-overflow]:not(.active)').display, 'none');
+  assert.equal(rule('design-system/tabs.css', '.tabs > .tab[data-overflow]:not(.active)').display, 'none');
   // The run pages' line never scrolls; the group and feature pages wear .rd-tabs too and never fold, so they keep theirs.
   assert.equal(rule('runs/running-detail-tab.css', '.tabs:is(.rd-tabs,.hd-tabs):not(.gpage-tabs)')['overflow-x'], 'hidden');
 });

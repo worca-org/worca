@@ -8,7 +8,7 @@ import { stepOrder, loopSpans } from './graph/steps.mjs';
 import { sanitizeIcon } from './graph/manifest.mjs';
 import { DEFAULT_MAX_CYCLES, BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
 import { askWhat } from './run-progress.mjs';
-import { runModel } from './run-model.mjs';
+import { runModel, NOTHING_CHANGED } from './run-model.mjs';
 
 const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
 /** A row in one of these has finished: an `active` entry whose own row reads so is no longer in flight. */
@@ -389,6 +389,10 @@ export function runLine(input) {
     if (key === 'in-review') return withPr(partsOf(end.line)[0] || 'Finished');
     if (key === 'conflicts') return withPr(end.prBase ? `Conflicts with ${end.prBase}` : 'Conflicts with the base branch');
     if (key === 'watch-stopped') return ['Watch stopped', after(model.line, 'Watch stopped · '), ''];
+    if (key === 'done') {
+      const p = partsOf(end.line);
+      return [p[0] || 'Done', p.slice(1).includes(NOTHING_CHANGED) ? NOTHING_CHANGED : tone === 'done' ? countWords : '', ''];
+    }
     if (key === 'push' && end.pushed) return [String(end.pushed), '', ''];
     const p = end ? partsOf(end.line) : [];
     const at = p[0] === 'Needs you' && p.length > 1 ? 1 : 0;
@@ -424,7 +428,7 @@ export function runLine(input) {
     if (arrow) say += `. Sent back by ${steps[arrow.j].label}`;
     if (waiting.length) say += `. Waiting under the line: ${waiting.map((w) => steps[w.j].label).join(', ')}`;
     if (also.length) say += `. Also running: ${also.map((j) => steps[j].label).join(', ')}`;
-  } else if (full && n) say = `${title}. ${cap(countWords)}`;
+  } else if (full && n) say = `${title}. ${cap(sub === NOTHING_CHANGED ? sub : countWords)}`;
   // The held words are part of the sentence, and they change with the reader's wording.
   const sayKey = [S ? S.id : '', tone, S ? S.round : 0, arrow ? steps[arrow.j].id : '', full ? 1 : 0].join('|') + (held ? `|${held}` : '');
 

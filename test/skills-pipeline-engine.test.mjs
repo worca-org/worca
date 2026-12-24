@@ -65,8 +65,8 @@ test('on codex, set skills mount in the checkout\'s .agents/skills before the fi
   const m = await readRunManifest(orch.getState().pipelineDir);
   const key = projectKey(dir);
   const paths = m.injectedPaths[key].filter((e) => e.kind === 'skill').map((e) => e.path);
-  assert.ok(paths.includes(join(AGENTS, 'deploy-checklist')) && paths.includes(join(AGENTS, 'release-notes')), 'the assembly owns them: one record set');
-  assert.ok(orch._excludePathspecs(key).includes(`:(exclude)${join(AGENTS, 'deploy-checklist')}`), 'excluded from every commit');
+  assert.ok(paths.includes('.agents/skills/deploy-checklist') && paths.includes('.agents/skills/release-notes'), 'the assembly owns them: one record set');
+  assert.ok(orch._excludePathspecs(key).includes(':(exclude).agents/skills/deploy-checklist'), 'excluded from every commit');
   assert.deepEqual(m.skillMount.names, ['deploy-checklist', 'release-notes']);
   assert.equal(m.skillMount.rel, AGENTS);
   assert.deepEqual(m.skillMount.layer, { blocked: null, text: null });

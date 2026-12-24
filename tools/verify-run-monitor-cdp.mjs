@@ -45,6 +45,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LIST_W_KEY } from '../ui/public/runs-resize.mjs';
 import { auditButtons, BUTTON_SPEC } from './button-audit.mjs';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
 // Chrome is overridable so this proof also runs on a Linux CI runner: CHROME_BIN
 // picks the binary, and headless Chrome refuses to start as root (containers)
@@ -57,7 +58,6 @@ const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const PORT = Number(process.env.CDP_PORT || 9334);
 const FOOT_H = 26, EXEC_ROW_H = 22;   // geometry.mjs — re-asserted against the page's own import
-const STATIC_HOST_H = 300;            // run-hosts.mjs STATIC_HOST_H (D5), the wrap's BORDER box
 const T0 = Date.now();
 const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
 
@@ -79,7 +79,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the import). `server` — NOT http.createServer(app) — because the run monitor
 // is fed by the WebSocket the app opens on the SAME port.
 home = await mkdtemp(path.join(tmpdir(), 'worca-rm-home-'));
-process.env.WORCA_HOME = home;
+applyIsolatedHome(home);   // HOME too: the settings file is <HOME>/.worca-cc/settings.json
 process.env.WORCA_MOCK = '1';
 proj = await mkdtemp(path.join(tmpdir(), 'worca-rm-proj-'));
 for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
@@ -374,30 +374,6 @@ try {
       strayGlance:!!rd.querySelector(':scope > .rd-glance:not([hidden])')};})()`);
   check('1d', '1d one level: the run page is Details on its Overview tab, the run card inside it',
     one.mode === 'details' && one.details && /overview/i.test(one.tab || '') && !one.strayGlance, one);
-  // (1e) the Live workflow card (run page restyle 12, C10-C12) is the glance's last shown child, under the Progress card,
-  // the Where card's details and the Details strip (run 08, C1), one column. Open while the run asks (its drawn
-  // default), it shows the whole graph in its 300px well, every card of the manifest inside the well's scroll box.
-  await cdp('Emulation.setDeviceMetricsOverride', { width: 1700, height: 1000, deviceScaleFactor: 1, mobile: false });
-  await until(`document.querySelector('#run-detail .rwf[data-view="whole"] .rwf-well .gv-world .node')`, 'the Live workflow card\'s graph');
-  await settle('workflow card');
-  const lg = await ev(`(()=>{const q=(s)=>document.querySelector('#run-detail '+s);const card=q('.rd-glance > .rwf');
-    const shown=[...card.parentElement.children].filter((n)=>getComputedStyle(n).display!=='none');
-    const lead=q('.rd-sheet.rov > .rov-lead'),main=q('.rov-where > .rd-sheet-main'),strip=q('.rd-sheet.rov > .rov-strip');const l=card.getBoundingClientRect();
-    const w=card.querySelector('.rwf-well');const wr=w.getBoundingClientRect();const box={l:wr.left-w.scrollLeft,r:wr.left-w.scrollLeft+w.scrollWidth,t:wr.top,b:wr.bottom};
-    const nodes=[...w.querySelectorAll('.gv-world .node')].map((n)=>n.getBoundingClientRect());
-    const run=window.__np.getRun(${JSON.stringify(runId)});
-    return {last:shown[shown.length-1]===card,open:card.dataset.open,view:card.dataset.view,stages:card.querySelectorAll('.gv-stage').length,top:l.top,
-      leadBottom:lead?lead.getBoundingClientRect().bottom:null,mainBottom:main?main.getBoundingClientRect().bottom:null,stripBottom:strip?strip.getBoundingClientRect().bottom:null,
-      well:{h:wr.height},nodes:nodes.length,manifest:run&&run.stepper&&run.stepper.graph?run.stepper.graph.nodes.length:null,
-      inside:nodes.every((n)=>n.left>=box.l-0.5&&n.right<=box.r+0.5&&n.top>=box.t-0.5&&n.bottom<=box.b+0.5)};})()`);
-  check('1e', '1e Live workflow card: the glance\'s last card, under the cards, open, the whole graph in its 300px well',
-    lg.last && lg.open === '1' && lg.view === 'whole' && lg.stages === 1 && lg.leadBottom != null && lg.mainBottom != null && lg.stripBottom != null
-      && lg.top >= lg.leadBottom - 0.5 && lg.top >= lg.mainBottom - 0.5 && lg.top >= lg.stripBottom - 0.5
-      && Math.abs(lg.well.h - 300) < 1 && lg.nodes > 0 && lg.nodes === lg.manifest && lg.inside, lg);
-  if (process.env.WORCA_SHOT_DIR) {
-    const shot = await cdp('Page.captureScreenshot', { format: 'png' }, 15000);
-    await writeFile(path.join(process.env.WORCA_SHOT_DIR, 'run-workflow-card.png'), Buffer.from(shot.data, 'base64'));
-  }
   // (1f) an 800px run pane at Expert: the header has no box and sits on the tabs' edges, the tab row is clipped nowhere
   // (the tabs the line does not hold are under "More"), and the state line and the run controls show on every tab.
   await ev(`localStorage.setItem(${JSON.stringify(LIST_W_KEY)},'280');0`);
@@ -452,23 +428,6 @@ try {
   }
   check('1f', '1f the state line and Stop show on Overview, Task, Q&A, Logs and Workflow, and the row still fits',
     onTabs.every((t) => t.line && t.stop && t.tab && t.fits && /^Needs you/.test(t.said || '')), onTabs);
-  // (1e) a 700px pane (1f's arithmetic), back on Overview: under 760px the card frames the running step alone, in its
-  // 260px well (C13), the steps around it under the well.
-  await cdp('Emulation.setDeviceMetricsOverride', { width: wide - 100, height: 900, deviceScaleFactor: 1, mobile: false });
-  await ev(`document.querySelector('#run-detail .rd-tab[data-sec="overview"]').click();0`);
-  await until(`document.querySelector('#run-detail .rwf[data-view="step"] .rwf-well .gv-world .node')`, 'the Live workflow card\'s step view');
-  await settle('step view');
-  const sv = await ev(`(()=>{const card=document.querySelector('#run-detail .rwf[data-view="step"]');const well=card.querySelector('.rwf-well');
-    return {pane:${PANE_W},h:well.getBoundingClientRect().height,stages:card.querySelectorAll('.gv-stage').length,
-      foot:!card.querySelector('.rwf-foot').hidden,caption:card.querySelector('.rwf-caption').textContent};})()`);
-  check('1e', '1e Live workflow card at a 700px pane: the running step alone in its 260px well',
-    Math.abs(sv.pane - 700) <= 1 && Math.abs(sv.h - 260) < 1 && sv.stages === 1 && sv.foot, sv);
-  if (process.env.WORCA_SHOT_DIR) {
-    await ev(`document.querySelector('#run-detail .rwf').scrollIntoView({block:'center'});0`);
-    await settle('step view shot');
-    const shot = await cdp('Page.captureScreenshot', { format: 'png' }, 15000);
-    await writeFile(path.join(process.env.WORCA_SHOT_DIR, 'run-workflow-step.png'), Buffer.from(shot.data, 'base64'));
-  }
   // Back to the width and window the run started with: the checks below were measured there.
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 

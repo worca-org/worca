@@ -99,7 +99,7 @@ export const HARNESS_EFFORTS = Object.freeze({
 export const HARNESS_DEFAULT_EFFORTS = Object.freeze({ ...HARNESS_EFFORTS, codex: Object.freeze(['minimal', 'low', 'medium', 'high']) });
 
 /** Every effort word, lowest first. */
-const EFFORT_RANK = Object.freeze({ none: -1, minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, ultra: 6 });
+export const EFFORT_RANK = Object.freeze({ none: -1, minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, ultra: 6 });
 
 /** The effort of `list` nearest `effort` (a tie goes to the lower one), or null for an unknown word or an empty list. */
 function nearestIn(effort, list) {

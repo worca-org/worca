@@ -736,9 +736,20 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
   let outcome = 'ok';
   let failure = null;
   const inner = opts.onEvent;
+  // Directions: the host stamps a delivery when the main agent's model first answers, or at the resolve for an
+  // engine that reports its answer only at the end. Never for a spawn that failed without output, and a failing
+  // write never reaches the stream (the callback swallows its own errors; this guard is for any other callback).
+  let deliveryStamped = false;
+  const stampDelivery = () => {
+    if (deliveryStamped || typeof full.onDirectionsDelivered !== 'function') return;
+    deliveryStamped = true;
+    try { void Promise.resolve(full.onDirectionsDelivered()).catch(() => {}); } catch { /* never fails the step */ }
+  };
   opts.onEvent = (e) => {
     limit.touch();
     scope.observe(e);
+    if (e && (e.parentId ?? null) === null
+      && (e.type === 'tool' || e.type === 'thinking' || (e.type === 'text' && !e.delta && (e.from == null || e.from === 'assistant')))) stampDelivery();
     if (e?.type === 'session' && e.model && !initModel) {
       initModel = String(e.model);
       const note = modelGuard ? modelGuard.check(initModel) : null;
@@ -754,6 +765,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
   try {
     const { text } = await watchSpawns(limit.watch, () => run(opts));
     if (modelGuard?.error) throw modelGuard.error;   // a runner that finished despite the abort still pauses
+    stampDelivery();
     return { text, sessionId, scope: scope.result({ sessionId }) };
   } catch (err) {
     outcome = 'error'; failure = limit.error || modelGuard?.error || err;
@@ -764,6 +776,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
     try {
       const { text } = await watchSpawns(limit.watch, () => run({ ...opts, pluginDirs: undefined }));
       outcome = 'ok'; failure = null;
+      stampDelivery();
       return { text, sessionId, scope: scope.result({ sessionId }) };
     } catch (again) { failure = limit.error || again; throw failure; }
   } finally {

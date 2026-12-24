@@ -8,11 +8,9 @@
 //   2 the buttons per state (C2): live, Stop and no Pause and no Answer in the bar, the one primary on the question card
 //     (I15); finished, no Create PR and no Push, at most Try it, no primary in the bar, Link remote primary in the card;
 //   3 the tabs on one line, More only when a tab is folded, no Memory tab, the live Q&A count in amber;
-//   4 the Overview's order (plan 2's cards, then the Live workflow card last);
-//   5 the Live workflow card (C10-C12): its drawn default per state, its well and its graph, the switch on the title's line;
-//   6 no sideways scroll, no header control and no Overview card past the screen's right edge;
-//   7 no page error and no console error.
-// Then once: the switch at 1280 (stored '0', kept over a reload, stored '1') and a finished card switched on.
+//   4 the Overview's order (plan 2's cards, nothing after them);
+//   5 no sideways scroll, no header control and no Overview card past the screen's right edge;
+//   6 no page error and no console error.
 // NOT part of `npm test`: it needs Chrome. Exit 1 on any failed check, "ALL CHECKS PASSED" otherwise. Screenshots go to
 // WORCA_SHOT_DIR when it is set. Run (a scratch user layer: a host whose Away mode is on answers the question at once):
 //   env -u FORCE_COLOR HOME="$(mktemp -d "$TMPDIR/h.XXXXXX")" npm run verify:run-page
@@ -217,15 +215,6 @@ try {
         const more = tabs.querySelector('.tab-more');
         const sheet = root.querySelector('.rd-glance > .rd-sheet.rov');
         const glance = root.querySelector('.rd-glance');
-        const card = glance.querySelector(':scope > .rwf');
-        const well = card.querySelector('.rwf-well');
-        const wb = box(well);
-        const sw = card.querySelector('.rwf-acts .switch');
-        const title = card.querySelector('.rwf-head .rov-title');
-        const nodes = [...well.querySelectorAll('.gv-world .node')];
-        const scroll = { l: wb.l - well.scrollLeft, r: wb.l - well.scrollLeft + well.scrollWidth, t: wb.t, b: wb.b };
-        const active = well.querySelector('.gv-world .node.is-active');
-        const label = active && active.querySelector(':scope > .nlabel');
         const scroller = document.scrollingElement;
         const host = root.parentElement;
         // The header's controls (the bar is its row on the full page) and the Overview's cards.
@@ -250,18 +239,7 @@ try {
             memory: !!tabs.querySelector('[data-sec="memory"]'), qaAttn: !!tabs.querySelector('[data-sec="qa"] .rd-tab-badge.is-attn') },
           sheet: sheet ? [...sheet.children].map((c) => ['rov-lead', 'rov-pair', 'rov-strip', 'rd-sheet-nav'].find((k) => c.classList.contains(k)) || c.className) : null,
           line: !!(sheet && sheet.querySelector(':scope > .rov-lead > .rov-line > .rl')),
-          glance: [...glance.children].filter(shown).map((c) => ['rd-sheet', 'hd-ov-below', 'rwf'].find((k) => c.classList.contains(k)) || c.className),
-          card: {
-            open: card.dataset.open, view: card.dataset.view, title: words(title), status: words(card.querySelector('.rwf-status')),
-            bodyHidden: card.querySelector('.rwf-body').hidden, wellH: wb.h, stages: card.querySelectorAll('.gv-stage').length,
-            nodes: nodes.length, inside: nodes.every((n) => { const b = box(n); return b.l >= scroll.l - 0.5 && b.r <= scroll.r + 0.5 && b.t >= scroll.t - 0.5 && b.b <= scroll.b + 0.5; }),
-            framed: active && label ? (() => {
-              const a = box(active); const l = box(label);
-              const t = Math.min(a.t, l.t), b = Math.max(a.b, l.b), lft = Math.min(a.l, l.l), rgt = Math.max(a.r, l.r);
-              return { left: lft - wb.l, right: wb.r - rgt, top: t - wb.t, bottom: wb.b - b };
-            })() : null,
-            switchMid: sw ? (box(sw).t + box(sw).b) / 2 : null, titleBox: title ? { t: box(title).t, b: box(title).b } : null,
-          },
+          glance: [...glance.children].filter(shown).map((c) => ['rd-sheet', 'hd-ov-below'].find((k) => c.classList.contains(k)) || c.className),
           overflow: { scroller: !!scroller, scroll: scroller ? scroller.scrollWidth : 0, client: scroller ? scroller.clientWidth : 0,
             host: host ? { scroll: host.scrollWidth, client: host.clientWidth } : null, crossing, past },
         };
@@ -278,8 +256,8 @@ try {
   const fits = (w, target) => (target === 760 ? w >= 760 && w <= 761 : Math.abs(w - target) <= 1);
 
   let n = 0;
-  /** Load the host's route with the stored choice as given ('1', '0' or null: removed, so the state shows its default). */
-  async function load(host, state, target, stored = null) {
+  /** Load the host's route. */
+  async function load(host, state, target) {
     if (!(await ev('location.origin').catch(() => '')).startsWith(base)) {
       await cdp('Page.navigate', { url: `${base}/?boot=1#runs` });
       await until('document.readyState === "complete"', 'the first page');
@@ -287,7 +265,6 @@ try {
     const [w0, slope] = firstWindow(host, target);
     await win(w0);
     await ev(`(()=>{const s=localStorage;s.removeItem('worca-cc.runs.last');s.setItem('worca-cc.runs.listWidth','${LIST_W}');
-      ${stored == null ? "s.removeItem('worca-cc.run.showWorkflow');" : `s.setItem('worca-cc.run.showWorkflow',${JSON.stringify(stored)});`}
       s.removeItem('worca-cc.tools');return 0;})()`);
     const before = loads;
     n += 1;
@@ -296,8 +273,8 @@ try {
     await until('!!(window.__np && window.__np.getRun)', 'the app');
     await ev(PROBE);
     const sel = rootOf(host, state);
-    await until(`window.__rp.root(${JSON.stringify(sel)}) && window.__rp.root(${JSON.stringify(sel)}).querySelector('.rd-glance > .rwf:not([hidden])')`, `${host} ${state}: the screen and its card`);
-    if (state === 'live') await until(`window.__rp.root(${JSON.stringify(sel)}).querySelector('.rwf .rwf-well .gv-world .node')`, `${host} live: the card's graph`);
+    await until(`window.__rp.root(${JSON.stringify(sel)}) && window.__rp.root(${JSON.stringify(sel)}).querySelector('.rov-lead > .rov-line > .rl')`, `${host} ${state}: the screen and its line`);
+    if (state === 'live') await until(`window.__rp.root(${JSON.stringify(sel)}).querySelector('.rd-questions .btn-primary')`, `${host} live: the question`);
     // A finished header is read once Link remote is drawn (the sync chips said there is no remote).
     else await until(`[...window.__rp.root(${JSON.stringify(sel)}).querySelectorAll('.rd-head-acts .btn')].some((b)=>/Link remote/.test(b.textContent))`, `${host} finished: Link remote`);
     // Correct the window until the run screen is the width asked for (3 times at most).
@@ -315,7 +292,7 @@ try {
   }
 
   let states = 0;
-  /** The seven checks of one state. */
+  /** The six checks of one state. */
   async function read(host, state, target, theme, at) {
     const tag = `${host} ${state} ${target} ${theme}`;
     const errs = errors.length;
@@ -352,36 +329,17 @@ try {
     check(3, `${tag}: the tabs on one line, More only with a folded tab, no Memory tab${state === 'live' ? ', the Q&A count in amber' : ''}`,
       m.tabs.scroll <= m.tabs.client && m.tabs.more === (m.tabs.folded > 0) && !m.tabs.memory && (state !== 'live' || m.tabs.qaAttn), m.tabs);
     // 4 the Overview's order.
-    const glanceOk = m.glance.length >= 2 && m.glance[0] === 'rd-sheet' && m.glance[m.glance.length - 1] === 'rwf'
-      && m.glance.slice(1, -1).every((c) => c === 'hd-ov-below');
-    check(4, `${tag}: Progress (with the line), the pair, the strip, the nav; then the Live workflow card last`,
+    const glanceOk = m.glance[0] === 'rd-sheet' && m.glance.slice(1).every((c) => c === 'hd-ov-below');
+    check(4, `${tag}: Progress (with the line), the pair, the strip, the nav; nothing after them`,
       JSON.stringify(m.sheet) === JSON.stringify(['rov-lead', 'rov-pair', 'rov-strip', 'rd-sheet-nav']) && m.line && glanceOk,
       { sheet: m.sheet, line: m.line, glance: m.glance });
-    // 5 the Live workflow card.
-    const c = m.card;
-    const onTitle = c.switchMid != null && c.titleBox && c.switchMid >= c.titleBox.t - 2 && c.switchMid <= c.titleBox.b + 2;
-    if (state === 'live') {
-      const step = target < 760;
-      const graphOk = step
-        ? !!c.framed && c.framed.left >= 19.5 && c.framed.right >= 19.5 && c.framed.top >= 19.5 && c.framed.bottom >= 19.5
-        : c.inside && c.nodes > 0;
-      check(5, `${tag}: the card open by default, ${step ? 'the running step framed in its 260px well' : 'the whole graph in its 300px well'}, the switch on the title's line`,
-        c.open === '1' && c.view === (step ? 'step' : 'whole') && Math.abs(c.wellH - (step ? 260 : 300)) <= 1 && c.stages === 1 && graphOk
-          && / · step \d+ of \d+$/.test(c.status) && onTitle, c);
-    } else {
-      check(5, `${tag}: the card closed by default, titled Workflow, Finished, the switch on the title's line`,
-        c.open === '0' && c.bodyHidden && c.stages === 0 && c.title === 'Workflow' && /^Finished/.test(c.status) && onTitle, c);
-    }
-    // 6 no overflow.
-    check(6, `${tag}: no sideways scroll, nothing past the screen's right edge`,
+    // 5 no overflow.
+    check(5, `${tag}: no sideways scroll, nothing past the screen's right edge`,
       m.overflow.scroller && m.overflow.scroll <= m.overflow.client && (!m.overflow.host || m.overflow.host.scroll <= m.overflow.host.client) && m.overflow.crossing.length === 0, m.overflow);
-    // 7 no errors.
-    check(7, `${tag}: no page error and no console error`, errors.length === errs, errors.slice(errs, errs + 5));
+    // 6 no errors.
+    check(6, `${tag}: no page error and no console error`, errors.length === errs, errors.slice(errs, errs + 5));
     if (SHOT_DIR) {
       await shot(`run-page-${host}-${state}-${target}-${theme}-top.png`);
-      await ev(`window.__rp.root(${JSON.stringify(at.sel)}).querySelector('.rwf').scrollIntoView({block:'center'});0`);
-      await settle();
-      await shot(`run-page-${host}-${state}-${target}-${theme}-card.png`);
     }
   }
 
@@ -395,42 +353,14 @@ try {
           continue;
         }
         log(`${host.name} ${state} ${target}: run screen ${at.w.toFixed(1)}px in a ${at.win}px window`);
-        if (errors.length > errs) check(7, `${host.name} ${state} ${target}: no page error while it loaded`, false, errors.slice(errs, errs + 5));
+        if (errors.length > errs) check(6, `${host.name} ${state} ${target}: no page error while it loaded`, false, errors.slice(errs, errs + 5));
         for (const theme of THEMES) await read(host.name, state, target, theme, at);
       }
     }
   }
 
-  /** A real click in the middle of an element (the switch's track: its checkbox is visually hidden). */
-  async function press(sel) {
-    await ev(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({block:'center'});0`);
-    await settle();
-    const r = await ev(`(()=>{const b=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2};})()`);
-    for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
-    await settle();
-  }
-  const stored = () => ev("localStorage.getItem('worca-cc.run.showWorkflow')");
-
-  // ---- live: every host and width, both themes; then the switch, once.
+  // ---- live: every host and width, both themes.
   await sweep('live');
-  {
-    const at = await load('page', 'live', 1280);
-    const SW = `${at.sel} .rwf .rwf-acts .switch`;
-    await press(SW);
-    const off = await ev(`(()=>{const c=document.querySelector(${JSON.stringify(`${at.sel} .rwf`)});return {open:c.dataset.open,body:c.querySelector('.rwf-body').hidden,stages:c.querySelectorAll('.gv-stage').length};})()`);
-    check('once', 'live, 1280: switching off hides the body and stores "0"', off.open === '0' && off.body && off.stages === 0 && (await stored()) === '0', { off, stored: await stored() });
-    const before = loads;
-    await cdp('Page.reload', {});
-    for (let i = 0; i < 150 && loads === before; i += 1) await sleep(100);
-    await until('!!(window.__np && window.__np.getRun)', 'the app after a reload');
-    await until(`document.querySelector(${JSON.stringify(`${at.sel} .rd-glance > .rwf:not([hidden])`)})`, 'the card after a reload');
-    await settle();
-    const kept = await ev(`document.querySelector(${JSON.stringify(`${at.sel} .rwf`)}).dataset.open`);
-    check('once', 'live, 1280: a reload keeps it off', kept === '0', { kept });
-    await press(SW);
-    const on = await ev(`(()=>{const c=document.querySelector(${JSON.stringify(`${at.sel} .rwf`)});return {open:c.dataset.open,body:c.querySelector('.rwf-body').hidden};})()`);
-    check('once', 'live, 1280: switching on stores "1"', on.open === '1' && !on.body && (await stored()) === '1', { on, stored: await stored() });
-  }
 
   // ---- finished: answer the question, wait for done and the History row.
   const q = entry.pendingQuestion;
@@ -446,15 +376,7 @@ try {
   if (!rec) throw new Error(`pipeline ${pid} is not in /api/history`);
   log(`run done · ${rec.title}`);
   await sweep('finished');
-  {
-    const at = await load('page', 'finished', 1280, '1');
-    await until(`document.querySelector(${JSON.stringify(`${at.sel} .rwf .rwf-well .gv-world .node`)})`, 'the finished card\'s graph');
-    await settle();
-    const m = await ev(`window.__rp.measure(${JSON.stringify(at.sel)})`);
-    check('once', 'finished, 1280, stored "1": open, the whole graph in its 300px well, every card inside it',
-      m.card.open === '1' && m.card.view === 'whole' && Math.abs(m.card.wellH - 300) <= 1 && m.card.stages === 1 && m.card.nodes > 0 && m.card.inside, m.card);
-  }
-  check(7, 'no page error and no console error over the whole proof (the switch, the answer and the wait too)', errors.length === 0, errors.slice(0, 5));
+  check(6, 'no page error and no console error over the whole proof (the answer and the wait too)', errors.length === 0, errors.slice(0, 5));
   check('states', `${states} states read (12 loads, light and dark)`, states === 24, { states });
 } catch (e) {
   failed += 1;

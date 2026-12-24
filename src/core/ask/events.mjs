@@ -191,6 +191,13 @@ export function labelForTool(name, input = {}, attachmentNames = {}) {
     case 'list_people': return 'Looking up who ran what';
     case 'get_run':
     case 'get_run_diff': return id ? `Reading run ${id.slice(0, 12)}` : 'Reading run';
+    case 'get_run_logs':
+    case 'get_step_transcript':
+    case 'get_run_timeline': {
+      const rid = typeof input?.runId === 'string' ? input.runId.slice(0, 12) : '';
+      const what = n === 'get_run_logs' ? 'the log of' : n === 'get_run_timeline' ? 'the timeline of' : 'a step of';
+      return rid ? `Reading ${what} run ${rid}` : `Reading ${what} a run`;
+    }
     case 'list_workflows': return 'Looking at workflows';
     case 'set_widgets': return 'Updating the widgets';
     case 'get_widgets': return 'Reading the widgets';

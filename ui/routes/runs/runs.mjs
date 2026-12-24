@@ -183,7 +183,9 @@ function bulkResolve(t) {
 const rowScope = (t) => ({ key: t.workspaceKey ? null : t.key, workspaceKey: t.workspaceKey || null, id: t.pipelineId });
 // An archived or deleted run's parked (paused / interrupted) entries leave the runs Map: summarizeRuns replays every
 // entry in each hello, so one left behind comes back as a ghost Paused card in Running. Returns the evicted runIds:
-// the pipelines-changed frame names them (removedRunIds), so the tabs already open drop their copies too.
+// the pipelines-changed frame names them (removedRunIds), so the tabs already open drop their copies too. The frame
+// names the pipelines as well (removedPipelineIds): after a server restart a tab holds a copy this server has no
+// entry for.
 function dropParkedEntries(pipelineId) {
   const gone = [];
   for (const [id, e] of runs) if (e.pipelineId === pipelineId && (e.status === 'paused' || e.status === 'interrupted')) { runs.delete(id); gone.push(id); }
@@ -203,6 +205,7 @@ app.post('/api/runs/bulk', async (req, res) => {
     // archive / restore / purge return null for an unknown run (→ skipped) and a flag for a no-op
     // ({alreadyArchived}, {alreadyActive}, {alreadyDeleted}), which writes no audit line.
     const removedRunIds = [];
+    const removedPipelineIds = [];
     const waitUntil = Date.now() + 60000;   // one bound for the whole request, not one per target
     const audited = (fn) => async (t) => {
       // Archive and delete remove the run dir: a run still in its teardown writes into it (untilRunSettled).
@@ -213,7 +216,7 @@ app.post('/api/runs/bulk', async (req, res) => {
       if (action === 'archive' && t.pipelineId) await releaseCheckoutForArchive({ id: t.pipelineId, stopServices: stopCheckoutServices, by });
       const r = await fn(rowScope(t));
       if (!r) throw new Error('run not found');
-      if (action !== 'restore') removedRunIds.push(...dropParkedEntries(t.pipelineId));
+      if (action !== 'restore') { removedRunIds.push(...dropParkedEntries(t.pipelineId)); removedPipelineIds.push(t.pipelineId); }
       if (!r.alreadyArchived && !r.alreadyActive && !r.alreadyDeleted) appendAuditById(t.pipelineId, `${AUDIT[action]}${byActor(by)}.`, { actor: by });
       if ((action === 'archive' || action === 'delete') && !r.alreadyArchived && !r.alreadyDeleted) {
         await terminals.closeWhere((s) => s.runId === t.pipelineId, 'system', action === 'delete' ? 'run deleted' : 'run archived').catch(() => {});
@@ -235,7 +238,7 @@ app.post('/api/runs/bulk', async (req, res) => {
       // A run sequence's member ticket is changed only from its sequence (plan 04 D17): reported as skipped.
       cancel: (t) => { if (sequenceOfTicket(t.ticketId)) throw new Error(SEQUENCE_TICKET_REFUSAL); return !!cancelTicket(t.ticketId, { by }); },
     });
-    broadcast({ type: 'pipelines-changed', action: `bulk-${action}`, removedRunIds });
+    broadcast({ type: 'pipelines-changed', action: `bulk-${action}`, removedRunIds, removedPipelineIds });
     if (out.cancelled.length || action === 'stop') emitChanged('schedules-changed', 'bulk');
     emitChanged('run-groups-changed', 'bulk');
     res.json(out);
@@ -307,7 +310,7 @@ app.delete('/api/runs/:id', async (req, res) => {
       // Issue 1064: its tool panel shells go with it (their folder is gone; the panel's tabs follow the shells).
       if (!closedFirst) await terminals.closeWhere((s) => s.runId === report.id, 'system', 'run archived').catch(() => {});
     }
-    broadcast({ type: 'pipelines-changed', action: 'deleted', removedRunIds });
+    broadcast({ type: 'pipelines-changed', action: 'deleted', removedRunIds, removedPipelineIds: [report.id] });
     res.json({ ok: true, ...report });
   } catch (e) {
     if (e && e.code === 'RUNNING') return res.status(409).json({ error: e.message });

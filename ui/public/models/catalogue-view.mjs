@@ -98,6 +98,25 @@ function modelRow(doc, r) {
   return row;
 }
 
+/** div.mdl-note.mdl-agy-merge: one Antigravity model held once per effort, and the Merge that makes it one model. The
+ *  click is app.js's (button.mdl-agy-merge-go[data-base], data-count, data-variants, data-base-exists, data-uses, data-name, data-efforts, data-loses). */
+/** The banner's line. Without a base entry every entry is one effort; with one, the model itself is counted too. */
+function agyMergeText(m) {
+  if (!m.baseExists) return `${m.name} is in the catalogue ${m.count} times, once per effort.`;
+  const k = m.variants ?? m.count - 1;
+  return `${m.name} is in the catalogue ${m.count} times: the model and ${k === 1 ? '1 effort variant' : `${k} effort variants`}.`;
+}
+
+function agyMergeBanner(doc, m) {
+  const note = el(doc, 'div', 'mdl-note mdl-agy-merge');
+  note.append(el(doc, 'span', 'mdl-agy-merge-tx', agyMergeText(m)));
+  const go = button(doc, 'btn btn-sm mdl-agy-merge-go', 'Merge');
+  Object.assign(go.dataset, { base: m.base, name: m.name, count: String(m.count), variants: String(m.variants ?? m.count), ...(m.baseExists ? { baseExists: '1' } : {}),
+    uses: String(m.uses), efforts: (m.efforts || []).join(' · '), loses: m.loses || '' });
+  note.append(go);
+  return note;
+}
+
 /** section.mdl-grp: the harness head (fold toggle, More button) and, while open, its sub-groups and rows. */
 function harnessGroup(doc, g) {
   const sect = el(doc, 'section', 'mdl-grp');
@@ -123,6 +142,7 @@ function harnessGroup(doc, g) {
   if (g.open) {
     const body = el(doc, 'div', 'mdl-grp-body');
     if (g.emptyText) body.append(el(doc, 'div', 'mdl-note', g.emptyText));
+    for (const m of Array.isArray(g.agyMerge) ? g.agyMerge : []) body.append(agyMergeBanner(doc, m));
     for (const s of g.subs) {
       body.append(subHead(doc, g.engine, s));
       if (s.note) body.append(el(doc, 'div', 'mdl-note', s.note));
@@ -145,7 +165,8 @@ function harnessGroup(doc, g) {
  *       div.mdl-grp-head: button.row-btn.mdl-grp-toggle[aria-expanded] (chevron icon, harness markTile lg, span.mdl-grp-title,
  *         span.badge for nBuilt (> 0), customText, hiddenText; span.badge.slate "Default"; span.badge.blue "Beta";
  *         span.mdl-st.<tone> when state), button.btn.btn-quiet.btn-sm.btn-icon.mdl-grp-more[aria-label="More for <name>"] (icon more)
- *       div.mdl-grp-body only when open: div.mdl-note with emptyText when set, then per sub: div.mdl-sub-h[data-sub] (name, span.badge count, span.mdl-st.<tone>
+ *       div.mdl-grp-body only when open: div.mdl-note with emptyText when set, div.mdl-note.mdl-agy-merge per g.agyMerge entry
+ *         (span.mdl-agy-merge-tx + button.btn.btn-sm.mdl-agy-merge-go "Merge"), then per sub: div.mdl-sub-h[data-sub] (name, span.badge count, span.mdl-st.<tone>
  *         when state, button.btn.btn-sm.mdl-fix[data-row] with state.fix when fixRow; on the built-in sub the switch
  *         row: makeSwitch label "Hide built-in models", ariaLabel hide.ariaLabel, checked hide.on, inputClass
  *         'mv-hide-builtin', data { engine }), div.mdl-note when note,

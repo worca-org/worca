@@ -121,7 +121,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
   };
 }
 
-/** {family, text} — app.js statusPill + activeCopy, in the SAME branch order (parked-ness before the question, the question before done/stopped/error). */
+/** {family, text} — app.js statusPill + activeCopy, in the SAME branch order (parked-ness first, then done/stopped/error: an ended status is final, then the question). */
 export function runPill(snap) {
   if (!snap) return { family: 'peach', text: 'Starting' };
   const s = snap.status;
@@ -129,12 +129,12 @@ export function runPill(snap) {
   if (snap.resumePending) return { family: 'amber', text: 'Resuming…' };
   if (s === 'paused') { const why = PAUSE_WHY[snap.pauseReason]; return { family: 'amber', text: why ? `Paused · ${why}` : 'Paused' }; }
   if (s === 'interrupted') return { family: 'amber', text: 'Interrupted' };
-  if (snap.pendingQuestion) return { family: 'amber', text: snap.pendingQuestion.kind === 'workflow' ? 'Waiting · your decision' : 'Waiting for your answer' };
-  if (s === 'starting') return { family: 'peach', text: 'Starting' };
   if (s === 'done') return { family: 'green', text: 'Done' };
   if (s === 'stopped') return { family: 'red', text: 'Stopped' };
   if (s === 'error') return { family: 'red', text: 'Error' };
   if (TERMINAL_RUN_STATUS.has(s)) return { family: 'red', text: s.charAt(0).toUpperCase() + s.slice(1) };
+  if (snap.pendingQuestion) return { family: 'amber', text: snap.pendingQuestion.kind === 'workflow' ? 'Waiting · your decision' : 'Waiting for your answer' };
+  if (s === 'starting') return { family: 'peach', text: 'Starting' };
   const list = Array.isArray(snap.active) ? snap.active : [];
   if (list.length >= 2) return { family: 'peach', text: `${list.length} agents running` };
   if (list.length === 1) return { family: NODE_COLORS.has(list[0].color) ? list[0].color : 'peach', text: list[0].label };

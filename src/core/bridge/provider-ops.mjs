@@ -31,7 +31,7 @@ import { routeUpstream } from '../broker-routing.mjs';
 import { resolveBillTo } from '../billing.mjs';
 import { harnessesOf } from '../../shared/connections.mjs';
 import { opencodeModelIds } from '../engines/opencode.mjs';
-import { agyModels } from '../engines/gemini.mjs';
+import { agyModels, collapseAgyModels } from '../engines/gemini.mjs';
 
 export { copilotCatalogId };
 
@@ -619,37 +619,52 @@ function agyVendorOf(id) {
   return 'Antigravity';
 }
 
-/** The models `agy models` lists, each with `inCatalog` (the Add-model sheet marks the ones already there). */
+/** The models `agy models` lists, one row per base model (collapseAgyModels) with the efforts agy lists for it.
+ *  `inCatalog`: the base id is in the catalogue; `variantsInCatalog`: the listed variant ids the catalogue still holds
+ *  (the Catalogue's Merge turns them into the base entry). */
 export async function geminiModelsForImport({ listModels: list = agyModels } = {}) {
-  const rows = await list();
+  const rows = collapseAgyModels(await list());
   const have = new Set(listGlobalModels().map((m) => m.id.toLowerCase()));
   return rows.map((m) => ({
     id: m.id,
     provider: agyVendorOf(m.id),
     name: m.name || m.id,
     catalogId: m.id,
+    efforts: m.efforts,
+    variants: m.variants,
     inCatalog: have.has(m.id.toLowerCase()),
+    variantsInCatalog: m.variants.filter((v) => v.toLowerCase() !== m.id.toLowerCase() && have.has(v.toLowerCase())),
   }));
 }
 
 function catalogEntryForGeminiModel(m) {
-  return { id: m.id, label: `${m.name || m.id} (AGY)`, engine: 'gemini' };
+  const entry = { id: m.id, label: `${m.name || m.id} (AGY)`, engine: 'gemini' };
+  if (Array.isArray(m.efforts) && m.efforts.length) entry.efforts = [...m.efforts];
+  return entry;
 }
 
 /**
  * Import Antigravity (`agy models`) entries into the catalog under the `gemini` engine slot.
- * @param {string[]} ids
+ * @param {string[]} ids base ids (an old effort-suffixed id is still accepted and imported as listed)
  * @param {{add?: (entry: object) => Promise<unknown>, listModels?: () => Promise<Array<{id:string, name:string}>>}} [deps]
  * @returns {Promise<{created:string[], updated:string[], skipped:Array<{id:string, why:string}>}>}
  */
 export async function importGeminiModels(ids, { add = addGlobalModel, listModels: list = agyModels } = {}) {
   const wanted = new Set((Array.isArray(ids) ? ids : []).map((s) => String(s).trim()).filter(Boolean));
   if (!wanted.size) throw new Error('pick at least one model to import');
-  const rows = await geminiModelsForImport({ listModels: list });
+  const listed = await list();
+  const rows = await geminiModelsForImport({ listModels: async () => listed });
   const byId = new Map(rows.map((m) => [m.id, m]));
+  // A script that still names a variant id gets that variant as listed.
+  const raw = new Map(listed.map((m) => [m.id, m]));
+  const have = new Set(listGlobalModels().map((m) => m.id.toLowerCase()));
   const created = []; const skipped = [];
   for (const id of wanted) {
-    const m = byId.get(id);
+    let m = byId.get(id);
+    if (!m && raw.has(id)) {
+      const r = raw.get(id);
+      m = { id: r.id, name: r.name || r.id, efforts: [], inCatalog: have.has(r.id.toLowerCase()) };
+    }
     if (!m) { skipped.push({ id, why: 'your agy CLI does not list it' }); continue; }
     const entry = catalogEntryForGeminiModel(m);
     const current = m.inCatalog ? listGlobalModels().find((x) => x.id.toLowerCase() === entry.id.toLowerCase()) : null;

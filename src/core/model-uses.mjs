@@ -44,6 +44,9 @@ const clearNested = (top, engine, key) => (next) => {
 };
 // memory.defrag also holds the defragment thresholds (writes, files, bytesPct, alwaysOnBytes): only the pick goes,
 // and defrag / memory only when left empty (as settings.mjs setMemoryDefragModel).
+const setPair = (owner, key, to) => {
+  owner[key] = { ...owner[key], model: to.model, ...(to.effort ? { effort: to.effort } : {}) };
+};
 const clearDefrag = (next) => {
   delete next.memory.defrag.model;
   delete next.memory.defrag.effort;
@@ -61,19 +64,22 @@ function userPicks(s, stepLabel) {
       if (!isObj(block)) continue;
       for (const [key, pair] of Object.entries(block)) {
         const model = pairModel(pair);
-        if (model) picks.push({ top, model, use: { kind, engine, key, label: labelOf(key, engine) }, clear: clearNested(top, engine, key) });
+        if (model) picks.push({ top, model, use: { kind, engine, key, label: labelOf(key, engine) }, clear: clearNested(top, engine, key), rewrite: (next, to) => setPair(next[top][engine], key, to) });
       }
     }
   };
   nested('modelRoles', 'role', roleLabel);
   nested('stepModels', 'step', (key) => stepLabel(key));
   nested('utilityModels', 'helper', (key, engine) => helperLabel(engine, key));
-  const claudeHelper = (top, key, model, clear) => {
-    if (model) picks.push({ top, model, use: { kind: 'helper', engine: 'claude', key, label: helperLabel('claude', key) }, clear });
+  const claudeHelper = (top, key, model, clear, rewrite) => {
+    if (model) picks.push({ top, model, use: { kind: 'helper', engine: 'claude', key, label: helperLabel('claude', key) }, clear, rewrite });
   };
-  for (const [key, top] of Object.entries(CLAUDE_ID_KEYS)) claudeHelper(top, key, idOf(s[top]), (next) => { delete next[top]; });
-  if (isObj(s.memory) && isObj(s.memory.defrag)) claudeHelper('memory', 'memoryDefrag', idOf(s.memory.defrag.model), clearDefrag);
-  for (const [key, top] of Object.entries(CLAUDE_PAIR_KEYS)) claudeHelper(top, key, pairModel(s[top]), (next) => dropPair(next, top));
+  for (const [key, top] of Object.entries(CLAUDE_ID_KEYS)) claudeHelper(top, key, idOf(s[top]), (next) => { delete next[top]; }, (next, to) => { next[top] = to.model; });
+  if (isObj(s.memory) && isObj(s.memory.defrag)) claudeHelper('memory', 'memoryDefrag', idOf(s.memory.defrag.model), clearDefrag, (next, to) => {
+    next.memory.defrag.model = to.model;
+    if (to.effort) next.memory.defrag.effort = to.effort;
+  });
+  for (const [key, top] of Object.entries(CLAUDE_PAIR_KEYS)) claudeHelper(top, key, pairModel(s[top]), (next) => dropPair(next, top), (next, to) => setPair(next, top, to));
   nested('designModels', 'design', (key) => designLabel(key));
   return picks;
 }
@@ -127,4 +133,51 @@ export async function clearModelUses(id) {
   // ONE write of the touched top-level keys; `undefined` deletes a key left empty.
   await writeSettingsKeys(Object.fromEntries([...new Set(hits.map((p) => p.top))].map((top) => [top, next[top]])));
   return hits.length;
+}
+
+/**
+ * Rewrites every USER-level pick whose model is a key of `map` (lower-cased id → `{ model, effort? }`): the model, and
+ * the effort when the target carries one. Beyond the picks `userPicks` finds (the ones a delete clears), it covers the
+ * source picks a delete does not touch: Chat (`askModels.<engine>`), Away mode's decider (`nightMode.deciderModel` /
+ * `deciderEffort`) and the workspace scan (`workspaces.scan.scanModel` / `scanEffort`). One settings write.
+ * @param {Map<string, {model: string, effort?: string}>} map
+ * @returns {Promise<number>} how many picks it rewrote
+ */
+export async function rewriteModelUses(map) {
+  assertTestSettingsAccess();
+  const settings = readSettings();
+  const next = structuredClone(settings);
+  const target = (model) => (map.get(idOf(model).toLowerCase()) || null);
+  const tops = new Set();
+  let count = 0;
+  for (const p of userPicks(settings, (key) => key)) {
+    const to = target(p.model);
+    if (!to) continue;
+    p.rewrite(next, to); tops.add(p.top); count += 1;
+  }
+  if (isObj(next.askModels)) {
+    for (const [engine, pair] of Object.entries(next.askModels)) {
+      const to = isObj(pair) ? target(pair.model) : null;
+      if (to) { setPair(next.askModels, engine, to); tops.add('askModels'); count += 1; }
+    }
+  }
+  if (isObj(next.nightMode)) {
+    const to = target(next.nightMode.deciderModel);
+    if (to) {
+      next.nightMode.deciderModel = to.model;
+      if (to.effort) next.nightMode.deciderEffort = to.effort;
+      tops.add('nightMode'); count += 1;
+    }
+  }
+  if (isObj(next.workspaces) && isObj(next.workspaces.scan)) {
+    const to = target(next.workspaces.scan.scanModel);
+    if (to) {
+      next.workspaces.scan.scanModel = to.model;
+      if (to.effort) next.workspaces.scan.scanEffort = to.effort;
+      tops.add('workspaces'); count += 1;
+    }
+  }
+  if (!count) return 0;
+  await writeSettingsKeys(Object.fromEntries([...tops].map((top) => [top, next[top]])));
+  return count;
 }

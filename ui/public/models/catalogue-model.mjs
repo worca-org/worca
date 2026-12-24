@@ -140,7 +140,8 @@ function harnessFacts(data, engine) {
  * view = { query, filter: 'all'|'used'|'setup'|'imported', source: 'any'|'yours'|'plugin'|'team'|'project',
  *          fold: { [engine]: boolean }, open: string|null }
  * → { count, chips: { all, used, setup, imported (null when justImported is null) }, groups, noMatch }
- * Group = { engine, name, beta, state, isDefault, canDefault, defaultHint, nBuilt, customText, hiddenText, emptyText, open, subs }
+ * Group = { engine, name, beta, state, isDefault, canDefault, defaultHint, nBuilt, customText, hiddenText, emptyText, open, subs,
+ *           agyMerge? (the Antigravity group only, from data.agyVariants: [{ base, name, count, variants, baseExists, uses, efforts, loses }]) }
  *         (emptyText: '' unless the harness has no models and is listed only because it is ready)
  * Sub   = { key, name, builtIn, count (a number, or 'N hidden'), state, fixRow, hide: { on, ariaLabel }|null, note, rows }
  * Row   = { id, name, source, chip, mark: { kind, key }, plugin, used, usedText, state, selected }
@@ -211,6 +212,16 @@ export function buildCatalogue(data, view) {
     if (finding && !(nBuilt + nCustom + (hid ? hit.length : 0))) continue;
 
     const folded = catalogueFolded(fold, engine, defaultEngine);
+    // Antigravity's older one-entry-per-effort imports: one banner per model, each with a Merge (agy-merge.mjs).
+    const agyMerge = engine === 'gemini' && Array.isArray(d.agyVariants) && d.agyVariants.length
+      ? d.agyVariants.map((g) => {
+        // `variants`: the effort entries the merge removes; `count`: every entry of the model, its own base entry included.
+        const variants = Array.isArray(g.variants) ? g.variants.length : 0;
+        const efforts = Array.isArray(g.effortsAfter) ? g.effortsAfter : Array.isArray(g.efforts) ? g.efforts : [];
+        return { base: g.base, name: g.name || g.base, count: variants + (g.baseExists ? 1 : 0), variants, baseExists: g.baseExists === true,
+          uses: g.uses || 0, efforts: [...efforts], loses: g.loses || '' };
+      })
+      : null;
     groups.push({
       engine, name: engineLabel(engine), beta: isBetaEngine(engine), ...harnessFacts(d, engine),
       nBuilt,
@@ -219,6 +230,7 @@ export function buildCatalogue(data, view) {
       emptyText: members.length ? '' : `No ${engineLabel(engine)} models yet. Add one with Add model.`,
       open: finding || !folded,
       subs,
+      ...(agyMerge ? { agyMerge } : {}),
     });
   }
 

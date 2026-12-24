@@ -3,15 +3,15 @@
 // tier); readScheduleFlags' refusals and waitAndRun are pinned in test/cli-verbs-inproc.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { listTickets, listSchedules, createTicket, claimTicket, markTicketFired, getTicket } from '../src/core/scheduler.mjs';
+import { listTickets, listSchedules, createTicket, createSchedule, recordOutcome, claimTicket, markTicketFired, getTicket } from '../src/core/scheduler.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -115,6 +115,9 @@ test('bad schedule flags fail with exit 2 and a usable message, before anything 
   const bad = async (args, re) => { const r = await run(['--project', proj, '--prompt', 'x', ...args]); assert.equal(r.code, 2, r.stdout); assert.match(r.stderr, re); };
   await bad(['--at', 'yesterday'], /^worca: --at: cannot read "yesterday"/m);
   await bad(['--wait'], /--wait needs --at/);
+  const nonDate = await run(['--project', proj, '--prompt', 'x', '--at', '2026-02-30 02:00']);
+  assert.equal(nonDate.code, 2);
+  assert.equal(nonDate.stderr.trim(), 'worca: --at: "2026-02-30" is not a valid date');
   await bad(['--at', '02:00', '--workflow', 'wf_nope'], /workflow/i);
   assert.equal(listTickets({ all: true }).length + listSchedules().length, before);
 });
@@ -336,4 +339,71 @@ test('--plan with --at --wait: the source edited after the ticket, the run gets 
   assert.equal(readFileSync(join(await runDirForRow(row), 'extras', planCopyName(sha)), 'utf8'), staged, 'the run\'s copy is the staged text');
   const { readdirSync } = await import('node:fs');
   assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('worca-plan-')), [], 'a --wait run stages nothing of its own');
+});
+
+// #1659: a series whose paused run was stopped where no outcome was recorded says stopped, and its "is paused" problem
+// closes when the CLI reads the log (`worca stop` needs no server to do that).
+test('schedule show and log read a stopped run as stopped, not paused', async () => {
+  const { schedule, ticket } = createSchedule({ title: 'Stopped series', projectDir: proj, request: { prompt: 'x' }, rule: { freq: 'daily', time: '02:00', tz: 'Europe/Berlin', anchor: '2030-01-01' } });
+  const ts = new Date().toISOString();
+  getDb().prepare(`INSERT INTO pipelines (id, project_key, target, title, status, phase, cycle, started_at, updated_at)
+    VALUES ('beef0001', ?, 'project', 'Stopped series', 'paused', 'implement', 1, ?, ?)`).run(projectKey(proj), ts, ts);
+  assert.ok(claimTicket(ticket.id));
+  markTicketFired(ticket.id, { pipelineId: 'beef0001' });
+  recordOutcome(ticket.id, { status: 'paused', pipelineId: 'beef0001', reason: 'error' });
+  const paused = await run(['schedule', 'log', '--unread']);
+  assert.match(paused.stdout, /run_paused\s+Stopped series/);
+  getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = 'beef0001'").run();
+  const show = await run(['schedule', 'show', schedule.id]);
+  assert.match(show.stdout, /last: stopped$/m, show.stderr);
+  const log = await run(['schedule', 'log', '--unread']);
+  assert.doesNotMatch(log.stdout, /Stopped series/);
+});
+
+test('--at with --extras a/notes.md b/notes.md stages notes.md and notes-2.md with their own bytes', async () => {
+  mkdirSync(join(proj, 'ea'), { recursive: true }); mkdirSync(join(proj, 'eb'), { recursive: true });
+  writeFileSync(join(proj, 'ea', 'notes.md'), 'AAA'); writeFileSync(join(proj, 'eb', 'notes.md'), 'BBB');
+  const r = await run(['--project', proj, '--prompt', 'Same-name extras', '--at', 'tomorrow 04:00', '--yes', '--extras', 'ea/notes.md,eb/notes.md']);
+  assert.equal(r.code, 0, r.stderr);
+  const t = listTickets().find((x) => x.title === 'Same-name extras');
+  const req = JSON.parse(getDb().prepare('SELECT request FROM scheduled_runs WHERE id = ?').get(t.id).request);
+  const paths = req.internal.extrasPaths;
+  assert.deepEqual(paths.map((p) => basename(p)), ['notes.md', 'notes-2.md']);
+  assert.deepEqual(paths.map((p) => readFileSync(p, 'utf8')), ['AAA', 'BBB']);
+});
+
+test('--at with a missing --extras file is refused with one plain line and leaves no ticket and no stage folder', async () => {
+  const before = listTickets().length;
+  const stages = () => (existsSync(join(home, 'scheduled')) ? readdirSync(join(home, 'scheduled')) : []);
+  const stagesBefore = stages();
+  const r = await run(['--project', proj, '--prompt', 'Missing extra', '--at', 'tomorrow 05:00', '--yes', '--extras', 'ea/notes.md,nope/gone.md']);
+  assert.equal(r.code, 2, r.stdout + r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /^worca: Could not copy the attached file ".*gone\.md" \(ENOENT\)\.$/);
+  assert.equal(listTickets().length, before);
+  assert.deepEqual(stages(), stagesBefore);
+});
+
+test('a repeat (--every) with a missing --extras file is refused with one plain line; no schedule, no stage folder', async () => {
+  const before = listSchedules().length;
+  const stages = () => (existsSync(join(home, 'scheduled')) ? readdirSync(join(home, 'scheduled')) : []);
+  const stagesBefore = stages();
+  const r = await run(['--project', proj, '--prompt', 'Missing repeat extra', '--every', 'day 03:30', '--yes', '--extras', 'ea/notes.md,nope/gone.md']);
+  assert.equal(r.code, 2, r.stdout + r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /^worca: Could not copy the attached file ".*gone\.md" \(ENOENT\)\.$/);
+  assert.equal(listSchedules().length, before);
+  assert.deepEqual(stages(), stagesBefore);
+});
+
+test('--at with an --extras folder is refused before the ticket', async () => {
+  const before = listTickets().length;
+  const r = await run(['--project', proj, '--prompt', 'Folder extra', '--at', 'tomorrow 06:00', '--yes', '--extras', 'ea']);
+  assert.equal(r.code, 2, r.stdout + r.stderr);
+  const lines = r.stderr.trim().split('\n');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /^worca: Could not copy the attached file ".*" \(EISDIR\)\.$/);
+  assert.equal(listTickets().length, before);
 });

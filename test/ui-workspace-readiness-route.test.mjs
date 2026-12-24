@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { stubHome, restoreStubEnv } from './helpers/stub-engine-env.mjs';   // FIRST: sets HOME + the stub engine before any bin is read
+import { restoreStubEnv } from './helpers/stub-engine-env.mjs';   // FIRST: sets HOME + the stub engine before any bin is read
 import { homedir } from 'node:os';
 import { getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -13,7 +13,7 @@ import { writeGraphWorkflow, deleteWorkflow } from '../src/core/workflows.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
 import { READINESS_SETUP_WORKFLOW_ID, READINESS_CHECK_WORKFLOW_ID, isLiveReadinessStatus } from '../src/core/repo-readiness/projects.mjs';
 
-useTempHome(after);
+const scratchHome = useTempHome(after);
 
 let srv, mod, base, prevMock, prevKill, dirA, dirB, dirC, wsId, ws2Id, projA;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -79,7 +79,7 @@ const clearRuns = async () => {
 const info = async () => (await call('GET', `/api/workspaces/${wsId}/readiness`)).json();
 const waitFor = async (pick) => { for (let i = 0; i < 300; i++) { const v = await info(); if (pick(v)) return v; await new Promise((r) => setTimeout(r, 50)); } return info(); };
 
-test('runs in the scratch home', () => { assert.equal(homedir(), stubHome); });
+test('runs in the scratch home', () => { assert.equal(homedir(), scratchHome); });
 
 test('404 without the workflow, and the GET says nothing is available', async () => {
   await deleteWorkflow(READINESS_SETUP_WORKFLOW_ID).catch(() => {});

@@ -269,7 +269,8 @@ export function createGooseNormalizer({ model = null, sessionName, mcpServers = 
     open = null;
     if (!t) return [];
     messages.push(t);
-    return [{ type: 'text', text: t, parentId: null, from: 'assistant', blocks: [t], ...(id ? { messageId: id } : {}) }];
+    // goose prints a provider failure as ordinary assistant text: that is the CLI talking, not the model
+    return [{ type: 'text', text: t, parentId: null, from: t.trim().startsWith(GOOSE_ERROR_PREFIX) ? 'cli' : 'assistant', blocks: [t], ...(id ? { messageId: id } : {}) }];
   };
   const texts = () => (open && open.text ? [...messages, open.text] : messages);
 

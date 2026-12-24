@@ -284,14 +284,18 @@ try {
   // counters are snapshotted: forcing frames is what makes it run at all here,
   // and it is app chrome, not the pointer-move path this check measures.
   await settle('press-quiesce'); await settle('press-quiesce2');
-  await ev(`(()=>{const {c,v}=window.__gv();const st=v.stage;window.__s0={f:c.stats.frames,g:v.stats.ghostUpdates,r:c.stats.rectReads};
+  // A toast on screen is placed again (feedback.mjs placeToasts reads rectangles) on the frame after any DOM change,
+  // the ghost wire included, so it goes first: in the same script, so none can arrive before the counter is armed.
+  await ev(`(()=>{const {c,v}=window.__gv();const st=v.stage;
+    const toasts=[...document.querySelectorAll('#toasts > .toast')].map((t)=>{const text=t.textContent;t.remove();return text;});
+    window.__s0={f:c.stats.frames,g:v.stats.ghostUpdates,r:c.stats.rectReads,toasts};
     window.__gb=0;window.__oGB=Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect=function(){window.__gb++;return window.__oGB.apply(this,arguments);};
     for(let i=0;i<60;i++)st.dispatchEvent(new PointerEvent('pointermove',{pointerId:1,clientX:${Math.round(plan.x)}-i,clientY:${Math.round(plan.y)}+(i%7),bubbles:true}));
     window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});return 1;})()`);
   for (let i = 0; i < 10 && !(await ev('window.__rafHit')); i += 1) await kick();
   const burst = await ev(`(()=>{const {c,v}=window.__gv();Element.prototype.getBoundingClientRect=window.__oGB;
-    return {df:c.stats.frames-window.__s0.f,dg:v.stats.ghostUpdates-window.__s0.g,dr:c.stats.rectReads-window.__s0.r,gb:window.__gb,
+    return {df:c.stats.frames-window.__s0.f,dg:v.stats.ghostUpdates-window.__s0.g,dr:c.stats.rectReads-window.__s0.r,gb:window.__gb,toasts:window.__s0.toasts,
       fill:getComputedStyle(v.ghostEl).fill,cls:v.ghostEl.getAttribute('class')};})()`);
   check(1, '60 pointermoves ⇒ Δframes === 1 and ΔghostUpdates ≤ 1', burst.df === 1 && burst.dg <= 1, burst);
   check(2, 'zero getBoundingClientRect calls during the burst', burst.dr === 0 && burst.gb === 0, burst);

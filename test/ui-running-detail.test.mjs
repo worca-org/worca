@@ -2,7 +2,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { confirmDialog } from './helpers/confirm-modal.mjs';
-import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows as checkEachRow } from './helpers/rows.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
@@ -1743,288 +1743,26 @@ test('Diff: the Open button goes when the run finishes', async () => {
   assert.ok(reads() > before, 'the stale live model is read again');
 });
 
-// --- Run page restyle 12 (C10-C12): the Live workflow card, the Overview's last card ------------------------------
+// --- The Overview draws no graph of its own: the Workflow tab is the one place a run page shows it -------------
 
-/** The card's parts on the live screen. */
-const rwfOf = (rd) => {
-  const card = rd.querySelector('.rd-glance > .rwf');
-  return { card, well: card.querySelector('.rwf-well'), body: card.querySelector('.rwf-body'), input: card.querySelector('input.rwf-toggle'),
-    stages: () => card.querySelectorAll('.gv-stage').length };
-};
-/** A ResizeObserver the test drives (ui-run-tabs-more's fakeLayout, the class alone: this file shares one window). */
-const recordObservers = (t) => {
-  const observers = [];
-  restoreAfter(t, app.window, 'ResizeObserver');
-  app.window.ResizeObserver = class {
-    constructor(cb) { this.cb = cb; this.targets = []; this.live = true; observers.push(this); }
-    observe(el) { this.targets.push(el); }
-    unobserve() {}
-    disconnect() { this.live = false; }
-  };
-  return observers;
-};
-const glanceFrame = (over = {}) => ({ type: 'state', runId: R1, id: P1, status: 'running', stepper: GLANCE_MANIFEST,
-  active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }, { nodeId: 'n_docs', executionId: 'x:n_docs:1' }], steps: GLANCE_STEPS(), subAgents: [],
-  totalCostUsd: 0.6, ...over });
-
-test('live workflow card: the last card of the Overview, open while the run goes; its link opens Workflow', async () => {
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const { card, well, body, input, stages } = rwfOf(rd);
-  assert.equal(rd.querySelector('.rd-glance').lastElementChild, card, 'the glance\'s last card');
-  assert.ok(card.classList.contains('rov-card'), 'the card shell');
-  assert.equal(card.hidden, false);
-  assert.equal(card.querySelector('.rwf-head .rov-title').textContent, 'Live workflow');
-  const status = card.querySelector('.rwf-status');
-  assert.equal(status.textContent, 'Implement and 1 more are running · step 2 of 3');
-  assert.equal(status.hidden, false);
-  assert.equal(card.dataset.open, '1');
-  assert.equal(card.dataset.view, 'whole', 'jsdom reads wide');
-  assert.equal(body.hidden, false);
-  assert.ok(well.classList.contains('gv-wrap-static'), 'the whole graph: the static host');
-  assert.equal(stages(), 1, 'one graph');
-  assert.equal(well.getAttribute('role'), 'img');
-  assert.equal(well.getAttribute('tabindex'), '-1', 'the well is no tab stop');
-  assert.equal(well.getAttribute('aria-label'), 'Workflow graph. Implement and 1 more are running · step 2 of 3');
-  assert.equal(well.querySelector(':scope > .run-flow').hasAttribute('inert'), true, 'look-only: its cards are no tab stops');
-  assert.equal(input.checked, true);
-  assert.equal(input.getAttribute('role'), 'switch');
-  assert.equal(input.getAttribute('aria-label'), 'Show the live workflow');
-  assert.equal(card.querySelector('.rwf-foot').hidden, true, 'the step view\'s foot only');
-  assert.equal(rd.querySelector('.rd-live'), null, 'no fogged graphic');
-  const link = card.querySelector('.rwf-link-head');
-  assert.equal(link.hidden, false);
-  assert.equal(link.getAttribute('href'), `#running/${R1}/details/workflow`, 'the Workflow tab\'s address');
-  assert.ok(link.querySelector(':scope > .ic svg'), 'its chevron, in its own span');
-  click(window, link);
-  await settle(window, 4);
-  assert.match(window.location.hash, /\/details\/workflow$/, 'a click opens the Workflow tab');
-  assert.ok(secOf(window, 'workflow').querySelector('.rd-graph .run-flow.gv-host'), 'the full graph lives in Workflow');
-  assert.ok(well.classList.contains('gv-wrap-static'), 'the card keeps its own host');
-  const meta = new window.MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
-  link.dispatchEvent(meta);
-  assert.equal(meta.defaultPrevented, false, 'a modified click opens natively (a new tab)');
-});
-
-test('live workflow card: the switch closes it, and the choice holds for the next run screen', async () => {
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const one = rwfOf(rd);
-  one.input.click();
-  assert.equal(one.body.hidden, true, 'closed');
-  assert.equal(one.card.dataset.open, '0');
-  assert.equal(one.stages(), 0, 'no graph left in the card');
-  assert.equal(one.card.querySelector('.rwf-link-head').hidden, true, 'no link while closed');
-  assert.equal(window.localStorage.getItem('worca-cc.run.showWorkflow'), '0', '"off" is stored');
-  go(window, 'new');
-  await settle(window, 4);
-  go(window, `running/${R1}`);
-  await settle(window, 6);
-  const rd2 = window.document.querySelector('#run-detail .rd');
-  assert.notEqual(rd2, rd, 'a fresh screen');
-  const two = rwfOf(rd2);
-  assert.equal(two.card.dataset.open, '0', 'it starts closed');
-  assert.equal(two.body.hidden, true);
-  assert.equal(two.input.checked, false);
-  assert.equal(two.stages(), 0);
-  two.input.click();
-  assert.equal(window.localStorage.getItem('worca-cc.run.showWorkflow'), '1');
-  assert.equal(two.body.hidden, false);
-  assert.equal(two.stages(), 1, 'switched on, the graph mounts');
-});
-
-test('live workflow card: nothing stored, a paused run starts closed and a failed one open', async () => {
-  for (const [status, open, title] of [['paused', '0', 'Live workflow'], ['error', '1', 'Workflow']]) {
+test('the Overview has no workflow card: the sheet ends the glance, the graph mounts in the Workflow tab alone', async () => {
+  for (const [status, width] of [['running', 1200], ['running', 700], ['done', 1200]]) {
     const ctx = await bootRunning();
-    const rd = await openGlance(ctx, `running/${R1}`, { status, active: [] });
-    const { card, body, stages } = rwfOf(rd);
-    assert.equal(card.hidden, false, status);
-    assert.equal(card.dataset.open, open, status);
-    assert.equal(body.hidden, open === '0', status);
-    assert.equal(stages(), open === '1' ? 1 : 0, status);
-    assert.equal(card.querySelector('.rov-title').textContent, title, status);
+    const { window } = ctx;
+    const rd = await openGlance(ctx, `running/${R1}`, { status });
+    rd.getBoundingClientRect = () => ({ width, height: 600, top: 0, left: 0, right: width, bottom: 600 });
+    frame(ctx, { type: 'state', runId: R1, id: P1, status, stepper: GLANCE_MANIFEST, active: [], steps: GLANCE_STEPS(), subAgents: [], totalCostUsd: 0.6 });
+    await settle(window, 6);
+    const tag = `${status} ${width}`;
+    const glance = rd.querySelector('.rd-glance');
+    assert.equal(glance.querySelector('.rwf'), null, tag);
+    assert.ok(glance.lastElementChild.matches('.hd-ov-below'), `${tag}: nothing follows the sheet but the empty slot under it`);
+    assert.equal(glance.querySelector('.run-flow-wrap, .gv-stage, input[role="switch"]'), null, `${tag}: no graph, no switch`);
+    assert.doesNotMatch(glance.textContent, /Live workflow|Open the workflow|Whole pipeline/, tag);
+    click(window, rd.querySelector('.rd-tab[data-sec="workflow"]'));
+    await settle(window, 6);
+    assert.ok(secOf(window, 'workflow').querySelector('.rd-graph .run-flow-wrap.gv-wrap-monitor .gv-stage'), `${tag}: the Workflow tab's graph`);
   }
-});
-
-test('live workflow card: the screen dragged across 760px swaps the view, one graph and one observer at a time', async (t) => {
-  const observers = recordObservers(t);
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const { card, well, input, stages } = rwfOf(rd);
-  const live = () => observers.filter((o) => o.live && o.targets.includes(rd));
-  const resize = (w) => {
-    rd.getBoundingClientRect = () => ({ width: w, height: 600, top: 0, left: 0, right: w, bottom: 600 });
-    for (const o of live()) o.cb([]);
-  };
-  assert.equal(live().length, 1, 'one observer on the run screen');
-  resize(800);
-  assert.ok(well.classList.contains('gv-wrap-static'));
-  assert.equal(stages(), 1);
-  resize(700);
-  assert.equal(card.dataset.view, 'step', 'under 760px: the running step');
-  assert.ok(well.classList.contains('gv-wrap-focus'), 'the focus host');
-  assert.equal(well.classList.contains('gv-wrap-static'), false, 'the whole graph\'s host is gone');
-  assert.equal(stages(), 1, 'one graph');
-  assert.equal(card.querySelector('.rwf-foot').hidden, false);
-  assert.equal(card.querySelector('.rwf-caption').textContent, 'After Plan · next Docs');
-  assert.equal(card.querySelector('.rwf-link-head').hidden, true, 'the step view has its own link');
-  assert.equal(card.querySelector('.rwf-link').getAttribute('href'), `#running/${R1}/details/workflow`);
-  assert.equal(input.checked, true, 'the switch as it was');
-  assert.equal(well.hasAttribute('data-placed'), false, 'a new mount: its first fit jumps');
-  frame(ctx, glanceFrame());
-  await settle(window, 6);
-  assert.equal(well.hasAttribute('data-placed'), true, 'a repaint over the same mount: later camera moves glide');
-  assert.ok(well.classList.contains('gv-wrap-focus'));
-  assert.equal(stages(), 1);
-  const stage = card.querySelector('.gv-stage');
-  resize(0);
-  assert.equal(card.querySelector('.gv-stage'), stage, 'a hidden screen (width 0) remounts nothing');
-  assert.equal(card.dataset.view, 'step', 'and keeps its view');
-  resize(800);
-  assert.equal(card.dataset.view, 'whole');
-  assert.ok(well.classList.contains('gv-wrap-static'));
-  assert.equal(well.classList.contains('gv-wrap-focus'), false);
-  assert.equal(stages(), 1);
-  assert.equal(live().length, 1, 'still one observer');
-  // A screen taken out of the page without a teardown: its observer's next answer releases it.
-  const watching = live();
-  rd.remove();
-  for (const o of watching) o.cb([]);
-  assert.equal(live().length, 0, 'a screen gone releases its observer');
-});
-
-test('live workflow card: a tab rebuild keeps it mounted, with one graph and one observer', async (t) => {
-  const observers = recordObservers(t);
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const { card, well, stages } = rwfOf(rd);
-  const live = () => observers.filter((o) => o.live && o.targets.includes(rd));
-  assert.equal(live().length, 1);
-  const sec = secOf(window, 'overview');
-  // The run turns out to work on a folder: the tabs are built again, and the sections' graphs destroyed.
-  frame(ctx, glanceFrame({ workMode: 'folder', branch: { workMode: 'folder', copyDir: '/tmp/worca/runs/x/repos/tax' } }));
-  await settle(window, 6);
-  assert.notEqual(secOf(window, 'overview'), sec, 'the tabs were built again');
-  assert.equal(rd.querySelector('.rd-glance > .rwf'), card, 'the same card');
-  assert.ok(well.classList.contains('gv-wrap-static'), 'mounted again');
-  assert.equal(stages(), 1, 'one graph');
-  assert.equal(live().length, 1, 'one observer: the rebuild released the old one');
-  go(window, 'new');
-  await settle(window, 4);
-  assert.equal(live().length, 0, 'closing the screen releases it');
-});
-
-/** Implement finished, Docs runs on alone. */
-const implDoneFrame = () => glanceFrame({ active: [{ nodeId: 'n_docs', executionId: 'x:n_docs:1' }],
-  steps: GLANCE_STEPS().map((s) => (s.nodeId === 'n_impl' ? { ...s, status: 'done', endedAt: T(3), runningSince: null } : s)) });
-
-test('live workflow card: the open card follows the run on the graph it mounted (C12 step 4: every paint repaints it)', async () => {
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const { card } = rwfOf(rd);
-  const stage = card.querySelector('.gv-stage');
-  const node = (id) => stage.querySelector(`.node[data-node-id="${id}"]`);
-  assert.ok(node('n_impl').classList.contains('is-active'), 'Implement runs');
-  frame(ctx, implDoneFrame());
-  await settle(window, 6);
-  assert.equal(card.querySelector('.gv-stage'), stage, 'the same graph: no remount');
-  assert.ok(node('n_impl').classList.contains('is-done'), 'the card\'s graph shows Implement done');
-  assert.equal(node('n_impl').classList.contains('is-active'), false);
-  assert.ok(node('n_docs').classList.contains('is-active'), 'and Docs running');
-  assert.equal(card.querySelector('.rwf-status').textContent, 'Docs is running · step 3 of 3');
-});
-
-test('live workflow card: the step view frames the step running now, and moves on with the run', async (t) => {
-  const observers = recordObservers(t);
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const { card, well } = rwfOf(rd);
-  rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
-  for (const o of observers.filter((x) => x.live && x.targets.includes(rd))) o.cb([]);
-  assert.ok(well.classList.contains('gv-wrap-focus'), 'under 760px: the step view');
-  const stage = card.querySelector('.gv-stage');
-  // jsdom lays nothing out: give the well's stage a box, so the camera has something to frame into.
-  stage.getBoundingClientRect = () => ({ width: 600, height: 260, top: 0, left: 0, right: 600, bottom: 260 });
-  // The world x the camera centres (the view writes `translate(x, y) scale(z)` on .gv-world); none yet: 300.
-  const centre = () => {
-    const m = /translate\(([-\d.e]+)px, [-\d.e]+px\) scale\(([-\d.e]+)\)/.exec(card.querySelector('.gv-world').style.transform || '');
-    return m ? (300 - Number(m[1])) / Number(m[2]) : 300;
-  };
-  const span = (id) => { const el = stage.querySelector(`.node[data-node-id="${id}"]`); const x = { n_plan: 0, n_impl: 300, n_docs: 600 }[id];
-    return [x, x + parseFloat(el.style.width)]; };
-  frame(ctx, glanceFrame());
-  await settle(window, 6);
-  const [implLo] = span('n_impl');
-  const [docsLo, docsHi] = span('n_docs');
-  const both = centre();
-  assert.ok(both > implLo && both < docsLo, `Implement and Docs run: the camera frames both (${both})`);
-  frame(ctx, implDoneFrame());
-  await settle(window, 6);
-  assert.equal(card.querySelector('.gv-stage'), stage, 'the same mount');
-  const docs = centre();
-  assert.ok(docs > docsLo && docs < docsHi, `Docs alone runs: the camera frames Docs (${docs})`);
-});
-
-test('live workflow card: its switch and links are bound once, whatever the frames', async () => {
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  for (const cost of [0.7, 0.8, 0.9]) {
-    frame(ctx, glanceFrame({ totalCostUsd: cost }));
-    await settle(window, 2);
-  }
-  const { card, body } = rwfOf(rd);
-  assert.equal(card.querySelectorAll('.rwf-acts > .switch-row').length, 1, 'one switch');
-  assert.equal(card.querySelectorAll('input.rwf-toggle').length, 1);
-  const links = [...card.querySelectorAll('.rwf-link-head, .rwf-link')];
-  assert.equal(links.length, 2);
-  for (const a of links) assert.equal(a.querySelectorAll(':scope > .ic').length, 1, 'one chevron per link');
-  card.querySelector('input.rwf-toggle').click();
-  assert.equal(window.localStorage.getItem('worca-cc.run.showWorkflow'), '0', 'one press stores "off"');
-  assert.equal(body.hidden, true, 'and closes');
-  assert.equal(card.dataset.open, '0');
-});
-
-test('live workflow card: a plain click on its link is the card\'s; a modified or other-button click is the browser\'s', async () => {
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  const link = rwfOf(rd).card.querySelector('.rwf-link-head');
-  const press = (init) => {
-    const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, ...init });
-    link.dispatchEvent(e);
-    return e.defaultPrevented;
-  };
-  assert.equal(press({}), true, 'a plain click: the card opens the tab in place, the href is not followed');
-  await settle(window, 4);
-  assert.match(window.location.hash, /\/details\/workflow$/);
-  for (const init of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { button: 1 }]) {
-    assert.equal(press(init), false, `${JSON.stringify(init)}: opens natively`);
-  }
-});
-
-test('live workflow card: a run still starting says no status yet', async () => {
-  const ctx = await bootRunning();
-  const rd = await openGlance(ctx, `running/${R1}`, { active: [], steps: [] });
-  const { card } = rwfOf(rd);
-  assert.equal(card.hidden, false);
-  assert.equal(card.querySelector('.rwf-status').textContent, '');
-  assert.equal(card.querySelector('.rwf-status').hidden, true, 'an empty status takes no place');
-  assert.equal(card.querySelector('.rwf-well').getAttribute('aria-label'), 'Workflow graph.');
-});
-
-test('live workflow card: a run without a graph manifest has no card', async () => {
-  const ctx = await bootRunning();
-  const rd = await openGlance(ctx, `running/${R1}`, { stepper: STEPPER2 });
-  const { card, stages } = rwfOf(rd);
-  assert.equal(card.hidden, true);
-  assert.equal(stages(), 0);
 });
 
 // #555: a run-page action that fails is said where the user is — a toast — not only in the run log.
@@ -2732,8 +2470,24 @@ test('live: a finished run whose branch was dropped as unchanged names no branch
   go(ctx.window, `running/${R2}`);
   await settle(ctx.window, 8);
   const route = ctx.window.document.querySelector('#run-detail .rd-route');
-  assert.ok(route && route.querySelector('.rd-route-row'), 'the route is painted');
-  assert.doesNotMatch(route.textContent, /feat\/gone-c14/);
+  assert.doesNotMatch(route ? route.textContent : '', /feat\/gone-c14/);
+  assert.doesNotMatch(ctx.window.document.querySelector('#run-detail').textContent, /Ready to ship|How to merge/);
+});
+
+test('a finished run page of a run this tab holds: History\'s nothingChanged reaches the model (rdModelRun passthrough)', async () => {
+  const ctx = await bootRunning({ rows: [] });
+  frame(ctx, { type: 'run-created', runId: R2, title: 'Two', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
+  frame(ctx, { type: 'state', runId: R2, id: P2, status: 'done', stepper: GLANCE_MANIFEST, active: [], steps: GLANCE_STEPS(), subAgents: [],
+    totalCostUsd: 0.5, branch: { source: 'main', feature: 'feat/gone-c14', branchKept: false, worktreeRemoved: true } });
+  const row = { ...HISTORY_ROW, id: P2, title: 'Two', status: 'done', branch: null, survived: false, sourceBranch: 'main', nothingChanged: true };
+  ctx.box.detail = { id: P2, body: { state: { id: P2, status: 'done', steps: [], branch: { source: 'main', feature: 'feat/gone-c14', branchKept: false } }, results: null, artifacts: [] } };
+  ctx.box.rows = [row];
+  frame(ctx, { type: 'pipelines-changed' });
+  await settle(ctx.window, 8);
+  go(ctx.window, `history/${KEY}/${P2}`);
+  await settle(ctx.window, 10);
+  const line = ctx.window.document.querySelector('#hist-detail .run-state-line');
+  assert.match(line.textContent.replace(/\s+/g, ' ').trim(), /^Done · Nothing changed/);
 });
 
 test('s2: a deep-linked live chain run builds on Run 1 and lands when the chain ships; one /api/schedules ask', async () => {
@@ -3194,17 +2948,15 @@ test('run page restyle 09, D23, #1747: the bar has no Answer while a question wa
   assert.ok(primaries[0].closest('.rd-questions'), 'the card\'s own');
 });
 
-// U8 (moved from the removed run panel's view test): the only dotted graph wells are the Workflow tab's and the Live
-// workflow card's.
-test('U8: the only graph wells (dotted) are in the Workflow tab or the Live workflow card', async () => {
+// U8 (moved from the removed run panel's view test): the only dotted graph wells are the Workflow tab's.
+test('U8: the only graph wells (dotted) are in the Workflow tab', async () => {
   const ctx = await bootRunning();
   const rd = await openGlance(ctx);
   click(ctx.window, rd.querySelector('.rd-tab[data-sec="workflow"]'));
   await settle(ctx.window, 6);
   const wells = [...rd.querySelectorAll('.run-flow-wrap')];
-  assert.ok(wells.some((w) => w.closest('.rd-sec[data-sec="workflow"]')), 'the Workflow tab has its graph well');
-  assert.ok(wells.some((w) => w.closest('.rwf')), 'the Live workflow card has its well');
-  for (const w of wells) assert.ok(w.closest('.rd-sec[data-sec="workflow"], .rwf'), 'no dotted well outside the Workflow tab and the card');
+  assert.ok(wells.length, 'the Workflow tab has its graph well');
+  for (const w of wells) assert.ok(w.closest('.rd-sec[data-sec="workflow"]'), 'no dotted well outside the Workflow tab');
 });
 
 test('the state line keeps focus across frames and jumps to the question', async () => {
@@ -3567,4 +3319,25 @@ test('C9: a gate question counts its issues on Q&A, in amber', async () => {
   const badge = tabOf(window, 'qa').querySelector('.rd-tab-badge');
   assert.equal(badge?.textContent, '3');
   assert.ok(badge.classList.contains('is-attn'));
+});
+
+// #1659 symptom 1 (fixed by #1787, pinned here): a run that has ended never reads Running on its page — the head pill,
+// the state line, the Overview need row or the Now card — also after a reload's hello lists it as ended.
+test('#1659: a stopped and a done run never read Running on the page, also after a fresh hello', async () => {
+  await checkRows(['stopped', 'done'].map((status) => ({ name: status, run: async () => {
+    const ctx = await bootRunning();
+    await openGlance(ctx);
+    const { window } = ctx;
+    const reads = () => ['.rd-header .rd-status', '.rd-header > .run-state-line', '.rov-lead > .rov-need', '.rov-now']
+      .map((sel) => window.document.querySelector(`#run-detail ${sel}`)).filter((n) => n && !n.closest('[hidden]')).map((n) => n.textContent);
+    frame(ctx, { type: 'state', runId: R1, id: P1, status, stepper: GLANCE_MANIFEST, active: [], steps: GLANCE_STEPS(), subAgents: [] });
+    frame(ctx, { type: 'done', runId: R1, status });
+    await settle(window, 6);
+    for (const text of reads()) assert.doesNotMatch(text, /Running/, 'live');
+    assert.match(window.document.querySelector('#run-detail .rd-header .rd-status-word').textContent, status === 'done' ? /^Done/ : /^Stopped$/);
+    frame(ctx, { type: 'hello', bootId: app.uid('boot'), runs: [{ runId: R1, pipelineId: P1, title: 'Rate limit uploads', projectDir: PROJECT, status, kind: 'run', startedAt: '2026-08-19T10:00:00Z' }] });
+    await settle(window, 6);
+    assert.ok(reads().length >= 2, 'the page is still there to read');
+    for (const text of reads()) assert.doesNotMatch(text, /Running/, 'after the hello');
+  } })));
 });

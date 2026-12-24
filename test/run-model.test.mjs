@@ -169,14 +169,29 @@ test('a waiting run sequence member offers no Start now and no Cancel: its ticke
   assert.deepEqual(runModel({ ticket: { status: 'scheduled', after: { index: 1 } } }, OPTS).actions, ['start-now', 'cancel'], 'a chain member keeps both');
 });
 
-test('group: a run sequence offers no Create PR (it opens its own, plan 04 C11), nor Start now or Cancel while its current member waits', () => {
-  const ready = groupModel({ kind: 'sequence', members: [DONE, DONE] }, OPTS);
-  assert.deepEqual([ready.kind, ready.state, ready.actions], ['sequence', 'ready', []]);
+test('group: a ready run sequence offers Create PR, but no Start now or Cancel while its current member waits', () => {
+  const ready = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [DONE, DONE] }, OPTS);
+  assert.deepEqual([ready.kind, ready.state, ready.actions], ['sequence', 'ready', ['ship']]);
   assert.deepEqual(groupModel({ kind: 'chain', members: [DONE, DONE] }, OPTS).actions, ['ship'], 'a chain still ships');
   const waiting = groupModel({ kind: 'sequence', members: [{ ticket: { status: 'scheduled', sequence: true } },
     { ticket: { status: 'scheduled', after: { index: 1 }, sequence: true } }] }, OPTS);
   assert.deepEqual([waiting.state, waiting.actions], ['waiting', []]);
   assert.deepEqual(groupModel({ kind: 'sequence', members: [DONE, R(inBuild)] }, OPTS).actions, ['pause', 'stop'], 'a working member keeps its own');
+});
+
+test('group: a settled run sequence that will still open its own PR reads Opening, with nothing to press', () => {
+  const one = groupModel({ kind: 'sequence', pr: { mode: 'one', opensItself: true }, members: [DONE, DONE] }, OPTS);
+  assert.deepEqual([one.state, one.opening, one.line, one.actions, one.current], ['working', true, 'Opening its pull request', [], null]);
+  assert.equal(groupModel({ kind: 'sequence', pr: { mode: 'stacked', opensItself: true }, members: [DONE, DONE] }, OPTS).line, 'Opening its pull requests');
+  assert.equal(groupModel({ kind: 'sequence', pr: { mode: 'one' }, members: [DONE, DONE] }, OPTS).state, 'ready', 'a missing opensItself reads as false');
+});
+
+test('group: a skipped run of a sequence is settled: [done, skipped, done] is ready, and a skipped failed run is not current', () => {
+  const FAILED = R({ status: 'failed' });
+  const g = groupModel({ kind: 'sequence', members: [DONE, { ...FAILED, skipped: true }, DONE] }, OPTS);
+  assert.deepEqual([g.state, g.line, g.current, g.actions], ['ready', 'Ready to ship · 2 of 3 done', null, ['ship']]);
+  const noKey = groupModel({ kind: 'chain', members: [DONE, FAILED, DONE] }, OPTS);
+  assert.notEqual(noKey.state, 'ready', 'a chain or user group with no skipped keys is unchanged');
 });
 
 test('group: shipped as one PR reads "In review · 1 PR"; count "2/3" and the bar count the members only', () => {
@@ -648,6 +663,28 @@ test('finishing: a done run with no open or merged PR reads Finishing and offers
   assert.equal(runModel(FIN({ finishing: 'yes' }), OPTS).word, 'Ready', 'only true is finishing');
 });
 
+test('group: a sequence run with no kept branch (canPr false) does not block In review; nothing kept is a settled state with no ship', () => {
+  const OPEN = R({ status: 'done', endReached: true, pr: { number: 1, url: 'https://github.com/o/r/pull/1', state: 'OPEN', verdict: 'ready' } });
+  const inRev = groupModel({ kind: 'sequence', members: [{ ...OPEN, canPr: true }, { ...DONE, canPr: false }] }, OPTS);
+  assert.equal(inRev.state, 'in-review');
+  const none = groupModel({ kind: 'sequence', members: [{ ...DONE, canPr: false }, { ...DONE, canPr: false }] }, OPTS);
+  assert.deepEqual([none.state, none.noShip, none.actions.includes('ship'), none.line], ['stopped', true, false, 'No run kept a branch to ship']);
+  const pending = groupModel({ kind: 'sequence', members: [{ ...OPEN, canPr: true }, { ...DONE, canPr: true }] }, OPTS);
+  assert.equal(pending.state, 'ready', 'a run that can still get a PR keeps it ready');
+});
+
+test('group: a sequence whose kept runs are all merged, beside a run that kept no branch, reads Merged with no Create PR', () => {
+  const pr = (state) => R({ status: 'done', endReached: true, pr: { number: 1, url: 'https://github.com/o/r/pull/1', state, verdict: 'ready' } });
+  const merged = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [{ ...pr('MERGED'), canPr: true }, { ...DONE, canPr: false }] }, OPTS);
+  assert.equal(merged.state, 'merged');
+  assert.equal(merged.actions.includes('ship'), false);
+  const inRev = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [{ ...pr('OPEN'), canPr: true }, { ...pr('MERGED'), canPr: true }, { ...DONE, canPr: false }] }, OPTS);
+  assert.equal(inRev.state, 'in-review');
+  const ready = groupModel({ kind: 'sequence', pr: { opensItself: false }, members: [{ ...DONE, canPr: true }, { ...pr('MERGED'), canPr: true }] }, OPTS);
+  assert.equal(ready.state, 'ready');
+  assert.ok(ready.actions.includes('ship'));
+});
+
 test('base-not-fetched reads as words: a ref, a base holding a slash, no ref; other reasons are untouched', () => {
   const words = (ref, base) => `the pull request's base commit is not in ${ref}: fetch ${base} from its repository`;
   assert.equal(baseNotFetchedText('base-not-fetched:upstream/dev'), words('upstream/dev', 'dev'));
@@ -658,4 +695,32 @@ test('base-not-fetched reads as words: a ref, a base holding a slash, no ref; ot
   assert.equal(watchWhy('toString'), null);
   const line = runModel({ status: 'done', pr: ghPr(), watch: { status: 'needs-person', reason: 'base-not-fetched:upstream/dev', fixRuns: 0 } }).line;
   assert.match(line, /base commit is not in upstream\/dev/);
+});
+
+test('a git run with nothingChanged reads Done · Nothing changed; a folder run keeps its words', () => {
+  const git = runModel({ status: 'done', nothingChanged: true, branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS);
+  assert.equal(git.line, 'Done · Nothing changed');
+  assert.equal(runModel({ status: 'done', branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS).line, 'Done');
+  const folder = runModel({ status: 'done', nothingChanged: true, workMode: 'folder', changes: { counts: { added: 0, modified: 0, deleted: 0 } } }, OPTS);
+  assert.equal(folder.line, 'Finished · no files changed');
+});
+
+test('group: a sequence the server stopped at a settled run reads stopped, with no ship; skipped, middle and growth cases keep today\'s model', () => {
+  const halted = groupModel({ kind: 'sequence', members: [DONE, { ...DONE, stopHere: true }] }, OPTS);
+  assert.equal(halted.state, 'stopped');
+  assert.equal(halted.current, halted.members[1]);
+  assert.equal(halted.actions.includes('ship'), false);
+  assert.equal(halted.line, 'Stopped at run 2 of 2');
+  const skipped = groupModel({ kind: 'sequence', members: [DONE, { ...DONE, skipped: true }] }, OPTS);
+  assert.equal(skipped.state, 'ready');
+  const mid = groupModel({ kind: 'sequence', members: [{ ...DONE, stopHere: true }, { ticket: { status: 'scheduled', after: { index: 1 } } }] }, OPTS);
+  assert.equal(mid.state, 'waiting');
+  assert.equal(mid.current, mid.members[1]);
+  const one = groupModel({ kind: 'sequence', members: [{ ...DONE, stopHere: true }] }, OPTS);
+  assert.deepEqual([one.state, one.line], ['stopped', 'Stopped at run 1 of 1']);
+  const opens = groupModel({ kind: 'sequence', pr: { opensItself: true }, members: [DONE, { ...DONE, stopHere: true }] }, OPTS);
+  assert.equal(opens.state, 'stopped');
+  // A failed member flagged stopHere stays failed: the flag is only the last alternative.
+  const failed = groupModel({ kind: 'sequence', members: [DONE, { ...R({ status: 'error', steps: [row('n_review', 'error')] }), stopHere: true }] }, OPTS);
+  assert.deepEqual([failed.state, failed.line], ['failed', 'Run 2 of 2 · failed']);
 });

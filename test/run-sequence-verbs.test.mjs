@@ -735,3 +735,54 @@ test('the first build run starts from the source branch, also when the planning 
   // A build run's stop is told with the plain key and Skip works on it.
   assert.equal(readRunSequence(two.id).members[1].state, 'skipped');
 });
+
+// A build run that finished done but delivered nothing stops the line as `no-changes`; the three verbs work from it.
+function unchanged(pid) {
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ nothingChanged: true }), pid);
+}
+
+test('a no-changes stop at the last run does not end the sequence (no auto PR); Skip ends it', async () => {
+  const made = make(FOUR.slice(0, 2));
+  ran(made, 1, 'done');
+  unchanged(ran(made, 2, 'done'));
+  assert.deepEqual(await noteSequenceStates({ now: T0 }), { stopped: 1, ended: 0 });
+  assert.equal(seqRow(made.id).ended_at, null);
+  assert.equal(skipMember(made.id, { now: T0 + MIN }).ok, true);
+  assert.deepEqual(await noteSequenceStates({ now: T0 + 2 * MIN }), { stopped: 0, ended: 1 });
+});
+
+test('a no-changes stop is told once; Retry re-tickets it after the run before; Skip re-points the next member; Cancel ends the rest', async () => {
+  const made = make();
+  const run1 = ran(made, 1, 'done');
+  const run2 = ran(made, 2, 'done');
+  unchanged(run2);
+  assert.deepEqual(stoppedSequences({ now: T0 }), [{ id: made.id, position: 2, reason: 'no-changes' }]);
+  const told = [];
+  const tell = async (view, stop) => { told.push(stop); return 'card_0000a002'; };
+  assert.deepEqual(await noteSequenceStates({ now: T0, tell }), { stopped: 1, ended: 0 });
+  assert.deepEqual(await noteSequenceStates({ now: T0, tell }), { stopped: 0, ended: 0 });
+  assert.equal(told.length, 1);
+  assert.equal(told[0].reason, 'no-changes');
+
+  const retried = await retryMember(made.id, { actor: 'bo', now: T0 + MIN, resume: noResume });
+  assert.equal(retried.ok, true, retried.error);
+  assert.deepEqual(JSON.parse(memberRow(made.id, 2).attempts), [run2]);
+  assert.deepEqual(ticketOf(made.id, 2).after, { kind: 'pipeline', id: run1, policy: 'hold' });
+});
+
+test('Skip on a member that changed nothing continues from the last run that holds work; Cancel works on a last member that changed nothing', () => {
+  const made = make();
+  const run1 = ran(made, 1, 'done');
+  unchanged(ran(made, 2, 'done'));
+  const r = skipMember(made.id, { actor: 'bo', now: T0 + MIN });
+  assert.equal(r.ok, true, r.error);
+  assert.ok(memberRow(made.id, 2).skipped_at);
+  assert.deepEqual(ticketOf(made.id, 3).after, { kind: 'pipeline', id: run1, policy: 'hold' });
+
+  const last = make(FOUR.slice(0, 2));
+  ran(last, 1, 'done');
+  unchanged(ran(last, 2, 'done'));
+  assert.equal(readRunSequence(last.id).stop.reason, 'no-changes');
+  const c = cancelRest(last.id, { actor: 'bo', now: T0 + MIN });
+  assert.equal(c.ok, true, c.error);
+});

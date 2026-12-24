@@ -176,6 +176,7 @@ const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in term
 // clean-up deletes them.
 const FIX_TITLE = 'Merge the base branch into this branch in a fix run';
 function withBranchActs(head, f) {
+  if (head.key === 'done') return head;
   const pub = f.published || null;
   const base = f.baseLine || null;
   if ((!pub && !base) || !f.gitChrome || f.workspace || f.kept || isLive(f.m || {}) || head.key === 'folder' || head.key === 'kept') return head;
@@ -204,6 +205,15 @@ function withBranchActs(head, f) {
     }
   }
   return { ...head, before, after };
+}
+
+/** A finished single-project git run with nothing to ship: its work was never committed (`nothingChanged`) or teardown
+ *  dropped its branch as unchanged (`branchGone`). It offers no way to ship, and its route has no rows. */
+export function nothingToShip(f) {
+  const m = (f && f.m) || {};
+  if (!f || m.state !== 'ready' || isLive(m) || f.kept || f.workspace || f.mode === 'folder' || !f.gitChrome) return false;
+  if (f.pr && f.pr.url) return false;
+  return f.nothingChanged === true || f.branchGone === true;
 }
 
 function runHead(f) {
@@ -258,6 +268,7 @@ function runHead(f) {
     return { ...NONE, key: 'not-merged-back', status: { ...AMBER, line: `Needs you · not merged back into ${f.source}` },
       before: [btn('how-to-merge', 'How to merge')], cta: f.canCreatePr ? { state: 'create' } : null };
   }
+  if (nothingToShip(f)) return { ...NONE, key: 'done' };
   // The tracker's Push labels ("In {source} here", "On the remote") say where the work is.
   if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
     disabled: f.pushState?.state === 'pushed' || f.pushState?.state === 'diverged' } };
@@ -268,7 +279,7 @@ function runHead(f) {
   // No remote: a PR has nowhere to go, so the head offers the way to get one and the way to land it without.
   if (f.noRemote && !pr) {
     return { ...NONE, key: 'no-remote', status: readyStatus,
-      before: [...tryIt, btn('merge-local', 'How to merge')], after: [btn('link-remote', 'Link remote', { primary: true })] };
+      before: [...tryIt, ...(f.branch ? [btn('merge-local', 'How to merge')] : [])], after: [btn('link-remote', 'Link remote', { primary: true })] };
   }
   const cta = f.prInput === 'PENDING' ? { state: 'pending' } : f.canCreatePr ? { state: 'create' } : null;
   if (s === 'CLOSED') return { ...NONE, key: 'pr-closed', status: { line: 'Ready to ship · the PR was closed' }, before: tryIt, cta };
@@ -289,15 +300,15 @@ function workspaceHead(f) {
 /** One ship flow (slice 2): a chain's or a user group's head, in workspaceHead's shape. `state`: groupModel's;
  *  `prs`: groupPrList(row). Create PR while no run has a PR; View PR ▾ for one PR, View PRs ▾ for several; while the
  *  group is still ready (a partly shipped chain) Create PR stays as a head button beside them.
- *  Plan 04 C10: `owned` (a run sequence, whose pull request the sequence opens) draws no Create PR; View PR still shows
- *  when a member has one. `stop` (the sequence's stop: { alsoSkips }) adds its three answers after the PR control:
+ *  Plan 04 C10: a run sequence reads the same `state`: groupModel gives it no `ready` while it will still open its own
+ *  pull request, so Create PR needs no extra flag. `stop` (the sequence's stop: { alsoSkips }) adds its three answers after the PR control:
  *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary). `words` (optional
  *  { cancel, skip, retry, endHere }, the group card's board words) renames them; the verbs never change.
  *  Chat flow C15: `planning` (the stop is a growing sequence's planning run) draws no Skip: nothing waits after it yet. A
  *  growth stop (its four reasons) answers Cancel the rest, Plan again (a Retry of the planning run) and, for open plans,
  *  Build anyway (the primary there). */
-export function groupHead({ state, prs, stop = null, owned = false, planning = false, words = null }) {
-  const ready = state === 'ready' && !owned;
+export function groupHead({ state, prs, stop = null, planning = false, words = null }) {
+  const ready = state === 'ready';
   const answers = !stop ? [] : stopAnswers(stop, planning, words);
   if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create' } : null, ...(answers.length ? { after: answers } : {}) };
   const cta = prs.length === 1
@@ -666,6 +677,7 @@ export function routeModel(f) {
   if (f.mode === 'folder') return folderRoute(f);
   if (f.mode === 'none' || !f.gitChrome) return null;
   if (f.workspace) return workspaceRoute(f);
+  if (nothingToShip(f)) return null;
   if (f.push || f.notMergedBack) return pushRoute(f);
   return prRoute(f);
 }
