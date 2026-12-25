@@ -1,33 +1,37 @@
 #!/usr/bin/env node
-// tools/railway/worca-railway.mjs — operate a hosted worca on Railway (docs/deploy-railway.md,
-// "Operate your deployment"). Generic: every deployment detail comes from a local TARGET file,
-// ~/.config/worca/targets/<name>.env (tools/railway/targets.example.env), never from the repo.
-//
-//   node tools/railway/worca-railway.mjs <command> <target> [args]
-//
-// Read-only:  targets | status <t> | logs <t> [--lines N] | verify <t> [--in-container] [--clone <url>]
-//             | ssh <t> [-- <command>]
-// Changes (need --yes):
-//             upgrade <t> <image ref | version> | rollback <t> | deploy-branch <t> --tag <tag>
-//             | redeploy <t> | set <t> <KEY> [--from-file <path>] [--skip-deploys]
-//             | unset <t> <KEY> [--skip-deploys] | mock <t> on|off
-// With a credential broker in the target (RAILWAY_BROKER_SERVICE[_ID], KEYS_URL): upgrade,
-// rollback and deploy-branch move both services to one image (broker first); logs, redeploy,
-// set and unset take --service broker; status and verify cover the broker and its key page.
-//
-// Secret rules (enforced here, not left to the caller):
-//  - a secret VALUE never appears on a command line, in output or in this process's logs:
-//    `set` reads it from stdin or a file and hands it to `railway variable set --stdin`;
-//  - variables are listed by NAME only (`railway variable list --json` includes raw values,
-//    so its output is parsed here and only the keys are printed);
-//  - every line printed from Railway or from the container passes through redact();
-//  - --service is always explicit: a folder linked to the cloudflared service must never
-//    receive the worca service's variables.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const HELP = `Operate a hosted worca on Railway (docs/deploy-railway.md, "Operate your deployment").
+
+  node tools/railway/worca-railway.mjs <command> <target> [args]
+
+A target is ~/.config/worca/targets/<name>.env (template: tools/railway/targets.example.env).
+
+Read-only:
+  targets
+  status <target>
+  logs <target> [--lines N] [--service broker]
+  verify <target> [--in-container] [--clone <url>]
+  ssh <target> [-- <command>]
+
+Changes the deployment (needs --yes):
+  upgrade <target> <image ref | version>
+  rollback <target>
+  deploy-branch <target> --tag <tag>
+  redeploy <target> [--service broker]
+  set <target> <KEY> [--from-file <path>] [--skip-deploys] [--service broker]
+  unset <target> <KEY> [--skip-deploys] [--service broker]
+  mock <target> on|off
+
+With a credential broker in the target (RAILWAY_BROKER_SERVICE[_ID], KEYS_URL), upgrade, rollback and
+deploy-branch move both services to one image, broker first; status and verify cover the broker too.
+
+Secrets: set reads the value from stdin or --from-file, never from the command line. Variables are listed
+by name only, and tokens and keys are redacted from everything printed.`;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const TARGETS_DIR = process.env.WORCA_TARGETS_DIR || join(homedir(), '.config', 'worca', 'targets');
@@ -349,7 +353,7 @@ const needYes = (a, what) => { if (!a.flags.yes) throw new Error(`${what} change
 export async function main(argv, ctx) {
   const a = parseArgs(argv);
   const cmd = a.cmd;
-  if (!cmd || cmd === 'help' || a.flags.help) { ctx.out(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 25).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); return 0; }
+  if (!cmd || ['help', '--help', '-h'].includes(cmd) || a.flags.help) { ctx.out(HELP); return 0; }
   if (cmd === 'targets') {
     let names = [];
     try { names = readdirSync(TARGETS_DIR).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch { /* none */ }
