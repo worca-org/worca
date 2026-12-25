@@ -206,6 +206,15 @@ test('legacy (pinned) + declared skills: NO assembleRunContext, today\'s worktre
   });
 });
 
+test('legacy: with no checkout of its own a run copies no skill into the folder of the person', async () => {
+  const repo = await freshRepo();
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true } });
+  Object.assign(orch, { runRootMode: 'legacy', registry: { implementer: { key: 'implementer', requiresSkills: ['worca'] } }, pipeline: { dir: await tmp() } });
+  assert.equal(orch.workDir, repo);
+  assert.deepEqual([...(await orch._gateSkillsAndAssets(['implementer'])).keys()], ['worca']);
+  assert.equal(existsSync(join(repo, '.claude')), false);
+});
+
 test('legacy + codex: the setup replay on resume injects a declared skill into .agents/skills, where codex reads it', async () => {
   const repo = await freshRepo();
   const agentsDir = await agentsDirRequiring(['no-such-skill-anywhere']);

@@ -41,6 +41,15 @@ test('get_away_mode: Settings-card summary lines, "I\'m here" inside the hours, 
   ]);
 });
 
+test('get_away_mode names the project of a run whose key is not the one the project was registered with', async () => {
+  const read = reader({ keyOf: (path) => (path === '/p/shop' ? 'shop-moved' : null) });
+  for (const by of [{ projectKey: 'shop-moved' }, { row: { status: 'done', project_key: 'shop-moved' } }]) {
+    const out = await read(by);
+    assert.match(out.summary[0], /^For Shop: /);
+    assert.equal(out.config.enabled, true, 'its own settings count');
+  }
+});
+
 test('the run line: live, finished, paused, and a live run this process cannot see', async () => {
   const live = { status: 'running', projectDir: null, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: '2026-09-28T15:00:00.000Z' } };
   assert.deepEqual((await reader()({ live })).run, { state: 'after', pill: 'answers after 30 min', reason: 'A marked run is answered by day once a question has waited long enough.', answersAfterMin: 30 });

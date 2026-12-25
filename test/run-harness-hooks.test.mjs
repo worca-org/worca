@@ -177,6 +177,37 @@ test('run(): a throw AFTER createPipeline pauses on the pre-engine point with re
   assert.doesNotMatch(auditOf(orch.state.id), /Pipeline \*\*error\*\*/);
 });
 
+test('run(): a step that failed is saved as paused, with the steps skipped because of it: a resume runs them again', async () => {
+  const orch = new StubEngine({ projectDir: await makeRepo(), prompt: 'demo', claude: { mock: true }, auto: true });
+  orch._engineRun = async () => {
+    orch.state.resumePoint = { version: 99, kind: 'stub-boundary', snapshot: { execs: [
+      { id: 'x:plan:1', status: 'done' }, { id: 'x:build:1', status: 'error', error: 'boom' }, { id: 'x:review:1', status: 'skipped' }] } };
+    throw new Error('boom');
+  };
+  assert.equal((await orch.run()).status, 'paused');
+  const { resume_point: saved } = getDb().prepare('SELECT resume_point FROM pipelines WHERE id = ?').get(orch.state.id);
+  assert.deepEqual(JSON.parse(saved).snapshot.execs,
+    [{ id: 'x:plan:1', status: 'done' }, { id: 'x:build:1', status: 'paused' }, { id: 'x:review:1', status: 'paused' }]);
+});
+
+test('resume(): a failure after the resumed run has moved on is saved at the newer point, not at the one it was resumed from', async () => {
+  const dir = await makeRepo();
+  const p = await createPipeline(dir, { promptText: 'demo', sourceType: 'prompt' });
+  getDb().prepare("UPDATE pipelines SET status = 'paused' WHERE id = ?").run(p.id);
+  const point = (id, status) => ({ version: 99, kind: 'stub-boundary', stepIndex: 0, pipelineDir: p.dir, snapshot: { execs: [{ id, status }] } });
+  const orch = new StubEngine({
+    projectDir: dir, claude: { mock: true }, auto: true,
+    resume: {
+      row: { id: p.id, status: 'paused', archived_at: null, title: 'demo', started_at: new Date().toISOString(), prompt: 'demo', stepper: null, tools: null, branch: null, base_name: 'demo', date_prefix: '01-01-26', workspace_meta: null },
+      resumePoint: point('x:plan:1', 'paused'), steps: [],
+    },
+  });
+  orch._engineLastPoint = () => point('x:build:1', 'done');
+  orch._finishDone = async () => { orch.state.resumePoint = null; throw new Error('the results could not be written'); };
+  assert.equal((await orch.resume()).status, 'paused');
+  assert.deepEqual(orch.state.resumePoint.snapshot.execs, [{ id: 'x:build:1', status: 'done' }]);
+});
+
 test('resume(): the shell consumes the _engineRehydrate bag and never reads rp.bus', async () => {
   const dir = await makeRepo();
   const p = await createPipeline(dir, { promptText: 'demo', sourceType: 'prompt' });

@@ -308,6 +308,28 @@ test('a branch whose config.json could not be fetched is never routed to (a mark
   assert.deepEqual([prefs.configKnown, prefs.config.delegateTo], [true, 'billing-api']);
 });
 
+test('two looks at one project overlap: the answer of the look that began first never replaces the newer one', { skip }, async () => {
+  const bare = makeOrigin(root, 'overlap');
+  const dir = cloneAs(root, 'machineA', bare, 'overlap');
+  await addProject({ name: 'overlap', path: dir });
+  pushRawMarker(root, bare, { schema: 1 });
+  let answerFirst;
+  const asked = new Promise((reached) => {
+    teamGit.setGit((cwd, args, opts) => {
+      if (args[0] !== 'ls-remote' || answerFirst) return teamGit.defaultGit(cwd, args, opts);
+      return new Promise((r) => { answerFirst = () => r({ ok: true, code: 0, stdout: '', stderr: '' }); reached(); });
+    });
+  });
+  const now = Date.now();
+  const first = discoverProject(dir, { force: true, now });
+  await asked;
+  assert.equal((await discoverProject(dir, { force: true, now: now + 1000 })).enabled, true);
+  answerFirst();
+  assert.equal((await first).enabled, true);
+  const kept = readTeamMetricsPrefs(projectKey(dir));
+  assert.deepEqual([kept.enabled, Date.parse(kept.checkedAt)], [true, now + 1000]);
+});
+
 test('corrupted worktree is removed and recreated on flush', { skip }, async () => {
   rmSync(join(worktreePath('billing-api'), '.git'), { force: true });
   await writeOutbox('billing-api', rec('runW0001', '2026-11-02T10:00:00Z'));

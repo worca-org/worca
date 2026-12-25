@@ -103,6 +103,18 @@ test('orchestrator: {perMtok} + a result with NO usage is reported, not silently
     `the operator is told their priced model went unaccounted; saw: ${JSON.stringify(seen.warns)}`);
 });
 
+test('orchestrator: a model behind an own endpoint that reports tokens but no cost is named once: the budget cannot see its spend', async () => {
+  await addGlobalModel({ id: 'silent', env: { ANTHROPIC_BASE_URL: 'https://p' } });
+  const { orch, seen } = pausedOrch('mcos-silent');
+  orch.claude.mock = false;
+  const result = (costUsd) => orch._onAgentEvent('planner',
+    { type: 'result', costUsd, raw: { type: 'result', total_cost_usd: costUsd, usage: USAGE } }, { model: 'silent', stepKey: 'plan' });
+  result(0);
+  result(0);
+  assert.equal(seen.warns.length, 1, JSON.stringify(seen.warns));
+  assert.match(seen.warns[0], /"silent" reported no cost despite token usage.*budget enforcement cannot see this spend/);
+});
+
 test('orchestrator: {perMtok} + a usage object of genuine ZEROES prices at $0 (it IS priceable)', async () => {
   await addGlobalModel({ id: 'priced', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { perMtok: { input: 1, output: 3 } } });
   const { orch, seen } = pausedOrch('mcos-zerousage');
