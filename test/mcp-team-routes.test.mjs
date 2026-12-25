@@ -311,7 +311,7 @@ test('a live Team set through P6 and P4 routes: project tab and usedBy, Duplicat
   const { id } = await dup.json();
   assert.deepEqual(file('sets').sets[id].members, [{ server: GH, enabled: true, values: { host: 'github.acme.io' } }, { server: PR, enabled: true, values: {} }]);
   assert.equal(file('secrets').sets[id][GH].token.value, 'ghp_team12345');
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const r = await post('/api/run', { projectDir: dir, prompt: 'x', mock: true, mcpOptOut: [`${setId}|${PR}`] });
   assert.equal(r.status, 200, await r.clone().text());
   assert.deepEqual(runs.get((await r.json()).runId).orch.mcpOptOut, [`${setId}|${PR}`], 'a Team membership is known to the run-start check');

@@ -8,7 +8,7 @@ import {
   formatWhen, renderHealthCard, renderFileList, renderEditor, collectEditor,
   renderMemoryHistory, MEMORY_NAME_HELP, parseSnapshotId, memorySource, patchRunRefs,
   MEMORY_TEAM_SUB, teamStateBadge, renderMemoryViews, renderTeamCard, renderTeamNotes, renderSeedReview,
-  renderClashCompare, collectSeedDecisions, seedSummary, seedableCount, renderTeamAvailableLine, TEAM_AVAILABLE_TEXT,
+  collectSeedDecisions, seedSummary, seedableCount, renderTeamAvailableLine, TEAM_AVAILABLE_TEXT,
   NO_HOST_HINT,
 } from '../ui/public/memory-view.mjs';
 
@@ -247,6 +247,8 @@ test('renderTeamCard: the switch, the branch line, a push error with 1a\'s hint,
   assert.match(only.querySelector('.hint').textContent, /^Runs and chats load the team's notes only: your shared notes and teammates' \(every note scoped to files, and the newest 30 that always load\)/);
   assert.match(on.querySelector('.mem-team-sync-text').textContent, /^Branch worca-memory at abcdef1 · fetched \d{4}-\d\d-\d\d \d\d:\d\d$/);
   assert.match(on.querySelector('.mem-team-error').textContent, /Last push failed \(.+\): remote: error: GH006/);
+  const net = renderTeamCard({ ...TEAM, remote: { ...TEAM.remote, lastError: 'To github.com:acme/shop.git\n ! [remote rejected] HEAD -> worca-memory (pre-receive hook declined)' } }, { doc });
+  assert.match(net.querySelector('.mem-team-error').textContent, /Last push failed \(.+\): ! \[remote rejected\] HEAD -> worca-memory \(pre-receive hook declined\)/);
   assert.match(on.querySelector('.mem-team-hint').textContent, /^To fix: exempt `worca-memory` from branch protection/);
   assert.equal(on.querySelector('.mem-team-counts').textContent, '1 shared · 2 local only · 1 blocked');
   assert.ok(on.querySelector('.mem-team-offer .mem-team-seed') && on.querySelector('.mem-team-offer .mem-team-dismiss'));

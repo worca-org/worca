@@ -2,12 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { artifactPaths, ensureArtifactDirs, createPipeline, planPath, reviewPath, readStoreMeta } from '../src/core/artifacts.mjs';
 import { projectKey, storeRoot, workspaceStorePath } from '../src/core/store.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { posix } from './helpers/posix-path.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { templateRepo } from './helpers/git-dir.mjs';
+import { addProject } from '../src/core/projects.mjs';
 
 test('createPipeline stamps projectKey + projectName into the pipelines row', async () => {
   const home = tmpDir('worca-cc-ah3-');
@@ -26,6 +29,28 @@ test('createPipeline stamps projectKey + projectName into the pipelines row', as
     assert.equal(row.target, 'project');
     assert.equal(row.workspace_key, null);
     assert.equal(row.workspace_meta, null);
+  } finally {
+    _resetForTests();
+    if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
+  }
+});
+
+test('a run in a project registered by a path in another spelling carries the project\'s name, not the folder\'s', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-name-typed-');
+  renameSync(templateRepo('name-typed', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } }), join(disk, 'Repo'));
+  const prev = process.env.WORCA_HOME;
+  try {
+    for (const { how, path } of typed) for (const [stored, asked] of [[path, disk], [disk, path]]) {
+      process.env.WORCA_HOME = tmpDir('worca-cc-name-typed-home-');
+      _resetForTests();
+      await addProject({ name: 'Shop front', path: join(stored, 'Repo') });
+      await createPipeline(join(asked, 'Repo'), { prompt: 'demo task', title: 'Demo' });
+      assert.equal(readStoreMeta(projectKey(join(asked, 'Repo'))).name, 'Shop front', how);
+      getDb().prepare('DELETE FROM store_meta').run();   // an older Worca let the folder be registered twice: each path has its own project
+      getDb().prepare("INSERT INTO projects (key, name, path, created_at) VALUES (?, 'Shop two', ?, '2099-01-01')").run(projectKey(join(asked, 'Repo')), join(asked, 'Repo'));
+      await createPipeline(join(asked, 'Repo'), { prompt: 'demo task', title: 'Demo' });
+      assert.equal(readStoreMeta(projectKey(join(asked, 'Repo'))).name, 'Shop two', how);
+    }
   } finally {
     _resetForTests();
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;

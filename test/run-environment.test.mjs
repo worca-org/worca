@@ -4,7 +4,7 @@
 // creation, the retention sweep's branch guard, the size-capped mount rescue and the load-scaled budget.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -110,6 +110,13 @@ test('dep seed: refuses without node_modules, with one already there, without a 
   assert.equal(seedRefusal(project, wt), 'yarn.lock differs from the project\'s', 'a lockfile only one side has differs');
   rmSync(join(project, 'yarn.lock'));
   assert.equal(seedRefusal(project, wt), null);
+  // A copy that fails tells cp's reason, not the command line in front of it.
+  const bin = mk('worca-seed-bin-');
+  writeFileSync(join(bin, 'cp'), '#!/bin/sh\necho "cp: no space left on device" >&2\nexit 1\n', { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try { assert.deepEqual(await seedNodeModules({ projectDir: project, worktreeDir: wt }), { seeded: false, reason: 'cp failed: cp: no space left on device' }); }
+  finally { process.env.PATH = path; }
   const r = await seedNodeModules({ projectDir: project, worktreeDir: wt });
   assert.equal(r.seeded, true, JSON.stringify(r));
   assert.equal(readFileSync(join(wt, 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'module.exports = 1;\n');

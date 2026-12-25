@@ -5,11 +5,12 @@
 // SKILL_LIMITS bytes, walks at most SKILL_LIMITS.files + 1 files and SKILL_LINKS_AND_FOLDERS_MAX + 1 links and
 // folders. Sync: the catalog inspects on every spawn.
 
-import { readdirSync, statSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { readdirSync, statSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { join, resolve, dirname, basename, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { parse as parseYaml, parseDocument, visit, isAlias, isScalar, Scalar } from 'yaml';
 import { FRONTMATTER_RE } from '../frontmatter.mjs';
+import { realOrNullSync } from '../fs-scope.mjs';
 import { hasTokenShape } from '../mcp-secrets.mjs';
 import { SKILL_NAME_RE, SKILL_NAME_MAX, RESERVED_SKILL_NAMES } from './ids.mjs';
 import { SKILL_HOOKS_TEXT } from './texts.mjs';
@@ -325,8 +326,7 @@ function walk(root) {
       const rel = abs.slice(root.length + 1).split(sep).join('/');
       if (e.isSymbolicLink()) {
         const flag = (text) => { problems.push(`${rel}: ${text}`); findings.push({ path: rel, kind: 'symlink', text }); };
-        let real = null;
-        try { real = realpathSync(abs); } catch { /* dangling */ }
+        const real = realOrNullSync(abs);   // null: dangling
         if (real === null) { flag(escapes(root, abs) ? 'symlink pointing outside the skill folder' : 'broken symlink'); continue; }
         if (real !== root && !real.startsWith(root + sep)) { flag('symlink pointing outside the skill folder'); continue; }
         let st;
@@ -386,8 +386,8 @@ function inspect(absDir, opts = {}) {
   const problems = [];
   const nameProblem = skillNameProblem(name);
   if (nameProblem) problems.push(nameProblem);
-  let root = null;
-  try { root = realpathSync(absDir); if (!statSync(root).isDirectory()) root = null; } catch { root = null; }
+  let root = realOrNullSync(absDir);   // as on the disk, like the place a link in it leads to
+  try { if (root && !statSync(root).isDirectory()) root = null; } catch { root = null; }
   if (!root) {
     problems.push('skill folder not found');
     return {

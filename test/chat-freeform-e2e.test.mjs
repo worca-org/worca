@@ -11,6 +11,7 @@ import { setCurrentSourceBranch } from './helpers/source-branch-current.mjs';
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
 import { setMockChannelBehavior, mockInteractionReplies, clearMockInteractionReplies } from '../src/core/chat/channel-host.mjs';
+import * as askStore from '../src/core/ask/store.mjs';
 import { findConversation, conversationForThread } from '../src/core/chat/conversations.mjs';
 import { getDb, _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { MARK } from '../src/core/chat/receipts.mjs';
@@ -139,8 +140,8 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of _testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  mod._testing.ctx.runs.clear();
   await channelHost?.stop();
   await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   process.chdir(origCwd);
@@ -316,7 +317,6 @@ test('3. multi-turn history, from-worca echo, page context stripped', async () =
 // the chat's posts that are not edits; refOnPost(post, label) = a control ref on that one post; latestRefIn(label, chat)
 // = the newest ref with that label in that chat (refOf in the harness searches every chat).
 // Rows: cardBlocks(thread) = every card block in a thread; userRowCount(thread) = its user rows.
-const askStore = await import('../src/core/ask/store.mjs');
 const cardBlocks = (threadId) => askStore.listMessages(threadId).flatMap((m) => (m.blocks || []).filter((b) => b && b.kind === 'card'));
 const lastCard = (threadId, pred = () => true) => cardBlocks(threadId).filter(pred).at(-1) || null;
 const userRowCount = (threadId) => askStore.listMessages(threadId).filter((m) => m.role === 'user').length;
@@ -355,7 +355,7 @@ function autoAnswerRun(runId) {
   let stopped = false; let last = null;
   const tick = async () => {
     if (stopped) return;
-    const pq = mod.runs.get(runId)?.pendingQuestion;
+    const pq = mod._testing.ctx.runs.get(runId)?.pendingQuestion;
     if (pq && pq !== last) {
       last = pq;
       const payload = (pq.kind === 'clarify' || pq.kind === 'questions')
@@ -520,16 +520,16 @@ test('6. header scope pin, proposal, Start run, status notices', async () => {
   assert.deepEqual(controlsOf(cp), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
   case6StartRef = refOf('Start run');
   assert.equal(case6StartRef, refOnPost(cp, 'Start run'));
-  const runsBefore = mod.runs.size;
+  const runsBefore = mod._testing.ctx.runs.size;
   const i1 = click(case6StartRef);
   assert.match((await replyTo(i1)).text, /^Done/);
   const started = await cardOf(b.askThreadId, blk.id);
   assert.equal(started.state, 'started');
   assert.ok(started.runId);
-  const pid = await waitFor(() => mod.runs.get(started.runId)?.pipelineId);
+  const pid = await waitFor(() => mod._testing.ctx.runs.get(started.runId)?.pipelineId);
   const pipelineRow = await waitFor(() => getDb().prepare('SELECT started_by FROM pipelines WHERE id = ?').get(pid));
   assert.equal(pipelineRow.started_by, 'ada@example.com');   // the bound identity starts the run
-  assert.equal(mod.runs.size, runsBefore + 1);
+  assert.equal(mod._testing.ctx.runs.size, runsBefore + 1);
   // Plan 05 (D8, 05-3): no "Run started" system row; the card's own edit below says it.
   assert.ok(!listMessages(b.askThreadId).some((m) => m.role === 'system' && /^Run started: /.test(m.text)));
   const mid = deliveredId(blk.id);
@@ -558,7 +558,7 @@ test('6b. No-project Start via the real validator', async () => {
   const c = await cardOf(b3.askThreadId, 'card_0000ab01');
   assert.equal(c.state, 'started');
   const { NO_PROJECT_KEY, noProjectWorkDir } = await import('../src/core/store.mjs');
-  const entry = mod.runs.get(c.runId);
+  const entry = mod._testing.ctx.runs.get(c.runId);
   assert.equal(entry.projectKey, NO_PROJECT_KEY);
   assert.equal(entry.workMode, 'none');
   assert.equal(entry.projectDir, noProjectWorkDir(entry.pipelineId));
@@ -577,24 +577,24 @@ test('6c. sameAsSource Start records the source-branch run', async () => {
   assert.match((await replyTo(i)).text, /^Done/);
   const c = await cardOf(b.askThreadId, cardId);
   assert.equal(c.state, 'started');
-  const pid = await waitFor(() => mod.runs.get(c.runId)?.pipelineId);
+  const pid = await waitFor(() => mod._testing.ctx.runs.get(c.runId)?.pipelineId);
   // The row first holds only what the run was told (`start`); the set-up replaces it with the branch the run works on.
   const row = await waitFor(() => { const r = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid); return r?.branch && JSON.parse(r.branch).source ? r : null; });
   const branch = JSON.parse(row.branch);
   assert.equal(branch.sameAsSource, true, row.branch);
   assert.notEqual(branch.feature, v.card.featureBranch);
-  try { mod.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
 });
 
 // 7: replayed, forged and cross-thread (TH2) refs answer stale and change nothing; a duplicate interaction id acts once.
 test('7. replay / stale / forged / cross-thread / duplicate interaction id', async () => {
   _testing.chatBridge.resetRateLimits();
   const stale = 'This control is no longer valid. Use the newest message.';
-  const n = mod.runs.size;
+  const n = mod._testing.ctx.runs.size;
   const i1 = click(case6StartRef);
   assert.equal((await replyTo(i1)).text, stale);
   await settle();
-  assert.equal(mod.runs.size, n);
+  assert.equal(mod._testing.ctx.runs.size, n);
   const i2 = click('Q'.repeat(24));
   assert.equal((await replyTo(i2)).text, stale);
   const b2 = await openConversation('TH2');
@@ -622,11 +622,11 @@ test('7b. card flipped in the store (no broadcast), unused Start ref → stale, 
   const { cardId } = await seedCard(b, { projectKey, workflowId: 'wf_default', guardrailsId: 'normal', brief: 'Flipped quietly' });
   const ref = refOnPost(cardPost(cardId), 'Start run');
   (await ask()).updateCardBlock(b.askThreadId, cardId, { state: 'dismissed' });
-  const n = mod.runs.size;
+  const n = mod._testing.ctx.runs.size;
   const i = click(ref);
   const rep = await replyTo(i);
   await settle(150);
-  assert.equal(mod.runs.size, n, `a run started; reply: ${rep.text}`);
+  assert.equal(mod._testing.ctx.runs.size, n, `a run started; reply: ${rep.text}`);
   assert.equal(rep.text, 'This control is no longer valid. Use the newest message.');
   assert.equal((await cardOf(b.askThreadId, cardId)).state, 'dismissed');
 });
@@ -649,7 +649,7 @@ test('8. a refused Start releases its claim: folder gone, then back', async () =
   assert.match((await replyTo(i2)).text, /^Done/);
   const c = await cardOf(b.askThreadId, cardId);
   assert.equal(c.state, 'started');
-  try { mod.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
 });
 
 // 9: Not now dismisses the card and starts no event turn.
@@ -701,7 +701,7 @@ test('10. Request changes: a turn, reusable, original card still startable', asy
   assert.match((await replyTo(i3)).text, /^Done/);
   const c = await cardOf(b.askThreadId, orig.id);
   assert.equal(c.state, 'started');
-  try { mod.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
   assert.equal(fromWorcaPosts().length, echoed);
 });
 
@@ -1508,12 +1508,12 @@ test('31. task-source proposal: Start run from chat starts the issue run; "ok" s
   assert.deepEqual(controlsOf(cp), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
   assert.match(textOf(cp), /\nTask: Mock Tasks MOCK-31/);
   const ref = refOnPost(cp, 'Start run');
-  const n = mod.runs.size;
+  const n = mod._testing.ctx.runs.size;
   say('ok');
   await waitFor(() => posts.some((p) => p.chatId === 'TH1' && textOf(p).includes('[mock] ok')));
   await idle(b.askThreadId);
   assert.equal((await cardOf(b.askThreadId, cardId)).state, 'proposed', 'a typed ok starts nothing');
-  assert.equal(mod.runs.size, n);
+  assert.equal(mod._testing.ctx.runs.size, n);
   assert.match(_testing.askJobs.get(b.askThreadId).turn.systemPrompt, /\n## Chat channel\nThis chat is also shown in a Discord thread/);
   const iX = click(ref, { userId: 'U2' });
   assert.equal((await replyTo(iX)).text, SAY.notOwner('U1'));
@@ -1522,8 +1522,8 @@ test('31. task-source proposal: Start run from chat starts the issue run; "ok" s
   assert.match((await replyTo(i1)).text, /^Done/);
   const c = await cardOf(b.askThreadId, cardId);
   assert.equal(c.state, 'started');
-  assert.equal(mod.runs.size, n + 1);
-  const pid = await waitFor(() => mod.runs.get(c.runId)?.pipelineId);
+  assert.equal(mod._testing.ctx.runs.size, n + 1);
+  const pid = await waitFor(() => mod._testing.ctx.runs.get(c.runId)?.pipelineId);
   const row = await waitFor(() => { const r = getDb().prepare('SELECT source_type, source_ref, started_by FROM pipelines WHERE id = ?').get(pid); return r && r.source_type === 'plugin' ? r : null; });
   const ref0 = JSON.parse(row.source_ref);
   assert.deepEqual({ plugin: ref0.plugin, sourceId: ref0.sourceId, taskId: ref0.taskId }, { plugin: 'mock-source', sourceId: 'mock', taskId: 'MOCK-31' });
@@ -1533,8 +1533,8 @@ test('31. task-source proposal: Start run from chat starts the issue run; "ok" s
   assert.equal((await replyTo(i2)).text, SAY.stale);
   await settle(150);
   assert.equal(replies().filter((r) => r.interactionId === i1).length, 1);
-  assert.equal(mod.runs.size, n + 1, 'one run');
-  try { mod.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
+  assert.equal(mod._testing.ctx.runs.size, n + 1, 'one run');
+  try { mod._testing.ctx.runs.get(c.runId)?.orch?.stop?.(); } catch { /* reap */ }
 });
 
 // 32: a typed answer that arrives while another reply runs: its follow-up is queued (turn {deferred:true}). The ✅

@@ -85,7 +85,7 @@ test('every nav item, Settings tab and card declares an explicit, valid level', 
   ]);
 });
 
-// The detail pages draw their tabs from tables in app.js, so these read the tabs a page really shows.
+// The detail pages draw their tabs from tables in the modules of their feature, so these read the tabs a page really shows.
 const WORKSPACE = { id: 'ws_pair', name: 'Pair', projects: [{ projectKey: KEY, name: 'alpha', path: '/a' }] };
 const MEMORY = { changes: [{ at: '2026-10-12T10:00:00.000Z', executionId: null, cause: 'run', nodeName: 'Plan',
   added: [{ scope: 'global', name: 'a' }], updated: [], removed: [], conflicts: [], held: [], errors: [], pendingConflicts: false }] };

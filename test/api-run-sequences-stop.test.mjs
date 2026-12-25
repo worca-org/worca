@@ -49,10 +49,10 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
-  sequences = mod.runSequences;
+  sequences = mod._testing.ctx.runSequences;
   notifications = await import('../src/core/notifications.mjs');
   conversations = await import('../src/core/chat/conversations.mjs');
   const { addProject } = await import('../src/core/projects.mjs');
@@ -123,7 +123,7 @@ test('the person stops member 1: one notification sequence_stopped “Roles and 
     assert.equal(made.status, 201, JSON.stringify(made.body));
     const id = made.body.id;
     const { ticket, pid } = await stopMember(id, 1);
-    await mod.schedulerTick();   // the tick reads the sequences' states (and the chain nudge may have already)
+    await mod._testing.ctx.schedulerTick();   // the tick reads the sequences' states (and the chain nudge may have already)
     const notice = await until(() => stopNotices().find((n) => n.ticketId === ticket));
     assert.equal(notice.message, '“Roles and permissions” was stopped. 1 run after it is waiting.');
     assert.equal(notice.title, 'Team accounts');
@@ -136,7 +136,7 @@ test('the person stops member 1: one notification sequence_stopped “Roles and 
     assert.deepEqual(cards[0].card, { type: 'sequence-stop', sequenceId: id, position: 1, title: 'Roles and permissions', reason: 'stopped',
       waiting: 1, alsoSkips: ['Invites'] });
     // Told once: more ticks tell nothing more.
-    await mod.schedulerTick();
+    await mod._testing.ctx.schedulerTick();
     await sequences.noteSequenceStatesNow();
     assert.equal(stopNotices().filter((n) => n.ticketId === ticket).length, 1);
     assert.equal(stopCards(link.askThreadId).length, 1);

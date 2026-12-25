@@ -5,6 +5,7 @@
 
 import { zonedParts, zonedToUtc, describeRule, isSubDaily } from '../../../src/shared/schedule/recurrence.mjs';
 import { pauseWord } from '../../../src/shared/pause-words.mjs';
+import { MEMORY_DEFRAG_WORKFLOW_NAME, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -355,22 +356,20 @@ export const SCHEDULE_EXAMPLES = Object.freeze([
 ]);
 
 // ── memory defragment ──
-export const MEMORY_DEFRAG_WORKFLOW_ID = 'wf_memory_defrag';
-
 /** The brief and title a Memory defragment run starts with: the same words as the Memory page's run and the server's. */
 export function defragRunText(scope, projectName) {
   if (scope === 'project') return { prompt: `Defragment the memory of project ${projectName}.`, title: `Memory defragment: ${projectName}` };
   return { prompt: 'Defragment global memory.', title: 'Memory defragment (global)' };
 }
 
-const isDefrag = (summary) => !!summary && summary.workflowId === MEMORY_DEFRAG_WORKFLOW_ID;
+const isDefrag = (summary) => !!summary && capabilitiesOf(summary.workflowId).takesMemoryScope;
 
 /** A schedule row's words for a defragment ('' for every other workflow). */
 export function defragRowWords(summary) {
   if (!isDefrag(summary)) return '';
   if (summary.memoryScope === 'global') return 'Defragments global memory';
   if (summary.memoryScope === 'project') return "Defragments this project's memory";
-  return 'Memory defragment';
+  return MEMORY_DEFRAG_WORKFLOW_NAME;
 }
 
 /** The Details' "Memory scope" value of a defragment ('' otherwise; global names the project it runs on). */

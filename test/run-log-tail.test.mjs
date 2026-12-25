@@ -5,10 +5,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, constants, openSync, readFileSync, readdirSync } from 'node:fs';
-import { mkdir, rm, writeFile, symlink } from 'node:fs/promises';
+import { appendFile, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { appServer } from './helpers/app-server.mjs';
+import { leaveWhileOpening } from './helpers/early-leave.mjs';
+import { watchOpens } from './helpers/fs-gate.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { findPipelineRowById, writeStoreMeta, readMemoryLedger, readRunArtifactText, readRunLog, readRunLogText, readRunResultsById } from '../src/core/artifacts.mjs';
 import { readDiffPatch } from '../src/core/ask/tool-deps.mjs';
@@ -104,6 +106,35 @@ test('with no tail the whole file is streamed as it is, with its content type', 
   assert.match(r.headers.get('content-type'), /application\/x-ndjson/);
   assert.equal(r.headers.get('x-log-truncated'), null);
   assert.equal(await r.text(), text);
+});
+
+test('an empty log streams as an empty answer, and a log that grows while it is read goes out with what came', async () => {
+  await writeLog(dir, '');
+  let r = await fetch(logUrl());
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-log-total-bytes'), '0');
+  assert.equal(await r.text(), '');
+
+  const text = `${lines(50).join('\n')}\n`;
+  const size = await writeLog(dir, text);
+  const later = `${line(51)}\n`;
+  const files = watchOpens((file) => file.endsWith('live-log.ndjson'), (fh) => {
+    const stat = fh.stat.bind(fh);
+    fh.stat = async () => { const st = await stat(); await appendFile(join(dir, 'live-log.ndjson'), later); return st; };   // right after it was sized
+  });
+  try { r = await fetch(logUrl()); assert.equal(await r.text(), text + later); } finally { await files.stop(); }
+  assert.equal(r.headers.get('x-log-total-bytes'), String(size));
+});
+
+test('a person who leaves while a log opens leaves no open file behind, on both routes', async () => {
+  await writeLog(dir, `${lines(50).join('\n')}\n`);
+  await writeLog(wsDir, `${lines(50).join('\n')}\n`);
+  const left = {};
+  for (const url of [logUrl(), logUrl('?tail=5'), wsLogUrl(), wsLogUrl('?tail=5')]) {
+    left[url] = await leaveWhileOpening(srv, url.slice(base.length), (file) => file.endsWith('live-log.ndjson'));
+  }
+  const closed = { opened: 1, leftOpen: 0 };
+  assert.deepEqual(left, { [logUrl()]: closed, [logUrl('?tail=5')]: closed, [wsLogUrl()]: closed, [wsLogUrl('?tail=5')]: closed });
 });
 
 test('a bad tail answers 400 on both routes', async () => {

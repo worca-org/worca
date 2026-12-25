@@ -10,16 +10,19 @@ import { createFilesKind } from '../ui/public/tool-files.mjs';
 import { createChangesKind } from '../ui/public/tool-changes.mjs';
 import { chatPageKeyAction } from '../ui/public/list-keys.mjs';
 import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
+import { fakeClock } from './helpers/design-clock.mjs';
 
 const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const PK = 'app-0000aaaa';
 const P = { type: 'project', id: PK };
 const RUN = { type: 'run', id: 'run-1', projectKey: PK };
 
-/** `routes`: "METHOD /path" → body, or (body, url) → body; `__status` sets the HTTP status. */
-function harness(routes = {}, { url = 'http://localhost:4317/', services = [], waitMs = 60000, fail = false, loadTimeoutMs = 5, onPick = null } = {}) {
+/** `routes`: "METHOD /path" → body, or (body, url) → body; `__status` sets the HTTP status. `clock` (a fakeClock) runs
+ *  the page's timers: a test about the slow-page note or the wait for a service must not race them on a busy machine. */
+function harness(routes = {}, { url = 'http://localhost:4317/', services = [], waitMs = 60000, fail = false, loadTimeoutMs = 5, onPick = null, clock = null } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { url });
   const win = dom.window;
+  if (clock) { win.setTimeout = clock.set; win.clearTimeout = clock.clear; }
   const calls = [];
   const fetch = async (u, opts = {}) => {
     const method = opts.method || 'GET';
@@ -97,14 +100,16 @@ test('a port outside the set shows the server\'s refusal, pointing at Settings, 
 });
 
 test('another site loads in its own origin; even once its frame loads it says it may refuse framing, with Open externally', async () => {
-  const h = harness({}, { loadTimeoutMs: 80 });
+  const clock = fakeClock();
+  const h = harness({}, { loadTimeoutMs: 80, clock });
   const tab = await h.mount({ url: 'example.com' });
   assert.equal(h.calls.length, 0, 'no proxy, no probe of other hosts');
   assert.equal(h.frame().getAttribute('src'), 'https://example.com/');
   assert.match(h.frame().getAttribute('sandbox'), /allow-same-origin/);
+  clock.tick(79);
   assert.equal(h.host.querySelector('.tool-browser-slow'), null, 'precondition: the hint is not up yet');
   h.frame().dispatchEvent(new h.win.Event('load'));   // Chrome fires load for its own refused-to-connect page too
-  await new Promise((r) => setTimeout(r, 160));
+  clock.tick(1);
   const hint = h.host.querySelector('.tool-browser-slow');
   assert.match(hint.textContent, /does not allow being shown here/);
   assert.equal(hint.getAttribute('role'), 'status');
@@ -296,15 +301,16 @@ test('Use this: the Action is saved and Worca goes away before the start answers
 });
 
 test('a dev server pinned to its own port names it; a ready check that fails says why and stays said', async () => {
+  const clock = fakeClock();
   const h = harness({ [`GET /api/projects/${PK}/dev-server`]: { suggestion: { command: 'npm run dev', port: 5173, pinned: true } },
     [`POST /api/projects/${PK}/dev-server`]: { __status: 201, action: { id: 'dev', label: 'Dev server' } },
-    [`POST /api/projects/${PK}/actions/dev/try`]: { instanceId: 'i1' } }, { waitMs: 60 });
+    [`POST /api/projects/${PK}/actions/dev/try`]: { instanceId: 'i1' } }, { waitMs: 60, clock });
   await h.mount();
   assert.equal(h.host.querySelector('.tool-browser-offer-text').textContent, 'Dev server: npm run dev, port 5173');
   h.host.querySelector('.tool-browser-offer button').click();
   await tick();
   await h.setServices([{ instanceId: 'i1', kind: 'service', member: PK, runId: 'r', status: 'running', url: 'http://localhost:5173', readyError: 'no answer on 5173' }]);
-  await new Promise((r) => setTimeout(r, 120));   // past waitMs: "It is taking long" must not replace the reason
+  clock.tick(120);   // past waitMs: "It is taking long" must not replace the reason
   assert.equal(h.host.querySelector('.tool-browser-status').textContent, 'It is running but did not answer: no answer on 5173');
   assert.equal(h.host.querySelector('.tool-browser-status').getAttribute('role'), 'status');
 });
@@ -314,26 +320,27 @@ test('a started service that stops says so for good; one never seen says it stop
     [`POST /api/projects/${PK}/dev-server`]: { __status: 201, action: { id: 'dev', label: 'Dev server' } },
     [`POST /api/projects/${PK}/actions/dev/try`]: { instanceId, ...extra } });
   const status = (h) => h.host.querySelector('.tool-browser-status').textContent;
-  const h = harness(routes('i1'), { waitMs: 60 });
+  const clock = fakeClock();
+  const h = harness(routes('i1'), { waitMs: 60, clock });
   await h.mount();
   h.host.querySelector('.tool-browser-offer button').click();
   await tick();
   await h.setServices([{ instanceId: 'i1', kind: 'service', member: PK, runId: 'r', status: 'starting', url: 'http://localhost:4401' }]);
   await h.setServices([]);
   assert.equal(status(h), 'It stopped. Its log is on the run\'s Actions tab.');
-  await new Promise((r) => setTimeout(r, 120));   // past waitMs
+  clock.tick(120);   // past waitMs
   assert.equal(status(h), 'It stopped. Its log is on the run\'s Actions tab.', '"taking long" never replaces it');
-  const never = harness(routes('i2'), { waitMs: 60 });
+  const never = harness(routes('i2'), { waitMs: 60, clock });
   await never.mount();
   never.host.querySelector('.tool-browser-offer button').click();
   await tick();
-  await new Promise((r) => setTimeout(r, 120));
+  clock.tick(120);
   assert.equal(status(never), 'It stopped before it answered. Its log is on the run\'s Actions tab.');
-  const queued = harness(routes('i3', { queued: true }), { waitMs: 60 });
+  const queued = harness(routes('i3', { queued: true }), { waitMs: 60, clock });
   await queued.mount();
   queued.host.querySelector('.tool-browser-offer button').click();
   await tick();
-  await new Promise((r) => setTimeout(r, 120));
+  clock.tick(120);
   assert.equal(status(queued), 'It is taking long. Its log is on the run\'s Actions tab.', 'behind its setup command: not listed yet');
 });
 

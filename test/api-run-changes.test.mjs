@@ -8,7 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { getDb, prepare as dbPrepare, GUARDRAILS_DEFAULT_META_KEY } from '../src/core/db.mjs';
 import { addV60Shaper } from './helpers/upgrade-snapshot.mjs';
 import { readRunTags } from '../src/core/run-tags-store.mjs';
 import { editRunLabels, readRunLabels } from '../src/core/run-labels-store.mjs';
@@ -26,7 +26,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -214,7 +214,6 @@ test('s5: a Watch PR fix run started through prWatcherDeps is stored as round 2 
 });
 
 // ── Guardrails of card-started runs: inherited from the run they change; a Chat card never lands on Permissive by default ──
-const { prepare: dbPrepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
 /** Run `fn` on an install whose default set is Permissive (a pre-v81 install). */
 async function onPermissiveDefault(fn) {
   dbPrepare('INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, ?, ?)').run(GUARDRAILS_DEFAULT_META_KEY, 'setting', JSON.stringify('permissive'));

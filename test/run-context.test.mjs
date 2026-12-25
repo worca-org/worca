@@ -37,9 +37,10 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { NO_PROJECT_KEY } from '../src/shared/no-project.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
+import { patchFs, watchOpens } from './helpers/fs-gate.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { strictMcpFor } from '../src/core/phases.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const WIN_SYMLINK = { skip: process.platform === 'win32' ? 'creating symlinks needs a privilege (Developer Mode / admin) on Windows' : false };
 
@@ -281,6 +282,24 @@ test('agents under their own user: a skill folder that links to itself is refuse
   const rc = await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir: dir, worktreeDir }], agentIsolated: true });
   assert.deepEqual(await readdir(join(worktreeDir, '.claude', 'skills')), ['own']);
   assert.ok(rc.warnings.some((w) => /skill `loop` could not be mounted .*links to itself/.test(w)), JSON.stringify(rc.warnings));
+});
+
+test('agents under their own user: a skill whose folder cannot be made in the mount is skipped, and no folder of it stays open', async () => {
+  const dir = await writeTree(await tmp('worca-cc-rc-uproj-'), {
+    '.claude/skills/deep/SKILL.md': '---\nname: deep\n---\nD\n', '.claude/skills/deep/ref/notes.md': 'N\n', '.claude/skills/own/SKILL.md': '---\nname: own\n---\nOWN\n',
+  });
+  const worktreeDir = await tmp('worca-cc-rc-uwt-');
+  const files = watchOpens((file) => basename(file) === 'ref');
+  const restore = patchFs('mkdir', (orig) => async (path, ...rest) => {
+    if (basename(String(path)) === 'ref') throw Object.assign(new Error('ENOSPC: no space left on device, mkdir'), { code: 'ENOSPC' });
+    return orig(path, ...rest);
+  });
+  try {
+    const rc = await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir: dir, worktreeDir }], agentIsolated: true });
+    assert.deepEqual(await readdir(join(worktreeDir, '.claude', 'skills')), ['own']);
+    assert.ok(rc.warnings.some((w) => /skill `deep` could not be mounted .*ENOSPC/.test(w)), JSON.stringify(rc.warnings));
+    assert.deepEqual([files.opened, files.leftOpen], [1, 0]);
+  } finally { restore(); await files.stop(); }
 });
 
 test('agents under their own user: the projects root is held to its own folder too, its memory, MCP servers and skills', WIN_SYMLINK, async () => {
@@ -2019,4 +2038,24 @@ test('a run whose steps use Claude Code and Codex mounts skills for both: .agent
   const claudeOnly = { ...mixed, worktreeDir: await tmp('worca-cc-rc-uwt-') };
   await assemble({ runRoot: await mkRunRoot(), members: [claudeOnly], homeDir: home, engine: 'claude', platform: 'linux' });
   assert.equal(existsSync(join(claudeOnly.worktreeDir, '.agents', 'skills')), false, 'a Claude-only run: as today');
+});
+
+test('a projects root or a project typed in another spelling: the home is still the home, a member still under the root, and Claude Code\'s row is found', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-rc-typed-');
+  await writeTree(disk, { 'CLAUDE.md': 'ROOT-PLAIN\n', '.claude/CLAUDE.md': 'USER-SCOPE-MEMORY\n', 'Shop/CLAUDE.md': 'SHOP\n' });
+  await writeFile(join(disk, '.claude.json'), JSON.stringify({ projects: { [join(disk, 'Shop')]: { enabledMcpjsonServers: ['a'], mcpServers: { db: { command: 'pg-mcp' } } } } }), 'utf8');
+  for (const { how, path } of typed) {
+    const member = { projectKey: 'shop-1', projectName: 'Shop', projectDir: join(path, 'Shop'), worktreeDir: join(await tmp(), 'w') };
+    const home = await assemble({ runRoot: await mkRunRoot(), projectsRoot: disk, homeDir: path, members: [] });
+    assert.doesNotMatch(await readFile(home.claudeMdPath, 'utf8'), /USER-SCOPE-MEMORY/, `${how}: the CLI loads it itself`);
+    const rr = join(disk, 'runs', 'piddesc2');
+    await mkdir(rr, { recursive: true });
+    const below = await assemble({ runRoot: rr, projectsRoot: path, homeDir: await tmp(), members: [member] });
+    assert.doesNotMatch(await readFile(below.claudeMdPath, 'utf8'), /ROOT-PLAIN/, `${how}: loaded on the way up from the run`);
+    const at = await assemble({ runRoot: await mkRunRoot(), projectsRoot: disk, homeDir: await tmp(), members: [member] });
+    assert.deepEqual(at.warnings.filter((w) => /not under the projects root/.test(w)), [], how);
+    assert.equal((await mcpjsonApproval(member.projectDir, disk, undefined, { managed: [] }))('a'), 'approved', how);
+    const { servers } = await mergeMcpConfigs({ members: [{ ...member, workMode: 'folder' }], projectsRoot: null, isWorkspace: false, platform: 'darwin', homeDir: disk });
+    assert.ok(Object.hasOwn(servers, 'db'), `${how}: the server Claude Code keeps for the project`);
+  }
 });

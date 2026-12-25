@@ -8,7 +8,6 @@ import { join, dirname } from 'node:path';
 import { listModels, CODEX_BUILTIN_MODELS, COPILOT_BUILTIN_MODELS, PREDEFINED_MODELS, engineOfModel, enginesOfModel, catalogHasModel, resolveModelEnv } from '../src/core/config.mjs';
 import { findBridgedEntry } from '../src/core/bridge/registry.mjs';
 import { addGlobalModel, updateGlobalModel, listGlobalModels, setHideBuiltinModels, settingsFile } from '../src/core/settings.mjs';
-import { CODEX_EFFORTS } from '../src/core/model-env.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 

@@ -16,7 +16,9 @@ import { NO_PROJECT_KEY, noProjectWorkDir } from '../src/core/store.mjs';
 import { createPipeline, newPipelineId, listRunArtifacts, runRootSweepLookups, findPipelineRowById, resolveIndexedArtifactForRow } from '../src/core/artifacts.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { assembleRunContext } from '../src/core/run-context.mjs';
+import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after, 'worca-np-sweep-db-');   // the real-lookup row below writes a pipelines row
 
@@ -53,6 +55,15 @@ test('the boot sweep moves an unharvested work/ before reclaiming; a failed copy
   }
 });
 
+test('a run.json that cannot be read for now says nothing about work/: the root stays for the next start, which moves it', async () => {
+  const { home, root } = await noProjectRoot();
+  const sweep = () => sweepRunRoots(lookups(home, async () => ({ ok: true, files: [] })));
+  const out = await withUnopenable((name) => name === 'run.json', sweep, { call: 'open' });
+  assert.deepEqual([out.failed, out.removed, await readFile(join(root, 'work', 'a.md'), 'utf8')], [[root], [], 'x']);
+  assert.ok(out.warnings.some((w) => /run\.json could not be read \(EMFILE/.test(w)), out.warnings.join('\n'));
+  assert.deepEqual((await sweep()).removed, [root]);
+});
+
 test('an already harvested work/ is not harvested again', async () => {
   const { home, root } = await noProjectRoot({ workHarvested: { files: 1, bytes: 1, unindexed: 0, at: '2026-10-18T00:00:00.000Z' } });
   const calls = [];
@@ -76,6 +87,41 @@ test('a skill the agent edited inside work/ is rescued from work/, never from re
   assert.deepEqual(out.removed, [root]);
   await rm(home, { recursive: true, force: true });
   await rm(src, { recursive: true, force: true });
+});
+
+test('an engine config file the agent wrote as its result leaves work/ with the rest; worca\'s own does not', async () => {
+  const { home, root } = await noProjectRoot({ injectedPaths: { [NO_PROJECT_KEY]: ['.cursor/cli.json', '.cursor/mcp.json'].map((path) => ({ path, kind: 'engineConfig', source: null })) } });
+  const work = join(root, 'work');
+  writeProjectFiles('cursor', work, { '.cursor/cli.json': '{}\n' }, { git: false });
+  await writeFile(join(work, '.cursor', 'mcp.json'), '{"mcpServers":{}}');
+  let there = null;
+  const out = await sweepRunRoots(lookups(home, async () => { there = ['cli.json', 'mcp.json'].map((f) => existsSync(join(work, '.cursor', f))); return { ok: true, files: [] }; }));
+  assert.deepEqual([there, out.removed], [[false, true], [root]]);
+  await rm(home, { recursive: true, force: true });
+});
+
+test('a skill edited inside work/ that cannot be looked at for now keeps the root, work/ and the skill for the next start', async () => {
+  // Its folder cannot be opened, or only the file, which can still be removed.
+  for (const [match, how] of [[(name) => name === 'skills'], [(name) => name === 'SKILL.md', { call: 'open' }]]) {
+    const src = tmpDir('worca-np-sweep-skill-');
+    await writeFile(join(src, 'SKILL.md'), 'v1');
+    const { home, root } = await noProjectRoot({ injectedPaths: { [NO_PROJECT_KEY]: [{ path: '.claude/skills/demo', kind: 'skill', source: src }] } });
+    await mkdir(join(root, 'work', '.claude', 'skills', 'demo'), { recursive: true });
+    await writeFile(join(root, 'work', '.claude', 'skills', 'demo', 'SKILL.md'), 'v2');
+    let harvests = 0;
+    const sweep = () => sweepRunRoots(lookups(home, async () => { harvests++; return { ok: true, files: [] }; }));
+    assert.deepEqual([(await withUnopenable(match, sweep, how)).keep, harvests], [[root], 0]);
+    assert.deepEqual([(await sweep()).removed, harvests], [[root], 1]);
+    assert.equal(await readFile(join(home, 'p', 'stray', NO_PROJECT_KEY, '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'v2');
+  }
+});
+
+test('a member folder in run.json with a name no disk can have does not hold the root back for good', async () => {
+  const name = 'x'.repeat(300);
+  const { home, root } = await noProjectRoot({ workMode: 'git', members: [{ projectKey: 'k-00000001', worktreeDir: join('/', ID, 'repos', name) }], injectedPaths: { 'k-00000001': [{ path: '.claude/skills/demo', kind: 'skill', source: null }] } });
+  await rename(join(root, 'work'), join(root, 'repos'));
+  const out = await sweepRunRoots(lookups(home));
+  assert.deepEqual([out.failed, out.removed], [[], [root]]);
 });
 
 test('a run.json that calls a folder of the run\'s own report a mount: the report still leaves work/ whole', async () => {

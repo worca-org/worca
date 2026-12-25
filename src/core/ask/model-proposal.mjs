@@ -3,8 +3,8 @@
 // and the event/notice text of the model card (docs/models.md "Chat"). Pure: every reader
 // and every dry-run setter is injected (model-deps.mjs binds the real ones), so the MCP child
 // validates for the model's self-correction and the parent turn re-validates authoritatively —
-// the policy-proposal.mjs split. Nothing here writes; applying a card is the cards
-// route's business (ui/routes/chat/thread-cards.mjs), behind the user's click.
+// the policy-proposal.mjs split. Nothing here writes; applying a card is the
+// server's business (ui/server/card-kinds.mjs), behind the user's click.
 //
 // Why a card: the catalog and the providers are machine-wide settings every run spawns with,
 // and a wrong base URL or key breaks every pipeline that names the model. Credentials never

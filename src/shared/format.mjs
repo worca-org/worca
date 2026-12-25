@@ -1,5 +1,6 @@
-// src/shared/format.mjs — the words for a cost, a duration, an age, a date and a file size, once for the app, the chat and
-// the CLI. A surface that shows something else for nothing, or that rounds its own way, says so through an option. Pure.
+// src/shared/format.mjs — the words for a cost, a duration, an age, a time of day, a date and a file size, once for the
+// app, the chat and the CLI. A surface that shows something else for nothing, or that rounds its own way, says so through
+// an option. Pure.
 
 const USD_2DP = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const USD_4DP = new Intl.NumberFormat('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -94,6 +95,46 @@ export function relTime(t, { now = Date.now(), style = 'ago', empty, round, date
   if (style === 'min') return agoMin(ms, { round, dateAfter }, () => `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`);
   return agoShort(ms, () => (typeof t === 'string' ? t : date.toISOString()).slice(0, 10));
 }
+
+const TIME = { hour: '2-digit', minute: '2-digit' };
+const WEEKDAY = { weekday: 'short' };
+const YEAR = { year: 'numeric' };
+const MONTH_DAY = { month: 'short', day: 'numeric' };
+const DAY = { year: 'numeric', month: '2-digit', day: '2-digit' };
+const dateFormats = new Map();
+/** Kept once made: making a formatter costs some twenty times more than using it, and a list of runs asks for every row. */
+function dateFormat(locale, parts, timeZone) {
+  const key = [locale, timeZone, ...Object.keys(parts)].join('|');
+  if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(locale, { ...parts, timeZone }));
+  return dateFormats.get(key);
+}
+
+/**
+ * A time of day on the clock of the person who reads it, 12 or 24 hours by their language: `18:00`, `06:00 PM`. `t`: epoch
+ * ms, an ISO string or a Date; '' for a time that is missing or cannot be read.
+ * With `now` (epoch ms) a time on another day leads with its weekday, in English as every word of the page: `Fri 03:00`. More
+ * than six days off a weekday would read as a nearer one, so its date leads: `Sep 12 14:05`, `Jan 2, 2027 03:00` in another year.
+ * `locale` and `timeZone`: the reader's own unless given.
+ */
+export function clockTime(t, { now, locale, timeZone } = {}) {
+  const at = new Date(t ?? NaN).getTime();
+  if (!Number.isFinite(at)) return '';
+  // Local time is read here and written as if it were UTC: a kept formatter would stay in the zone it was made in, also on
+  // a computer that moved to another one since.
+  const say = (ms, parts, lang) => (timeZone ? dateFormat(lang, parts, timeZone).format(ms)
+    : dateFormat(lang, parts, 'UTC').format(ms - new Date(ms).getTimezoneOffset() * 60_000));
+  const time = say(at, TIME, locale);
+  if (!Number.isFinite(now)) return time;
+  const [day, today] = [at, now].map((ms) => say(ms, DAY, 'en-CA'));
+  if (day === today) return time;
+  const near = Math.abs(Date.parse(day) - Date.parse(today)) < 6.5 * 86_400_000;
+  const date = say(at, YEAR, 'en') === say(now, YEAR, 'en') ? MONTH_DAY : { ...MONTH_DAY, ...YEAR };
+  return `${say(at, near ? WEEKDAY : date, 'en')} ${time}`;
+}
+
+/** clockTime for a reset or a deadline: its day leads while it is still to come. Once it is over the time stands alone, for a bare
+ *  weekday reads as the day to come; a sentence that says it is over tells it with its day (whenLabel, ui/public/runs-list.mjs). */
+export const dueTime = (t, now = Date.now()) => clockTime(t, new Date(t ?? NaN).getTime() > now ? { now } : {});
 
 /** `YYYY-MM-DD HH:MM` in local time; '' for a missing or unreadable date. */
 export function stamp(iso) {

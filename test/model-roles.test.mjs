@@ -21,9 +21,11 @@ after(() => {
   rmSync(home, { recursive: true, force: true }); rmSync(projectDir, { recursive: true, force: true });
 });
 
-const { MODEL_ROLES, roleOf, roleOfJob, jobSlot, roleOfSettingId } = await import('../src/shared/model-roles.mjs');
-const { resolveRoleModel, resolveJobModel, jobScanModels } = await import('../src/core/model-roles.mjs');
-const { assertModelRolesInput, setModelRoles } = await import('../src/core/settings.mjs');
+const { MODEL_ROLES, roleOf, roleOfJob, jobSlot, roleOfSettingId, CLI_DECIDES, isCliDecides, decidesLabel, toolDecidesText } = await import('../src/shared/model-roles.mjs');
+const {
+  resolveRoleModel, resolveJobModel, jobScanModels, upstreamKey, mapUpstreamModel, projectRoles, shareUpstream, NO_SOURCE_LINE, resolveRolePick,
+} = await import('../src/core/model-roles.mjs');
+const { assertModelRolesInput, setModelRoles, normalizeRolePair } = await import('../src/core/settings.mjs');
 const { listModels, resolveStepModels } = await import('../src/core/config.mjs');
 const { resolveGraph, writeGraphWorkflow } = await import('../src/core/workflows.mjs');
 const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
@@ -299,8 +301,6 @@ test('setModelRoles merges, returns what it wrote, and drops the key when empty'
   assert.equal(Object.hasOwn(JSON.parse(readFileSync(settingsPath, 'utf8')), 'modelRoles'), false);
 });
 
-const { upstreamKey, mapUpstreamModel, projectRoles, shareUpstream, NO_SOURCE_LINE } = await import('../src/core/model-roles.mjs');
-
 const OPUS_BUILTIN = { id: 'claude-opus-5-5', engine: 'claude', harnesses: ['claude'] };
 const COPILOT_OPUS = { id: 'copilot-claude-opus-5-5', custom: 'global', bridged: 'copilot', upstreamModel: 'claude-opus-5.5', harnesses: ['claude'] };
 const OR_OPUS = { id: 'or-anthropic-claude-opus-5-5', custom: 'global', bridged: 'openai', upstreamModel: 'anthropic/claude-opus-5.5', harnesses: ['claude'] };
@@ -433,10 +433,6 @@ test('roles exist on every engine with models; a team policy carries Claude\'s a
 });
 
 // --- #1450: no silent Claude Code default -----------------------------------
-
-const { resolveRolePick } = await import('../src/core/model-roles.mjs');
-const { CLI_DECIDES, isCliDecides, decidesLabel, toolDecidesText } = await import('../src/shared/model-roles.mjs');
-const { normalizeRolePair } = await import('../src/core/settings.mjs');
 
 test('resolveRolePick: role, cli-decides, worca-default and null (tool decides)', () => {
   assert.deepEqual(resolveRolePick('claude', 'quick', { roles: { claude: { quick: QUICK } }, owners: null }),

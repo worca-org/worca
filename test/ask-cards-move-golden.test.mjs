@@ -15,6 +15,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { dueTime } from '../src/shared/format.mjs';
 
 const FIXTURE = new URL('./fixtures/ask-cards-move-golden.json', import.meta.url);
 const CAPTURED_AT = 'b811a8f65';
@@ -81,11 +82,15 @@ test('recovery-auth: the recovery card of a sign-in failure', async () => {
 });
 
 test('recovery-network-abort: the network note and Abort', async () => {
+  const until = 1764676800000;
   const renderRecoveryCard = await from('ui/public/ask/recovery-card.mjs', 'ui/public/shape/step-card.mjs', 'renderRecoveryCard');
   const panel = panelOf();
-  renderRecoveryCard(panel, { kind: 'recovery', id: 'q3', recovery: { cls: 'network', network: { host: 'api.example.com', until: 1764676800000 },
+  renderRecoveryCard(panel, { kind: 'recovery', id: 'q3', recovery: { cls: 'network', network: { host: 'api.example.com', until },
     options: [{ id: 'retry' }, { id: 'abort' }] } }, { doc, title: 'A step failed', chip: 'Recovery', submit });
-  check('recovery-network-abort', panel.outerHTML);
+  // The one word that changed since: the retry's end is on the reader's own clock.
+  const said = `(until ${dueTime(until)})`;
+  assert.ok(panel.textContent.includes(said), said);
+  check('recovery-network-abort', panel.outerHTML.replace(said, '(until 12:00)'));
 });
 
 test('agreement-two: the agreement on two attached features, the whole card', async () => {

@@ -3,6 +3,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderSessionCard, sessionsTabVisible, sessionsBadge, outsideRows, renderOutsideCard, paintSessions, paintSessionsTab, membersUsdOf, _resetSessionsCache } from '../ui/public/run-sessions-view.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { decorFromState } from '../ui/public/graph/run-decor.mjs';
 import { SESSION_STEPPER, groupedRunningState } from './helpers/session-run-state.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
@@ -36,8 +37,7 @@ test('header, copy button, stacked bar and per-turn table', () => {
   const segs = [...el.querySelectorAll('.rs-bar > span')].map((s) => s.getAttribute('title'));
   assert.deepEqual(segs, ['Implementation $1.70 (71%)', 'Review $0.65 (27%)', 'Hand-offs $0.06 (2%)']);
   const cells = [...el.querySelectorAll('.rs-turns tbody tr')[1].children].map((c) => c.textContent.trim());
-  const hhmm = new Date('2026-10-28T10:46:02.000Z').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });   // local time, as the table shows it
-  assert.deepEqual(cells.slice(0, 9), ['2', 'Review', '1', hhmm, '2m 11s', '3.0k / 400 / 0', '$0.68', 'harness', 'blocking · 2 issues']);
+    assert.deepEqual(cells.slice(0, 9), ['2', 'Review', '1', clockTime('2026-10-28T10:46:02.000Z'), '2m 11s', '3.0k / 400 / 0', '$0.68', 'harness', 'blocking · 2 issues']);
   assert.ok(el.querySelector('[data-log-exec="x:n_review:1"]'));
   assert.ok(el.querySelector('[data-subagent="T2"]'));
   assert.ok(el.querySelector('[data-transcript="ag-2"]'), 'from the dollar to the sub-agent\'s own transcript (C7)');

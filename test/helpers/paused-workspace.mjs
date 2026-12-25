@@ -17,8 +17,8 @@ export const metaOf = (id) => JSON.parse(getDb().prepare('SELECT workspace_meta 
 
 /** A paused workspace run over `members` ([[dir, 'git'|'folder'], …]), in the run-root mode asked for. Its members come
  *  back in the run's own order (the first is the primary). `broken`: a step wrote wip.txt in every checkout and then
- *  failed, so the pause saved the results so far. */
-export async function pausedWorkspace(mode, members, { broken = false } = {}) {
+ *  failed, so the pause saved the results so far. `work(dir)`: what the step did in each checkout before the pause. */
+export async function pausedWorkspace(mode, members, { broken = false, work = () => {} } = {}) {
   process.env.WORCA_RUN_ROOT = mode;
   const projects = members
     .map(([dir, workMode]) => ({ projectDir: dir, projectKey: projectKey(dir), projectName: basename(dir), workMode, branch: { source: 'main' } }))
@@ -34,6 +34,7 @@ export async function pausedWorkspace(mode, members, { broken = false } = {}) {
           for (const [key, dir] of orch.workDirs) writeFileSync(join(dir, 'wip.txt'), `# work of ${key}\n`);
           throw new Error('the step broke');
         }
+        for (const dir of orch.workDirs.values()) work(dir);
         queueMicrotask(() => orch.pause());
         return new Promise((_res, rej) => ctx.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }));
       },

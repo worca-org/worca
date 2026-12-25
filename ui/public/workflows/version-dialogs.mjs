@@ -16,8 +16,8 @@ function changesList(doc, changes, none) {
   return ul;
 }
 
-function frame({ doc, win, title, body, confirmLabel, confirmDisabled = false, onConfirm }) {
-  const dlg = createDialog({ doc, win, width: 'md' });
+function frame({ doc, win, kind = 'decision', title, body, confirmLabel, confirmDisabled = false, onConfirm }) {
+  const dlg = createDialog({ doc, win, width: 'md', kind });
   const h = el(doc, 'h2', 'mk-dialog-title', title); h.id = 'mk-dialog-title';
   const error = el(doc, 'p', 'hint err wfv-dlg-error'); error.setAttribute('aria-live', 'polite');
   const cancel = el(doc, 'button', 'btn', 'Cancel'); cancel.type = 'button';
@@ -53,7 +53,7 @@ export function openSaveVersionDialog({ doc, win, nextNo, sinceNo = null, change
     ? [el(doc, 'p', 'hint wfv-sv-since', `What changed since v${sinceNo}:`), changesList(doc, changes, `Nothing changed since v${sinceNo}.`)]
     : [el(doc, 'p', 'hint wfv-sv-since', 'This is the first version.')];
   return frame({
-    doc, win, title: `Save version ${nextNo}`, confirmLabel: `Save version ${nextNo}`, confirmDisabled: nothing,
+    doc, win, kind: 'form', title: `Save version ${nextNo}`, confirmLabel: `Save version ${nextNo}`, confirmDisabled: nothing,
     body: [...since, field, useWrap],
     onConfirm: () => onSubmit({ note: note.value.trim(), use: use.checked }),
   });

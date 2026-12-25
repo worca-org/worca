@@ -59,10 +59,10 @@ export function inThreadFolder(threadId, name, fn) {
     throw Object.assign(new Error(`this chat's "${name}" folder was replaced by a link, so nothing was saved or read there; start a new chat`), { code: 'CHAT_FOLDER' });
   }
 }
-/** The real path of a chat's folder `name`, made where missing: the chat's own place, never the place of a link in it. */
+/** The real path of a chat's folder `name`, spelled as on the disk, made where missing: the chat's own place, never the place of a link in it. */
 export function threadFolder(threadId, name) {
   inThreadFolder(threadId, name, () => {});
-  return join(realpathSync(askRoot()), threadId, name);
+  return join(realpathSync.native(askRoot()), threadId, name);
 }
 /** The chat's output folder as a Files tab root (the tool routes' spec 'out', issue 1064 D7): the folder (lstat: a link
  *  in its place is not the folder), else ROOT_GONE (409 on the tool routes). */

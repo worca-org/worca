@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { rowTime, whenLabel, liveRowState, histRowState, schedRowState, countNeedsYou, needsYouItems, buildRunsModel, isRowSelected, isMemberOpen, renderRunsList, paintRings, dateBucket, DATE_BUCKETS, DAY_BUCKETS, dayBucket, isFolded, setFolded, listLine, groupRow, groupCostUsd, costTitle, memberCostUsd, memberLine } from '../ui/public/runs-list.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { endedByRow } from '../src/shared/run-status.mjs';
-import { icon } from '../ui/public/icons.mjs';
 import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { styleRules } from './helpers/css-rules.mjs';
@@ -18,6 +18,7 @@ const app = useSharedApp({ before, beforeEach: () => {}, after });
 
 const NOW = new Date(2026, 8, 30, 15, 0).getTime();           // Wed Sep 30 2026, 15:00 local
 const at = (d, h, m) => new Date(2026, 8, d, h, m).toISOString();
+const clock = (h, m) => clockTime(new Date(2026, 8, 30, h, m));   // on this computer's own clock, 12 or 24 hours
 const liveIt = (runId, extra = {}) => ({
   runId, pipelineId: '', title: runId, status: 'running', ask: null, pauseReason: '', unread: false,
   step: '', failedStep: '', startedAt: at(30, 12, 34), groupKey: 'emp-00000001', groupName: 'Employee project',
@@ -42,8 +43,8 @@ function groupRowOf(state, index, stage) {
 }
 
 test('rowTime: the clock today, the weekday this week, the date beyond', () => {
-  assert.equal(rowTime(at(30, 11, 17), NOW), '11:17');
-  assert.equal(rowTime('09:18:05', NOW), '09:18', 'a live run’s bare start time is today');
+  assert.equal(rowTime(at(30, 11, 17), NOW), clock(11, 17));
+  assert.equal(rowTime('09:18:05', NOW), clock(9, 18), 'a live run’s bare start time is today');
   assert.equal(rowTime(at(29, 10, 0), NOW), 'Tue');
   assert.equal(rowTime(at(12, 10, 0), NOW), 'Sep 12');
   assert.equal(rowTime(new Date(2025, 11, 3).toISOString(), NOW), 'Dec 3, 2025');
@@ -124,6 +125,43 @@ test('scheduled rows: a clock, what they wait for, and the link to their row on 
     now: NOW,
   });
   assert.deepEqual(keysOf(firing), ['live:t3'], 'a firing ticket whose run is listed live is not repeated');
+});
+
+test('one saved list is counted against whatever is live now: nothing of an earlier answer sticks', () => {
+  const pr = (n) => ({ state: 'OPEN', url: `https://github.com/o/r/pull/${n}`, number: n, checks: { state: 'failing', failed: 1 } });
+  const history = [
+    { id: 'o1', status: 'done', mtime: 3, pr: pr(1) },
+    { id: 'o2', status: 'done', mtime: 2, pr: pr(1) },
+    { id: 'p1', status: 'paused', mtime: 1, pr: pr(3) },
+    { id: 'o4', status: 'done', mtime: 1, pr: pr(4) },
+    { id: 'f4', status: 'running', roundOf: { pipelineId: 'o4', round: 2 } },
+    null,
+  ];
+  const round = (pipelineId, status) => ({ pipelineId: 'f1', status, roundOf: { pipelineId, round: 2 } });
+  for (const [name, live, ids] of [
+    ['nothing live: a run a saved round fixes is left out', [], ['o1', 'p1']],
+    ['a live copy of the newest: the next run on that pull request counts', [{ pipelineId: 'o1', status: 'running' }], ['o2', 'p1']],
+    ['a live round fixes a run: it is out, the other run on the pull request is not', [round('o1', 'running')], ['o2', 'p1']],
+    ['a paused one still needs you while a round works on it', [round('p1', 'running')], ['o1', 'p1']],
+    ['a paused round fixes nothing', [round('o1', 'paused')], ['o1', 'p1']],
+    ['nothing live again', [], ['o1', 'p1']],
+  ]) {
+    const got = needsYouItems({ live, history }).history;
+    assert.deepEqual(got.map((p) => p.id), ids, name);
+    assert.ok(got.every((p) => history.includes(p)), `${name}: the rows themselves`);
+  }
+});
+
+test('a list of History rows is gone through once for Needs you, however often it is asked', () => {
+  let reads = 0;
+  const history = Array.from({ length: 5 }, (_, i) => ({ id: `d${i}`, get status() { reads += 1; return 'done'; } }));
+  needsYouItems({ live: [], history });
+  const first = reads;
+  assert.ok(first >= 5);
+  needsYouItems({ live: [{ pipelineId: 'x', status: 'running' }], history });
+  assert.equal(reads, first, 'the same list: no row is read again');
+  needsYouItems({ live: [], history: [...history] });
+  assert.equal(reads, 2 * first, 'another list of the same rows: read again');
 });
 
 test('countNeedsYou agrees with the Needs you group, dedupe included', () => {
@@ -314,7 +352,7 @@ test('an archived run reads "Archived" with its time under Show = Archived', () 
   assert.deepEqual(keysOf(m), ['hist:worca-00000002/h-arch']);
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m));
-  assert.equal(host.querySelector('.runs-row-sub').textContent, 'Archived · 11:17');
+  assert.equal(host.querySelector('.runs-row-sub').textContent, `Archived · ${clock(11, 17)}`);
   assert.equal(renderRunsList(doc, buildRunsModel({ live: [liveIt('r')], show: 'archived', now: NOW })).at(-1).textContent, 'No archived runs.');
 });
 
@@ -735,7 +773,7 @@ test('D10/D12: sections read Needs you, Running, Waiting, Recent; Waiting holds 
   const waiting = m.sections.find((s) => s.id === 'waiting');
   assert.deepEqual(waiting.rows.map((r) => r.key), ['sched:t-once', 'sched:t-after'], 'created 11:00 before created 10:00');
   assert.equal(waiting.rows[1].model.line, 'Waiting · starts after Complete Design Language Rollout · run 3');
-  assert.equal(waiting.rows[0].model.line, 'Waiting · starts 14:00');
+  assert.equal(waiting.rows[0].model.line, `Waiting · starts ${clock(14, 0)}`);
   const recent = m.sections.find((s) => s.id === 'recent');
   assert.deepEqual(recent.rows.map((r) => r.key).filter((k) => k.startsWith('hist:')), ['hist:worca-00000002/new', 'hist:worca-00000002/old'],
     'by start time: the older run\'s fresh activity does not lift it');
@@ -784,14 +822,17 @@ test('D12: groups in Recent sort by their first member\'s start, newest first', 
 
 test('whenLabel: rowTime style with the clock after a non-today day (F-9)', () => {
   const now = new Date(2026, 8, 14, 18, 0).getTime();       // Mon 14 Sep 2026
-  assert.equal(whenLabel(new Date(2026, 8, 14, 17, 45).getTime(), now), '17:45');
-  assert.equal(whenLabel(new Date(2026, 8, 16, 2, 0).getTime(), now), 'Wed, 02:00');
-  assert.equal(whenLabel(new Date(2026, 7, 12, 14, 5).getTime(), now), 'Aug 12, 14:05');
-  assert.equal(whenLabel(new Date(2025, 11, 3, 14, 5).getTime(), now), 'Dec 3, 2025, 14:05');
+  assert.equal(whenLabel(new Date(2026, 8, 14, 17, 45).getTime(), now), clock(17, 45));
+  assert.equal(whenLabel(new Date(2026, 8, 16, 2, 0).getTime(), now), `Wed, ${clock(2, 0)}`);
+  assert.equal(whenLabel(new Date(2026, 7, 12, 14, 5).getTime(), now), `Aug 12, ${clock(14, 5)}`);
+  assert.equal(whenLabel(new Date(2025, 11, 3, 14, 5).getTime(), now), `Dec 3, 2025, ${clock(14, 5)}`);
   assert.equal(whenLabel(0, now), '');
   assert.equal(whenLabel('garbage', now), '');
   const inst = Date.UTC(2026, 8, 14, 3, 30);                // 12:30 in Tokyo
+  // A schedule's time: in its own zone, and on 24 hours, as its rule is typed.
   assert.equal(whenLabel(inst, inst, 'Asia/Tokyo'), '12:30');
+  assert.equal(whenLabel(inst + 14 * 3600000, inst, 'Asia/Tokyo'), 'Tue, 02:30');
+  assert.equal(whenLabel(inst + 24 * 3600000, inst, 'Asia/Tokyo'), 'Tue, 12:30');
 });
 
 test('#948 s2 renderRunsList: a bare section has no head, emptyByShow / loadingText / offlineText notes, retry on the offline note, moreLabel', () => {

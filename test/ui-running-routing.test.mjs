@@ -133,7 +133,6 @@ test('#running/<id> opens the detail screen and paints its header', async () => 
   assert.ok(status.classList.contains('peach'), 'a running pipeline takes statusPill\'s peach family');
   assert.equal(status.querySelector('.rd-status-word').textContent, 'Running');
   assert.match(doc.querySelector('#run-detail .rd-meta').textContent, /proj/);
-  // startedLabel passes a bare time string through unchanged (app.js:10912-10917).
   assert.match(doc.querySelector('#run-detail .rd-meta').textContent, /started 10:00/);
   // A run with no step yet reads Starting in the one run model (runs redesign slice 4): Stop, and Pause once a step runs.
   assert.equal(doc.querySelector('#run-detail .rd-pause').hidden, true, 'a starting run offers no Pause yet');

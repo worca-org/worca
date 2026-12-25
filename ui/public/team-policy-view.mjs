@@ -1387,29 +1387,29 @@ export function renderPolicyNotesLine({ policy, notes = [] }, { doc = globalThis
 // ---- Team-cap pause words (board 9) ---------------------------------------------------------------
 // The harness detail carries the numbers and the home: "team cost cap reached ($11.40 >= $10.00, acme/gateway)"
 // or "team total cap reached ($160.00 >= $150.00 this month, acme/gateway)".
-const teamCapFigures = (rec) => /\(\$([\d.,]+) >= \$([\d.,]+)(?: this (week|month))?, ([^)]+)\)/.exec(String(rec.pauseDetail || ''));
+const teamCapFigures = (rec) => /\((<?\$[\d.,]+) >= (<?\$[\d.,]+)(?: this (week|month))?, ([^)]+)\)/.exec(String(rec.pauseDetail || ''));
 const TEAM_CAP_ANY = {
   total: 'This is the total cap set by the team policy for this period; your own limits still apply. You can continue past it once for this period; the overshoot is recorded to team metrics.',
   pipeline: "This is the per-pipeline cap set by the team policy; your own limits still apply. You can continue past it for this pipeline; the overshoot is recorded to team metrics.",
 };
 
 /** The team-cap pause in words (run page restyle plan 2, the row that needs you): `title` the pause's headline, `text` its
- *  sentence as plain text; the spend reads as every cost does, the cap as the harness detail carries it. Pure. */
+ *  sentence as plain text; the spend and the caps read as every cost does. Pure. */
 export function teamCapPauseWords(rec, { budget = null } = {}) {
   const r = rec || {};
   const total = r.pauseReason === 'cost_total_policy';
   const title = total ? 'Team total cap reached' : 'Team cost cap reached';
   const m = teamCapFigures(r);
   if (!m) return { title, text: total ? TEAM_CAP_ANY.total : TEAM_CAP_ANY.pipeline };
-  const [, figure, cap, period, home] = m;
-  const spent = fmtUsd(figure.replaceAll(',', ''));
+  const [, figure, capFigure, period, home] = m;
+  const [spent, cap] = [figure, capFigure].map((x) => (x.startsWith('<') ? x : fmtUsd(x.replace(/[$,]/g, ''))));
   const b = budget || {};
   const text = total
-    ? `Estimated spend is ${spent} this ${period || 'period'}, past the $${cap} total cap set by ${home}'s team policy.`
-      + (b.totalLimitUsd != null ? ` Your own total limit $${Number(b.totalLimitUsd).toFixed(2)} still applies.` : '')
+    ? `Estimated spend is ${spent} this ${period || 'period'}, past the ${cap} total cap set by ${home}'s team policy.`
+      + (b.totalLimitUsd != null ? ` Your own total limit ${fmtUsd(b.totalLimitUsd, { round: 'fixed' })} still applies.` : '')
       + ' You can continue past the team cap once for this period; the overshoot is recorded to team metrics.'
-    : `This pipeline's estimated cost hit ${spent}, the per-pipeline cap of $${cap} set by ${home}'s team policy.`
-      + (b.pipelineLimitUsd != null ? ` Your own limit is $${Number(b.pipelineLimitUsd).toFixed(2)}.` : '')
+    : `This pipeline's estimated cost hit ${spent}, the per-pipeline cap of ${cap} set by ${home}'s team policy.`
+      + (b.pipelineLimitUsd != null ? ` Your own limit is ${fmtUsd(b.pipelineLimitUsd, { round: 'fixed' })}.` : '')
       + ' You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics.';
   return { title, text };
 }
@@ -1705,46 +1705,4 @@ export function renderSkillConsent(c, { doc = globalThis.document } = {}) {
   fact('Joins', `${c.setName} set`);
   root.append(facts, h(doc, 'pre', 'tp-skill-md mono', c.skillMd || ''));
   return root;
-}
-
-/**
- * A Team skill row's button (board 10). The row is read again first: one that moved on since it was painted (a new
- * policy, another tab) repaints instead of acting. A never-consented skill opens the consent dialog; Turn on posts only
- * { expectHash } — the server reads the reference from the cached policy. A click while one is in flight acts once.
- * `deps` (the app's side): { doc, scopes() → a fresh /api/policy/scopes body, api(method, path, body?) → { ok, data },
- * dialog(title, body, actions), close(), owner(button) → the dialog body the click came from or null,
- * isOpen(node) → that body is still shown, repaint({ checklist }) }.
- */
-export async function handleTeamSkillClick(e, deps) {
-  const t = e.target.closest('.tp-skill-act');
-  if (!t) return;
-  e.stopPropagation();
-  if (t.dataset.busy === '1') return;
-  t.dataset.busy = '1';
-  try {
-    const owner = deps.owner(t);   // read before the await: a repaint meanwhile detaches `t`
-    const r = ((await deps.scopes()).skillRequirements || []).find((x) => x.home === t.dataset.home && x.skillId === t.dataset.skill);
-    if (!r || r.state !== t.dataset.state) { await deps.repaint({ checklist: !!owner }); return; }
-    const base = `/api/sets/teams/${encodeURIComponent(r.home)}/skills/${encodeURIComponent(r.skillId)}`;
-    const title = `Turn on skill: ${r.name}`;
-    const failed = async (res, fallback) => {
-      deps.dialog(title, h(deps.doc, 'p', 'form-msg err', res.data?.error || fallback));
-      await deps.repaint({ checklist: false });
-    };
-    const turnOn = async (from, expectHash) => {
-      const res = await deps.api('POST', `${base}/turn-on`, { expectHash });
-      if (!res.ok) { await failed(res, 'turn on failed'); return; }
-      if (from && deps.isOpen(from)) deps.close();   // only the dialog it came from, while that one is still shown
-      await deps.repaint({ checklist: false });
-    };
-    if (t.dataset.consent !== '1') { await turnOn(owner, r.hash); return; }
-    const c = await deps.api('GET', `${base}/consent`);
-    if (!c.ok) { await failed(c, 'the skill could not be read'); return; }
-    const body = renderSkillConsent(c.data, { doc: deps.doc });
-    let sent = false;
-    deps.dialog(title, body, [
-      ['Cancel', 'btn btn-sm', deps.close],
-      ['Turn on', 'btn btn-primary btn-sm', () => { if (sent) return; sent = true; void turnOn(body, c.data.hash); }],
-    ]);
-  } finally { delete t.dataset.busy; }
 }

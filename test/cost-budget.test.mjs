@@ -7,7 +7,7 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import {
   costWindowStart, costWindowEnd, recordCostDelta, windowedSpendUsd,
   allTimeTotals, readCostCapOverride, setCostCapOverride, budgetStatus, roundUsd,
-  recordAskCostDelta, askWindowedSpendUsd, totalWindowSpendUsd,
+  recordAskCostDelta, askWindowedSpendUsd, totalWindowSpendUsd, overCapText,
 } from '../src/core/cost-budget.mjs';
 import { setTotalCostLimitUsd, setPipelineCostLimitUsd, setCostLimitResetPeriod }
   from '../src/core/settings.mjs';
@@ -83,6 +83,12 @@ test('windowedSpendUsd sums ts >= windowStart inclusive, rounded to 4dp', () => 
   recordCostDelta({ pipelineId: 'b', amountUsd: 1.00003, tsMs: 6000 });
   recordCostDelta({ pipelineId: 'c', amountUsd: 9,       tsMs: 4999 }); // before boundary
   assert.equal(windowedSpendUsd(5000), 1.0001); // 1.00007 -> 4dp
+});
+
+test('overCapText: thousands separators, half a cent rounded as a run\'s cost is, a figure under a cent', () => {
+  assert.equal(overCapText(2150.4, 2000), '$2,150.40 >= $2,000.00');
+  assert.equal(overCapText(1000.145, 1000), '$1,000.14 >= $1,000.00');
+  assert.equal(overCapText(0.004, 0.002), '<$0.01 >= <$0.01');
 });
 
 test('override read/write', async () => {

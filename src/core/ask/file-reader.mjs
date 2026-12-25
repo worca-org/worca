@@ -4,12 +4,12 @@
 // Claude chat hands the CLI (deny-rules.mjs). The walkers never follow a symlink.
 // Kept apart from file-deps.mjs so that each grep worker (grep-worker.mjs) loads only this and its small imports,
 // not the Worca home's database and settings modules, which roughly doubled a worker's start.
-import { realpathSync, statSync, fstatSync, readdirSync, readSync, closeSync } from 'node:fs';
+import { statSync, fstatSync, readdirSync, readSync, closeSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { join, isAbsolute, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { ASK_DENY_RULES, askPathDenied, globMatcher, toPosix } from './deny-rules.mjs';
-import { pathInside } from '../fs-scope.mjs';
+import { pathInside, realOnDisk, realOrNullSync as real } from '../fs-scope.mjs';
 import { PEM_KEY_RE, redactAskText } from './redact.mjs';
 import { openRegularFileSync } from '../regular-file.mjs';
 
@@ -41,14 +41,13 @@ const isBinary = (buf) => buf.subarray(0, 8192).includes(0);
 // not opened yet) counts once it exists.
 export function createAskFileReader({ roots = [], home = homedir(), rules = ASK_DENY_RULES, limits = ASK_FILE_LIMITS, redact = redactAskText, signal = null,
   outsideText = "outside this chat's worktrees, attachments and memory", pinned = null } = {}) {
-  // Native: a name as it stands on disk, which is what an open file is compared with (regular-file.mjs).
-  const real = (p) => { try { return realpathSync.native(p); } catch { return null; } };
   const pins = Array.isArray(pinned) && pinned.length === roots.length ? pinned : roots.map(real);
   const rootReal = (i) => { const now = real(roots[i]); return now !== null && (pins[i] == null || now === pins[i]) ? now : null; };
   const rootReals = () => roots.map((_, i) => rootReal(i)).filter(Boolean);
   /** The root a checked path is in, for the open (readHead). */
   const rootOf = (p) => rootReals().find((r) => pathInside(r, p)) ?? '';
-  const denied = (p) => askPathDenied(p, { rules, home });
+  const homes = [...new Set([home, realOnDisk(home)])];   // the files are looked at by their real paths, and HOME can be a link
+  const denied = (p) => homes.reduce((hit, h) => hit || askPathDenied(p, { rules, home: h }), null);
   function check(raw, tool) {
     const want = typeof raw === 'string' ? raw.trim() : '';
     if (!want) throw new AskFileError(`${tool}: path is required`);

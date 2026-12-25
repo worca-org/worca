@@ -161,7 +161,7 @@ export function createDirectionAddon() {
   };
 }
 
-/** Register the "→ run" add-on (CONTRACT §2). app.js calls this BEFORE createAskPanel. */
+/** Register the "→ run" add-on (CONTRACT §2). chat-page.mjs calls this BEFORE createAskPanel. */
 export function registerDirectionAddon() {
   const addon = createDirectionAddon();
   registerComposerAddon(addon);

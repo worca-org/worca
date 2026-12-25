@@ -11,13 +11,15 @@ import { workModeForStart } from '../src/core/project-kind.mjs';
 import { gitState, gitAvailable, _testing as gitTesting } from '../src/core/git-available.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { readStoreMeta, readPipelineForResume, listRunArtifacts, readPipeline } from '../src/core/artifacts.mjs';
+import { readStoreMeta, readPipelineForResume, readPipelineStateById, listRunArtifacts, readPipeline } from '../src/core/artifacts.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
 import { spawnSync } from 'node:child_process';                      // the CLI row (Task 10)
 import { fileURLToPath } from 'node:url';
 import { _testing as gitInfoT } from '../src/core/git-info.mjs';
 import { _testing as gitSyncT } from '../src/core/git-sync.mjs';
+import { applyFolderChanges, folderMemberTarget } from '../src/core/folder-apply.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const dirs = [];
@@ -227,7 +229,6 @@ test('S52: opts.projectKey is the run\'s store key — members, state, the row, 
 test('S52: a Folder project whose parent became a git repo after registration keeps its own path in store_meta', async () => {
   const { execFileSync } = await import('node:child_process');
   const { realpathSync } = await import('node:fs');
-  const { readPipelineStateById } = await import('../src/core/artifacts.mjs');
   const parent = tmpDir('worca-folder-run-par-'); dirs.push(parent);
   const sub = join(parent, 'site'); mkdirSync(sub); writeFileSync(join(sub, 'notes.txt'), 'hello\n');
   await addProject({ name: `${basename(parent)}-site`, path: sub });
@@ -247,6 +248,33 @@ test('a copy whose changes could not be listed is kept, never removed with the r
   const br = branchOf(orch.state.id);
   assert.ok(existsSync(join(br.copyDir, 'src', 'feature.mjs')), 'the agent\'s work survives teardown');
   assert.equal(JSON.parse(readFileSync(join(worcaHome(), 'runs', orch.state.id, 'run.json'), 'utf8')).retain.reason, 'folder-apply');
+});
+
+test('a copy that cannot be looked at when the run ends is kept with its changes: Apply still brings them', async () => {
+  for (const code of ['EIO', 'EACCES']) {
+    const dir = plainFolder();
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder' });
+    const warnings = [];
+    orch.on('log', (e) => { if (e.level === 'warn') warnings.push(e.text); });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    let copy;
+    orch._teardownRunRoot = async () => {
+      copy = orch.getState().branch.copyDir;
+      const restore = patchFs('lstat', (real) => async (p, ...a) => {
+        if (String(p) === copy) throw Object.assign(new Error(`${code}: lstat '${p}'`), { code });
+        return real(p, ...a);
+      });
+      try { return await teardown(); } finally { restore(); }
+    };
+    assert.equal((await orch.run()).status, 'done');
+    const { id } = orch.state;
+    assert.equal(branchOf(id).changes.state, 'pending', code);
+    assert.equal(JSON.parse(readFileSync(join(worcaHome(), 'runs', id, 'run.json'), 'utf8')).retain.reason, 'folder-apply');
+    assert.ok(warnings.some((w) => w.includes(code) && w.includes(copy)), JSON.stringify(warnings));
+    await applyFolderChanges(folderMemberTarget(readPipelineStateById(id), null, orch.pipeline.dir), { pipelineId: id });
+    assert.ok(existsSync(join(dir, 'src', 'feature.mjs')), 'the work reached the folder');
+    assert.equal(existsSync(join(dir, '.claude')), false, 'and nothing of Worca\'s with it');
+  }
 });
 
 test('a Cursor run: an agent deleting the folder\'s own .cursor/mcp.json is a change (worca\'s absent config paths hide only what the folder never shipped)', async () => {

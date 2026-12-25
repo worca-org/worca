@@ -6,7 +6,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { createFormAsker } from '../src/cli/forms.mjs';
 import { prepareFormAsk } from '../src/core/ask-forms.mjs';
 import { FORM_REPROMPT_MAX } from '../src/cli/render.mjs';

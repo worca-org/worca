@@ -503,6 +503,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     folder.addEventListener('input', edited);
     box.addEventListener('change', paintGo);
     paintGo();
+    d.guard.markClean();   // the form was built after the dialog opened
 
     async function copy() {
       if (state === 'busy' || !sel.value) return;
@@ -528,6 +529,7 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
       clearCollisions();
       if (res?.ok && isObj(answer) && answer.ok === true) {
         state = 'done';
+        d.guard.markClean();   // copied: nothing is left to lose
         const n = Number(answer.files) || 0;
         setStatus(d, `Copied ${n} ${n === 1 ? 'file' : 'files'} to ${String(answer.target ?? body.subdir)}`);
       } else if (res?.status === 409 && isObj(answer) && answer.code === 'exists' && !sameTarget(body)) {
@@ -569,15 +571,16 @@ export function createDesignExport({ doc, win, fetch: fetchFn, getDesign, anchor
     } else if (!projects.length) {
       setStatus(d, NO_PROJECTS);
     }
-    for (const p of projects) {
-      const o = make('option', null, typeof p.name === 'string' && p.name ? p.name : p.key);
-      o.value = p.key;
-      sel.append(o);
-    }
     const own = design().projectKey;
-    sel.value = projects.some((p) => p.key === own) ? own : (projects[0]?.key ?? '');
+    d.guard.fill(() => {
+      for (const p of projects) {
+        const o = make('option', null, typeof p.name === 'string' && p.name ? p.name : p.key);
+        o.value = p.key;
+        sel.append(o);
+      }
+      sel.value = projects.some((p) => p.key === own) ? own : (projects[0]?.key ?? '');
+    });
     paintGo();
-    d.guard.markClean();
     if (!d.modal.contains(doc.activeElement)) (projects.length ? sel : cancelBtn).focus();
   }
 

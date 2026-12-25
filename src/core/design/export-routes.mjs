@@ -18,6 +18,7 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { attachmentDisposition } from '../download-filename.mjs';
 import { abortError } from '../async-util.mjs';
+import { sendStream } from '../stream-handle.mjs';
 import { exportStem } from '../../shared/design-names.mjs';
 import {
   copyDistToProject, encodeProblems, EXPORT_FORMATS, exportHtml, ExportRefusal, printDesignPdf, readExportPlan,
@@ -177,11 +178,7 @@ export function registerDesignExportRoutes(app, {
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     });
-    try {
-      await pipeline(file, res);
-    } catch {
-      res.destroy();
-    }
+    sendStream(file, res);
   });
   app.delete('/api/design/:id/export/mp4', flagGate, (req, res) => {
     const design = designFor(req, res);
@@ -206,11 +203,7 @@ export function registerDesignExportRoutes(app, {
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, max-age=31536000, immutable',
     });
-    try {
-      await pipeline(file, res);
-    } catch {
-      res.destroy();
-    }
+    sendStream(file, res);
   });
 
   app.post('/api/design/:id/export', flagGate, async (req, res) => {

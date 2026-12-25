@@ -21,6 +21,7 @@ const REASONS = Object.freeze({
   'branch-mismatch': "the pull request's branch is not the run's",
   'remote-missing': 'the branch is gone from the remote',
   'checkout-busy': 'the branch is checked out elsewhere',
+  'checkout-foreign_holder': 'the branch is checked out in a folder that is not a run\'s local copy',
   diverged: 'the branch diverged from the remote',
   'fast-forward-failed': 'the branch could not be fast-forwarded',
   'origin-gone': 'the run that opened it is gone',

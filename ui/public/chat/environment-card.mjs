@@ -76,7 +76,7 @@ export function buildEnvironmentCard(block, ctx) {
   return { el: rootEl };
 }
 
-/** Registers the card type (app.js, before the chat mounts). Calling it again replaces the builder. */
+/** Registers the card type (chat-page.mjs, before the chat mounts). Calling it again replaces the builder. */
 export function registerEnvironmentCard() {
   registerChatCard(ENV_CARD_TYPE, buildEnvironmentCard);
 }

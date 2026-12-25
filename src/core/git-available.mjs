@@ -19,6 +19,24 @@ export const SYNC_GIT_LIMIT = Object.freeze({ timeout: 10_000, killSignal: 'SIGK
 /** Whether a git call that threw is git's own "no" (it ran and ended by itself). Anything else, a git that was too slow and
  *  was ended or one that could not start, is no answer: never read it as "no", and never keep it for good. */
 export const gitAnswered = (err) => typeof err?.status === 'number' || (typeof err?.code === 'number' && !err.killed && !err.signal);
+const MISSED_FOLDER = /could not open directory '.*': (?!No such file|Not a directory|Too many levels|Permission denied|Operation not permitted|File ?name too long)/;
+/** Git's words in English, whatever the server's language is: only that, no other part of the environment changes. */
+export const ENGLISH_GIT = Object.freeze({ LANGUAGE: 'en' });
+/** The answer `r` ({ ok, stderr, … }) of a git call, as a failed one when it is not whole: git only warns about a folder that it
+ *  cannot open (no free handle, a disk that errors) and ends well without what is in it, so the work in there would count as
+ *  none. One that is gone by now does not count, nor one that git will never open (no right to it, a path too long for it):
+ *  no later try would end better, and the run could neither be applied nor discarded. */
+export const wholeAnswer = (r) => (r.ok && MISSED_FOLDER.test(r.stderr) ? { ...r, ok: false } : r);
+/** Git's words for a folder that it did not open, and for a tracked file that it could not look at, as in a folder that may only
+ *  be listed: that one stands without a word before the path. "warning: unable to access" is about a file of git's own
+ *  (.gitignore), and a line that starts with / or ../ about a program that git was to start: a tracked path never does. */
+const NOT_SEEN = /(could not open directory '.*)$|^((?!\.{0,2}\/|(?:warning|error|fatal|hint): ).+: (?:Permission denied|Operation not permitted|Input\/output error|Stale (?:NFS )?file handle))$/m;
+/** Git's line about the first thing that its answer `r` leaves out because git could not look at it; '' when it saw all. */
+export const notSeenBy = (r) => { const said = NOT_SEEN.exec(r.stderr); return said?.[1] ?? said?.[2] ?? ''; };
+/** What a commit's result says when git left something out, for whatever reason: nobody has seen what is in there, so what git
+ *  calls clean may hold work. `answers`: git's to `status` and, where it ran, to `add -A`: status looks into a new folder only
+ *  as far as the first file in it. */
+export const unseenIn = (...answers) => (answers.some(notSeenBy) ? { unseen: true } : {});
 /** How long an answer worked out without git stands before git is asked again: a git that is held up holds the server for
  *  SYNC_GIT_LIMIT each time. */
 export const NO_ANSWER_MS = 60_000;

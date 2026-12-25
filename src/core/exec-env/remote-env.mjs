@@ -24,8 +24,8 @@ import { remoteModelRoute, engineModelRoute } from './relay-route.mjs';
 import { createRouteMeter, relayUsageTotal } from './relay-usage.mjs';
 import { DEFAULT_SECRET_PATHS, isSecretPath } from '../secret-paths.mjs';
 import { redactHead, redactLastLines, redactTail } from '../ask/redact.mjs';
-import { createSourceBundle, overlayFiles, overlaySecretLines, makeTarGz, walkFiles, applyPatch, patchAlreadyApplied, patchPaths, hostRunChanges, injectedPaths, cloneScript, treeScript,
-  mergesScript, diffScript, SNAPSHOT_JS } from './git-transfer.mjs';
+import { createSourceBundle, overlayFiles, overlaySecretLines, makeTarGz, walkFiles, applyPatch, patchAlreadyApplied, patchPaths, hostRunChanges, injectedPaths, reviewByName, runFileRefusal, cloneScript, treeScript,
+  mergesScript, diffScript, leftOut, removeScript, SNAPSHOT_JS } from './git-transfer.mjs';
 
 export const SCRIPT_SUPPORT_FILES = Object.freeze([
   fileURLToPath(new URL('../graph/script-child.mjs', import.meta.url)),
@@ -51,6 +51,7 @@ const SYNC_BUDGET = Object.freeze({ syncFiles: 20_000, syncBytes: 2 * 1024 ** 3,
 // scripts print, and the end of a command root in the sandbox makes print without end (audit 2.7).
 const MAX_SHELL_OUTPUT = 64 * 1024 * 1024;
 const mib = (n) => `${Math.round(n / 1024 ** 2)} MiB`;
+const list = (ps) => `${ps.slice(0, 5).join(', ')}${ps.length > 5 ? ', and more' : ''}`;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sigOf = (st) => `${st.size}:${st.mtimeMs}`;
 // Automatic relay restarts after a drop mid-step: at most this many failures in a row (a start that throws, or a relay
@@ -94,6 +95,7 @@ export class RemoteExecEnv {
     this._inputs = new Set();    // bound inputs outside this run's own files (an older plan), uploaded when changed
     this._dirs = new Set();      // sandbox dirs already created
     this._trees = new Set();     // host dirs uploaded whole once (script program roots)
+    this._unseen = new Set();    // git's lines about work in the sandbox that it could not look at, once said
     this._homeFiles = new Map();  // sandbox path under the engine home -> sha256 of what worca last put there
     this._engineFiles = new Set(); // host paths syncEngineFiles mirrored (only these are ever removed again)
     this._excluded = new Set();    // the anchored lines syncEngineFiles put in the sandbox clone's info/exclude
@@ -415,6 +417,16 @@ export class RemoteExecEnv {
     await this._overlay();
   }
   _treeArgs() { return { dir: this.sb(this.worktreeDir), index: this.sb(`${this.work}/sync.index`), excludes: this.syncExcludes }; }
+  /** The sandbox's work as a tree id. What git could not look at or add there is not in it and goes with the sandbox: named once. */
+  async _tree() {
+    const [tree, ...said] = (await this._sh(treeScript(this._treeArgs()))).trim().split('\n');
+    for (const [what, names] of leftOut(said)) {
+      const left = names.filter((name) => !this._unseen.has(name));
+      for (const name of left) this._unseen.add(name);
+      if (left.length) this.log('warn', `not bringing back ${what} in the ${this.label}: ${list(left)}`);
+    }
+    return tree;
+  }
   /** The tree the host now holds: in memory and in the crash-safe host file. */
   _setSynced(tree) {
     this.syncedTree = tree;
@@ -429,15 +441,20 @@ export class RemoteExecEnv {
     const { files, mounts, deleted } = overlay;
     // Named once per sandbox: a reconnect clones again but the lists are the same.
     if (!this._secretsLogged) { this._secretsLogged = true; for (const l of overlaySecretLines(overlay)) this.log(l.level, l.text); }
+    // First what is gone: tar puts no file in the place of a folder. In a file, as a command line has an end.
+    if (deleted.length) {
+      const gone = `${this.work}/overlay.deleted`;
+      await this._putHost(gone, Buffer.from(deleted.join('\0')));
+      await this._sh(removeScript({ ...this._treeArgs(), gone: this.sb(gone) }));
+    }
     // The worktree's own paths keep their symlinks (a link out of the worktree must not upload its
     // target); only the injected mounts are dereferenced (a symlinked skill's content, never a link out of it).
     if (files.length) await this._putTree(this.worktreeDir, files, 'overlay', { dereference: false });
     if (mounts.length) await this._putTree(this.worktreeDir, mounts, 'overlay-mounts');
-    if (deleted.length) await this._sh(`cd ${shq(this.sb(this.worktreeDir))} && rm -f -- ${deleted.map(shq).join(' ')}`);
     for (const root of real) {                              // the refresh baseline: nothing to re-upload yet
       for (const abs of await walkFiles(root)) { try { this._uploaded.set(abs, sigOf(await stat(abs))); } catch { /* gone */ } }
     }
-    this._setSynced((await this._sh(treeScript(this._treeArgs()))).trim());
+    this._setSynced(await this._tree());
   }
   /** Files the agent needs that live outside the worktree and the synced roots. */
   async _uploadSupport() {
@@ -488,7 +505,7 @@ export class RemoteExecEnv {
     const over = todo.length > syncFiles ? `${todo.length} files in one step (the limit is ${syncFiles})` : overText(bytes, this._pulledBytes + bytes);
     const budgetFail = (what) => this._failSync(`The ${this.label} wrote more into the run's folders than worca brings back: ${what}.`);
     if (over) throw budgetFail(`${over}. Nothing of this step was downloaded`);
-    let stepBytes = 0;
+    let stepBytes = 0; const kept = new Map();
     for (const { p, sig, host } of todo) {
       this._known.set(p, sig);
       const room = Math.min(syncBytes - stepBytes, runBytes - this._pulledBytes);
@@ -501,6 +518,8 @@ export class RemoteExecEnv {
         continue;
       }
       stepBytes += data.length; this._pulledBytes += data.length;
+      const why = this._keptOut(host, data);
+      if (why) { kept.set(why, kept.get(why) ?? []).get(why).push(host); continue; }
       await mkdir(dirname(host), { recursive: true });
       const base = host.split(sep).pop();
       if (APPEND_ONLY.has(base) && existsSync(host)) {
@@ -516,6 +535,7 @@ export class RemoteExecEnv {
       await writeFileAtomic(host, data, { tmpName: `${host}${TEMP_MARK}${randomBytes(4).toString('hex')}` });
       this._uploaded.set(host, sigOf(await stat(host)));
     }
+    for (const [why, hosts] of kept) this.log('warn', `not bringing back ${list(hosts)} from the ${this.label}: ${why}`);
   }
 
   /** An incremental binary patch of the worktree since the last synced tree. `tolerateApplied`
@@ -533,7 +553,7 @@ export class RemoteExecEnv {
         throw this.syncFailure;
       }
     }
-    const tree = (await this._sh(treeScript(this._treeArgs()))).trim();
+    const tree = await this._tree();
     if (tree === this.syncedTree) return;
     const out = this.sb(`${this.work}/step.patch`);
     const size = Number((await this._sh(diffScript({ dir, from: this.syncedTree, to: tree, out }))).trim());
@@ -549,32 +569,33 @@ export class RemoteExecEnv {
       const local = join(this.scratchDir, 'step.patch');
       await mkdir(this.scratchDir, { recursive: true });
       await writeFile(local, data);
-      const touched = await patchPaths({ worktreeDir: this.worktreeDir, patchFile: local });
-      const list = (ps) => `${ps.slice(0, 5).join(', ')}${ps.length > 5 ? ', and more' : ''}`;
+      // A reconnect can fetch a patch this machine holds already (a stop before it was noted): it was judged then.
+      const held = tolerateApplied && await patchAlreadyApplied({ worktreeDir: this.worktreeDir, patchFile: local });
       const refuse = async (message, code) => {
         const keep = join(this.pipelineDir, `${SKIP_PREFIX}${++this._patchNo}.patch`);
         await rename(local, keep).catch(() => {});
         this.syncFailure = new ExecEnvSyncError(`${message} Nothing of this step was applied. The patch is saved at ${keep}.`, { patchFile: keep, code });
         throw this.syncFailure;
       };
-      let found;
-      try { found = await hostRunChanges({ worktreeDir: this.worktreeDir, patchFile: local, paths: touched, mcpVerdict: () => this._mcpVerdict() }); }
-      catch (err) { await refuse(`Worca could not check the ${this.label}'s changes before applying them (${redactHead(String(err.stderr || err.message).trim(), 500)}).`, EXEC_ENV_CODES.patchRejected); }
-      const { hooks, config, review } = found;
+      let touched; let found;
+      try {
+        touched = await patchPaths({ worktreeDir: this.worktreeDir, patchFile: local });
+        found = held ? { hooks: [], config: [], review: reviewByName(touched), links: [] }
+          : await hostRunChanges({ worktreeDir: this.worktreeDir, patchFile: local, paths: touched, mcpVerdict: () => this._mcpVerdict() });
+      } catch (err) { await refuse(`Worca could not check the ${this.label}'s changes before applying them (${redactHead(String(err.stderr || err.message).trim(), 500)}).`, EXEC_ENV_CODES.patchRejected); }
+      const { hooks, config, review, links } = found;
       if (hooks.length) await refuse(`The agent changed git hook files in the ${this.label} (${list(hooks)}). Hooks run on this machine at the next commit or push, so worca does not bring them back from a sandbox. Run this task with the Local execution environment.`, EXEC_ENV_CODES.hookChange);
       // The sandbox's own tree leaves the injected paths out (treeScript), so a patch that touches one was forged in
       // the sandbox: a symlink planted there would send the host file it points at up with the next upload.
       const owned = injectedPaths({ worktreeDir: this.worktreeDir, paths: touched, roots: [...this.injected, ...this.syncExcludes] });
       if (owned.length) await refuse(`The ${this.label} sent back changes to files worca put in the worktree (${list(owned)}). The sandbox never sends those back on its own, so the step's changes were altered inside it; worca refused them.`, EXEC_ENV_CODES.injectedChange);
       if (config.length) await refuse(`The agent changed agent configuration in the ${this.label} (${list(config)}). Claude Code and the other agent CLIs load it on this machine (hooks, MCP servers, permissions), on a local step, a resume on Local or when you open the folder, so worca does not bring it back from a sandbox. Run this task with the Local execution environment.`, EXEC_ENV_CODES.configChange);
-      try { await applyPatch({ worktreeDir: this.worktreeDir, patchFile: local }); }
+      try { if (!held) await applyPatch({ worktreeDir: this.worktreeDir, patchFile: local, paths: touched, links }); }
       catch (err) {
-        if (!(tolerateApplied && await patchAlreadyApplied({ worktreeDir: this.worktreeDir, patchFile: local }))) {
-          const keep = join(this.pipelineDir, `${SKIP_PREFIX}${++this._patchNo}.patch`);
-          await rename(local, keep).catch(() => {});
-          this.syncFailure = new ExecEnvSyncError(`The sandbox's changes did not apply to the local worktree (${redactHead(String(err.stderr || err.message).trim(), 500)}). The patch is saved at ${keep}.`, { patchFile: keep, cause: err });
-          throw this.syncFailure;
-        }
+        const keep = join(this.pipelineDir, `${SKIP_PREFIX}${++this._patchNo}.patch`);
+        await rename(local, keep).catch(() => {});
+        this.syncFailure = new ExecEnvSyncError(`The sandbox's changes did not apply to the local worktree (${redactHead(String(err.stderr || err.message).trim(), 500)}). The patch is saved at ${keep}.`, { patchFile: keep, cause: err });
+        throw this.syncFailure;
       }
       // Files only a person runs later (worca never does) came home: say which, so nobody runs them unread.
       for (const r of review) this.log('warn', `review before running on this machine: ${r.path} from the ${this.label} (${r.why})`);
@@ -609,6 +630,12 @@ export class RemoteExecEnv {
       return false;
     }
     return true;
+  }
+
+  /** Why a file for the run's own folders stays in the sandbox (runFileRefusal), or null. */
+  _keptOut(abs, data) {
+    const root = this.roots.find((r) => abs.startsWith(resolve(r) + sep));
+    return runFileRefusal(relative(root, abs).split(sep).join('/'), data);
   }
 
   async _snapshot() {

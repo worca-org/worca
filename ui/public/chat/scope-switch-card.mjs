@@ -64,7 +64,7 @@ export function buildScopeSwitchCard(block, ctx) {
   return { el, dispose: destroy };
 }
 
-/** Registers the card type (app.js, before the chat mounts). Calling it again replaces the builder. */
+/** Registers the card type (chat-page.mjs, before the chat mounts). Calling it again replaces the builder. */
 export function registerScopeSwitchCard() {
   registerChatCard(SCOPE_SWITCH_TYPE, buildScopeSwitchCard);
 }

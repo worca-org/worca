@@ -95,16 +95,17 @@ test('Add project → Choose folder… with several picked folders opens the rev
 test('partial success: added rows lock, skipped rows show the reason, a rename + Add retries only those', async () => {
   const posts = [];
   let round = 0;
+  let cool = '/Users/me/dev/cool';
   const { window } = await boot({
     fetchHandler: (u, opts) => {
       // A DIFFERENT folder named beta (registered beta lives at /Users/me/dev/beta): a name clash, not a registered path.
-      if (u.includes('/api/fs/pick-folder')) return json({ status: 'picked', path: '/Users/me/dev/cool', paths: ['/Users/me/dev/cool', '/Users/me/other/beta'] });
+      if (u.includes('/api/fs/pick-folder')) return json({ status: 'picked', path: cool, paths: [cool, '/Users/me/other/beta'] });
       if (u.endsWith('/api/projects/bulk')) {
         posts.push(JSON.parse(opts.body));
         round += 1;
-        if (round === 1) {
-          return json({ projects: [...PROJECTS, { key: 'cool-1', name: 'cool', path: '/Users/me/dev/cool', exists: true }], results: [
-            { index: 0, status: 'added', name: 'cool', path: '/Users/me/dev/cool' },
+        if (round !== 2) {
+          return json({ projects: [...PROJECTS, { key: 'cool-1', name: 'cool', path: cool, exists: true }], results: [
+            { index: 0, status: 'added', name: 'cool', path: cool },
             { index: 1, status: 'skipped', name: 'beta', path: '/Users/me/other/beta', reason: 'a project named "beta" already exists' },
           ] });
         }
@@ -136,6 +137,27 @@ test('partial success: added rows lock, skipped rows show the reason, a rename +
   assert.deepEqual(posts[1], { projects: [{ name: 'beta-2', path: '/Users/me/other/beta' }] }, 'only the skipped row is re-sent');
   assert.ok(doc.querySelector('#project-bulk-modal').classList.contains('hidden'), 'nothing left skipped -> closes');
   assert.deepEqual(lastToast(doc), { tone: 'ok', title: 'Added 2 projects.', detail: '', action: '' });
+
+  // The answer unticked the added row by itself, and a name typed there is in the project now: only the refused row has
+  // something to ask about, a name typed before Add or after it.
+  for (const [before, after, asks] of [[null, null, false], [0, null, false], [1, null, true], [null, 1, true]]) {
+    cool += '-again';                                          // a folder not registered yet
+    await addAndChoose(window);
+    const rename = (i) => {
+      const field = doc.querySelectorAll('#proj-bulk-list .pb-name')[i];
+      field.value = 'gamma'; field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+    if (before !== null) rename(before);
+    click(window, doc.querySelector('#proj-bulk-save'));
+    await tick(); await tick(); await tick();
+    assert.deepEqual([...doc.querySelectorAll('#proj-bulk-list .pb-include')].map((n) => n.checked), [false, true]);
+    if (after !== null) rename(after);
+    pressEscape(window);
+    assert.equal(!!discardPrompt(doc), asks, `${before} ${after}`);
+    if (asks) discardChanges(doc);
+    await tick();
+    assert.ok(doc.querySelector('#project-bulk-modal').classList.contains('hidden'));
+  }
 });
 
 test('unticking every row disables Add; Escape then asks first (unticked rows are a change) and Discard closes without a request', async () => {

@@ -1,7 +1,6 @@
 // test/ui-tool-overview-app-more.test.mjs — the tool panel's Overview in the real app, part 2 (issue 1064): no-project and run-page Overviews, live runs, Background and Context.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { PK, TID, NOPROJ, WSCHAT, wait, until, boot } from './helpers/tool-overview-boot.mjs';
 
 test('in the real app: a no-project chat gets the Overview (its tools stay disabled)', async () => {

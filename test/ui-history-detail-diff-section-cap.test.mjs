@@ -5,7 +5,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  settle, ok, openDetail, diffResults, diffDetail, patchArm, MAX_FILE_SECTION_CODE_UNITS, detailOn, historyFetch,
+  settle, openDetail, diffResults, diffDetail, patchArm, MAX_FILE_SECTION_CODE_UNITS, detailOn, historyFetch,
 } from './helpers/history-detail-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 

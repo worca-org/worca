@@ -72,6 +72,20 @@ test('actions: a confirm, JSON and the same origin are required', async () => {
   assert.equal(JSON.parse(readFileSync(settingsFile(), 'utf8')).providers.openai.apiKey, KEY, 'nothing moved');
 });
 
+test('Turn on over a settings file that cannot be read: 409 with the reason, nothing checked, moved or written', async () => {
+  const good = readFileSync(settingsFile(), 'utf8');
+  const bad = good.replace(/\}\s*$/, ',}\n');
+  writeFileSync(settingsFile(), bad);
+  const r = await post('/api/secrets/enable', { confirm: true });
+  assert.equal(r.status, 409);
+  const body = await r.json();
+  assert.equal(body.code, 'JSON_UNREADABLE');
+  assert.match(body.error, /settings\.json is not valid JSON/);
+  assert.ok(!body.error.includes(KEY));
+  assert.equal(readFileSync(settingsFile(), 'utf8'), bad);
+  writeFileSync(settingsFile(), good);
+});
+
 test('Check now, then Turn on: the check passes, the key moves, the counts follow; Reset refuses a readable vault', async () => {
   const c = await (await post('/api/secrets/check', {})).json();
   assert.equal(c.ok, true);

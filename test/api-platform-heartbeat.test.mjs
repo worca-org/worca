@@ -27,7 +27,7 @@ test('an idle server: ok, suspendable, fixed pipeline keys, the package version'
 });
 
 test('a live running entry makes it busy and counts as running', async () => {
-  const { runs } = mod;
+  const { _testing: { ctx: { runs } } } = mod;
   runs.set('hb-test-run', { id: 'hb-test-run', kind: 'run', status: 'running', events: [], title: 't', projectDir: '/tmp/x', startedAt: new Date().toISOString() });
   try {
     const b = await mod._testing.collectPlatformHeartbeat();

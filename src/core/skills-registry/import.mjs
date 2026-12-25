@@ -21,6 +21,7 @@ import { gitAvailable } from '../git-available.mjs';
 import { isRepoFolder, pickSkillFolder, skillTreeProblems } from './git-tree.mjs';
 import { fetchGitHttps } from '../git-free/skills.mjs';
 import { redactHead } from '../ask/redact.mjs';
+import { gitReasonLine } from '../../shared/error-text.mjs';
 
 const fail = (status, message, extra) => { throw new SkillLibraryError(status, message, extra); };
 
@@ -58,7 +59,7 @@ function proposedName(dir, folder) {
 
 function realSkillDir(p, notFound) {
   let real = null;
-  try { real = realpathSync(p); } catch { fail(404, notFound); }
+  try { real = realpathSync.native(p); } catch { fail(404, notFound); }
   if (!statSync(real).isDirectory() || !existsSync(join(real, 'SKILL.md'))) fail(400, `no SKILL.md in ${p}`);
   return real;
 }
@@ -136,7 +137,7 @@ function copyTree(src, dest) {
     openTree(dest); // a read-only source's folders are copied 0555: a link is re-pointed inside them
     for (const p of links) {
       let real = null;
-      try { real = realpathSync(p); } catch { continue; } // dangling: the stage's inspection names it
+      try { real = realpathSync.native(p); } catch { continue; } // dangling: the stage's inspection names it
       if (!real.startsWith(src + sep)) continue; // out of the folder: the stage's inspection refuses it
       const to = join(dest, relative(src, p));
       const target = relative(dirname(to), join(dest, relative(src, real)));
@@ -267,7 +268,7 @@ async function gitFetch({ url, ref, subdir, dest, scratch }) {
 /** The fetchGit seam's default: git when it is installed, else GitHub over HTTPS (git-free/skills.mjs; other hosts 409). */
 const defaultFetchGit = (a) => (gitAvailable() ? gitFetch(a) : fetchGitHttps(a));
 
-const lastLine = (e) => redactHead(String(e?.stderr || e?.message || e).trim().split('\n').filter(Boolean).pop(), 300);
+const gitReason = (e) => redactHead(gitReasonLine(e?.stderr || e?.message || e), 300);
 
 // `exact` (updates): the origin's folder as recorded ('' = the root), never a fresh pick.
 async function stageGit(source, dir, fetchGit, exact) {
@@ -278,7 +279,7 @@ async function stageGit(source, dir, fetchGit, exact) {
     got = await fetchGit({ url: source.url, ref, subdir, dest: dir, scratch: `${dir}.git` });
   } catch (e) {
     if (e instanceof SkillLibraryError) throw e;
-    fail(400, `git: could not fetch ${ref ?? 'the default branch'} from ${source.url}: ${lastLine(e)}`);
+    fail(400, `git: could not fetch ${ref ?? 'the default branch'} from ${source.url}: ${gitReason(e)}`);
   } finally {
     rmSync(`${dir}.git`, { recursive: true, force: true });
   }

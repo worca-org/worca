@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scrubbedEnv } from '../plugin-shim.mjs';
+import { lastWords } from '../../shared/error-text.mjs';
 import { assembleDesign, eachStandaloneRef } from './assemble.mjs';
 import { DesignError } from './ids.mjs';
 import { abortError } from '../async-util.mjs';
@@ -247,11 +248,8 @@ const commentsOf = (html) => htmlComments(html).map((c) => html.slice(c.index, c
 
 const stopError = () => abortError('the export was stopped');
 
-/** The last non-empty line of the bundler's stderr, without its `[build] ` tag and a leading `✗ `. */
-function lastLine(stderr) {
-  const line = stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
-  return line.replace(/^\[build\]\s*/, '').replace(/^✗\s*/, '');
-}
+/** The last words of the bundler's stderr, without their `[build] ` tag and a leading `✗ `. */
+const bundlerWords = (stderr) => lastWords(stderr).replace(/^\[build\]\s*/, '').replace(/^✗\s*/, '');
 
 /**
  * Runs the bundler on `<tmp>/deck.html` into `<tmp>/deck.standalone.html`. Settles once: on `error` alone, or on
@@ -297,7 +295,7 @@ function runBundler({ tmp, timeoutMs, signal, spawnImpl }) {
     child.on('close', (code, sig) => {
       if (signal?.aborted) settle(stopError());
       else if (sig) settle(bundleError('timed out'));
-      else if (code !== 0) settle(bundleError(lastLine(tail.toString('utf8')) || `exit ${code}`));
+      else if (code !== 0) settle(bundleError(bundlerWords(tail.toString('utf8')) || `exit ${code}`));
       else settle(null);
     });
     if (signal?.aborted) onAbort();

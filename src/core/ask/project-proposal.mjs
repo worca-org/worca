@@ -5,7 +5,7 @@
 // so the MCP child validates for the model's self-correction and the parent turn re-validates
 // authoritatively and mints the card — the clone-proposal.mjs split. Nothing here creates or
 // registers anything: both calls are dry runs; applying the card does it
-// (ui/routes/chat/thread-cards.mjs), behind the user's click.
+// (ui/server/card-kinds.mjs), behind the user's click.
 
 import { isAbsolute } from 'node:path';
 import { clip, eventText, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';

@@ -42,7 +42,7 @@ const { mod, base, load: fromRoot } = await startProofServer({ home,
     execFileSync('git', ['add', '-A'], { cwd: proj });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
   } });
-const { runs } = mod;
+const { runs } = mod._testing.ctx;
 const { projectKey } = await fromRoot('src/core/store.mjs');
 const api = async (p, body, method = body ? 'POST' : 'GET') => {
   const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json', origin: base }, body: body ? JSON.stringify(body) : undefined });

@@ -140,6 +140,25 @@ test('questions and answers: edit, remove and add in a small dialog', async () =
   assert.equal(doc.activeElement, byText(root, '.wft-c2 button', 'Add a question and answer'), 'after a Remove the focus is on Add');
 });
 
+test('a check added while the first file of a new example goes up is not saved yet', async () => {
+  let land;
+  const { root, doc, ed } = boot({ ...BLANK_EXAMPLE, name: 'New one', request: 'Write it.' }, { over: {
+    addFiles: () => new Promise((r) => { land = () => r({ ok: true, example: { ...BLANK_EXAMPLE, id: 9, name: 'New one', request: 'Write it.', files: [{ name: 'a.md', size: 1, sha256: 'y' }] } }); }) } });
+  const picker = root.querySelector('#wft-ex-file');
+  Object.defineProperty(picker, 'files', { configurable: true, get: () => [{ name: 'a.md', size: 1 }] });
+  picker.dispatchEvent(new doc.defaultView.Event('change'));
+  await tick();
+  click(byText(root, '.wft-sect button', 'Add an automatic check'));
+  doc.querySelector('#wft-ck-min').value = '10';
+  doc.querySelector('#wft-ck-min').dispatchEvent(new doc.defaultView.Event('input'));
+  click(doc.querySelector('.wft-dlg-ok'));
+  await tick();
+  assert.equal(ed.value().checks.length, 1);
+  land();
+  await tick();
+  assert.equal(ed.changed(), true);
+});
+
 test('automatic checks: the G1 dialog with a live label, refusals in plain words, scripts by name', async () => {
   const { root, doc, ed } = boot();
   click(byText(root, '.wft-sect button', 'Add an automatic check'));

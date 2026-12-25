@@ -50,7 +50,7 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAndSettle(server.runs, () => true).catch(() => {});
+  await stopAndSettle(server._testing.ctx.runs, () => true).catch(() => {});
   if (srv) await new Promise((r) => srv.close(r));
   gitInfo.reset();
   for (const d of [repoA, repoB, lone]) await rm(d, { recursive: true, force: true });
@@ -127,7 +127,7 @@ test('an issue in a member repository starts one workspace run; the member proje
   const issue = { number: 7, html_url: 'https://github.com/o/b/issues/7', title: 'Checkout crashes', body: 'Steps…', state: 'open',
     user: { login: 'alice' }, author_association: 'COLLABORATOR', labels: [], created_at: at, updated_at: at };
   const { automations } = server._testing;
-  const { runs } = server;
+  const { _testing: { ctx: { runs } } } = server;
   assert.equal(await automations.handleWebhook('issues', { action: 'opened', repository: { full_name: 'o/b' }, issue }), 1);
   const { events } = await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json();
   assert.equal(events.length, 1);
@@ -175,5 +175,5 @@ test('over a limit an issue waits in the queue (listed oldest first) and Remove 
   const after = await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json();
   assert.deepEqual(after.queue.map((e) => e.number), [22]);
   const live = g.events.find((e) => e.number === 21) || (await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json()).events.find((e) => e.number === 21);
-  await stopAndSettle(server.runs, (e) => e === server.runs.get(live.runId));
+  await stopAndSettle(server._testing.ctx.runs, (e) => e === server._testing.ctx.runs.get(live.runId));
 });

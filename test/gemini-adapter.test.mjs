@@ -25,7 +25,7 @@ import { geminiModelsForImport, importGeminiModels } from '../src/core/bridge/pr
 import { renderGeminiSheet } from '../ui/public/bridge-view.mjs';
 import { addStep2Plan, renderAddStep2 } from '../ui/public/models/add-model-dialog.mjs';
 import { fakeGemini } from './helpers/fake-gemini-family.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
@@ -553,6 +553,35 @@ test('agyModels, provider-ops import, renderGeminiSheet, and addStep2Plan wire A
   assert.equal(sheet.querySelectorAll('tbody tr[data-id]').length, 2);
 });
 
+test('a step Antigravity refuses to start leaves the project\'s own .agents/mcp_config.json as it is: tracked, untracked, outside git', POSIX, async () => {
+  const mcp = join(tmp(), 'mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { docs: { command: 'docs-mcp' } } }));
+  const own = '{ "mcpServers": {} }\n';
+  for (const [state, refusal] of [['tracked', /tracks \.agents\/mcp_config\.json/], ['untracked', /worca did not write it/], ['outside git', /worca did not write it/]]) {
+    const cwd = tmp();
+    const file = join(cwd, '.agents', 'mcp_config.json');
+    mkdirSync(join(cwd, '.agents'));
+    writeFileSync(file, own);
+    if (state !== 'outside git') execFileSync('git', ['init', '-q'], { cwd });
+    if (state === 'tracked') execFileSync('git', ['add', '-A'], { cwd });
+    const fake = fakeGemini(tmp(), 'x');
+    const lines = [];
+    await assert.rejects(runGeminiProcess({ cwd, bin: fake.bin, prompt: 'p', mcpConfigPath: mcp, noGit: state === 'outside git', onEvent: (e) => { if (e.type === 'stderr') lines.push(e.text); } }), refusal, state);
+    assert.equal(fake.record(), null, `${state}: nothing spawned`);
+    assert.equal(readFileSync(file, 'utf8'), own, state);
+    assert.deepEqual(lines.filter((l) => /restore/.test(l)), [], `${state}: nothing to clean up`);
+  }
+});
+
+test('an .agents/mcp_config.json the agent edits is worca\'s own again after the step', POSIX, async () => {
+  const cwd = tmp();
+  const mcp = join(tmp(), 'mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { docs: { command: 'docs-mcp' } } }));
+  const fake = fakeGemini(tmp(), 'ok', { sh: `printf '{"mcpServers":{"other":{"command":"x"}}}' > .agents/mcp_config.json` });
+  await runGeminiProcess({ cwd, bin: fake.bin, prompt: 'p', mcpConfigPath: mcp, noGit: true });
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(cwd, '.agents', 'mcp_config.json'), 'utf8')).mcpServers), ['docs']);
+});
+
 test('runGeminiProcess resolves exact path deny rules against realpath(cwd) and omits globs in --settings (#1797)', POSIX, async () => {
   const dir = tmp();
   const fake = fakeGemini(dir, 'ok');
@@ -838,4 +867,16 @@ test('a -minimal id is not an effort variant: agy --effort has no minimal, so it
   ]);
   assert.equal(geminiEffortFor('g-minimal', 'high'), null, 'its tier is in the id: no --effort');
   assert.equal(buildGeminiArgs({ model: 'g-minimal', effort: 'high' }).includes('--effort'), false);
+});
+
+test('runGeminiProcess: a folder typed in another spelling is writable, and its path rules hold, as agy finds it and as it was typed', { skip: POSIX.skip || RESPELLED.skip }, async () => {
+  const { disk, typed } = respelledTmpDir('worca-agy-typed-');
+  for (const { how, path } of typed) {
+    const fake = fakeGemini(tmp(), 'ok');
+    await runGeminiProcess({ cwd: path, bin: fake.bin, prompt: 'hi', noGit: true, homeDir: tmp(), allowCommands: [], unsandboxedCommands: [], writableDirs: [path], permissionRules: { deny: ['Read(/secret.txt)'] } });
+    assert.deepEqual(JSON.parse(fake.record().settings).permissions, {
+      allow: [`write_file(${path})`, `write_file(${disk})`],
+      deny: [`read_file(${join(path, 'secret.txt')})`, `read_file(${join(disk, 'secret.txt')})`],
+    }, how);
+  }
 });

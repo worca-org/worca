@@ -6,7 +6,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { handleMessages, _resetBridgeWarnings, _resetEffortDrops, effortlessModels } from '../src/core/bridge/upstream.mjs';
 import { _resetBridgeTelemetry } from '../src/core/bridge/telemetry.mjs';
 import { createAskModels } from '../src/core/ask/models.mjs';

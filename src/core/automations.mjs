@@ -364,12 +364,12 @@ export function setAutoHandle({ projectKey, projectDir, repo, workspaceId = null
   return autoHandleState(projectKey);
 }
 
-/** Whether the retired gitAutomations flag was effectively on. Pure.
- *  `env` is the WORCA_FLAGS string: an entry for the key wins (on, or "-" off). Else settings.flags.gitAutomations === true. Else false. */
+/** Whether the retired gitAutomations flag was effectively on. `settings`: the stored settings, or what reads them (then
+ *  read only when `env`, the WORCA_FLAGS string, has no entry for the key, "-" off or on). Else flags.gitAutomations === true. */
 export function automationsWasOn(settings, env = process.env.WORCA_FLAGS) {
   const fromEnv = parseEnvFlags(env).get('gitAutomations');
   if (typeof fromEnv === 'boolean') return fromEnv;
-  return settings?.flags?.gitAutomations === true;
+  return (typeof settings === 'function' ? settings() : settings)?.flags?.gitAutomations === true;
 }
 
 const GRADUATED_KEY = 'automations-graduated';
@@ -377,8 +377,8 @@ const OPEN_EVENT_STATUSES = ['debouncing', 'queued', 'starting', 'running', 'awa
 
 /** One-time upgrade for the graduated flag, once per DB (store_meta key 'automations-graduated'). An install whose flag
  *  was not effectively on keeps its rules and Auto-handle switches, turned off, and its open events are settled, so
- *  nothing polls, answers a webhook or starts a run by itself until the person turns a rule on. One tx: a throw leaves
- *  no marker and no change. → { ran:false } when the marker exists or the tables are missing. */
+ *  nothing polls, answers a webhook or starts a run by itself until the person turns a rule on. One tx: a throw (also
+ *  of `settings`) leaves no marker and no change. → { ran:false } when the marker exists or the tables are missing. */
 export function graduateAutomations({ settings, env = process.env.WORCA_FLAGS, now = Date.now() } = {}) {
   const db = getDb();
   if (!hasSqliteTable(db, 'store_meta') || !hasSqliteTable(db, 'automation_rules')) return { ran: false };
@@ -1839,7 +1839,7 @@ export function createAutomationEngine(deps = {}) {
     if (!['done', 'error', 'stopped', 'failed', 'interrupted'].includes(status)) {
       if (cost > rule.limits.maxCostUsd && (LIVE_SET.has(status) || status === 'paused')) {
         try { await deps.stopRun?.(pipelineId, 'cost-cap'); } catch (err) { log(`automations: stop ${pipelineId}: ${err?.message || err}`); }
-        return fail(event, rule, 'cost-cap', `${fmtUsd(cost)} of $${rule.limits.maxCostUsd}`);
+        return fail(event, rule, 'cost-cap', `${fmtUsd(cost, { round: 'fixed' })} of ${fmtUsd(rule.limits.maxCostUsd, { round: 'fixed' })}`);
       }
       return event;
     }

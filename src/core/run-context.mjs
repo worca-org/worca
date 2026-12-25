@@ -34,12 +34,12 @@
 // reporting success. Every reader takes an optional `onError` sink (see fsWarner).
 
 import { readdir, stat, lstat, mkdir, realpath, rm, cp, symlink } from 'node:fs/promises';
-import { realpathSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 
 import { contextMaxBytesPerFile, contextMaxBytesTotal, skillMount, defaultRoot } from './settings.mjs';
-import { pathInside } from './fs-scope.mjs';
+import { pathInside, realOnDisk, spellingsOf } from './fs-scope.mjs';
 import { readRunManifest, updateRunManifest, removeInjectedPaths, RUN_MCP_FILE } from './run-manifest.mjs';
 import { copyRegularFile, openFolderIn, readRegularBytes, readRegularText } from './regular-file.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
@@ -705,7 +705,7 @@ async function copyInside(from, dest, top, { depth = 0, budget = { left: SKILL_M
       if (!st?.isDirectory()) continue;
       const sub = await openFolderIn(top, at).catch(leaveOut);
       if (!sub) continue;
-      const into = await dest.child(name, { create: true });
+      const into = await dest.child(name, { create: true }).catch(async (err) => { await sub.close(); throw err; });
       if (!into) { await sub.close(); throw new Error(`${name} in the mount is not a real folder`); }
       try { await copyInside(sub, into, top, { depth: depth + 1, budget }); } finally { await into.close(); }
     }
@@ -969,8 +969,8 @@ export async function mergeMcpConfigs({
         continue;
       }
       const key = m.workMode && m.workMode !== 'git' ? resolve(m.projectDir) : (repoTop(m.projectDir) || resolve(m.projectDir));
-      const entry = projects[key] ?? projects[resolve(m.projectDir)];
-      if (!entry || typeof entry !== 'object') continue;              // no local config: normal
+      const entry = claudeJsonProject(localStore, key) ?? claudeJsonProject(localStore, m.projectDir);
+      if (!entry) continue;                                           // no local config: normal
       if (entry.mcpServers === undefined) continue;                   // normal
       if (!entry.mcpServers || typeof entry.mcpServers !== 'object' || Array.isArray(entry.mcpServers)) {
         warnings.push(localScopeWarning(m, homeDir, 'unexpected shape'));
@@ -1098,12 +1098,11 @@ function insideGitTree(file) {
   for (let d = resolve(dirname(file)); ; d = dirname(d)) { if (existsSync(join(d, '.git'))) return true; if (dirname(d) === d) return false; }
 }
 
-/** The entry Claude Code keeps for `projectDir` in its `~/.claude.json` (`projects`, keyed by absolute path), or null. */
+/** The entry Claude Code keeps for `projectDir` in its `~/.claude.json` (`projects`, keyed by absolute path in any spelling), or null. */
 function claudeJsonProject(doc, projectDir) {
   const projects = doc?.projects;
   if (!projects || typeof projects !== 'object') return null;
-  let entry = projects[resolve(projectDir)];
-  if (!entry) { try { entry = projects[realpathSync(projectDir)]; } catch { /* gone: no entry */ } }
+  const entry = spellingsOf(projectDir).map((p) => projects[p]).find(Boolean);
   return entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : null;
 }
 
@@ -1448,7 +1447,7 @@ export async function assembleRunContext({
   // natively from the inherited environment regardless of cwd (E11) and is
   // therefore never inlined or copied (§5.4, §5.6).
   const rootIsHome = !!projectsRoot &&
-    (resolve(projectsRoot) === resolve(homeDir || '') || resolve(projectsRoot) === resolve(defaultRoot()));
+    [homeDir || '', defaultRoot()].some((home) => realOnDisk(home) === realOnDisk(projectsRoot));
 
   // §8.20: a member real dir deleted or moved (typically while the run sat paused)
   // degrades that member to worktree-only context with a named warning, never a throw.
@@ -1482,7 +1481,8 @@ export async function assembleRunContext({
   // New / Clone put projects, not a promise about where every member lives.
   if (rootUsable && !projectsRootIsDefault) {
     for (const m of sorted) {
-      if (!m.projectDir || isNoProjectKey(m.projectKey) || pathInside(projectsRoot, m.projectDir)) continue;   // a run's own work/ is never a project
+      if (!m.projectDir || isNoProjectKey(m.projectKey)) continue;   // a run's own work/ is never a project
+      if (pathInside(projectsRoot, m.projectDir) || pathInside(realOnDisk(projectsRoot), realOnDisk(m.projectDir))) continue;
       warnings.push(
         `member \`${m.projectName || m.projectKey}\` at \`${m.projectDir}\` is not under the ` +
         `projects root \`${projectsRoot}\`. Registration is deliberately unconstrained (§5.1), so ` +
@@ -1496,7 +1496,7 @@ export async function assembleRunContext({
   // inputs shrank does not leave an orphaned mount behind: an entry we no longer
   // record is no longer pathspec-excluded, so in single mode `git add -A` would
   // commit it into the user's deliverable branch.
-  const previousRecords = injectedRecordsOf(await readRunManifest(runRoot));
+  const previousRecords = injectedRecordsOf(await readRunManifest(runRoot, { strict: true }));
 
   // ── 1) skills (§5.6) ─────────────────────────────────────────────────────
   // Mounted where each harness the run's steps use reads skills from its cwd (skillsRelFor): the default harness's
@@ -1702,7 +1702,7 @@ export async function assembleRunContext({
     // double-load. `.claude/CLAUDE.md` / `.claude/rules/*` were never probed on the
     // walk and are still inlined — unless projectsRoot IS the home, where they are
     // user scope and always native (E11).
-    const runRootUnderRoot = pathInside(projectsRoot, runRoot);
+    const runRootUnderRoot = pathInside(realOnDisk(projectsRoot), realOnDisk(runRoot));
     for (const src of await discoverMemorySources(projectsRoot, onError)) {
       const plain = src.rel === CLAUDE_MD_FILE || src.rel === 'CLAUDE.local.md';
       if (plain && runRootUnderRoot) continue;

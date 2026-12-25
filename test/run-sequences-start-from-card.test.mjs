@@ -38,10 +38,10 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no reply turn on a member's run
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
-  sequences = mod.runSequences;
+  sequences = mod._testing.ctx.runSequences;
   ({ writeProjectSettings } = await import('../src/core/settings-cascade.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
   srv = mod.server;
@@ -178,11 +178,11 @@ test('two starts at the same moment start one sequence: the other answers 409 Th
 test('503 while Worca drains: nothing is created, the card stays proposed', async () => {
   const link = sequenceCard({ sourceBranch: branch });
   const before = counts();
-  mod.DRAIN.on = true;
+  mod._testing.ctx.DRAIN.on = true;
   try {
-    assert.deepEqual(await fromCard(link), { status: 503, body: { ...mod.DRAIN_REFUSAL } });
+    assert.deepEqual(await fromCard(link), { status: 503, body: { ...mod._testing.ctx.DRAIN_REFUSAL } });
     assert.deepEqual(await door(link), await fromCard(link));
-  } finally { mod.DRAIN.on = false; }
+  } finally { mod._testing.ctx.DRAIN.on = false; }
   assert.deepEqual(counts(), before);
   assert.equal(cardOf(link).state, 'proposed');
 });

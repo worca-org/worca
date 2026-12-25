@@ -43,6 +43,11 @@ test('resolveFlags and parseEnvFlags', async () => {
       assert.equal('ghostOne' in r, false);
       assert.deepEqual(pick(r).alphaOne, [false, 'default', false], 'a non-boolean stored value is ignored');
     } },
+    { name: 'a stored key that was a flag once is ignored without a word; in WORCA_FLAGS, where only a person can take it out, it warns', run: () => {
+      const seen = [];
+      resolveFlags({ registry: REG, env: 'flagsDemo', stored: { flagsDemo: true, keepAwake: false, flagsDemmo: true }, warn: (k, w) => seen.push(`${w}:${k}`) });
+      assert.deepEqual(seen, ['WORCA_FLAGS:flagsDemo', 'settings.json:flagsDemmo']);
+    } },
     { name: 'parseEnvFlags: blanks skipped, malformed warned, last mention wins', run: () => {
       const bad = [];
       const m = parseEnvFlags(' alphaOne ,, -alphaOne, 9bad ,betaTwo', { warn: (t) => bad.push(t) });

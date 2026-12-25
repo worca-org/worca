@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +18,7 @@ import { checkoutRecordsFor, lookupPipelineRow } from '../src/core/artifacts.mjs
 import { checkoutRun, discardCheckout, fastForwardSource, freeBranchCheckout } from '../src/core/checkout.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { withDiskError } from './helpers/fs-gate.mjs';
 import { isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { openBranchWorktree } from '../src/core/terminal/worktrees.mjs';
@@ -240,14 +241,75 @@ test('an archived run lets go of no checkout: archive kept the branch for the on
   assert.equal(git(m.worktreeDir, ['branch', '--show-current']).stdout.trim(), 'worca-cc/arch', 'it works once it is back');
 });
 
-test('Check out of a branch held by a worktree that cannot be found says so, and never links a folder that is not there', async () => {
-  const repo = freshRepo();
-  const own = worktreeOutOfReach(repo, 'worca-cc/unseen');
-  const { id } = await seedDoneRun(repo, 'worca-cc/unseen');
-  for (const useExisting of [false, true]) {
-    await assert.rejects(checkoutRun({ id, useExisting }), (e) => e.code === 'BRANCH_CHECKED_OUT' && e.message.includes(own.dir) && /cannot be found now/.test(e.message));
-  }
-  own.assertKept();
+test('Check out of a branch held where no worktree can be used says so with the way out, and never links that folder', async () => {
+  const deleted = (own) => { mkdirSync(join(dirname(own.dir), 'other')); };
+  await checkRows([
+    { name: 'the folder cannot be found', says: /cannot be found now/, kept: true },
+    { name: 'something is left at its path', says: /has no "\.git" any more \(if your work is in it, run "git worktree repair"/, make: (own) => { mkdirSync(own.dir); writeFileSync(join(own.dir, 'server.log'), 'x\n'); },
+      settle: (own) => { rmSync(own.dir, { recursive: true }); deleted(own); } },
+    { name: 'a worktree that lost only its .git', says: /has no "\.git" any more/, make: (own) => { own.assertKept(); rmSync(join(own.dir, '.git')); },
+      settle: (own, repo) => {
+        writeFileSync(join(own.dir, 'theirs.txt'), 'their edit\n');
+        assert.equal(git(repo, ['worktree', 'repair']).status, 0);
+        assert.match(git(own.dir, ['status', '--porcelain']).stdout, /^ M theirs\.txt$/m, 'their work is in a worktree again');
+        git(own.dir, ['switch', '-q', '--detach']);
+      } },
+    { name: 'a rebase that is not finished, in a folder that was deleted', says: /a rebase or a bisect of worca-cc\/unseen is not finished in .* cannot be found now/, before: (dir) => {
+      assert.notEqual(git(dir, ['rebase', '-q', '--exec', 'false', 'HEAD~1']).status, 0);
+    }, make: deleted, settle: (own, repo) => assert.equal(git(repo, ['worktree', 'remove', '-f', '-f', own.dir]).status, 0) },
+  ].map(({ name, says, kept = false, before, make = () => {}, settle }) => ({ name, run: async () => {
+    const repo = freshRepo();
+    const own = worktreeOutOfReach(repo, 'worca-cc/unseen', { before });
+    make(own);
+    const { id } = await seedDoneRun(repo, 'worca-cc/unseen');
+    for (const useExisting of [false, true]) {
+      await assert.rejects(checkoutRun({ id, useExisting }), (e) => e.code === 'BRANCH_OUT_OF_REACH' && e.message.includes(own.dir) && says.test(e.message));
+    }
+    if (kept) own.assertKept();
+    settle?.(own, repo);
+    if (settle) assert.equal((await checkoutRun({ id })).members[0].state, 'checked-out', 'the way out it names works');
+  } })));
+});
+
+test('Check out of a branch held in a folder that Worca may not look into names that folder, and never calls it a leftover to delete', async () => {
+  const repo = freshRepo(); git(repo, ['branch', 'worca-cc/shut']);
+  const dir = join(tmpDir('worca-cc-fb-shut-'), 'theirs');
+  assert.equal(git(repo, ['worktree', 'add', '-q', dir, 'worca-cc/shut']).status, 0);
+  const { id } = await seedDoneRun(repo, 'worca-cc/shut');
+  await withDiskError((p) => p.endsWith(join('theirs', '.git')), () => assert.rejects(checkoutRun({ id }),
+    (e) => e.code === 'BRANCH_CHECKED_OUT' && !/any more/.test(e.message)));
+});
+
+test('a worktree of the person\'s that they deleted by hand holds its branch no longer, for whatever Worca does with it; Archive keeps what they committed there', async () => {
+  const branchOf = (dir) => git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+  await checkRows([
+    { name: 'Check out', run: async (at) => { assert.equal(branchOf((await checkoutRun({ id: at.id })).members[0].worktreeDir), at.feature); await discardCheckout({ id: at.id }); } },
+    { name: 'Use that folder, on a page from before', run: async (at) => { assert.deepEqual((await checkoutRun({ id: at.id, useExisting: true })).members.map((m) => [m.state, m.external]), [['checked-out', undefined]]); await discardCheckout({ id: at.id }); } },
+    { name: 'a new run', run: async ({ repo, feature }) => { const wt = await createWorktree({ projectDir: repo, pipelineId: 'next', sourceBranch: 'main', featureBranch: feature }); await removeWorktree({ projectDir: repo, worktreeDir: wt.worktreeDir, force: true }); } },
+    { name: 'a pull request fix', run: async ({ repo, feature }) => { assert.deepEqual(await freeBranchCheckout({ projectDir: repo, branch: feature }), { released: false }); } },
+    { name: 'a merge back', run: async ({ repo, feature, tip }) => {
+      const to = git(repo, ['commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'a run']).stdout.trim();
+      assert.equal((await fastForwardSource({ projectDir: repo, base: feature, to })).ok, true);
+      git(repo, ['update-ref', `refs/heads/${feature}`, tip]);
+    } },
+    { name: 'a branch terminal', run: async ({ repo, feature }) => { const w = await openBranchWorktree({ projectKey: projectKey(repo), projectDir: repo, branch: feature }); assert.equal(w.detached, false); await removeWorktree({ projectDir: repo, worktreeDir: w.dir, force: true }); } },
+  ].map(({ name, run }, i) => ({ name, run: async () => {
+    const feature = `worca-cc/by-hand-${i}`;
+    const repo = freshRepo(); git(repo, ['branch', feature]);
+    const beside = tmpDir('worca-cc-fb-beside-');
+    const dir = join(beside, 'theirs');
+    mkdirSync(join(beside, 'other'));
+    const { id, key } = await seedDoneRun(repo, feature);
+    assert.equal(git(repo, ['worktree', 'add', '-q', dir, feature]).status, 0);
+    git(dir, ['commit', '-q', '--allow-empty', '-m', 'their commit']);
+    const tip = git(dir, ['rev-parse', 'HEAD']).stdout.trim();
+    rmSync(dir, { recursive: true });
+    await run({ id, repo, feature, tip });
+    assert.equal(isRegistered(repo, dir), false);
+    const { warnings } = await archivePipeline({ key, id });
+    assert.equal(git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${feature}`]).stdout.trim(), tip);
+    assert.ok(warnings.some((w) => w.includes(`kept ${feature}`)), JSON.stringify(warnings));
+  } })));
 });
 
 test('a gone checkout of a run that has not ended keeps its branch: the run goes on in it', async () => {

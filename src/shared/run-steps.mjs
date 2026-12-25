@@ -4,6 +4,7 @@
 // so they never disagree. A reader with a rule of its own on top (only rows that name a step, only rows in flight)
 // filters the answer itself.
 import { BOOKEND_EXECUTION_IDS } from './graph/constants.mjs';
+import { clockTime } from './format.mjs';
 
 /** Run statuses that mean "nothing is running any more". */
 export const TERMINAL_RUN = new Set(['done', 'stopped', 'error', 'paused']);
@@ -79,14 +80,12 @@ export function sessionHistoryShown(s, h) {
 }
 
 /**
- * A clock time in words: "21:00" on the day of `now`, "Mon 03:00" on another day; '' for no time.
+ * A clock time in words that have no reader yet (the server's): "21:00" on the day of `now`, else its day leads as
+ * in clockTime: "Mon 03:00"; '' for no time. A page tells it on its reader's own clock (clockTime).
  * @param {number} ms the time, epoch ms
  * @param {{now?:number, timeZone?:string}} [opts] `timeZone`: the caller's local zone by default
  * @returns {string}
  */
 export function clockAt(ms, { now = Date.now(), timeZone } = {}) {
-  if (!Number.isFinite(ms)) return '';
-  const day = (t) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
-  const hm = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(ms);
-  return day(ms) === day(now) ? hm : `${new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short' }).format(ms)} ${hm}`;
+  return clockTime(ms, { now, timeZone, locale: 'en-GB' });
 }

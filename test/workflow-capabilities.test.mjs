@@ -9,18 +9,19 @@ import * as builtin from '../src/core/graph/builtin-workflows.mjs';
 
 const home = useTempHome(after);
 const { capabilitiesOf } = shared;
-const NONE = { decidesTopology: false, needsWorkspace: false, takesMemoryScope: false, runsAlone: false, readOnlyBranches: false };
+const NONE = { decidesTopology: false, needsWorkspace: false, takesMemoryScope: false, runsAlone: false, readOnlyBranches: false,
+  startsFromStoredMap: false, takesRoleSteps: false };
 const SCAN = { ...NONE, needsWorkspace: true, runsAlone: true, readOnlyBranches: true };
 
 test('each built-in workflow has the capabilities its run needs, and every other id has none', () => {
   const expected = {
-    [builtin.GRAPH_DEFAULT_WORKFLOW.id]: NONE,
+    [builtin.GRAPH_DEFAULT_WORKFLOW.id]: { ...NONE, takesRoleSteps: true },
     [builtin.LEAN_WORKFLOW_ID]: NONE,
     [builtin.PR_FIX_WORKFLOW_ID]: NONE,
     [builtin.AUTO_WORKFLOW_ID]: { ...NONE, decidesTopology: true },
     [builtin.MEMORY_DEFRAG_WORKFLOW_ID]: { ...NONE, takesMemoryScope: true, runsAlone: true },
     [builtin.WORKSPACE_SCAN_WORKFLOW_ID]: SCAN,
-    [builtin.WORKSPACE_RESYNTH_WORKFLOW_ID]: SCAN,
+    [builtin.WORKSPACE_RESYNTH_WORKFLOW_ID]: { ...SCAN, startsFromStoredMap: true },
   };
   assert.deepEqual(Object.keys(expected).sort(), [...builtin.RESERVED_WORKFLOW_IDS].sort(), 'a new built-in workflow says here what it can do');
   for (const [id, caps] of Object.entries(expected)) assert.deepEqual({ ...capabilitiesOf(id) }, caps, id);
@@ -43,11 +44,14 @@ test('the table names reserved ids only, and no caller can change it', () => {
   }
 });
 
-test('the engine reads the same table, and a scan is one word in both', () => {
+test('the engine reads the same table, and each id and name the browser holds is the one of its graph', () => {
   assert.equal(builtin.capabilitiesOf, capabilitiesOf);
-  for (const id of [...builtin.RESERVED_WORKFLOW_IDS, 'wf_mine']) {
-    assert.equal(builtin.isWorkspaceScanWorkflow(id), capabilitiesOf(id).readOnlyBranches, id);
-  }
+  for (const [graph, id, name] of [
+    [builtin.AUTO_WORKFLOW_STUB, shared.AUTO_WORKFLOW_ID, shared.AUTO_WORKFLOW_NAME],
+    [builtin.GRAPH_DEFAULT_WORKFLOW, shared.DEFAULT_WORKFLOW_ID, shared.DEFAULT_WORKFLOW_NAME],
+    [builtin.GRAPH_LEAN_WORKFLOW, shared.LEAN_WORKFLOW_ID, shared.LEAN_WORKFLOW_NAME],
+    [builtin.GRAPH_MEMORY_DEFRAG_WORKFLOW, shared.MEMORY_DEFRAG_WORKFLOW_ID, shared.MEMORY_DEFRAG_WORKFLOW_NAME],
+  ]) assert.deepEqual([graph.id, graph.name], [id, name]);
 });
 
 test('a capability never becomes a field of a graph the API sends', () => {

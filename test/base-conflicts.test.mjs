@@ -7,9 +7,8 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { writeStoreMeta, findPipelineRowById } from '../src/core/artifacts.mjs';
-import { updateBranchRecords } from '../src/core/checkout.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
-import { checkRunBase, updateRunBranch, settleResolutions, afterRunBaseCheck, resolveTaskText } from '../src/core/base-conflicts.mjs';
+import { checkRunBase, updateRunBranch, settleResolutions, afterRunBaseCheck, pushIfPublished, resolveTaskText } from '../src/core/base-conflicts.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat, mergeBaseOnFeat } from './helpers/base-world.mjs';
@@ -100,17 +99,37 @@ test('updateRunBranch: clean -> merge commit, record up-to-date, ff push when pu
   const br = brOf(id);
   assert.equal(br.baseCheck.status, 'up-to-date');
   assert.equal(br.published.sha, r.to);
+  gitInfo.setRunner((cmd, args, opts) => (args[0] === 'for-each-ref' ? { ok: false, stdout: '', stderr: '', code: -1 } : gitInfo.defaultRun(cmd, args, opts)));
+  assert.deepEqual(await pushIfPublished(id, { projectKey: 'k', projectDir: w.a, br }), { pushed: false, remote: 'origin', error: 'git could not read the branch feat' });
   assert.equal(br.tipSha, r.to, 'Archive can tell that the run left the branch there');
   assert.ok(auditOf(id).some((t) => /Merged `origin\/dev` into `feat`.*pushed to `origin`/.test(t)));
 });
 
 test('updateRunBranch: an unpublished branch merges locally and is not pushed', async () => {
   const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
-  const { id } = await seedRun(w);
+  const { id } = await seedRun(w, { commit: g(w.a, 'rev-parse', 'feat') });
   const r = await updateRunBranch({ id });
   assert.equal(r.push.pushed, false); assert.equal(r.push.reason, 'unpublished');
   assert.equal(g(w.a, 'rev-parse', 'feat'), r.to);
   assert.equal(brOf(id).tipSha, r.to);
+});
+
+test('updateRunBranch: a run that is paused on the branch does not take the merge for a person\'s', async () => {
+  const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
+  const { id } = await seedRun(w);
+  const { id: there } = await seedRun(w, { pausedTip: g(w.a, 'rev-parse', 'feat') }, { status: 'paused' });
+  const { id: before } = await seedRun(w, { pausedTip: g(w.a, 'rev-parse', 'feat~1') }, { status: 'paused' });
+  const r = await updateRunBranch({ id });
+  assert.deepEqual([brOf(there).pausedTip, brOf(before).pausedTip], [r.to, g(w.a, 'rev-parse', `${r.from}~1`)], 'only the one that had left it there');
+});
+
+test('updateRunBranch: where a person went on with the branch, the merge does not make their commit the run\'s', async () => {
+  const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); const left = g(w.a, 'rev-parse', 'feat');
+  commitOnFeat(w, 'f.txt', 'by a person\n'); teammatePush(w, 'g.txt', 'u\n');
+  const { id } = await seedRun(w, { commit: left, tipSha: left });
+  const r = await updateRunBranch({ id });
+  assert.equal(g(w.a, 'rev-parse', 'feat'), r.to, 'precondition: merged');
+  assert.equal(brOf(id).tipSha, left, 'Archive keeps the branch');
 });
 
 test('updateRunBranch refuses conflicts (CONFLICTS) and an up-to-date branch (UP_TO_DATE)', async () => {
@@ -258,9 +277,21 @@ test('a refused push tells the end of what git printed, and no login the host ec
   const { id } = await seedRun(w, { published: { remote: 'origin', sha: g(w.a, 'rev-parse', 'feat'), at: 'x' } });
   // The host's own hook (Worca keeps the clone's off): its text comes back as `remote: …`, ahead of git's own reason. The
   // password is longer than what is kept, so the end of the raw text starts inside it, where nothing marks it as a login.
-  await writeFile(join(w.dir, 'origin.git', 'hooks', 'pre-receive'), `#!/bin/sh\necho 'see https://bot:${'q0pw'.repeat(100)}@git.example.test/rules' >&2\nexit 1\n`, { mode: 0o755 });
+  await writeFile(join(w.dir, 'origin.git', 'hooks', 'pre-receive'), `#!/bin/sh\necho 'see https://bot:${'q0pw'.repeat(600)}@git.example.test/rules' >&2\nfor i in 1 2 3 4 5 6; do echo "rule $i of the branch: every commit is signed, and names its ticket" >&2; done\nexit 1\n`, { mode: 0o755 });
   const { push } = await updateRunBranch({ id });
   assert.equal(push.pushed, false);
   assert.match(push.error, /https:\/\/\*\*\*@git\.example\.test\/rules[\s\S]*pre-receive hook declined/);
   assert.doesNotMatch(`${push.error} ${auditOf(id)}`, /q0pw/);
+});
+
+test('a push a teammate was faster than says that it was rejected, on the answer and in the run\'s log, not git\'s advice', async () => {
+  const w = world(); commitOnFeat(w, 'f.txt', 'feature\n'); g(w.a, 'push', '-q', 'origin', 'feat'); teammatePush(w, 'g.txt', 'u\n');
+  const { id } = await seedRun(w, { published: { remote: 'origin', sha: g(w.a, 'rev-parse', 'feat'), at: 'x' } });
+  g(w.b, 'fetch', '-q', 'origin'); g(w.b, 'checkout', '-q', 'feat'); await writeFile(join(w.b, 'g.txt'), 'theirs\n');
+  g(w.b, 'commit', '-qam', 'theirs'); g(w.b, 'push', '-q', 'origin', 'feat');
+  const { push } = await updateRunBranch({ id });
+  assert.equal(push.pushed, false);
+  assert.match(push.error, /! \[rejected\]\s+feat -> feat \((?:fetch first|non-fast-forward)\)/);
+  assert.doesNotMatch(push.error, /hint:/);
+  assert.ok(auditOf(id).some((t) => /the push to `origin` failed: [\s\S]*! \[rejected\]/.test(t)));
 });

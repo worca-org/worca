@@ -42,7 +42,8 @@ test('boot: an interrupted project try loses its run folder and its branch', { t
   // A crashed server's row: its last heartbeat is old, so the boot reconcile takes it as interrupted (isDeadOwner).
   getDb().prepare(`INSERT INTO pipelines (id, project_key, status, is_test, resume_point, heartbeat_at)
     VALUES ('feed0009', ?, 'running', 1, NULL, '2026-01-01T00:00:00.000Z')`).run(key);
-  const { bootMaintenance } = await import('../ui/server.mjs');
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  const { bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(ctx);
   const summary = await bootMaintenance();
   assert.equal(getDb().prepare("SELECT status FROM pipelines WHERE id = 'feed0009'").get().status, 'stopped');
   assert.equal(existsSync(runRoot), false, 'the run-root sweep took it');

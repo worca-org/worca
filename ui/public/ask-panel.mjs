@@ -70,7 +70,7 @@ import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { createAskComposerCards, ASK_COMPOSER_CARD_TYPES } from './ask-composer-cards.mjs';
 import { jsonFetch, jsonResult, refusalText } from './http.mjs';
-import { CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT, kTok, fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd } from './ask-meter.mjs';
+import { ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtUsd } from './ask-meter.mjs';
 import { renderContextDetails, ctxRing, paintCtxRing, validContexts } from './ask-context-view.mjs';
 export {
   fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT,
@@ -189,7 +189,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     unread: false,            // what onUnread was last told (the Chat row's dot)
     historyStale: true,       // the History rows need a fetch at the next show (a refresh frame landed while hidden)
     historyAsPush: false,     // the column was opened as a push column: narrowing the window below 1100px closes it
-    unreadThread: null,       // the chat whose reply lit the dot — the most recent one (app.js opens it from the Chat row)
+    unreadThread: null,       // the chat whose reply lit the dot — the most recent one (chat/chat-route.mjs opens it from the Chat row)
     askedIn: new Set(),       // chats this tab sent a message in: only their replies (and the open chat's) light the dot
     pendingFiles: [],
     quote: null,          // Pinpoint (#669): {text, src?, code?} sent above the next message as a blockquote
@@ -378,7 +378,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     head.appendChild(el.headSlot);
     head.appendChild(make('span', 'chat-head-spacer'));
     // Ask worca beside the page: the side column's head (style.css shows it only there) — the chat's title opens the
-    // chats menu (the Chats column as a dropdown), then New chat, Open in Chat and Hide chat (app.js sideActions).
+    // chats menu (the Chats column as a dropdown), then New chat, Open in Chat and Hide chat (chat/chat-page.mjs sideActions).
     el.sideThread = make('button', 'ask-side-thread');
     el.sideThread.type = 'button';
     el.sideThread.setAttribute('data-ask-side-thread', '');
@@ -688,7 +688,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (meterOpensPopover()) b.setAttribute('aria-haspopup', 'menu'); else b.removeAttribute('aria-haspopup');
     }
   }
-  /** The ring's and the head meter's click: the Overview with Context open when app.js can show this chat there,
+  /** The ring's and the head meter's click: the Overview with Context open when the tool panel can show this chat there,
    *  else the context popover (the side column, a new chat, or the panel refused). */
   function openContext(trigger) {
     if (!meterOpensPopover() && chatDep('openOverview', { threadId: threadIdNow(), section: 'context' }) === true) {
@@ -1908,7 +1908,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     try { el.input.focus({ preventScroll: true }); } catch { try { el.input.focus(); } catch { /* detached */ } }
   }
 
-  /** The Chat row's dot (app.js paints it through onUnread): a reply ended while the page was hidden — in the open
+  /** The Chat row's dot (chat/side-column.mjs paints it through onUnread): a reply ended while the page was hidden — in the open
    *  chat, or in another chat this tab asked in. `threadId` = that chat; the most recent one wins. Off clears it. */
   function setUnread(on, threadId = null) {
     if (on && threadId) st.unreadThread = threadId;
@@ -1919,7 +1919,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   /**
-   * The page became visible (app.js: the #chat route) — or, with `req`, is routed: `{ threadId: null }` = home
+   * The page became visible (chat/chat-route.mjs: the #chat route) — or, with `req`, is routed: `{ threadId: null }` = home
    * (a new chat; the draft stays), `{ threadId }` = that chat. Every hidden → shown step restores the same chat's place (or pins),
    * repaints the run cards and re-previews the Sets; the FIRST one also loads the model catalog and — only for a
    * bare open() with no route — the stored chat. (`req`, not `route`: route() is the address callback below.)
@@ -1971,7 +1971,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   /** Show chat `id` (null = home). A no-op for the chat already shown or loading, so the address echo of onRoute
-   *  (hashchange → app.js enterChatView → open) never loads it twice. */
+   *  (hashchange → chat/chat-route.mjs enterChatView → open) never loads it twice. */
   function showThread(id) {
     const want = typeof id === 'string' && id ? id : null;
     if (st.wantThread === want) return;
@@ -1983,8 +1983,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     onToolScope();
   }
 
-  /** The panel moved to another chat: app.js points the address at it (pushed, or swapped with `replace`). `design`:
-   *  the Chat home's Design tab (#chat/new/design, an alias app.js swaps for #chat), not a chat. */
+  /** The panel moved to another chat: chat/chat-route.mjs points the address at it (pushed, or swapped with `replace`). `design`:
+   *  the Chat home's Design tab (#chat/new/design, an alias chat/chat-route.mjs swaps for #chat), not a chat. */
   function route(threadId, { replace = false, design = false } = {}) {
     if (typeof onRoute !== 'function') return;
     try { onRoute(threadId || null, design ? { replace, design: true } : { replace }); } catch { /* the address is a nicety */ }
@@ -1992,8 +1992,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   /**
    * Append a plain-text reference to the composer WITHOUT sending, so several can
-   * stack and the user presses send once. The caller routes to Chat first (app.js
-   * openChat); a hidden page keeps the text for its next show. Returns false when
+   * stack and the user presses send once. The caller routes to Chat first
+   * (chat/chat-route.mjs openChat); a hidden page keeps the text for its next show. Returns false when
    * there is nothing to add.
    */
   function appendToComposer(text) {
@@ -2166,7 +2166,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   function threadIdNow() { return (typeof st.wantThread === 'string' ? st.wantThread : st.threadId) || null; }
   /** The chat opens a page itself (a topic row, Manage in Connectors, a run card's Open run): where the side column
-   *  covers the page it steps aside first (app.js sideActions.uncover), so that page shows. A no-op elsewhere. */
+   *  covers the page it steps aside first (chat/chat-page.mjs sideActions.uncover), so that page shows. A no-op elsewhere. */
   function uncoverSide() {
     if (sideActions && typeof sideActions.uncover === 'function') sideActions.uncover();
   }
@@ -2179,7 +2179,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // ---- Ask worca beside the page: the side column host ----------------------------
-  /** The ONE chat page is shown by the Chat section ('page') or by the side column ('dock'): app.js moves the root, this
+  /** The ONE chat page is shown by the Chat section ('page') or by the side column ('dock'): chat/side-column.mjs moves the root, this
    *  changes its looks (style.css .chat-page[data-host="dock"]) and its History (a dropdown in the column, the stored
    *  choice on the Chat page). Nothing is rebuilt or refetched: the thread, a live reply, the queue and the scope come along. */
   function setHost(next) {
@@ -2328,7 +2328,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }));
     el.sideRecentBox.hidden = !st.recent.length;
   }
-  /** A suggestion's prefill (app.js chatPrefill's rule): an empty composer takes it as is, a draft gets it on a new line.
+  /** A suggestion's prefill (chat/home-app.mjs chatPrefill's rule): an empty composer takes it as is, a draft gets it on a new line.
    *  Nothing is sent. */
   function prefillComposer(text) {
     if (el.input.value.trim()) { appendToComposer(text); return; }
@@ -2509,7 +2509,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  `words` is the visible text; the list's copy reads "New", and the accessible name keeps "New chat ⌥⌘N". */
   function newChatPlus(words = 'New chat', { list = false } = {}) {
     // Like the Runs page's New run: a small primary button with its icon and its words (the key stays in the tooltip).
-    // The list's New under View › Show › Designs (st.listDesigns) goes to the Chat home's Design tab (app.js's alias).
+    // The list's New under View › Show › Designs (st.listDesigns) goes to the Chat home's Design tab (chat/chat-route.mjs's alias).
     const b = iconButton(doc, 'btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
       lineIcon(ICONS.plus, 14, 2), () => {
         if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
@@ -3093,7 +3093,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       grab('/api/projects', 'projects'),
       grab('/api/workflows', 'workflows'),
       // Verified against the GET /api/guardrails route — the envelope key is
-      // `guardrails`, NOT `sets` (as app.js listGuardrailsApi reads it). The
+      // `guardrails`, NOT `sets` (as new-run/guardrail-picker.mjs reads it). The
       // wrong key renders an empty select, Start posts guardrailsId:'' and
       // /api/run silently coerces that to 'permissive'.
       grab('/api/guardrails', 'guardrails'),
@@ -3372,7 +3372,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // ---- extension cards (worca Chat CONTRACT §2, ui/public/chat/extensions.mjs) --------------------------------
-  /** Call a chatDeps member at CALL time: app.js passes one mutable object and later plans reassign its members
+  /** Call a chatDeps member at CALL time: chat/chat-page.mjs passes one mutable object and later plans reassign its members
    *  (P5 openArtifact, P2 openShipIt), so a card built before a swap reaches the new function. */
   function chatDep(name, ...args) {
     const fn = chatDeps && typeof chatDeps[name] === 'function' ? chatDeps[name] : null;
@@ -3910,7 +3910,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.transcript.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.transcript.clientHeight : 1);
   }, { passive: true });
 
-  // The chat's widgets (plan 02 C7, C8): app.js's host paints the aside; the panel tells it the chat, the view and every
+  // The chat's widgets (plan 02 C7, C8): chat/chat-page.mjs's host paints the aside; the panel tells it the chat, the view and every
   // change of the page's width; the chip's slot, the head's slot and the scrim are the sheet's (02-3).
   const widgetsCtx = {
     doc, win, runReads,

@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTurnReducer, normalizeUsage, estimateAgentCosts, matchModelKey, labelForTool, scriptResultNote, scriptToolKey, sessionCostDelta, sessionCostSeen, widgetResultNote, WIDGET_WRITE_TOOLS } from '../src/core/ask/events.mjs';
+import { PROPOSAL_KINDS } from '../src/core/ask/proposal-kinds.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 // ── frame builders (the runner envelope: {type, raw}) ───────────────────────
@@ -237,6 +238,9 @@ test('labelForTool: representative worca labels, Task/Agent → null, web tools 
       assert.equal(labelForTool('mcp__worca__web_fetch', { url: 'https://docs.example.com/x' }), 'Reading docs.example.com');
       assert.equal(labelForTool('mcp__worca__web_fetch', { url: 'bad' }), 'Reading a web page');
       assert.equal(labelForTool('mcp__worca__web_search', { query: 'q' }), 'Searching the web');
+    } },
+    { name: 'every tool that proposes a card has words of its own', run: () => {
+      for (const name of PROPOSAL_KINDS.flatMap((k) => k.tools)) assert.doesNotMatch(labelForTool(`mcp__worca__${name}`, {}), /^Using /, name);
     } },
     { name: 'labelForTool: propose_scope_switch (P4)', run: () => { assert.equal(labelForTool('mcp__worca__propose_scope_switch', {}), 'Asking which project'); } },
   ]);

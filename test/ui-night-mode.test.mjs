@@ -9,6 +9,7 @@ import { renderNightForm, readNightForm, updateAwaySummary } from '../ui/public/
 import { NIGHT_DEFAULTS, resolveNightConfig } from '../src/core/night/config.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 
 const realNow = Date.now;
 afterEach(() => { Date.now = realNow; });    // app.js runs in Node's realm: its Date.now is this one
@@ -642,6 +643,7 @@ test("Q&A tab: Away's Shaper stops are listed under Answered for you; a graph Cl
   const away = sec.querySelector('.hd-cl-away-sec');
   assert.ok(away, 'Answered for you');
   assert.equal(away.querySelector('.rd-night-h').textContent, 'Answered for you · 2 answers, 1 to check');
+  assert.deepEqual([...away.querySelectorAll('.rd-na .rd-slabel')].map((l) => l.textContent.split(' · ')[1]), ['2026-01-01T14:00:00', '2026-01-01T14:05:00'].map((t) => clockTime(t)), 'the reader\'s clock');
   // One group per answer: the caption names the stop once, the row says what Away did on one line.
   const groups = [...away.querySelectorAll('.rd-na')].map((g) => [g.querySelector('.rd-slabel').textContent.split(' · ')[0],
     [...g.querySelectorAll('.rd-na-row')].map((li) => [li.querySelector('.rd-na-q') ? 'two lines' : 'one line', li.querySelector('.rd-na-a').textContent, li.classList.contains('is-check')])]);

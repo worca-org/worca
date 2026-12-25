@@ -38,6 +38,19 @@ async function withSandbox(fn) {
   }
 }
 
+test('any save drops the flags that are gone and keeps what a step at start still reads, a misspelt key included', async () => {
+  await withSandbox(async (home) => {
+    await mkdir(join(home, '.worca-cc'), { recursive: true });
+    const flags = { corporateProxy: true, gitAutomations: true, keepAwake: false, secretVault: false, runLabels: true, typoFlag: true };
+    for (const [was, then] of [[{ flagsDemo: true, ...flags, runTags: false }, flags], [{ flagsDemo: true }, undefined], [flags, flags],
+      [{}, {}], [null, null], ['flagsDemo', 'flagsDemo'], [['flagsDemo'], ['flagsDemo']]]) {
+      await writeFile(settingsFile(), JSON.stringify({ theme: 'dark', flags: was }));
+      await setWorcaRoot('');
+      assert.deepEqual(JSON.parse(await readFile(settingsFile(), 'utf8')), { theme: 'dark', ...(then === undefined ? {} : { flags: then }) });
+    }
+  });
+});
+
 // One sandbox, the tiers in order: each row starts from what the row before left.
 test('worcaHome precedence: WORCA_HOME env → settings.json root → home default; an empty root resets', async () => {
   await withSandbox(async (home) => {

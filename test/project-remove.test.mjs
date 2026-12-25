@@ -6,7 +6,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { addProject, getProjectByName } from '../src/core/projects.mjs';
 import { createProject } from '../src/core/project-create.mjs';
@@ -71,4 +71,15 @@ test('a folder Worca made goes only with deleteFolder: DELETE_FOLDER_REQUIRED fi
   assert.deepEqual(out.folder, { path: project.path, deleted: true });
   assert.equal(existsSync(project.path), false);
   assert.equal(getProjectByName('rm-own'), null);
+});
+
+test('a paused workspace run holds its member project, however the run and the project have its path', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-prm-typed-');
+  for (const [i, { how, path }] of typed.entries()) {
+    const id = `prmtyp0${i}`;
+    seedPipelineRow({ id, projectKey: 'ws-rm-0000000a', target: 'workspace', status: 'paused', title: 'Both', startedAt: now(), workspaceMeta: { projects: [{ projectDir: path }] } });
+    assert.equal(projectHolder({ name: 'typed', key: null, path: disk })?.id, id, how);
+    assert.equal(projectHolder({ name: 'beside', key: null, path: `${disk} 2` }), null, how);
+    getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = ?").run(id);
+  }
 });

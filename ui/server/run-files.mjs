@@ -2,7 +2,6 @@
 // an Office file as a PDF.
 import path from 'node:path';
 import fs from 'node:fs';
-import { pipeline } from 'node:stream';
 import { findPipelineRowById, runDirForRow } from '../../src/core/runs/run-rows.mjs';
 import { resolveIndexedArtifactFileForRow, openArtifactUnder } from '../../src/core/runs/artifact-index.mjs';
 import { mimeForPath, viewerKindFor, isOfficePath } from '../../src/shared/artifact-kinds.mjs';
@@ -10,7 +9,7 @@ import { officePdf, OfficePreviewError, OFFICE_LIMITS } from '../../src/core/off
 import { attachmentDisposition } from '../../src/core/download-filename.mjs';
 import { readAskFileEntry, ASK_FILE_MIMES } from '../../src/core/ask-files.mjs';
 import { ASK_FILES_DIR } from '../../src/core/ask-forms.mjs';
-import { sendRange } from '../../src/core/stream-handle.mjs';
+import { sendRange, sendStream } from '../../src/core/stream-handle.mjs';
 
 export function createRunFiles(ctx) {
 // ---------------------------------------------------------------------------
@@ -177,9 +176,7 @@ async function sendOfficePdf(res, { name, open, notFound = 'file not found' }) {
     'Content-Disposition': `inline; filename="${safeFilename(`${base}.pdf`)}"`, 'Cache-Control': 'no-store',
   });
   if (res.req?.method === 'HEAD') return res.end();
-  // pipeline, not pipe: a client gone mid-PDF destroys the stream (and closes its fd) instead of leaving it paused.
-  const stream = fs.createReadStream(pdf.path);
-  try { pipeline(stream, res, () => {}); } catch { stream.destroy(); }
+  sendStream(fs.createReadStream(pdf.path), res);
 }
 
 /** The run dir behind a run's id, live or saved: the pipeline id (what /api/runs/:id/artifact

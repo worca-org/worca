@@ -356,7 +356,7 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const [rid, r] of mod.runs) if (r.autoRescan) { try { r.orch.stop(); } catch { /* reap */ } mod.runs.delete(rid); }
+  for (const [rid, r] of mod._testing.ctx.runs) if (r.autoRescan) { try { r.orch.stop(); } catch { /* reap */ } mod._testing.ctx.runs.delete(rid); }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),

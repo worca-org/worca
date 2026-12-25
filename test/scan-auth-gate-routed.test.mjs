@@ -69,7 +69,7 @@ before(async () => {
   // The one model this "install" runs without a Claude sign-in: routed to an endpoint.
   await addGlobalModel({ id: 'gw-model', label: 'Gateway model', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

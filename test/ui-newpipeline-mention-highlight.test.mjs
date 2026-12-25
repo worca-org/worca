@@ -50,7 +50,7 @@ async function boot() {
 }
 
 // Simulate the OS file picker returning `names` (a FileList is read-only).
-// app.js's #extras change handler (:4571-4580) is synchronous, so a single
+// The form's #extras change handler is synchronous, so a single
 // flush() after this is enough — no polling needed.
 function pickFiles(window, names) {
   const input = window.document.querySelector('#extras');
@@ -69,7 +69,7 @@ function clearPills(window) {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 // For paths that go through an awaited promise chain of unknown length (the
-// .md load handler at app.js:4527 is `async` and awaits File.text()), poll
+// .md load handler is `async` and awaits File.text()), poll
 // instead of guessing a turn count.
 async function settle(check, turns = 20) {
   for (let i = 0; i < turns; i++) {
@@ -133,7 +133,7 @@ test('attaching or removing a file re-validates mentions already in the prompt a
       await flush();
       assert.deepEqual(blues(window), ['@a.txt']);
 
-      // The pill × handler (app.js:4559-4562) is synchronous, so one flush is enough.
+      // The pill × handler is synchronous, so one flush is enough.
       window.document.querySelector('#extrasPills .extra-pill-x').click();
       await flush();
       assert.deepEqual(blues(window), []);
@@ -185,8 +185,8 @@ test('every input path repaints: a paste, a popup insert, a loaded .md file, and
       await flush();
       assert.deepEqual([...window.document.querySelectorAll('#mention-popup .mention-item')]
         .map((n) => n.textContent), ['notes.txt']);
-      // Enter and Tab both apply (app.js:4712); applyMention inserts "@name " with a
-      // trailing space (app.js:4675), which is itself a clean right boundary.
+      // Enter and Tab both apply; applyMention inserts "@name " with a
+      // trailing space, which is itself a clean right boundary.
       ta.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
       await flush();
       assert.equal(ta.value, 'see @notes.txt ');
@@ -199,7 +199,7 @@ test('every input path repaints: a paste, a popup insert, a loaded .md file, and
       const md = new window.File(['# Spec\n\nUse @data.csv here.\n'], 'spec.md', { type: 'text/markdown' });
       Object.defineProperty(input, 'files', { value: [md], configurable: true });
       input.dispatchEvent(new window.Event('change', { bubbles: true }));
-      // app.js:4527 is an `async` handler that awaits File.text(); poll rather than
+      // The .md load is an `async` handler that awaits File.text(); poll rather than
       // assume a turn count.
       const ok = await settle(() => blues(window, '#promptMarkdown').length === 1);
       assert.ok(ok, 'the markdown backdrop never picked up the loaded text');

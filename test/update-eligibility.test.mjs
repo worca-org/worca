@@ -7,7 +7,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { detectDeployment } from '../src/core/deployment.mjs';
 import { isSharedInstall, updateEligibility, probeNpmGlobal, UPDATE_MESSAGES } from '../src/core/update-eligibility.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const okNpm = { root: '/g/lib/node_modules', underRoot: true, writable: true, unwritable: [] };
 const base = { deployment: 'local', env: {}, sourceBuild: false, supervised: true, npm: okNpm, mock: false };
@@ -69,6 +69,16 @@ test('probeNpmGlobal: under npm root -g and writable; pnpm/volta/npx path is not
   assert.equal(none.root, null);
 });
 
+test('probeNpmGlobal: this copy is the global one, also when the prefix of npm was typed in another spelling; the one beside it is not', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('npmg-typed-');
+  for (const d of ['node_modules/@worca/app', 'node_modules 2/@worca/app', 'bin']) mkdirSync(join(disk, d), { recursive: true });
+  for (const { how, path } of typed) for (const [npms, ours] of [[path, disk], [disk, path]]) {
+    const exec = async (cmd, args) => ({ stdout: `${args[0] === 'root' ? join(npms, 'node_modules') : npms}\n` });
+    const under = async (dir) => (await probeNpmGlobal({ packageRoot: join(ours, dir, '@worca', 'app'), exec, platform: 'linux' })).underRoot;
+    assert.deepEqual([await under('node_modules'), await under('node_modules 2')], [true, false], how);
+  }
+});
+
 test('probeNpmGlobal never passes an args array with shell true (Node DEP0190): POSIX runs npm without a shell, win32 runs npm-cli.js with node or one command line', async () => {
   const NODE = 'C:\\Program Files\\nodejs\\node.exe';
   const CLI = 'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js';
@@ -79,7 +89,8 @@ test('probeNpmGlobal never passes an args array with shell true (Node DEP0190): 
       calls.push([file, args, opts]);
       return { stdout: `${[file, ...(args || [])].join(' ').includes('root') ? ROOT : PREFIX}\r\n` };
     };
-    const fsx = { existsSync: () => hasCli, realpathSync: (p) => p, accessSync: () => {}, constants: { W_OK: 2 } };
+    const realpathSync = Object.assign((p) => p, { native: (p) => p });
+    const fsx = { existsSync: () => hasCli, realpathSync, accessSync: () => {}, constants: { W_OK: 2 } };
     const res = await probeNpmGlobal({ packageRoot: `${ROOT}\\@worca\\app`, exec, platform, fsx, env: {}, execPath: NODE });
     assert.equal(calls.length, 2, platform);
     for (const [, args, opts] of calls) {

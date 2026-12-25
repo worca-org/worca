@@ -9,7 +9,8 @@ import { confirmDialog } from './helpers/confirm-modal.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
-import { cardAlertOf, lastToast, edit, fieldErrorText } from './helpers/feedback.mjs';
+import { cardAlertOf, lastToast, fieldErrorText } from './helpers/feedback.mjs';
+import { held } from './helpers/fake-host.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -184,6 +185,355 @@ test('#settings/memory/<name> opens the editor; Save PUTs the text; Delete confi
   const del = calls.find((c) => c.method === 'DELETE');
   assert.ok(del && del.url.endsWith('/api/memory/global/files/testing'));
   assert.equal(window.location.hash, '#settings/memory', 'back to the list route');
+});
+
+test('a memory Save or Delete answered after another file was opened leaves that file, its text and its Delete alone', async () => {
+  const [putLate, answerPut] = held({ ok: true });
+  const [deleteLate, answerDelete] = held({ ok: true });
+  const { window, calls } = await boot({
+    fetchHandler: (u, o) => {
+      if (u.endsWith('/files/other')) return json({ ...FILE_BODY, name: 'other', text: 'other text\n' });
+      if (u.endsWith('/files/testing') && o.method === 'PUT') return putLate().then((body) => json(body));
+      if (u.endsWith('/files/testing') && o.method === 'DELETE') return deleteLate().then((body) => json(body));
+      return null;
+    },
+  });
+  const text = () => memPane(window).querySelector('.mem-text');
+  await checkRows([
+    { name: 'Save', press: async () => {
+      text().value = 'edited\n';
+      click(window, memPane(window).querySelector('.mem-save'));
+    }, answer: answerPut, toast: 'Memory saved' },
+    { name: 'Delete', press: async () => {
+      click(window, memPane(window).querySelector('.mem-delete'));
+      await confirmDialog(window);
+    }, answer: answerDelete, toast: 'Deleted testing.md' },
+  ].map(({ name, press, answer, toast }) => ({ name, run: async () => {
+    await go(window, 'settings/memory/testing');
+    await press();
+    await tick();
+    await go(window, 'settings/memory/other');
+    assert.equal(text().value, 'other text\n');
+    text().value = 'typed since\n';
+    answer();
+    await tick(); await tick(); await tick();
+    assert.equal(lastToast(window.document).title, toast);
+    assert.equal(window.location.hash, '#settings/memory/other');
+    assert.equal(text().value, 'typed since\n');
+    const asked = calls.filter((c) => c.method === 'DELETE').length;
+    click(window, memPane(window).querySelector('.mem-delete'));
+    assert.match(await confirmDialog(window), /Delete “other\.md”/);
+    await tick(); await tick();
+    assert.ok(calls.filter((c) => c.method === 'DELETE')[asked].url.endsWith('/files/other'));
+  } })));
+});
+
+test('a memory file and its own Save: opened again meanwhile it shows what was saved, and text typed since the press stays', async (t) => {
+  let disk = 'first\n';
+  let answer;
+  const { window } = await boot({
+    fetchHandler: (u, o) => {
+      if (u.endsWith('/files/other')) return json({ ...FILE_BODY, name: 'other', text: 'other text\n' });
+      if (!u.endsWith('/files/testing')) return null;
+      if (o.method !== 'PUT') return json({ ...FILE_BODY, text: disk });
+      const [late, release] = held(() => { disk = JSON.parse(o.body).text; return { ok: true }; });
+      answer = release;
+      return late().then((body) => json(body));
+    },
+  });
+  const text = () => memPane(window).querySelector('.mem-text');
+  const save = async (value) => { text().value = value; click(window, memPane(window).querySelector('.mem-save')); await tick(); };
+  const land = async () => { answer(); for (let i = 0; i < 6; i += 1) await tick(); };
+  await go(window, 'settings/memory/testing');
+  await save('second\n');
+  await go(window, 'settings/memory');
+  await go(window, 'settings/memory/testing');
+  await land();
+  assert.equal(text().value, 'second\n');
+  await save('third\n');
+  text().value = 'typed since\n';
+  await land();
+  assert.deepEqual([disk, text().value, lastToast(window.document).title], ['third\n', 'typed since\n', 'Memory saved']);
+
+  // The frame of that Save comes while the file is on its way back to the page.
+  await save('fourth\n');
+  await go(window, 'settings/memory/other');
+  const timers = useAppTimers(t);
+  try {
+    window.location.hash = 'settings/memory/testing';
+    window.dispatchEvent(new window.Event('hashchange'));
+    await timers.settle();
+    WSStub.last._message({ type: 'memory-changed', scope: 'global' });
+    await timers.advance(300);
+    answer();
+    await timers.settle();
+  } finally { t.mock.timers.reset(); }
+  assert.deepEqual([memPane(window).querySelector('.mem-name').value, text().value], ['testing', 'fourth\n']);
+});
+
+test('Save or Delete of a memory file pressed while another one loads: the other one opens and stays, with what is typed in it', async () => {
+  const row = (what, typed, press) => ({ name: `${what}${typed ? ', typed in the other one' : ''}`, run: async () => {
+    const puts = [];
+    let loading = false;
+    const [read, showOther] = held(REPORT);
+    const [write, answer] = held({ ok: true });
+    const { window } = await boot({ fetchHandler: (u, o) => {
+      if (o.method === 'PUT') puts.push([u.split('/').at(-1), JSON.parse(o.body).text]);
+      if (o.method === 'PUT' || o.method === 'DELETE') return write().then((body) => json(body));
+      if (loading && u.endsWith('/api/memory/global')) return read().then((body) => json(body));
+      if (u.endsWith('/files/other')) return json({ ...FILE_BODY, name: 'other', text: 'other text\n' });
+      return null;
+    } });
+    const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
+    const field = (sel) => memPane(window).querySelector(sel);
+    await go(window, 'settings/memory/testing');
+    loading = true;
+    await go(window, 'settings/memory/other');
+    assert.equal(field('.mem-name').value, 'testing', 'the first one still shows');
+    await press({ window, field, settle });
+    showOther();
+    await settle();
+    if (typed) field('.mem-text').value = 'typed in other\n';
+    answer();
+    await settle();
+    const text = typed ? 'typed in other\n' : 'other text\n';
+    assert.deepEqual([window.location.hash, field('.mem-name')?.value, field('.mem-text')?.value], ['#settings/memory/other', 'other', text]);
+    click(window, field('.mem-save'));
+    await settle();
+    assert.deepEqual(puts.at(-1), ['other', text], 'the next Save writes the file that shows');
+  } });
+  const save = async ({ window, field, settle }) => { field('.mem-text').value = 'edited\n'; click(window, field('.mem-save')); await settle(); };
+  const remove = async ({ window, field, settle }) => {
+    click(window, field('.mem-delete'));
+    await settle();
+    click(window, [...window.document.querySelectorAll('[aria-modal="true"] button')].find((b) => b.textContent.trim() === 'Delete'));
+    await settle();
+  };
+  await checkRows([row('Save', false, save), row('Save', true, save), row('Delete', true, remove)]);
+});
+
+test('a memory file saved while another one was on its way, and opened again: it counts as saved, and shows what a run writes next', async (t) => {
+  let disk = 'first\n';
+  let slow = false;
+  const [read] = held(REPORT);                       // the other file never comes
+  let answer;
+  const { window } = await boot({ fetchHandler: (u, o) => {
+    if (o.method === 'PUT') {
+      const [write, release] = held(() => { disk = JSON.parse(o.body).text; return { ok: true }; });
+      answer = release;
+      return write().then((body) => json(body));
+    }
+    if (slow && u.endsWith('/api/memory/global')) return read().then((body) => json(body));
+    return u.endsWith('/files/testing') ? json({ ...FILE_BODY, text: disk }) : null;
+  } });
+  const text = () => memPane(window).querySelector('.mem-text');
+  await go(window, 'settings/memory/testing');
+  text().value = 'mine\n';
+  click(window, memPane(window).querySelector('.mem-save'));
+  slow = true;
+  await go(window, 'settings/memory/other');
+  slow = false;
+  await go(window, 'settings/memory/testing');
+  const timers = useAppTimers(t);
+  try {
+    answer();
+    await timers.settle();
+    disk = 'by a run\n';
+    WSStub.last._message({ type: 'memory-changed', scope: 'global' });
+    await timers.advance(300);
+    await timers.settle();
+  } finally { t.mock.timers.reset(); }
+  assert.equal(text().value, 'by a run\n');
+});
+
+test('a memory file whose page cannot be read again stays open with what is typed in it', async (t) => {
+  let down = false;
+  const { window, calls } = await boot({ fetchHandler: (u, o) => {
+    if (o.method === 'PUT') return json({ ok: true });
+    return down && u.endsWith('/api/memory/global') ? Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'the disk is gone' }) }) : null;
+  } });
+  const text = () => memPane(window).querySelector('.mem-text');
+  await go(window, 'settings/memory/testing');
+  const timers = useAppTimers(t);
+  const reload = async () => { WSStub.last._message({ type: 'memory-changed', scope: 'global' }); await timers.advance(300); await timers.settle(); };
+  text().value = 'typed by hand\n';
+  down = true;
+  await reload();
+  assert.equal(text()?.value, 'typed by hand\n');
+  assert.match(window.document.body.textContent, /the disk is gone/);
+  down = false;
+  await reload();
+  assert.equal(text().value, 'typed by hand\n');
+  click(window, memPane(window).querySelector('.mem-save'));
+  await timers.settle();
+  t.mock.timers.reset();
+  assert.deepEqual(calls.filter((c) => c.method === 'PUT').map((c) => c.body.text), ['typed by hand\n']);
+});
+
+test('a memory file open while another one is on its way: a refused read, a frame and a late Save each leave the right one', async (t) => {
+  const disk = { testing: 'npm ci first.\n', naming: 'short names\n' };
+  let list = null;   // what a read of the list waits for
+  let saved = null;
+  const { window } = await boot({ fetchHandler: (u, o) => {
+    const file = u.match(/global\/files\/(\w+)$/)?.[1];
+    if (file && o.method === 'PUT') return saved().then((body) => json(body));
+    if (file) return json({ name: file, text: disk[file], meta: FILE, body: disk[file] });
+    if (u.endsWith('/api/memory/global') && list) return list();
+    return null;
+  } });
+  await go(window, 'settings/memory/testing');
+  const timers = useAppTimers(t);
+  const text = () => memPane(window).querySelector('.mem-text');
+  const frame = async () => { WSStub.last._message({ type: 'memory-changed', scope: 'global' }); await timers.advance(300); await timers.settle(); };
+  const open = async (name) => { window.location.hash = `settings/memory/${name}`; window.dispatchEvent(new window.Event('hashchange')); await timers.advance(20); await timers.settle(20); };
+  await checkRows([
+    { name: 'the read of the other one is refused: the next frame keeps what is typed', run: async () => {
+      await open('testing');
+      text().value = 'typed by hand\n';
+      list = async () => ({ ok: false, status: 500, json: async () => ({ error: 'the disk is gone' }) });
+      await open('naming');
+      list = null;
+      await frame();
+      assert.equal(text().value, 'typed by hand\n');
+    } },
+    { name: 'a frame while the other one is on its way: it opens', run: async () => {
+      await open('naming');
+      await open('testing');
+      text().value = 'typed by hand\n';
+      const [slow, release] = held(() => json(REPORT));
+      list = slow;
+      await open('naming');
+      await frame();
+      list = null;
+      release();
+      await timers.settle();
+      assert.equal(text().value, 'short names\n');
+    } },
+    { name: 'a Save answered once the other one is open: that one still follows the disk', run: async () => {
+      const [put, answer] = held({ ok: true });
+      saved = put;
+      await open('testing');
+      text().value = 'typed by hand\n';
+      click(window, memPane(window).querySelector('.mem-save'));
+      await open('naming');
+      answer();
+      await timers.settle();
+      disk.naming = 'written by a run\n';
+      await frame();
+      assert.equal(text().value, 'written by a run\n');
+    } },
+  ]);
+  t.mock.timers.reset();
+});
+
+test('a memory file deleted while its Save is still out stays deleted', async () => {
+  const [write, answer] = held({ ok: true });
+  const order = [];
+  const { window } = await boot({ fetchHandler: (u, o) => {
+    if (o.method === 'PUT') return write().then((body) => { order.push('saved'); return json(body); });
+    if (o.method === 'DELETE') { order.push('deleted'); return json({ ok: true }); }
+    return null;
+  } });
+  const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
+  await go(window, 'settings/memory/testing');
+  memPane(window).querySelector('.mem-text').value = 'last words\n';
+  click(window, memPane(window).querySelector('.mem-save'));
+  click(window, memPane(window).querySelector('.mem-delete'));
+  await settle();
+  click(window, [...window.document.querySelectorAll('[aria-modal="true"] button')].find((b) => b.textContent.trim() === 'Delete'));
+  await settle();
+  answer();
+  await settle();
+  assert.deepEqual(order, ['saved', 'deleted']);
+  assert.deepEqual([window.location.hash, memPane(window).querySelector('.mem-editor')], ['#settings/memory', null]);
+});
+
+test('a memory file opened again while its Delete is out waits for it, and does not show the text it had', async () => {
+  const [gone, answer] = held({ ok: true });
+  const { window } = await boot({ fetchHandler: (u, o) => (o.method === 'DELETE' ? gone().then(json) : null) });
+  const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
+  await go(window, 'settings/memory/testing');
+  click(window, memPane(window).querySelector('.mem-delete'));
+  await settle();
+  click(window, [...window.document.querySelectorAll('[aria-modal="true"] button')].find((b) => b.textContent.trim() === 'Delete'));
+  await settle();
+  await go(window, 'settings/memory');
+  await settle();
+  await go(window, 'settings/memory/testing');
+  await settle();
+  assert.equal(memPane(window).querySelector('.mem-text'), null);
+  answer();
+  await settle();
+});
+
+test('a new memory file saved while the list is on its way back: the list stays', async () => {
+  const [read, showList] = held(REPORT);
+  const [write, answer] = held({ ok: true });
+  let slow = false;
+  const { window } = await boot({ fetchHandler: (u, o) => {
+    if (o.method === 'PUT') return write().then((body) => json(body));
+    return slow && u.endsWith('/api/memory/global') ? read().then((body) => json(body)) : null;
+  } });
+  const field = (sel) => memPane(window).querySelector(sel);
+  const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
+  await go(window, 'settings/memory/testing');
+  click(window, field('.mem-new'));
+  field('.mem-name').value = 'fresh';
+  field('.mem-text').value = 'new text\n';
+  slow = true;
+  await go(window, 'settings/memory');
+  click(window, field('.mem-save'));
+  await settle();
+  showList();
+  await settle();
+  answer();
+  await settle();
+  assert.deepEqual([window.location.hash, field('.mem-editor')], ['#settings/memory', null]);
+});
+
+test('text typed in a memory file while it is read again after its Save stays', async () => {
+  const [read, answer] = held(REPORT);
+  let saved = false;
+  const { window } = await boot({ fetchHandler: (u, o) => {
+    if (o.method === 'PUT') { saved = true; return json({ ok: true }); }
+    return saved && u.endsWith('/api/memory/global') ? read().then((body) => json(body)) : null;
+  } });
+  const text = () => memPane(window).querySelector('.mem-text');
+  await go(window, 'settings/memory/testing');
+  text().value = 'saved\n';
+  click(window, memPane(window).querySelector('.mem-save'));
+  for (let i = 0; i < 6; i += 1) await tick();
+  text().value = 'typed since\n';
+  answer();
+  for (let i = 0; i < 6; i += 1) await tick();
+  assert.equal(text().value, 'typed since\n');
+});
+
+test('a memory file deleted: the frame that comes before the answer does not count as the person leaving', async (t) => {
+  const [late, answer] = held({ ok: true });
+  let gone = false;
+  const { window } = await boot({
+    fetchHandler: (u, o) => {
+      if (u.endsWith('/files/testing') && o.method === 'DELETE') { gone = true; return late().then((body) => json(body)); }
+      if (gone && u.endsWith('/files/testing')) return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'memory file "testing" not found' }) });
+      return null;
+    },
+  });
+  await go(window, 'settings/memory/testing');
+  const timers = useAppTimers(t);
+  try {
+    click(window, memPane(window).querySelector('.mem-delete'));
+    await timers.settle();
+    click(window, [...window.document.querySelectorAll('[aria-modal="true"] button')].find((b) => b.textContent.trim() === 'Delete'));
+    await timers.settle();
+    assert.ok(gone);
+    WSStub.last._message({ type: 'memory-changed', scope: 'global' });
+    await timers.advance(300);
+    answer();
+    await timers.settle();
+  } finally { t.mock.timers.reset(); }
+  assert.equal(window.location.hash, '#settings/memory');
+  assert.equal(lastToast(window.document).title, 'Deleted testing.md');
 });
 
 test('New file: editable name with a client-side check, Save PUTs to that name and routes; Cancel clears the editor without a hash change', async () => {

@@ -3,8 +3,9 @@
 // (GET /api/pipelines/:id/setup, pipelines.run_setup) and its state (the workflow graph it ran, the engine, the code
 // graph tool). Pure: the caller fetches and passes both; facts the card already shows (pull request, tags, labels)
 // stay there.
-import { presetEngineName } from './run-presets-names.mjs';
+import { AUTO_WORKFLOW_LABEL, presetEngineName } from './run-presets-names.mjs';
 import { tagLevel, keepVisible } from './ui-level.mjs';
+import { AUTO_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
 
 const cap = (s) => String(s || '').replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
@@ -26,7 +27,7 @@ export function runSetupModel(setup, state) {
   const rows = [];
   const add = (label, value, level = 'simple', keep = false) => { if (value) rows.push({ label, value, level, ...(keep ? { keep } : {}) }); };
   const tpl = st.stepper && st.stepper.template;
-  add('Workflow', (tpl && String(tpl.name || '').trim()) || (s.workflowId === 'wf_auto' ? 'Auto workflow' : ''));
+  add('Workflow', (tpl && String(tpl.name || '').trim()) || (s.workflowId === AUTO_WORKFLOW_ID ? AUTO_WORKFLOW_LABEL : ''));
   // The Engine row is Advanced, but a non-Claude engine stays on screen at every level (docs/ui-levels.md, rule 2).
   const engine = s.engine || st.runEngine;
   add('Engine', presetEngineName(engine), 'advanced', !!engine && engine !== 'claude');

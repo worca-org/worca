@@ -200,6 +200,23 @@ export function redactLastLines(text, n) {
   return redactAskLines(lines.slice(-(n + KEY_LINES))).slice(-n);
 }
 
+/**
+ * The last `max` characters of a stream as they may be shown, masked by `mask` only when they are read. Masked chunk by
+ * chunk, a credential that two chunks share would lose its first half and show the second.
+ * @returns {{ add: (chunk: string) => void, text: () => string }}
+ */
+export function streamTail(max, mask) {
+  let raw = '';
+  let cut = false;
+  return {
+    add(chunk) {
+      raw += chunk;
+      if (raw.length > max + CUT_AHEAD) { raw = raw.slice(-(max + CUT_AHEAD)); cut = true; }
+    },
+    text: () => (cut ? redactCutText(mask(raw), { head: true }) : mask(raw)).slice(-max),
+  };
+}
+
 const KEY_LINE_RE = /-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
 /** More lines than a private key has: a first or a last line that stands alone hides no more of a log than this. */
 const KEY_LINES = 200;

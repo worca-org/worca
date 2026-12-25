@@ -32,7 +32,7 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  mod?.runs?.clear();
+  mod?._testing.ctx.runs?.clear();
   _resetForTests();
   for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   await rm(home, { recursive: true, force: true });

@@ -3,7 +3,6 @@
 // uses more than one harness each line names the harness and its steps, a one-harness run keeps today's lines.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';

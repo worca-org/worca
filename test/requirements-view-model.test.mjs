@@ -3,6 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window', 'File']) {
@@ -894,7 +895,7 @@ test('thread: a model turn is one plain row "You switched this feature to <model
   const { host } = await openFeature({ turns: [roundTurn(2), answersTurn(3, 2),
     turn(4, 'model', { at: '2026-11-09T14:02:00', payload: { engine: 'gemini', model: 'gem-flash', effort: null, from: { engine: 'codex', model: 'gpt-sol' } } })] });
   const row = host.querySelector('.req-step-switch');
-  assert.equal(text(row), 'You switched this feature to gem-flash on Antigravity (AGY) · 9 Nov, 14:02');
+  assert.equal(text(row), `You switched this feature to gem-flash on Antigravity (AGY) · 9 Nov, ${clockTime('2026-11-09T14:02:00')}`);
   assert.equal(row.querySelector('button'), null);
 });
 

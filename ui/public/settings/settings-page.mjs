@@ -27,6 +27,7 @@ import { createAwayCard } from './away-card.mjs';
 import { createSettingsCards, setHintMsg } from './cards.mjs';
 import { fetchTitleModelCatalog, MODEL_GONE_TEXT, MODEL_LIST_GONE } from '../models/model-lists.mjs';
 import { $$, mcpApi, reportStatus } from '../page-util.mjs';
+import { markFound } from '../shell/jump-to.mjs';
 
 // `default` is the pre-projectsRoot payload's only default; keep it as the
 // fallback so an older/partial response still fills the placeholder.
@@ -78,7 +79,7 @@ export function createSettingsView({ host: el, deps }) {
     syncRunEngine, refreshVersionStatus, paintKeepAwakeRow, paintExtensionInstall, paintExtensionPairings,
     paintTeamCapsReadout, loadProjects, openSetup, scanModelsFrom, paintScanModelPickers, readScanModelPickers,
     paintScanEffort, wireScanEngineChange, openFolderBrowser, pickFolder, loadPresetsView, loadMemoryTab,
-    loadFlagsTab, loadGuardrailsView, paintLevelBanner, focusSettingsCard, loadAutomationsView,
+    loadFlagsTab, loadGuardrailsView, paintLevelBanner, loadAutomationsView,
   } = deps;
   const life = new window.AbortController();   // ends with destroy()
 
@@ -274,7 +275,7 @@ export function createSettingsView({ host: el, deps }) {
       void paintExtensionInstall();
       void paintExtensionPairings();
       loadAskHistory();
-      setSettingsLoadMsg('');
+      setSettingsLoadMsg(data.settingsProblem || '');   // the page painted defaults: the file is there and cannot be read
     } catch (e) { setSettingsLoadMsg(e.message); }
   }
 
@@ -355,8 +356,7 @@ export function createSettingsView({ host: el, deps }) {
     // '#settings/guardrails/<id>' -> '#settings/guardrails' hop reset the wizard).
     paintLevelBanner();
     if (SETTINGS_FORM_TABS.includes(tab)) {
-      // '#settings/runs/actions' and the like: a link to one card (the Actions tab's "Set one in Settings").
-      void loadSettings().then(() => focusSettingsCard(settingsPanes.find((p) => p.dataset.tab === tab), sub));
+      markFound(() => linkedCard(tab, sub), { field: (card) => card.querySelector('input, select, textarea'), ready: loadSettings() });
     }
     if (tab === 'tags') { void loadTagsTeam(); void loadLabelsSection(); }
     if (tab === 'presets') void loadPresetsView();
@@ -365,6 +365,12 @@ export function createSettingsView({ host: el, deps }) {
     if (tab === 'guardrails') loadGuardrailsView(sub);
     if (tab === 'memory') loadMemoryTab(sub);
     if (tab === 'experimental') loadFlagsTab(sub);
+  }
+  // The card a link names ('#settings/runs/actions', a top bar search pick '#settings/general/appearance-card'):
+  // `<sub>-settings-card`, else the card whose id IS `sub`. Any other sub names none.
+  function linkedCard(tab, sub) {
+    const card = sub ? (document.getElementById(`${sub}-settings-card`) || document.getElementById(sub)) : null;
+    return card && settingsPanes.find((p) => p.dataset.tab === tab)?.contains(card) ? card : null;
   }
   function paintSettingsSub(tab) {
     if (!el.settingsTabs) return;

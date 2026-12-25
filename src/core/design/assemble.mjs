@@ -7,7 +7,7 @@ import { closeSync, fstatSync, mkdirSync, readdirSync, readSync, realpathSync, r
 import { dirname, join, resolve, sep } from 'node:path';
 import { Parser } from 'htmlparser2';
 import { DesignError } from './ids.mjs';
-import { pathInside } from '../fs-scope.mjs';
+import { pathInside, realOrNullSync } from '../fs-scope.mjs';
 import { copyTreeOut } from './paths.mjs';
 import { openRegularFileSync, readRegularTextSync } from '../regular-file.mjs';
 import {
@@ -53,6 +53,9 @@ function mimeFor(url) {
 
 /** True when `p` is strictly below `root`; both already real paths. */
 const inside = (root, p) => pathInside(root, p, { strict: true, fold: process.platform === 'win32' });
+/** The real path of `p`, spelled as on the disk whatever a link in it says, or null. Node's own walk goes first: through links
+ *  a path can be longer than the system takes in one piece. */
+const realOf = (p) => { try { return realOrNullSync(realpathSync(p)); } catch { return null; } };
 
 /**
  * A regular file's text when its real path is inside the real `workDir`, BOM stripped; otherwise null.
@@ -350,13 +353,7 @@ function insertBridge(html, bridge) {
  * one part at a time took a realpath per part, which is quadratic in the reference's length.
  */
 function realpathish(root, p) {
-  const real = (end) => {
-    try {
-      return realpathSync(p.slice(0, end));
-    } catch {
-      return null;
-    }
-  };
+  const real = (end) => realOf(p.slice(0, end));
   const whole = real(p.length);
   if (whole !== null) return whole;
   if (!p.startsWith(root + sep)) return p; // Outside as written: the caller calls it escaped.
@@ -383,12 +380,7 @@ function realpathish(root, p) {
  * @returns {(rel: string) => { uri: string }|{ why: 'escaped'|'missing'|'too-large' }}
  */
 function embedder(workDir) {
-  let root = null;
-  try {
-    root = realpathSync.native(workDir);   // as it stands on disk: an open file is compared with that (regular-file.mjs)
-  } catch {
-    // No work/ yet: nothing in it can be embedded.
-  }
+  const root = realOrNullSync(workDir);   // null: no work/ yet, so nothing in it can be embedded
   const cache = new Map();
   let total = 0;
   const load = (rel) => {
@@ -724,19 +716,15 @@ const MISSING_NAME_MAX = 200;
  * @returns {((rel: string) => boolean)|null}
  */
 function filesOnDisk(workDir) {
-  let root;
-  try {
-    root = realpathSync(workDir);
-  } catch {
-    return null;
-  }
+  const root = realOrNullSync(workDir);
+  if (root === null) return null;
   const known = new Map();
   const isFile = (rel) => {
     const abs = resolve(root, rel);
     if (Buffer.byteLength(abs) >= PATH_MAX_BYTES) return false;
     try {
-      const real = realpathSync(abs);
-      return inside(root, real) && statSync(real).isFile();
+      const real = realOf(abs);
+      return real !== null && inside(root, real) && statSync(real).isFile();
     } catch {
       return false;
     }

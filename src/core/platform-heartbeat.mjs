@@ -14,7 +14,7 @@
 import { statfs } from 'node:fs/promises';
 import { prepare, getDb } from './db.mjs';
 import { AFTER_RUN_AT } from './scheduler.mjs';
-import { LIVE_SET } from '../shared/run-status.mjs';
+import { ENDED, LIVE_SET, sqlStatuses } from '../shared/run-status.mjs';
 
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 export const FIRST_BEAT_DELAY_MS = 5_000;
@@ -68,10 +68,8 @@ function dbBucket(status) {
     // Paused or interrupted with nothing live behind it: it waits for a Resume, by hand or by B3.
     // A stale `running` row (the process that owned it is gone) becomes `interrupted` on the next
     // boot, so it counts the same.
-    case 'stopped': case 'paused': case 'interrupted':
-    case 'created': case 'starting': case 'running': case 'pausing':
-      return 'stopped';
-    default: return null;
+    case 'stopped': case 'paused': case 'interrupted': return 'stopped';
+    default: return LIVE_SET.has(status) ? 'stopped' : null;
   }
 }
 
@@ -98,7 +96,7 @@ export function todayCounts({ now = Date.now() } = {}) {
   const d = new Date(now);
   const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString();
   const rows = prepare(`SELECT status, COUNT(*) AS n FROM pipelines
-    WHERE status IN ('done','error','stopped') AND COALESCE(updated_at, started_at) >= ? GROUP BY status`).all(start);
+    WHERE status IN (${sqlStatuses(ENDED)}) AND COALESCE(updated_at, started_at) >= ? GROUP BY status`).all(start);
   const out = { done: 0, failed: 0, stopped: 0 };
   for (const { status, n } of rows) out[status === 'error' ? 'failed' : status] += Number(n) || 0;
   return out;

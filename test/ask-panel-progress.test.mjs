@@ -57,7 +57,7 @@ async function openWith(blocks, { store = null, runLinks = [], fetchHandler = nu
 const STARTED = { kind: 'card', id: CARD_ID, state: 'started', runId: 'run-uuid-1', card: PROJECT_CARD };
 const TRACKED = { kind: 'card', id: 'card_00000002', state: 'tracked', card: { type: 'progress', pipelineId: 'abcd1234', runId: null, projectKey: 'proj-00000001', workspaceId: null, title: 'Fix login', label: 'proj', status: 'done' } };
 
-/** A run this tab has live, as app.js's run store holds it: the snapshot over the run's own model. */
+/** A run this tab has live, as the Chat page's run store holds it: the snapshot over the run's own model. */
 const liveRun = (status = 'running', over = {}) => {
   const ended = ['done', 'stopped', 'error'].includes(status);
   const state = { ...REST_STATE, status, endReached: status === 'done', active: ended ? [] : [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }],
@@ -161,13 +161,13 @@ test('the started line learns its pipeline id from the thread\'s run links and, 
   ctx.panel.destroy();
 });
 
-test('View run only hands the run to app.js (its route hides the page); a started run that failed keeps its line with the reason', async () => {
+test('View run only hands the run to the page (its route hides the page); a started run that failed keeps its line with the reason', async () => {
   const store = fakeStore({ 'run-uuid-1': liveRun() });
   const opened = [];
   const ctx = await openWith([STARTED], { store, chatDeps: { openRun: (ref) => opened.push(ref) } });
   lineOf(ctx).querySelector('.rpc-line-act').click();
   assert.equal(ctx.panel.isOpen(), true, 'View run closes nothing itself');
-  assert.deepEqual(opened.map((r) => r.runId), ['run-uuid-1'], 'app.js chatDeps.openRun routes (test/ui-chat-open-run.test.mjs)');
+  assert.deepEqual(opened.map((r) => r.runId), ['run-uuid-1'], 'the Chat page\'s chatDeps.openRun routes (test/ui-chat-open-run.test.mjs)');
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: MID, threadId: TID, seq: 2, role: 'assistant', text: 'ok', status: 'done', createdAt: 't',
     blocks: [{ ...STARTED, state: 'failed', error: 'Preflight failed' }] } });
   ctx.panel.open();
@@ -234,7 +234,7 @@ test('the panel\'s one-second tick reads a line\'s run when due, never while the
   ctx.panel.destroy();
 });
 
-test('a line drawn by the registered builder (app.js) takes the panel\'s one-second tick too: due, it reads its run again', async () => {
+test('a line drawn by the registered builder takes the panel\'s one-second tick too: due, it reads its run again', async () => {
   _resetChatExtensions();
   registerChatRunLine({ controls: {}, runStore: fakeStore() });
   const ticks = [];
@@ -242,7 +242,7 @@ test('a line drawn by the registered builder (app.js) takes the panel\'s one-sec
   globalThis.setInterval = (fn, ms) => { if (ms === 1000) ticks.push(fn); return own(() => {}, 1 << 30); };
   let t = 1_000_000;
   const ownNow = Date.now;
-  Date.now = () => t;                          // the registered builder reads the real clock, as in app.js
+  Date.now = () => t;                          // the registered builder reads the real clock, as in the app
   let ctx;
   try {
     ctx = await openWith([TRACKED], { now: () => t, fetchHandler: (url) => (url === '/api/ask/runs/abcd1234'

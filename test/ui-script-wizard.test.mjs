@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
-  renderRuntimeStep, renderTile, renderWorkspace, renderInterfacePanel, collectScriptDraft, EDITOR_LANGUAGE, IFACE_HINTS,
+  renderTile, renderWorkspace, renderInterfacePanel, collectScriptDraft,
 } from '../ui/public/script-wizard.mjs';
 import { iconSvgOf } from '../src/shared/graph/script-icons.mjs';
 import { inferInterface, mergeInterface } from '../src/shared/graph/script-infer.mjs';

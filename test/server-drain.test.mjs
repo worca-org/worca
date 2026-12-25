@@ -68,7 +68,7 @@ before(async () => {
   seeded.crashedLongAgo = await resumable('old', { status: 'interrupted' });
 
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing, schedulerTick } = mod);
+  ({ _testing, _testing: { ctx: { runs, schedulerTick } } } = mod);
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
@@ -241,7 +241,7 @@ test('autoResumeOnBoot: a failed resume does not stop the others, and every pick
 test('POST /api/drain: refused from outside the container without the heartbeat token', async () => {
   assert.equal((await request('POST', '/api/drain')).status, 403);
   assert.equal((await request('POST', '/api/drain', { headers: { authorization: 'Bearer wrong' } })).status, 403);
-  assert.equal(_testing.DRAIN.on, false, 'a refused call drains nothing');
+  assert.equal(_testing.ctx.DRAIN.on, false, 'a refused call drains nothing');
 });
 
 // ── B2: the drain ────────────────────────────────────────────────────────────

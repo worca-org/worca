@@ -3,7 +3,7 @@
 // gets, and runClaude's dispatch by engine name.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
+import { writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,11 +15,10 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { mockSpawnLog } from '../src/core/claude-runner.mjs';
-import { CODEX_DEFAULT_MODEL } from '../src/core/engines/codex.mjs';
 import { writableRootsInWorcaHome } from '../src/core/engines/spawn.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { writeCursorProjectFiles } from '../src/core/engines/cursor.mjs';
-import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
+import { writeProjectFiles, restoreProjectFiles } from '../src/core/engines/project-files.mjs';
 import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { removeInjectedPaths, writeRunManifest, readRunManifest } from '../src/core/run-manifest.mjs';
 import { readGuardrailSet } from '../src/core/guardrail-store.mjs';
@@ -985,7 +984,7 @@ const tree = (cwd, ref) => git(cwd, ['ls-tree', '-r', '--name-only', ref]).split
 async function teardownCommit(o, wt) {
   const ec = await o._engineConfigState(wt, { ignoreAbort: true });
   const commit = await o._commitWork({ worktreeDir: wt, branch: 'feat/cursor' }, null,
-    { excludePathspecs: o._excludePathspecs('pk'), forcePaths: ec.forced, unstagePaths: ec.owned });
+    { excludePathspecs: o._excludePathspecs('pk'), forcePaths: ec.forced, unsure: ec.unsure, unstagePaths: ec.owned });
   await removeInjectedPaths(wt, o._injectedFor('pk', wt));
   return commit;
 }
@@ -1117,6 +1116,48 @@ test('a later claude run in the same repository still commits the agent\'s .curs
   assert.deepEqual(await o._engineConfigState(wt), { owned: [], forced: ['.cursor/mcp.json'] });
   await teardownCommit(o, wt);
   assert.ok(tree(wt, 'HEAD').includes('.cursor/mcp.json'));
+});
+
+test('an agent\'s .cursor file does not fail the commit where git never takes it from here, behind a link or in a submodule, and is committed outside a sparse checkout, or when it is a link that leads nowhere', async () => {
+  const write = (wt) => writeFileSync(join(wt, '.cursor', 'mcp.json'), AGENT_MCP);
+  for (const [name, put, taken = false, make = write] of [
+    ['a link that leads nowhere', (wt) => mkdirSync(join(wt, '.cursor')), true, (wt) => symlinkSync('not-there.json', join(wt, '.cursor', 'mcp.json'))],
+    ['a sparse checkout', (wt) => { git(wt, ['sparse-checkout', 'set', '--cone', 'src']); mkdirSync(join(wt, '.cursor')); }, true],
+    ['a link', (wt) => { mkdirSync(join(wt, 'shared')); symlinkSync('shared', join(wt, '.cursor'), 'junction'); }],
+    ['a submodule', (wt) => {
+      git(wt, ['update-index', '--add', '--cacheinfo', `160000,${git(wt, ['rev-parse', 'HEAD']).trim()},.cursor`]);
+      git(wt, ['commit', '-qm', 'sub']);
+      mkdirSync(join(wt, '.cursor'));
+    }],
+  ]) {
+    const { repo, wt } = linkedWorktree();
+    put(wt);
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '/.cursor/mcp.json\n');
+    make(wt);
+    writeFileSync(join(wt, 'a.txt'), 'agent work\n');
+    const commit = await teardownCommit(harnessOn(wt), wt);
+    assert.deepEqual([commit.ok, commit.committed], [true, true], `${name}: ${JSON.stringify(commit)}`);
+    assert.deepEqual(['a.txt', '.cursor/mcp.json'].map((f) => tree(wt, 'HEAD').includes(f)), [true, taken], name);
+  }
+});
+
+test('a teardown that commits nothing says so when git may not open a folder of the checkout', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  for (const [name, ignore, put] of [
+    ['the tree looks clean', null, () => {}],
+    ['only what Worca wrote is new', '!.cursor/cli.json\n', (wt) => writeCursorProjectFiles(wt, { '.cursor/cli.json': CLI })],
+    ['the steps of the run do not change the project', null, (_wt, o) => { o.state.stepper = { graph: { nodes: [{ id: 'a', kind: 'agent', writesProject: false }] } }; }],
+  ]) {
+    const { wt } = linkedWorktree({ ignore });
+    const o = harnessOn(wt);
+    put(wt, o);
+    const shut = join(wt, 'shut');
+    mkdirSync(shut);
+    chmodSync(shut, 0o000);
+    try {
+      const { ok, committed, unseen } = await teardownCommit(o, wt);
+      assert.deepEqual([ok, committed, unseen], [true, false, true], name);
+    } finally { chmodSync(shut, 0o755); }
+  }
 });
 
 test('the diffs: staging and liveDiff list the agent\'s .cursor file, never worca\'s', async () => {
@@ -1255,6 +1296,65 @@ test('an Antigravity run registers .agents/mcp_config.json; teardown commits the
   assert.equal(commit.committed, true, JSON.stringify(commit));
   assert.ok(!tree(wt, 'HEAD').includes('.agents/mcp_config.json'), 'worca\'s file stays out');
   assert.ok(!existsSync(join(wt, '.agents', 'mcp_config.json')), 'and is removed');
+});
+
+test('worca\'s config an agent changed while another step ended is worca\'s again after the step: nothing of it is committed, and the next step gets its servers', async () => {
+  for (const [engine, rel] of [['cursor', '.cursor/mcp.json'], ['gemini', '.agents/mcp_config.json']]) {
+    const { wt, base } = linkedWorktree();
+    const o = harnessOn(wt, { engine, base });
+    await o._registerEngineConfig();
+    const inDiff = () => git(wt, ['diff', '--name-only', base]).split('\n').includes(rel);
+    writeProjectFiles(engine, wt, { [rel]: MCP });
+    writeFileSync(join(wt, rel), '{"mcpServers":{"w":{"command":"x"},"agent":{"command":"y"}}}\n');
+    await o._stageWorkingTree({ ignoreAbort: true });
+    assert.equal(inDiff(), true, `${engine}: the step that ended put the changed file into the index`);
+    assert.deepEqual(restoreProjectFiles(engine, wt, { [rel]: MCP }), [rel]);
+    assert.equal(readFileSync(join(wt, rel), 'utf8'), MCP);
+    assert.equal(inDiff(), false, `${engine}: the diff`);
+    // An agent's own file that worca staged, moved away as the refusal says.
+    rmSync(join(wt, rel)); writeFileSync(join(wt, rel), AGENT_MCP);
+    await o._stageWorkingTree({ ignoreAbort: true });
+    rmSync(join(wt, rel));
+    writeProjectFiles(engine, wt, { [rel]: AGENT_MCP });
+    writeFileSync(join(wt, 'a.txt'), 'agent work\n');
+    git(wt, ['add', '-A']);
+    assert.deepEqual(git(wt, ['diff', '--cached', '--name-only']).trim(), 'a.txt', `${engine}: an agent that stages everything`);
+    assert.equal((await teardownCommit(o, wt)).committed, true);
+    assert.deepEqual(tree(wt, 'HEAD'), ['a.txt', 'seed.txt'], engine);
+  }
+});
+
+test('worca\'s staging does not make its config the project\'s in a folder of a repository either; an empty file the project has there is its own, also while it is deleted', () => {
+  const { wt } = linkedWorktree();
+  const cwd = join(wt, 'app'); const file = join(cwd, '.cursor', 'mcp.json');
+  mkdirSync(cwd);
+  writeProjectFiles('cursor', cwd, { '.cursor/mcp.json': MCP });
+  writeFileSync(file, AGENT_MCP);
+  git(cwd, ['add', '-N', '-f', '.cursor/mcp.json']);
+  assert.deepEqual(restoreProjectFiles('cursor', cwd, { '.cursor/mcp.json': MCP }), ['.cursor/mcp.json']);
+  assert.equal(readFileSync(file, 'utf8'), MCP);
+  assert.equal(git(cwd, ['ls-files', '.cursor']), '');
+  writeFileSync(file, ''); git(cwd, ['add', '-f', '.cursor/mcp.json']); git(cwd, ['commit', '-qm', 'the project has one']); rmSync(file);
+  assert.throws(() => writeProjectFiles('cursor', cwd, { '.cursor/mcp.json': MCP }), /the checkout tracks \.cursor\/mcp\.json/);
+  assert.equal(existsSync(file), false);
+});
+
+test('worca\'s config an agent changed, or emptied, and added to git itself stays, and the refusal names the command that takes it out', async () => {
+  for (const left of [AGENT_MCP, '']) {
+    const { wt } = linkedWorktree();
+    const file = join(wt, '.cursor', 'mcp.json');
+    writeProjectFiles('cursor', wt, { '.cursor/mcp.json': MCP });
+    writeFileSync(file, left);
+    git(wt, ['add', '-f', '.cursor/mcp.json']);
+    let refusal = '';
+    try { restoreProjectFiles('cursor', wt, { '.cursor/mcp.json': MCP }); } catch (err) { refusal = err.message; }
+    assert.equal(readFileSync(file, 'utf8'), left);
+    const [, command, where] = /tracks \.cursor\/mcp\.json;.*`git ([^`]+)` in (.+) takes it out again/.exec(refusal) ?? [];
+    assert.equal(where, wt, refusal);
+    git(where, command.split(' '));
+    writeProjectFiles('cursor', wt, { '.cursor/mcp.json': MCP });
+    assert.equal(readFileSync(file, 'utf8'), MCP);
+  }
 });
 
 test('a resume that switched an Antigravity run to Claude still registers the earlier segment\'s file; an agent\'s own one is never worca\'s', async () => {

@@ -4,6 +4,7 @@
 // closed connection stopping the zip and the print.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import express from 'express';
 import { useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
+import { leaveWhileOpening } from './helpers/early-leave.mjs';
 import { exportApp, PLAN, SHELL, seedDone } from './helpers/design-export-seed.mjs';
 import { assembleDesign, BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
 import { ExportRefusal, zipDist } from '../src/core/design/export.mjs';
@@ -441,6 +443,20 @@ test('mp4: status, stop and the file each go to the design\'s own job', async ()
   const stopped = await fetch(mp4Url(port, d.id), { method: 'DELETE' });
   assert.deepEqual([stopped.status, await stopped.json()], [200, { state: 'none' }]);
   assert.deepEqual(calls, [['status', d.id], ['file', d.id, 'k1'], ['file', d.id, 'other'], ['file', d.id, undefined], ['stop', d.id]]);
+});
+test('a person who leaves while a picture or a video opens leaves no open file behind', async () => {
+  const d = await seedFilm();
+  const kept = join(mkdtempSync(join(home, 'film-')), 'film.mp4');
+  writeFileSync(kept, 'MP4 BYTES');
+  writeFileSync(thumbFile(d.id), 'PNG');
+  const srv = exportApp({ films: fakeFilms({ file: () => ({ path: kept, bytes: 9, name: 'clay-day.mp4' }) }).films }).listen(0, '127.0.0.1');
+  servers.push(srv);
+  await once(srv, 'listening');
+  const left = [];
+  for (const [path, file] of [[`/api/design/${d.id}/export/mp4/file?key=k1`, kept], [`/api/design/${d.id}/thumb`, thumbFile(d.id)]]) {
+    left.push(await leaveWhileOpening(srv, path, (f) => f === file));
+  }
+  assert.deepEqual(left, [{ opened: 1, leftOpen: 0 }, { opened: 1, leftOpen: 0 }]);
 });
 test('mp4: the new routes sit behind the gate and the design\'s owner check', async () => {
   const d = await seedFilm(); const { films, calls } = fakeFilms(); const { port } = await listen({ films });

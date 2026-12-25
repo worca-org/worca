@@ -187,8 +187,7 @@ export function blockedPluginFindings(homes) {
  * Marketplace URLs a policy asks for that this machine has neither added nor deliberately
  * removed (marketplaces.json `policySeeded` remembers what policy added, design §6).
  */
-export function marketplaceSeedCandidates(homes) {
-  const state = readMarketplaces();
+export function marketplaceSeedCandidates(homes, state = readMarketplaces()) {
   const seeded = new Set(Array.isArray(state.policySeeded) ? state.policySeeded : []);
   const present = new Set(Object.values(state.marketplaces).map((m) => m.url));
   const out = new Map();
@@ -210,8 +209,10 @@ export function marketplaceSeedCandidates(homes) {
  * one unreachable marketplace never blocks the others. `add` is injectable for tests.
  */
 export async function seedPolicyMarketplaces(homes, { add = addMarketplace } = {}) {
+  if (!homes?.length) return [];
   const results = [];
-  for (const c of marketplaceSeedCandidates(homes)) {
+  // Read strictly: a list that cannot be read would bring back every marketplace a person has removed.
+  for (const c of marketplaceSeedCandidates(homes, readMarketplaces({ toChange: true }))) {
     let entry = null; let error = null;
     try { entry = await add(c.url); }
     catch (err) {
@@ -219,7 +220,7 @@ export async function seedPolicyMarketplaces(homes, { add = addMarketplace } = {
       if (err?.code === 'GIT_MISSING') { results.push({ url: c.url, homes: c.homes, added: false, error: err.message }); continue; }
       if (err?.code === 'EXISTS') entry = readMarketplaces().marketplaces[marketplaceId(c.url)] || null; else error = String(err?.message || err);
     }
-    const state = readMarketplaces();
+    const state = readMarketplaces({ toChange: true });
     const seeded = new Set(Array.isArray(state.policySeeded) ? state.policySeeded : []);
     seeded.add(c.url);
     writeMarketplaces({ ...state, policySeeded: [...seeded] });

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createDock, TOKENS, HIDDEN, COLLAPSED_KEY } from '../tools/kit/dock.mjs';
+import { createDock, TOKENS, COLLAPSED_KEY } from '../tools/kit/dock.mjs';
 
 const tick = () => new Promise((r) => setImmediate(r));
 

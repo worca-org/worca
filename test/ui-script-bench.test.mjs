@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
   renderBench, renderBenchResult, collectBenchRequest, collectCase, createBenchController,
-  caseListFor, caseIdFrom, SCRATCH_LABEL, EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME,
+  caseListFor, caseIdFrom, MAX_CASES, MAX_CASE_NAME,
 } from '../ui/public/script-bench-view.mjs';
+import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const win = new JSDOM('<!doctype html><body></body>').window;
@@ -600,6 +601,204 @@ test('a rename or a delete of ANOTHER case leaves the Setup column exactly as it
   assert.ok(b.root.querySelector('.bench-case-row[data-case-id="c_failing"] .bench-case').classList.contains('on'),
     'the selection is re-applied to the freshly painted rows');
   b.cleanup();
+});
+
+test('a case write that answers late leaves what was typed meanwhile: the Setup of another case, its edited mark, a name in its row', async () => {
+  const slow = (first = {}) => {
+    const two = { ...DATA, cases: [{ ...CASE, ...first }, { ...CASE, id: 'c_other', name: 'other', inputs: { plan: { text: '# Other\n' } } }] };
+    const [writeCases, release] = held((key, cases) => ({ ok: true, status: 200, data: { cases } }));
+    const b = mountBench(two, { api: { writeCases } });
+    return { b, row: (id) => b.root.querySelector(`.bench-case-row[data-case-id="${id}"]`), land: async () => { release(); await flush(8); } };
+  };
+  const typeIn = (node, value) => { node.value = value; node.dispatchEvent(new win.Event('input', { bubbles: true })); };
+  await checkRows([
+    ['Save as case', '.bench-save-case', (b) => { b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new'; }],
+    ['Update case', '.bench-case-update', () => {}],
+  ].map(([name, press, first]) => ({ name, run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    first(b);
+    b.root.querySelector(press).click();
+    row('c_other').querySelector('.bench-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED BY HAND');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED BY HAND');
+    assert.ok(row('c_other').querySelector('.bench-case').classList.contains('on'), 'the case the person picked stays picked');
+    assert.equal(row('c_other').dataset.edited, 'true', 'and Run still sends what is on screen');
+    b.cleanup();
+  } })).concat({ name: 'Rename', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('.bench-case-update').click();
+    row('c_other').querySelector('.bench-case-rename').click();
+    const box = b.root.querySelector('.bench-case-rename-input');
+    box.value = 'half a na';
+    box.setSelectionRange(3, 3);
+    await land();
+    const now = row('c_other').querySelector('.bench-case-rename-input');
+    assert.ok(now && now !== box, 'the row was painted anew and the name is still being typed');
+    assert.deepEqual([now.value, now.selectionStart, doc.activeElement === now], ['half a na', 3, true]);
+    now.value = 'half a name';
+    now.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush(8);
+    assert.equal(row('c_other').querySelector('.bench-case-name').textContent, 'half a name');
+    b.cleanup();
+  } }, { name: 'Save as case, then typing in the same Setup', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    b.root.querySelector('.bench-save-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED AFTER SAVE');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED AFTER SAVE');
+    assert.equal(b.root.querySelectorAll('.bench-case-row').length, 3, 'the case was saved');
+    b.cleanup();
+  } }, { name: 'Update case, then typing in the same Setup', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('.bench-case-update').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED AFTER UPDATE');
+    await land();
+    assert.equal(row('c_failing').dataset.edited, 'true', 'Run sends what is on screen, not the stored case');
+    b.cleanup();
+  } }, { name: 'Delete, then typing in the same Setup', run: async () => {
+    const { b, row, land } = slow({ id: 'old-one', name: 'Old one' });
+    row('old-one').querySelector('.bench-case').click();
+    row('old-one').querySelector('.bench-case-delete').click();
+    await flush();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED AFTER DELETE');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED AFTER DELETE');
+    assert.equal(b.root.querySelector('.bench-case-update'), null, 'there is no case left to update');
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'Old one';
+    b.root.querySelector('.bench-save-case').click();
+    await flush(8);
+    assert.deepEqual([row('old-one').querySelector('.bench-case').classList.contains('on'), row('old-one').dataset.edited], [true, undefined], 'saved under the old name it is a new case, with nothing unsaved');
+    b.cleanup();
+  } }, { name: 'Update case, another case and back', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-case-update').click();
+    row('c_other').querySelector('.bench-case').click();
+    row('c_failing').querySelector('.bench-case').click();
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT', 'the Setup shows the case as it is stored now');
+    assert.equal(row('c_failing').dataset.edited, undefined);
+    b.cleanup();
+  } }, { name: 'Update case, another case and back, then typing in one field: Update sends the rest as it was saved', run: async () => {
+    const { b, row, land } = slow({ inputs: { plan: { text: '# Old\n' } } });
+    row('c_failing').querySelector('.bench-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-case-update').click();
+    row('c_other').querySelector('.bench-case').click();
+    row('c_failing').querySelector('.bench-case').click();
+    assert.notEqual(b.root.querySelector('[data-field="in:plan:text"]').value, '# Old\n', 'the list still holds the case before the write: it is not shown');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT');
+    b.cleanup();
+  } }, { name: 'Rename of the case in the Setup, then Update: the old name does not come back, a typed one stays', run: async () => {
+    const { b, row, land } = slow();
+    const name = () => b.root.querySelector('[data-field="bench:caseName"]');
+    const rename = async (to) => {
+      row('c_failing').querySelector('.bench-case-rename').click();
+      const box = b.root.querySelector('.bench-case-rename-input');
+      box.value = to;
+      box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await land();
+    };
+    row('c_failing').querySelector('.bench-case').click();
+    await rename('renamed');
+    b.root.querySelector('.bench-case-update').click();
+    await flush(8);
+    assert.deepEqual([name().value, row('c_failing').querySelector('.bench-case-name').textContent], ['renamed', 'renamed']);
+    typeIn(name(), 'typed here');
+    await rename('renamed again');
+    assert.equal(name().value, 'typed here');
+    b.cleanup();
+  } }, ...[['once', ['renamed']], ['twice', ['renamed', 'renamed again']]].map(([times, names]) => ({ name: `Rename of the case in the Setup (${times}), then Update before the answer: the last name stays`, run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    for (const to of names) {
+      row('c_failing').querySelector('.bench-case-rename').click();
+      const box = b.root.querySelector('.bench-case-rename-input');
+      box.value = to;
+      box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    b.root.querySelector('.bench-case-update').click();
+    await land();
+    assert.deepEqual([b.root.querySelector('[data-field="bench:caseName"]').value, row('c_failing').querySelector('.bench-case-name').textContent], [names.at(-1), names.at(-1)]);
+    b.cleanup();
+  } })), { name: 'Save as case, then Delete of another one', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-save-case').click();
+    row('c_other').querySelector('.bench-case-delete').click();
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on')?.closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'brand new');
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT');
+    b.cleanup();
+  } }, { name: 'Delete, then Update case of the same one', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    row('c_failing').querySelector('.bench-case-delete').click();
+    await flush();
+    b.root.querySelector('.bench-case-update').click();
+    await land();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'NEW TEXT');
+    row('c_other').querySelector('.bench-case-rename').click();
+    const box = b.root.querySelector('.bench-case-rename-input');
+    box.value = 'renamed';
+    box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush(8);
+    assert.equal(row('c_other').querySelector('.bench-case-name').textContent, 'renamed');
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'NEW TEXT');
+    assert.equal(row('c_failing'), null, 'and it stays deleted');
+    b.cleanup();
+  } }, { name: 'Update case, then Use result', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('.bench-run').click();
+    await flush();
+    b.ctl.onFrame({ type: 'scriptbench-done', benchId: 'bench_1', result: { ...RESULT, status: 'clean', fired: ['log'], expect: null } });
+    await flush();
+    const verdict = () => b.root.querySelector('[data-field="expect:verdict"]').value;
+    assert.notEqual(verdict(), 'clean');
+    b.root.querySelector('.bench-case-update').click();
+    b.root.querySelector('.bench-expect-from-result').click();
+    await land();
+    assert.equal(verdict(), 'clean');
+    b.cleanup();
+  } }, { name: 'Save as case, then Delete of the picked one', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-save-case').click();
+    row('c_failing').querySelector('.bench-case-delete').click();
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on')?.closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'brand new');
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT');
+    b.cleanup();
+  } }, { name: 'two Save as case in a row', run: async () => {
+    const { b, land } = slow();
+    const name = b.root.querySelector('[data-field="bench:caseName"]');
+    for (const n of ['first one', 'second one']) { name.value = n; b.root.querySelector('.bench-save-case').click(); }
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on').closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'second one');
+    b.cleanup();
+  } }, { name: 'Save as case, then typing a name in another row', run: async () => {
+    const { b, row, land } = slow();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    b.root.querySelector('.bench-save-case').click();
+    row('c_other').querySelector('.bench-case-rename').click();
+    typeIn(b.root.querySelector('.bench-case-rename-input'), 'half a na');
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on')?.closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'brand new', 'the Setup was not touched: the new case is picked');
+    b.cleanup();
+  } }));
 });
 
 test('two case writes at once: the second waits and rebases on the first`s list', async () => {

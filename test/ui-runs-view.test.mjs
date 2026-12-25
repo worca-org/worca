@@ -10,6 +10,8 @@ import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { waitFor } from './helpers/wait.mjs';
+import { clockTime } from '../src/shared/format.mjs';
+import { rowTime } from '../ui/public/runs-list.mjs';
 import { auditRunsLayout } from '../tools/runs-layout-audit.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -62,7 +64,7 @@ async function pickView(window, doc, label) {
 // `onGroupCall` sees each POST / DELETE on /api/run-groups* (logged in `groupPosts`); `bulk(body)` answers
 // POST /api/runs/bulk (bodies logged in `posts`).
 function server({ projects = [{ name: 'proj', path: PROJECT, exists: true }], history = HIST, archived = [ARCH], chains = [],
-  runGroups = [], onGroupCall = () => {}, bulk = () => ({ ok: true, done: [], cancelled: [], skipped: [] }), tickets = [], labels = [] } = {}) {
+  runGroups = [], onGroupCall = () => {}, bulk = () => ({ ok: true, done: [], cancelled: [], skipped: [] }), tickets = [], labels = [], labelsFail = () => false, archState = {} } = {}) {
   const posts = [];
   const groupPosts = [];
   const schedCalls = [];
@@ -77,8 +79,10 @@ function server({ projects = [{ name: 'proj', path: PROJECT, exists: true }], hi
     if (s.endsWith('/api/labels')) return ok({ labels });
     if (s.endsWith('/api/runs/bulk/labels') && method === 'POST') {
       labelPosts.push(body);
+      if (labelsFail(body)) return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'disk full' }) });
       return ok({ runs: body.pipelineIds.map((id) => ({ id, labels: body.add || [], changed: true })), missing: [] });
     }
+    if (/\/api\/runs\/[^/]+\/tags$/.test(s) && method === 'PUT') return ok({ tags: body.remove ? [] : [body.set], changed: true });
     if (s.endsWith('/api/history/pr') && method === 'POST') { prToken = body && body.token; return ok({}); }
     if (s.includes('/api/run-groups') && method !== 'GET') { groupPosts.push({ method, url: s, body }); return ok(onGroupCall({ method, url: s, body }) || { ok: true }); }
     if (s.endsWith('/api/run-groups')) return ok({ groups: runGroups });
@@ -89,9 +93,10 @@ function server({ projects = [{ name: 'proj', path: PROJECT, exists: true }], hi
     if (s.endsWith('/api/history')) return Promise.resolve(typeof history === 'function' ? history() : history).then((pipelines) => ok({ pipelines, ghAvailable: true }));
     // The detail itself only: a looser match would answer its /log, /diff and /comments with a state body.
     if (/\/api\/history\/[^/]+\/aaaa000[12]$/.test(s)) return ok({ state: { title: 'Merged thing', status: 'done', steps: [], stepper: null } });
+    if (/\/api\/history\/[^/]+\/llll0001$/.test(s)) return ok({ state: { title: 'Labelled thing', status: 'done', steps: [], stepper: null, tags: ['client:acme'] } });
     if (/\/api\/history\/[^/]+\/p-roll\d$/.test(s)) return ok({ state: { title: 'Tokens', status: 'done', steps: [], stepper: null } });
     // An archived run's detail: the stamp is what flips the header to Restore.
-    if (/\/api\/history\/[^/]+\/cccc0009$/.test(s)) return ok({ state: { title: 'Archived thing', status: 'done', steps: [], stepper: null, archivedAt: ARCH.archivedAt } });
+    if (/\/api\/history\/[^/]+\/cccc0009$/.test(s)) return ok({ state: { title: 'Archived thing', status: 'done', steps: [], stepper: null, archivedAt: ARCH.archivedAt, ...archState } });
     if (s.includes('/api/runs/cccc0009/restore')) return ok({ ok: true, id: 'cccc0009', restored: true, warnings: [] });
     if (s.includes('/api/workspaces')) return ok({ workspaces: [] });
     if (s.includes('/api/schedules/') && method !== 'GET') { schedCalls.push({ method, url: s }); return ok({ status: 'queued' }); }
@@ -420,7 +425,7 @@ test('Show = Archived fetches the archived feed only when picked, and lists its 
   const titles = () => [...doc.querySelectorAll('#runs-list .runs-row-title')].map((n) => n.textContent);
   assert.deepEqual(titles(), ['Archived thing']);
   const row = rowEl(doc, '[data-pipeline-id="cccc0009"]');
-  assert.equal(row.querySelector('.runs-row-sub').textContent, 'Archived · Sep 1', 'the word says where the run lives');
+  assert.equal(row.querySelector('.runs-row-sub').textContent, `Archived · ${rowTime(ARCH.mtime)}`, 'the word says where the run lives');   // on the reader's own day
   assert.equal(doc.querySelector('#runs-view-chip .runs-view-chip-t').textContent, 'Archived · 1 run');
   await pickView(window, doc, 'All');
   assert.deepEqual(titles().sort(), ['Merged thing', 'Stopped thing'],
@@ -451,11 +456,28 @@ test('an archived run’s detail offers Restore, not Archive, and hides Resume a
   assert.equal(doc.querySelector('#hist-detail .hd-resume-split').hidden, true, 'no resume either');
   click(window, restoreBtn); await settle(window);
   assert.equal(doc.getElementById('confirm-title').textContent, 'Restore this run?');
+  assert.ok(!doc.getElementById('confirm-modal').textContent.includes('was at'), 'nothing is said of a branch that the archive did not delete');
   click(window, doc.getElementById('confirm-ok')); await settle(window);
   assert.deepEqual(posts, [{ url: `/api/runs/cccc0009/restore?projectKey=${KEY}`, method: 'POST' }],
     'the restore posts the runScopeQuery-scoped URL');
   assert.equal(window.location.hash, '#runs', 'back to the Runs list');
   assert.ok(doc.getElementById('confirm-modal').classList.contains('hidden'), 'the modal is down');
+});
+
+test('Restore of an archived run names each local branch that the archive deleted and the commit it was at', async () => {
+  const [one, two] = ['1', '2'].map((c) => c.repeat(40));
+  const br = (tip, more) => ({ source: 'main', feature: 'worca-cc/arch', archiveBranch: { tip, ...more } });
+  for (const [archState, says] of [
+    [{ branch: br(one, { gone: true }) }, [one]],
+    [{ branch: br(one) }, []],   // it stayed
+    [{ branch: br(one, { deleting: true }) }, [one]],   // Worca stopped while it was deleting it
+    [{ target: 'workspace', branch: br(one, { gone: true }), branches: { a: br(one, { gone: true }), b: br(two, { gone: true }), c: br(one) } }, [one, two]],
+  ]) {
+    const { window, doc } = await boot({ hash: `history/${KEY}/cccc0009`, archState });
+    await settle(window);
+    click(window, doc.querySelector('#hist-detail .hd-restore')); await settle(window);
+    assert.deepEqual([...doc.getElementById('confirm-modal').textContent.matchAll(/The local branch worca-cc\/arch was at (\w+)\./g)].map((m) => m[1]), says);
+  }
 });
 
 test('pipelines-changed refreshes a loaded Archived feed, and a reload that meets a fetch still out queues one more', async () => {
@@ -930,6 +952,18 @@ test('Delete (Advanced): one confirm naming what goes and what stays', async () 
   assert.match(modal.textContent, /Keeps remote branches, pull requests and their cost in Statistics/);
   await confirmWith(false);
   assert.equal(posts.length, 0, 'cancel posts nothing');
+});
+
+test('Archive: after a no to the second question nothing is ticked any more', async () => {
+  const { window, doc, posts, confirmWith } = await boot({ bulk: ({ targets }) => ({ ok: true, action: 'archive', done: [], cancelled: [],
+    skipped: targets.map((t) => ({ id: t.pipelineId, title: 'Merged thing', reason: 'it has uncommitted changes in /r/x', lost: ['uncommitted'] })) }) });
+  go(window, 'runs'); await settle(window);
+  tick(window, itemOf(doc, '[data-pipeline-id="aaaa0001"]').querySelector('.runs-check')); await settle(window);
+  click(window, doc.querySelector('#runs-bulk [data-bulk="archive"]')); await settle(window, 8);
+  assert.match(doc.getElementById('confirm-modal').textContent, /Archive 1 run\?.*Merged thing: it has uncommitted changes in \/r\/x/s);
+  assert.equal(doc.querySelectorAll('#runs-list .runs-item.is-checked').length, 1, 'it stays ticked while the question is open');
+  await confirmWith(false);
+  assert.deepEqual([posts.length, doc.getElementById('runs-bulk').hidden, doc.querySelectorAll('#runs-list .runs-item.is-checked').length], [1, true, 0]);
 });
 
 // #1566: the Runs page must not reopen a run that a bulk Archive / Delete (or another tab, or the CLI) removed.
@@ -1417,8 +1451,33 @@ test('run labels: the bar\'s Label picker shows a dash for a label some runs car
   assert.equal(labelPosts.length, 1);
   assert.deepEqual({ ...labelPosts[0], pipelineIds: [...labelPosts[0].pipelineIds].sort() }, { pipelineIds: ['llll0001', 'llll0002', 'llll0003'], add: ['hotfix'] });
   assert.equal(doc.querySelectorAll('.label-picker').length, 1, 'the picker stays open across toggles');
+  assert.equal(itemOf(doc, '[data-pipeline-id="llll0003"]').querySelectorAll('.runs-row-labels .label-chip').length, 1, 'the row that lacked it shows it');
   click(window, btn); await settle(window);
   assert.equal(doc.querySelectorAll('.label-picker').length, 0, 'its button closes it');
+});
+
+test('run labels: a ticked group with more runs than one request takes is tagged in parts, and a part that fails says how many are not', async () => {
+  const members = Array.from({ length: 502 }, (_, i) => ({ position: i + 1, title: `Run ${i}`, pipelineId: `p-l${i}`, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null }));
+  const { window, doc, recv, labelPosts } = await boot({ history: [LABELLED([], { id: 'p-l0' })], runGroups: [{ ...RUN_GROUP, members }], labels: [{ label: 'hotfix', count: 2 }], labelsFail: (b) => !!b.remove && b.pipelineIds.length < 500 });
+  labelsHello(recv);
+  go(window, 'runs'); await settle(window);
+  tick(window, groupItem(doc, `chain:${RUN_GROUP.id}`).querySelector(':scope > .runs-pick .runs-check')); await settle(window);
+  const btn = doc.querySelector('#runs-bulk [data-bulk="label"]');
+  click(window, btn); await settle(window, 8);
+  const set = async (on) => {
+    const box = doc.querySelector('.label-picker .lp-row[data-label="hotfix"] .lp-check');
+    box.checked = on;
+    box.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settle(window, 12);
+  };
+  await set(true);
+  assert.deepEqual(labelPosts.map((b) => [b.pipelineIds.length, b.add]), [[500, ['hotfix']], [2, ['hotfix']]]);
+  await set(false);
+  assert.deepEqual(labelPosts.slice(2).map((b) => [b.pipelineIds.length, b.remove]), [[500, ['hotfix']], [2, ['hotfix']]]);
+  const toast = [...doc.querySelectorAll('#toasts .toast')].at(-1);
+  assert.deepEqual([toast.querySelector('.tt').textContent, toast.querySelector('.td').textContent],
+    ['Could not tag the other 2 selected runs', 'disk full. Look at the list, then try again.']);
+  click(window, btn); await settle(window);   // closes the picker
 });
 
 test('run labels: search offers "Runs tagged hotfix" (and label:hotfix); it keeps matching rows; its chip × clears it; no Label button', async () => {
@@ -2181,7 +2240,7 @@ test('a group row is drawn again when only its line changes: the time of a run b
   const { window, doc, recv } = await boot({ runGroups: [done], history: [{ ...HIST[0], id: 'p-live', pr: null, startedAt, finishedAt: startedAt, mtime: Date.now() }] });
   go(window, 'runs'); await settle(window);
   const line = () => groupItem(doc, `chain:${RUN_GROUP.id}`).querySelector(':scope > a.runs-row .runs-row-sub').textContent;
-  assert.match(line(), /^1 run done · Ready to ship · \d\d:\d\d$/, 'finished today: the line ends with the time');
+  assert.equal(line(), `1 run done · Ready to ship · ${clockTime(startedAt)}`, 'finished today: the line ends with the time');
   const now = Date.now();
   restoreAfter(t, Date, 'now');
   Date.now = () => now + 2 * 86_400_000;
@@ -2240,4 +2299,19 @@ test('View › Tags opens the grouped filter; ticking a key narrows the rows; th
   await settle(window, 4);
   assert.equal(rows().length, 3);
   assert.equal(doc.getElementById('runs-label-filter').hidden, true);
+});
+
+test('a tag taken off a saved run on its page: the list filtered by that tag lets the run go at once', async () => {
+  const { window, doc } = await boot({ history: [LABELLED([], { tags: ['client:acme'] }), LABELLED([], { id: 'llll0002', tags: ['client:acme'] })] });
+  go(window, 'runs'); await settle(window);
+  await pickView(window, doc, 'Tags');
+  await settle(window, 8);
+  tick(window, doc.querySelector('.tag-picker.tag-filter .tg-head[data-key="client"] .lp-check'));
+  await settle(window, 4);
+  const rows = () => [...doc.querySelectorAll('#runs-list a.runs-row')].map((r) => r.dataset.pipelineId).filter(Boolean).sort();
+  assert.deepEqual(rows(), ['llll0001', 'llll0002']);
+  go(window, `history/${KEY}/llll0001`); await settle(window, 8);
+  click(window, doc.querySelector('#hist-detail .tag-line-btn')); await settle(window, 8);
+  click(window, doc.querySelector('.tag-picker .tg-val[data-key="client"][data-value="acme"]')); await settle(window, 8);
+  assert.deepEqual(rows(), ['llll0002']);
 });

@@ -5,7 +5,7 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
-import { rmSync, existsSync } from 'node:fs';
+import { rmSync, existsSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { seedQuickFix } from './helpers/engines.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
+import { memoryWriteKey } from '../src/core/run-memory.mjs';
 import { memoryRoot, writeMemory, GLOBAL_SCOPE, projectScope } from '../src/core/memory-store.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { buildSettingsPayload, buildClaudeArgs } from '../src/core/engines/claude.mjs';
@@ -22,7 +23,7 @@ import {
   memoryUsageRoot, memoryUsageHookEntry, noteOfMemoryRel, noteOfReadMemory, createUsageTally, drainMemoryLoads,
   recordMemoryUsage, memoryLoadLogPath, MEMORY_LOADS_DIR,
 } from '../src/core/memory-usage.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome; const prevEnv = {};
@@ -231,4 +232,22 @@ test('a defragment run records nothing: no hook, no reads, no edits, its hook fi
   assert.equal(log, null);
   assert.equal(existsSync(memoryUsageRoot()), false);
   assert.deepEqual(await readdir(join(orch.getState().pipelineDir, MEMORY_LOADS_DIR)), []);
+});
+
+test('a tool that reports a memory note as the disk has it names the note, also when the Worca home was typed in another spelling', RESPELLED, () => {
+  const { disk, typed } = respelledTmpDir('worca-usage-typed-');
+  for (const { how, path: home } of typed) for (const said of [disk, home]) {
+    const host = { runCwd: home, memory: { mount: join(home, 'Memory'), rules: join(home, 'Rules'), dirs: [{ rel: 'project' }] } };
+    assert.deepEqual(memoryWriteKey(host, join(said, 'Memory', 'project', 'a.md')), { id: 'memory:project/a.md', where: 'memory', rel: 'project/a.md', scope: 'project', name: 'a' }, how);
+    assert.equal(memoryWriteKey(host, join(said, 'Rules', 'b.md')).where, 'rules', how);
+    for (const p of ['Memory 2/a.md', 'a.md']) assert.equal(memoryWriteKey(host, join(said, ...p.split('/'))), null, how);
+  }
+});
+
+test('a link an agent put in place of the memory folder: a file behind it is no memory note', { skip: process.platform === 'win32' && 'links' }, () => {
+  const [run, out] = [tmpDir('worca-usage-link-'), realpathSync(tmpDir('worca-usage-out-'))];
+  symlinkSync(out, join(run, 'memory'));
+  const host = { runCwd: run, memory: { mount: join(run, 'memory'), rules: null, dirs: [] } };
+  assert.equal(memoryWriteKey(host, join(out, 'a.js')), null);
+  assert.equal(memoryWriteKey(host, join(run, 'memory', 'a.md')).rel, 'a.md', 'by the path the agent was told');
 });

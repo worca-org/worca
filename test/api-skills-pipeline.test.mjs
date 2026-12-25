@@ -24,7 +24,7 @@ const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Conten
 before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

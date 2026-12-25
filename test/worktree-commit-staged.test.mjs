@@ -3,11 +3,13 @@
 // the hook bypass ONLY when asked (detached runs, as at teardown).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, mkdir, rm, chmod } from 'node:fs/promises';
+import { readFile, realpath, rename, symlink, writeFile, mkdir, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createWorktree, commitStagedWork } from '../src/core/worktree.mjs';
+import { createWorktree, commitStagedWork, snapshotWorktreePatch, withUncommittedWork } from '../src/core/worktree.mjs';
+import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { checkRows } from './helpers/rows.mjs';
 
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
@@ -44,6 +46,80 @@ test('nothing to commit is success with committed:false', async () => {
   const { wt } = await worktree();
   assert.deepEqual(await commitStagedWork(wt.worktreeDir, { message: 'm', exclude: [MOUNT] }),
     { ok: true, committed: false, sha: null, hooksBypassed: false });
+});
+
+test('a folder that git may not open: the result says that nobody looked into it, also where git status finds other new files first', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await checkRows([['the only change', 0], ['in a new folder with other files', 12]].map(([name, others]) => ({ name, run: async () => {
+    const { wt } = await worktree();
+    const shut = join(wt.worktreeDir, 'data', 'm');
+    await mkdir(shut, { recursive: true });
+    await writeFile(join(shut, 'only-copy.txt'), 'x\n');
+    for (let i = 0; i < others; i++) await writeFile(join(wt.worktreeDir, 'data', `${'abcdefnopqrs'[i]}.txt`), 'x\n');
+    await chmod(shut, 0o000);
+    try {
+      const r = await commitStagedWork(wt.worktreeDir, { message: 'm' });
+      assert.deepEqual([r.ok, r.committed, r.unseen], [true, others > 0, true], JSON.stringify(r));
+    } finally { await chmod(shut, 0o755); }
+  } })));
+});
+
+test('Worca\'s engine config file where git takes no path from here, behind a link or in a submodule, does not stop the commit', async () => {
+  await checkRows([
+    ['a link', async (dir) => { await mkdir(join(dir, 'config')); await rename(join(dir, '.cursor'), join(dir, 'config', 'cursor')); await symlink(join('config', 'cursor'), join(dir, '.cursor'), 'junction'); }],
+    ['a submodule', async (dir) => {
+      const cursor = join(dir, '.cursor');
+      for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'sub']]) assert.equal(git(cursor, args).status, 0);
+      assert.equal(git(dir, ['-c', 'advice.addEmbeddedRepo=false', 'add', '-f', '.cursor']).status, 0);
+    }],
+  ].map(([name, put]) => ({ name, run: async () => {
+    const { wt } = await worktree();
+    writeProjectFiles('cursor', wt.worktreeDir, { '.cursor/cli.json': '{}\n' });
+    await put(wt.worktreeDir);
+    await writeFile(join(wt.worktreeDir, 'work.txt'), 'x\n');
+    const r = await commitStagedWork(wt.worktreeDir, { message: 'm' });
+    assert.deepEqual([r.ok, r.committed], [true, true], JSON.stringify(r));
+    assert.match(git(wt.worktreeDir, ['show', '--name-only', '--format=', 'HEAD']).stdout, /^work\.txt$/m);
+  } })));
+});
+
+test('an agent\'s engine config file that only Worca\'s exclude line hides counts as uncommitted work, and the patch of a Discard has it', async () => {
+  const { wt } = await worktree();
+  const dir = wt.worktreeDir;
+  writeProjectFiles('cursor', dir, { '.cursor/cli.json': '{}\n', '.cursor/mcp.json': '{}\n' });
+  assert.deepEqual(await withUncommittedWork([dir]), [], 'Worca\'s own are no work');
+  await writeFile(join(dir, '.cursor', 'mcp.json'), 'the agent\'s\n');
+  assert.deepEqual(await withUncommittedWork([dir]), [dir]);
+  const out = join(await realpath(created.at(-1)), 'saved.patch');
+  const { ok, file } = await snapshotWorktreePatch(dir, out);
+  assert.deepEqual([ok, file], [true, out]);
+  assert.deepEqual((await readFile(out, 'utf8')).match(/^\+\+\+ .+$/gm), ['+++ b/.cursor/mcp.json']);
+});
+
+test('the patch of a checkout with a folder that git may only list: it names the folder, and no file in there reads as deleted', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const { wt: { worktreeDir: dir } } = await worktree();
+  const shut = join(dir, 'src');
+  await mkdir(shut);
+  await writeFile(join(shut, 'a.txt'), 'as committed\n');
+  for (const args of [['add', '-A'], ['commit', '-qm', 'src']]) git(dir, args);
+  await writeFile(join(dir, 'edit.txt'), 'an edit\n');
+  await chmod(shut, 0o644);
+  try {
+    const out = join(await realpath(created.at(-1)), 'saved.patch');
+    const { ok, leftOut } = await snapshotWorktreePatch(dir, out);
+    assert.deepEqual([ok, leftOut], [true, `src/a.txt: Permission denied. Make it and its folder accessible or delete it in ${dir}, then try again.`]);
+    assert.deepEqual((await readFile(out, 'utf8')).match(/^diff --git .+$/gm), ['diff --git a/edit.txt b/edit.txt']);
+  } finally { await chmod(shut, 0o755); }
+});
+
+test('an engine config file that the project tracks in other letter case is no uncommitted work, unless it is another file or was changed', async () => {
+  const repo = templateRepo('cscase', { branch: 'main', user: true, files: { '.Cursor/mcp.json': '{}\n' } });
+  created.push(repo);
+  await writeFile(join(repo, '.git', 'info', 'exclude'), '/.cursor/mcp.json\n');
+  const { worktreeDir: dir } = await createWorktree({ projectDir: repo, pipelineId: 'cscase', sourceBranch: 'main', featureBranch: 'worca-cc/case' });
+  assert.deepEqual(await withUncommittedWork([dir]), []);
+  await mkdir(join(dir, '.cursor'), { recursive: true });
+  await writeFile(join(dir, '.cursor', 'mcp.json'), 'the agent\'s\n');   // the tracked one, or a second one where the disk tells them apart
+  assert.deepEqual(await withUncommittedWork([dir]), [dir]);
 });
 
 test('a failing hook fails the commit with its message, and only bypassHooks retries without hooks', POSIX, async () => {

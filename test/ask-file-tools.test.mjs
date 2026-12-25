@@ -12,7 +12,8 @@ import { MCP_CONTENT, MCP_MEDIA_MAX_BYTES } from '../src/core/ask/tools.mjs';
 import { createRpcServer } from '../src/core/ask/rpc-server.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'symlinks need privileges on Windows' } : {};
 const T = 'ask_00000001';
@@ -282,4 +283,32 @@ test('a folder swapped for a link after the path was checked hands over nothing'
   assert.match(r.readFile({ path }).text, /IN/);
   const { flips } = await swappedWhileOpened({ folder: join(base, 'root', 'src'), target: join(base, 'vault') }, () => assert.throws(() => r.readFile({ path }), /is a binary file|not/));
   assert.equal(flips, 1);
+});
+
+test('defaultFileDeps: a Worca home typed in another spelling: the chat reads its own files by either path, and nothing else', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('ask-files-typed-');
+  const own = put(join(disk, '.worca-cc', 'ask', T, 'att', 'att_00000001.txt'), 'attached text\n');
+  put(join(disk, '.worca-cc', 'ask', T, 'wt', 'w1', '.env'), 'TOKEN=abc\n');
+  const strays = [put(join(disk, '.worca-cc', 'ask', 'ask_0000beef', 'att', 'a.txt')), put(join(disk, '.worca-cc', 'settings.txt')), put(join(disk, 'beside.txt'))];
+  for (const { how, path } of typed) {
+    await withEnv({ WORCA_HOME: path }, async () => {
+      const { files } = defaultFileDeps({ threadId: T, env: { WORCA_ASK_ENGINE: 'codex' } });
+      const asTyped = (p) => join(path, p.slice(disk.length));
+      for (const p of [own, asTyped(own)]) assert.match(files.readFile({ path: p }).text, /attached text/, `${how}: ${p}`);
+      assert.deepEqual(files.glob({ pattern: '**/*.txt', path: join(path, '.worca-cc', 'ask', T, 'att') }).paths, [own], how);
+      for (const p of strays.flatMap((x) => [x, asTyped(x)])) assert.throws(() => files.readFile({ path: p }), /outside this chat's/, `${how}: ${p}`);
+      assert.throws(() => files.readFile({ path: join(path, '.worca-cc', 'ask', T, 'wt', 'w1', '.env') }), /protected/, how);
+    });
+  }
+});
+
+test('the ~/ rules hold when the home folder is typed in another spelling, or is a link', () => {
+  const { disk, typed } = respelledTmpDir('ask-home-typed-');
+  const key = put(join(disk, '.ssh', 'id_test'), 'PRIVATE\n');
+  const homes = [{ how: 'as on the disk', path: disk }, ...typed];
+  if (process.platform !== 'win32') { const link = join(root, 'home-link'); symlinkSync(disk, link); homes.push({ how: 'a link', path: link }); }
+  for (const { how, path } of homes) {
+    const files = createAskFileReader({ roots: [disk], home: path, redact: (s) => s });
+    assert.throws(() => files.readFile({ path: key }), /protected \(Read\(~\/\.ssh\/\*\*\)\)/, how);
+  }
 });

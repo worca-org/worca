@@ -74,7 +74,7 @@ async function workspaceMemberFacts(row, results, opts = {}) {
     // spawning a doomed rev-list per dead branch would be a regression on big History pages.
     const ev = await memberChangeEvidence(m, { summary: sum, counts: ch ? ch.counts : null, live: out.survived && !!m.source });
     out.diffFrozen = ev.frozen;
-    out.affected = ev.affected === true;   // History's contract stays a plain boolean (app.js headFactsOf reads `!== false`)
+    out.affected = ev.affected === true;   // History's contract stays a plain boolean (run-page/shared-head.mjs headFactsOf reads `!== false`)
     out.added = ev.added | 0;
     out.removed = ev.removed | 0;
     if (opts.withPr) {

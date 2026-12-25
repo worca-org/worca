@@ -1,6 +1,7 @@
 // ui/public/run-presets/run-to-preset.mjs — a run's setup used again: Save as preset, and Run again from the page of a run.
 import { rerunGate, rerunLinkModel } from '../run-rerun.mjs';
 import { notify } from '../feedback.mjs';
+import { typedSince } from '../modal-guard.mjs';
 import { saveDialogError } from '../run-presets-picker.mjs';
 import { RUN_PRESET_SAVED_NOTE, runPresetErrorText, runPresetRequest, runPresetScopeOptions } from '../run-presets-save.mjs';
 import { mcpApi } from '../page-util.mjs';
@@ -79,12 +80,16 @@ export function createRunToPreset({ deps }) {
       scope = v.scope || 'global';
       error = saveDialogError(name, state.presets.map((p) => p.name));
       if (error) continue;
+      const typed = typedSince(document);
       const r = await mcpApi('POST', `/api/pipelines/${encodeURIComponent(run.id)}/preset`, runPresetRequest(name, scope));
       if (!r.ok) {
         const text = runPresetErrorText(r.status, r.data);
-        if (r.data && r.data.code === 'no-run-setup') {
+        const gone = r.data && r.data.code === 'no-run-setup';
+        if (gone) {
           runSetupKnown.set(run.id, null);
           if (btn) btn.hidden = true;
+        }
+        if (gone || typed()) {   // asking again would replace what is typed in a dialog opened meanwhile
           notify({ tone: 'err', title: 'Could not save the preset', detail: text });
           return;
         }

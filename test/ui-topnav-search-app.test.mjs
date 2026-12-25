@@ -696,28 +696,38 @@ test('the Marketplace page\'s own reads refill the plugin lists: the search open
 // plugin pick needs a Marketplace page that never loaded: test/ui-topnav-search-app-first-load.test.mjs.
 const deferred = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 test('a landing that finishes after the user moved on flashes nothing and opens nothing', async () => {
-  const moveOn = async (ctx, hold, hash) => {
-    ctx.window.location.hash = hash;
+  const TYPING = 'typing in the top search';   // on the same address
+  const moveOn = async (ctx, hold, to) => {
+    if (to === TYPING) {
+      ctx.input.focus();
+      ctx.key(ctx.input, 'a');
+    } else ctx.window.location.hash = to;
     await settle(ctx.window, 8);
     hold.release();
     await settle(ctx.window, 16);
-    assert.equal(ctx.doc.querySelector('.is-found'), null, `nothing flashed after moving to ${hash}`);
+    assert.equal(ctx.doc.querySelector('.is-found'), null, `nothing flashed after ${to}`);
+    if (to === TYPING) assert.equal(ctx.doc.activeElement, ctx.input);
+  };
+  // The Models page draws what it already read at once: an earlier visit that read none of it makes the pick wait.
+  const visit = async (page, answers) => {
+    const { window } = await boot(answers);
+    window.location.hash = page;
+    await settle(window, 8);
   };
   const modelRow = (to) => ({ name: `a model pick, then ${to}`, run: async () => {
     const hold = deferred();
     const holds = {};
+    await visit('#models');
     const ctx = await boot({ arms: MODEL_ARMS, holds });
     holds['/api/models'] = hold.promise;
     await searchPick(ctx, 'my gpt', 'My GPT');
     assert.equal(ctx.window.location.hash, '#models/model/my-gpt');
     await moveOn(ctx, hold, to);
+    if (to === TYPING) assert.ok(ctx.doc.querySelector('#model-panel-host .mdl-side'), 'the model is open all the same');
   } });
   const providerRow = (to) => ({ name: `a provider pick, then ${to}`, run: async () => {
     const hold = deferred();
-    // The Models page draws the providers it already read at once: a read the server refuses makes it forget them.
-    const before = await boot({ down: { '/api/providers': 500 } });
-    before.window.location.hash = '#models/providers';
-    await settle(before.window, 8);
+    await visit('#models/providers', { down: { '/api/providers': 500 } });
     const ctx = await boot({ arms: [['/api/providers', () => ({})]], holds: { '/api/providers': hold.promise } });
     await searchPick(ctx, 'openai key', 'OpenAI-compatible');
     assert.equal(ctx.window.location.hash, '#models/providers/openai');
@@ -743,10 +753,13 @@ test('a landing that finishes after the user moved on flashes nothing and opens 
   await checkRows([
     modelRow('#models'),
     modelRow('#marketplace/model/my-gpt'),
+    modelRow(TYPING),
     providerRow('#models/providers'),
     providerRow('#models/openai'),
+    providerRow(TYPING),
     serverRow('#connectors/servers'),
     serverRow('#models/servers/manual%3Alinear'),
+    serverRow(TYPING),
   ]);
 });
 

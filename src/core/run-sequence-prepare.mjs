@@ -9,7 +9,7 @@ import { basename } from 'node:path';
 import { planForTicket as stagePlan } from './run-plan-start.mjs';
 import { newSequenceId, removeSequenceFiles, sequenceFilesDir, SEQUENCE_LIMITS } from './run-sequences.mjs';
 import { workflowPlanRefusal as planRefusalOf } from '../shared/plan-input.mjs';
-import { isWorkspaceScanWorkflow } from './graph/builtin-workflows.mjs';
+import { capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { validateMemoryScope } from './memory-sync.mjs';
 import { proseHead } from './ask/redact.mjs';
 
@@ -73,7 +73,7 @@ function shapeRefusal(input) {
  * never carries.
  */
 export function firedWorkflowRefusal(workflowId) {
-  if (isWorkspaceScanWorkflow(workflowId)) return 'the workspace scan starts from the Workspaces view';
+  if (capabilitiesOf(workflowId).needsWorkspace) return 'the workspace scan starts from the Workspaces view';
   return validateMemoryScope({ workflowId, memoryScope: null });
 }
 

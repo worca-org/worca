@@ -7,6 +7,7 @@ import { BACKEND_LABELS, selectOsStore, storeTimeoutMs } from './os-store.mjs';
 import { UNLOCK_LINE, VAULT_MESSAGES } from './refs.mjs';
 import { inspectVault, moveVaultAside, vaultFile } from './vault.mjs';
 import { CONTAINER_TEXT, DOCTOR_CONTAINER_LINE, vaultUnavailableHere } from './place.mjs';
+import { capital } from '../../shared/text.mjs';
 import { KEPT_IN_FILES_TEXT, SETTINGS_KEYS_IN_FILE_TEXT } from '../../shared/secret-vault-view.mjs';
 
 /** The status in a container: no OS key store is asked, nothing is read. state `container`, reason `container`. */
@@ -110,7 +111,6 @@ export async function checkOsStore({ home, env } = {}) {
   }
 }
 
-const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export { UNLOCK_LINE };
 /** Shown with the vault on while nothing can be vaulted: saves fall back to the config file. */

@@ -151,10 +151,11 @@ export function closeTestDialogs() {
 /**
  * A dialog on the shared layout: title, body, an error line, [Remove], Cancel and the confirming button.
  * onConfirm() → {ok, error?} (or a promise of it); the dialog closes on ok and shows the error otherwise.
- * onRemove() may return the element to focus once the dialog closes.
+ * onRemove() may return the element to focus once the dialog closes. `kind` 'form': a dialog with something to type, `isDirty`: its
+ * own answer to "is there something to lose" (both modal-guard.mjs's).
  */
-export function testDialog({ doc, win, title, body, confirmLabel, onConfirm, onRemove = null, footStart = null, width = 'md' }) {
-  const dlg = trackTestDialog(createDialog({ doc, win, width }));
+export function testDialog({ doc, win, title, body, confirmLabel, onConfirm, onRemove = null, footStart = null, width = 'md', kind = 'decision', isDirty = null }) {
+  const dlg = trackTestDialog(createDialog({ doc, win, width, kind, isDirty }));
   const h = el(doc, 'h2', 'mk-dialog-title', title);
   h.id = 'mk-dialog-title';
   const error = el(doc, 'p', 'hint err wft-dlg-error');

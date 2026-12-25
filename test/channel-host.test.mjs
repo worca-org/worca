@@ -1027,3 +1027,52 @@ test('worker file fetch (real child): 1.3 MB crosses as 3 chunks; the child refu
     await assert.rejects(ask('S'.repeat(24)), (e) => e.permanent === true && /cannot download files/.test(e.message));
   } finally { await host.stop(); }
 });
+
+test('a worker that dies says why: the error of a crash, not Node\'s version line, else its last line', async () => {
+  const rows = [
+    ["file:///w.mjs:2\nthrow new Error('x');\n      ^\n\nError: the bot token was refused\n    at file:///w.mjs:2:7\n\nNode.js v24.1.0\n", 'Error: the bot token was refused'],
+    ['channel-worker-child crashed: Error: the bot token is missing\n    at createChannelWorker (file:///w.mjs:2:7)\n    at async main (file:///c.mjs:1:1)\n', 'channel-worker-child crashed: Error: the bot token is missing'],
+    ['an earlier error, survived\nno channel is configured\n', 'no channel is configured'],
+  ];
+  for (const [said, want] of rows) {
+    const { host, spawned } = await makeFakeHost({ backoffMs: [60_000, 60_000, 60_000, 60_000] });
+    host.start();
+    spawned[0].stderr.write(said);
+    await new Promise((r) => setImmediate(r));
+    spawned[0].emit('exit', 1, null);
+    assert.equal(host.status()[0].detail, want);
+    await host.stop();
+  }
+});
+
+test('a token that two chunks of stderr share is masked whole, wherever it is split', async () => {
+  // Joined at run time: GitHub's push protection refuses a commit with a token-shaped literal.
+  const token = ['xoxb', '1234567890', 'ABCDEFGHIJKLMNOPQRSTUVWX'].join('-');
+  const said = `Error: invalid_auth for ${token}\n`;
+  for (let at = 1; at < said.length; at++) {
+    const { host, spawned } = await makeFakeHost({ backoffMs: [60_000, 60_000, 60_000, 60_000] });
+    host.start();
+    for (const chunk of [said.slice(0, at), said.slice(at)]) {
+      spawned[0].stderr.write(chunk);
+      await new Promise((r) => setImmediate(r));
+    }
+    spawned[0].emit('exit', 1, null);
+    assert.equal(host.status()[0].detail, 'Error: invalid_auth for xox<redacted>', `split at ${at}`);
+    await host.stop();
+  }
+});
+
+test('a token at the place where a long stderr is cut is masked before the cut', async () => {
+  const token = ['xoxb', '1234567890', 'ABCDEFGHIJKLMNOP'].join('-');
+  const end = ` was refused\n    at x.mjs:1:1 {\n  body: '`;
+  const { host, spawned } = await makeFakeHost({ backoffMs: [60_000, 60_000, 60_000, 60_000] });
+  host.start();
+  // The last 32,000 characters begin in the middle of the token.
+  spawned[0].stderr.write(`Error: ${token}${end}${'x'.repeat(32_000 - 16 - end.length - 4)}'\n}\n`);
+  await new Promise((r) => setImmediate(r));
+  spawned[0].emit('exit', 1, null);
+  const { detail } = host.status()[0];
+  assert.match(detail, /was refused$/);
+  assert.doesNotMatch(detail, /[A-P]{4}/);
+  await host.stop();
+});

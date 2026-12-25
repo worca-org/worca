@@ -7,6 +7,10 @@ import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { openFromRunDialog, openPickRunDialog, canUseAsExample, openTestVersionDialog, defaultPicks, scriptCaution,
   defaultExampleName } from '../ui/public/workflows/test-dialogs.mjs';
 import { runStatusBadge } from '../ui/public/workflows/test-ui.mjs';
+import { openAnswerDialog, openCheckDialog } from '../ui/public/workflows/example-editor.mjs';
+import { openLikedDialog } from '../ui/public/workflows/criteria-editor.mjs';
+import { backdropClick, discardPrompt, pressEscape } from './helpers/popups.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { AUTO_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 
 const dom = () => { const d = new JSDOM('<!doctype html><body></body>'); return { doc: d.window.document, win: d.window }; };
@@ -27,6 +31,75 @@ test('U-T9 (M1, D8): the note in the Use-as-example dialog has the same label, m
   assert.equal(f.querySelector('.label .opt').textContent.trim(), 'in your own words');
   assert.equal(f.querySelector('.hint').textContent, 'A note for people. Worca does not check it.');
   assert.equal(doc.querySelector('#wft-fr-note').rows, 3);
+});
+
+test('the Tests dialogs with something to type keep it: a click beside one does nothing, Escape asks; untouched, Escape closes', async () => {
+  const dialogs = {
+    'wft-fr-note': (o) => openFromRunDialog({ ...o, past: past(), onSubmit: async () => ({ ok: true }) }),
+    'wft-qa-answer': (o) => openAnswerDialog({ ...o, onSave() {} }),
+    'wft-ck-kind': (o) => openCheckDialog({ ...o, onSave() {} }),
+    'wft-liked-try': (o) => openLikedDialog({ ...o, tries: [{ id: 2, label: 'try 2' }, { id: 1, label: 'try 1' }], onFile() {}, onTry() {} }),
+  };
+  const edit = (id) => (doc, win) => {
+    const field = doc.getElementById(id);
+    if (field.options) field.selectedIndex = 1; else field.value = 'Uses the numbers';
+    field.dispatchEvent(new win.Event(field.options ? 'change' : 'input', { bubbles: true }));
+  };
+  const row = (name, open, act) => ({ name, run: () => {
+    const { doc, win } = dom();
+    open({ doc, win });
+    pressEscape(win);
+    assert.deepEqual([discardPrompt(doc), doc.querySelector('#mk-dialog')], [null, null]);
+    open({ doc, win });
+    act(doc, win);
+    backdropClick(win, doc.querySelector('#mk-dialog-host'));
+    pressEscape(win);
+    assert.ok(discardPrompt(doc) && doc.querySelector('#mk-dialog'));
+  } });
+  await checkRows([
+    ...Object.entries(dialogs).map(([id, open]) => row(id, open, edit(id))),
+    row('good or not good enough', dialogs['wft-fr-note'], (doc) => click(doc.querySelector('[role="radio"]'))),
+    row('a picked file', dialogs['wft-liked-try'], (doc, win) => {
+      const file = doc.querySelector('#wft-liked-file');
+      Object.defineProperty(file, 'files', { value: [new win.File(['Totals first.'], 'liked.md')] });
+      file.dispatchEvent(new win.Event('change', { bubbles: true }));
+    }),
+  ]);
+});
+
+test('"Test a version" keeps what was set: a click beside it does nothing, Escape asks; what the plan brings and a choice put back ask nothing', async () => {
+  const pick = (id, value) => (doc, win) => {
+    const field = doc.getElementById(id);
+    if (field.type === 'checkbox') field.checked = value; else field.value = value;
+    field.dispatchEvent(new win.Event(field.type === 'text' ? 'input' : 'change', { bubbles: true }));
+  };
+  const tries = (n) => (doc) => click(doc.querySelector(`.wft-tv-tries [data-value="${n}"]`));
+  const real = (doc, win) => { const r = doc.querySelector('#wft-tv-conn-real'); r.checked = true; r.dispatchEvent(new win.Event('change', { bubbles: true })); };
+  const row = (name, asks, ...acts) => ({ name, run: async () => {
+    const { doc } = openTv({ a: 3 }, { b: { use: 'draft', label: 'v5 draft · your changes', short: 'v5 draft', want: 18, reusable: 2, reusableAt: '2026-10-19T10:00:00Z', perTryUsd: 0.52, savesUsd: 1.04 } });
+    const win = doc.defaultView;
+    await tick();
+    for (const act of acts) { act(doc, win); await tick(); }
+    backdropClick(win, doc.querySelector('#mk-dialog-host'));
+    assert.ok(doc.querySelector('#mk-dialog'), 'never on a click beside it');
+    pressEscape(win);
+    assert.deepEqual([!!discardPrompt(doc), !!doc.querySelector('#mk-dialog')], [asks, asks]);
+  } });
+  await checkRows([
+    row('nothing', false),
+    row('the limit', true, pick('wft-tv-cap', '$40')),
+    row('the limit, cleared', true, pick('wft-tv-cap', '')),
+    row('the limit, put back', false, (doc, win) => { const was = doc.getElementById('wft-tv-cap').value; for (const v of ['$40', was]) pick('wft-tv-cap', v)(doc, win); }),
+    row('the version', true, pick('wft-tv-a', '4')),
+    row('the second version', true, pick('wft-tv-b', '4')),
+    row('one example', true, pick('wft-tv-examples', '2')),
+    row('the tries', true, tries(5)),
+    row('real connectors', true, real),
+    row('the quick check', true, pick('wft-tv-quick', false)),
+    row('the results used again', true, pick('wft-tv-reuse-a', false)),
+    row('the newer results used again', true, pick('wft-tv-reuse-b', true)),
+    row('a version and the tries, put back', false, pick('wft-tv-a', '4'), tries(1), tries(3), pick('wft-tv-a', '3')),
+  ]);
 });
 
 test('board 3: the heading, what is kept, the verdict and its hint, and what is sent', async () => {
@@ -393,6 +466,46 @@ test('C16 with no saved version; two equal versions; one example starts at its o
   await tick();
   assert.equal(one.started.length, 1);
   assert.equal(one.started[0].capUsd, 15.5, 'I2: a decimal comma, not $1,550');
+});
+
+test('"Test a version": a limit typed and taken back before the estimate is here leaves the box to the estimate; the tries it was opened with stay with another example', async () => {
+  const closesUnasked = (doc) => { pressEscape(doc.defaultView); assert.deepEqual([discardPrompt(doc), doc.querySelector('#mk-dialog')], [null, null]); };
+  const { doc } = openTv();
+  const cap = doc.querySelector('#wft-tv-cap');
+  for (const v of ['$40', '']) { cap.value = v; cap.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); }
+  await tick();
+  assert.match(cap.value, /^\$\d/);
+  closesUnasked(doc);
+  const again = openTv({ tries: 5 }).doc;
+  await tick();
+  const ex = again.querySelector('#wft-tv-examples');
+  for (const v of ['2', 'all']) {
+    ex.value = v; change(ex);
+    await tick();
+    assert.equal(again.querySelector('.wft-tv-tries .seg button.on').textContent, '5');
+  }
+  closesUnasked(again);
+});
+
+test('"Test a version": an estimate that comes while someone is in the emptied limit box is selected there, so their number replaces it', async () => {
+  const { doc } = openTv();
+  await tick();
+  const cap = doc.querySelector('#wft-tv-cap');
+  const plans = cap.value;
+  assert.match(plans, /^\$\d/);
+  assert.notEqual(doc.activeElement, cap, 'an estimate never takes the focus');
+  const typed = (v) => { cap.value = v; cap.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); };
+  click([...doc.querySelectorAll('.wft-tv-tries .seg button')].find((b) => b.textContent === '5'));   // a new estimate is on its way
+  cap.focus();
+  typed('');
+  await tick();
+  assert.match(cap.value, /^\$\d/);
+  assert.notEqual(cap.value, plans);
+  assert.deepEqual([cap.selectionStart, cap.selectionEnd], [0, cap.value.length]);
+  typed('50');
+  click([...doc.querySelectorAll('.wft-tv-tries .seg button')].find((b) => b.textContent === '3'));
+  await tick();
+  assert.equal(cap.value, '50', 'their own number stays with the next estimate');
 });
 
 // U-T7 (F13, D7): a draft identical to a saved version.

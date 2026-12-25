@@ -196,10 +196,13 @@ export function createWorkflowVersions(deps) {
             message: 'Your canvas has unsaved changes. Restoring replaces them with the saved state.' });
           if (!ok) return;
         }
+        const asked = JSON.stringify(composer().template());
         const r = await gvApi.restoreRevision(id, rev);
         if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not restored', 'It may not have been restored'), detail: wfvRestoreRefusal(r) }); return; }
-        if (composer().template().id !== id) {
-          // Another workflow opened meanwhile: the canvas keeps it, and the toast says which workflow's draft changed.
+        // Edited while the answer was out: the question above did not cover those changes, so it is asked for them.
+        const edited = composer().template().id === id && JSON.stringify(composer().template()) !== asked;
+        if (composer().template().id !== id || (edited && !(await composer().guardDiscard()))) {
+          // Another workflow opened meanwhile, or the edits stay: the canvas keeps them, and the toast says which draft changed.
           notify({ tone: 'ok', title: `Restored ${label} into the draft of "${(o && o.name) || id}"`, detail: RESTORE_UNDO });
           return;
         }
@@ -252,7 +255,7 @@ export function createWorkflowVersions(deps) {
     return {
       // A row that can have versions is the user's own, so it opens in place (Edit), then on its Versions page.
       openVersions: async (id) => {
-        if (await openSaved(id)) wfvShowPage('versions');
+        if (await openSaved(id) && await tests().guardLeave()) wfvShowPage('versions');
       },
       // Plugin rows and the built-ins never have versions (D5); their ⋯ menu has no Versions….
       // A format-1 row is not a graph and cannot have versions either (isVersionableRow).

@@ -2,12 +2,13 @@
 // base assignment and the Team-state writers the team-policy consent actions use (§11.2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshHomes, plain, put, disk, recordWrites } from './helpers/mcp-store-fixtures.mjs';
+import { freshHomes, plain, put, disk, recordWrites, vaultOn, vaultOf } from './helpers/mcp-store-fixtures.mjs';
 import {
   readMcpStore, addManualServer, addManualServers, editManualServer, removeServerEverywhere, migrateServerFields, assignBases,
   setTeamState, putPolicyServer, forgetTeamState, putMember, deleteSet, duplicateSet,
 } from '../src/core/mcp/store.mjs';
 import { validateMcpDefinition, defDigest } from '../src/core/mcp/definitions.mjs';
+import { isVaultRef } from '../src/core/secrets/refs.mjs';
 
 freshHomes(after);
 const TEAM = 'team-acme-platform-9333';
@@ -213,9 +214,6 @@ test('hand edits below the top level never make a locked write throw', async () 
 });
 
 // ── vault on: removal everywhere and the load-time orphan sweep release their vault entries ──────────────────
-const { vaultOn, vaultOf } = await import('./helpers/mcp-store-fixtures.mjs');
-const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-
 test('vault on: removeServerEverywhere leaves no vault entry for the server', () => vaultOn(async () => {
   const def = await addManualServer('pg', PG_RAW);
   put('sets', { sets: { billing: { name: 'Billing', slug: 'billing', members: [] }, shop: { name: 'Shop', slug: 'shop', members: [] } } });

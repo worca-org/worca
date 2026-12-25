@@ -38,7 +38,7 @@ const row = (nodeId, n, over = {}) => ({ executionId: `x:${nodeId}:${n}`, nodeId
 const slice = (t, status) => row('n_write', 1, { executionId: `x:n_write:1:p1t${t}`, kind: 'task', taskId: `t${t}`, title: TITLES[t - 1],
   phaseOrdinal: 1, taskIndex: t, taskTotal: 4, parentExecutionId: 'x:n_write:1', status });
 
-/** A run as app.js's askRunStore hands it out (`source: 'live'`), or as a REST read gives it (`source: 'rest'`). */
+/** A run as chat/run-snapshots.mjs's askRunStore hands it out (`source: 'live'`), or as a REST read gives it (`source: 'rest'`). */
 function snap(status, { source = 'live', run = {}, ...extra } = {}) {
   return { source, runId: RUN_ID, pipelineId: PID, title: 'Fix the login bug', status, projectKey: 'acme-0001', workspaceId: null,
     projectDir: '/repos/acme', branch: 'worca-cc/fix-login', terminal: ['done', 'stopped', 'error', 'interrupted'].includes(status),

@@ -385,7 +385,7 @@ export function occurrenceStamp(ms, rule, { extra = false } = {}) {
   return isSubDaily(rule) ? `${day}-${pad(p.hh)}${pad(p.mm)}` : day;
 }
 
-/** "Sat Sep 19, 02:00" in `tz` — the app's hand-rolled local format (app.js fmtResetAtLocal). */
+/** "Sat Sep 19, 02:00" in `tz`: the 24-hour words of the schedules, which name times as their rules do (`time: '02:00'`). */
 export function formatInstant(ms, tz, { withYear = false } = {}) {
   const p = zonedParts(ms, tz);
   const wd = WD_SHORT[weekdayKey(p.y, p.m, p.d)];

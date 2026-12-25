@@ -6,16 +6,18 @@
 // a stop never both win, and a stop or pause mailed while a resume rehydrates is executed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { readPipelineForResume, claimForResume } from '../src/core/artifacts.mjs';
+import { findPipelineRowById, readPipelineForResume, claimForResume } from '../src/core/artifacts.mjs';
+import { uncommittedCheckoutsOf } from '../src/core/checkout.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
 import { enqueuePipelineCommand, controlCheckIntervalMs } from '../src/core/pipeline-commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withDiskError, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 // The harness reads the control poll period when it takes ownership: poll every 25 ms here, not every 1 s.
@@ -34,9 +36,14 @@ function gitDir() {
   return dir;
 }
 
-/** A real paused run whose producer wrote `wip.txt` into its worktree before the pause. */
-async function pausedRun() {
+/** A real paused run whose producer wrote `wip.txt` into its worktree before the pause. `skill`: the project has one of its
+ *  person's own, never committed, which the run mounts. */
+async function pausedRun({ skill = false } = {}) {
   const dir = gitDir();
+  if (skill) {
+    mkdirSync(join(dir, '.claude', 'skills', 'local'), { recursive: true });
+    writeFileSync(join(dir, '.claude', 'skills', 'local', 'SKILL.md'), 'private\n');
+  }
   let orch;
   orch = engine.create({
     projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
@@ -137,6 +144,44 @@ test('a worktree deleted by hand does not block the stop', async () => {
   assert.ok(logs.some((t) => /worktree missing: .* nothing to commit or remove/.test(t)), `logs: ${logs.join(' | ')}`);
   assert.ok(!logs.some((t) => /could not be fully restored/.test(t)), 'the re-attach did not throw');
   assert.match(readFileSync(join(o.pipeline.dir, 'live-log.ndjson'), 'utf8'), /worktree missing/, 'the stop writes into the run log');
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(wt, 'wip.txt'), 'half done\n');
+  assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(id)), [wt], 'files that come back were never committed');
+});
+
+test('a disk that errors for a moment is no worktree deleted by hand: the stop still commits the work', async () => {
+  const { dir, id, wt, feature } = await pausedRun();
+  const { o } = await stopper(dir, id);
+  assert.equal((await withDiskError((p) => p === wt, () => o.stopPaused('ada'))).status, 'stopped');
+  assert.equal(execFileSync('git', ['show', `${feature}:wip.txt`], { cwd: dir, encoding: 'utf8' }), 'half done\n');
+});
+
+const onBranch = (dir, feature) => execFileSync('git', ['ls-tree', '-r', '--name-only', feature], { cwd: dir, encoding: 'utf8' }).split('\n').filter(Boolean);
+
+test('run.json cannot be read for a moment: a stop does not commit what it does not know to be Worca\'s, and the work stays', async () => {
+  const { dir, id, wt, feature } = await pausedRun({ skill: true });
+  assert.equal(existsSync(join(wt, '.claude', 'skills', 'local', 'SKILL.md')), true, 'the run mounted it');
+  const { o } = await stopper(dir, id);
+  assert.equal((await withUnopenable((name) => name === 'run.json', () => o.stopPaused('ada'), { call: 'open' })).status, 'stopped');
+  assert.deepEqual(onBranch(dir, feature), []);
+  assert.equal(readFileSync(join(wt, 'wip.txt'), 'utf8'), 'half done\n');
+});
+
+test('run.json cannot be read for a moment: a resume leaves the run paused, and the next one finishes it without the person\'s skill on the branch', async () => {
+  const { dir, id, wt, feature } = await pausedRun({ skill: true });
+  // Every time, and then only once the run is going again: what it mounted before must be known when it mounts anew.
+  for (const fine of [0, 1]) {
+    const { o } = await stopper(dir, id);
+    let read = 0;
+    const end = await withUnopenable((name) => name === 'run.json' && ++read > fine, () => o.resume().then((r) => r.status, (e) => e.code), { call: 'open' });
+    assert.equal(end, fine ? 'paused' : 'EMFILE');
+    assert.equal(rowOf(id).status, 'paused');
+    assert.ok(rowOf(id).resume_point);
+    assert.equal(readFileSync(join(wt, 'wip.txt'), 'utf8'), 'half done\n');
+  }
+  const { o } = await stopper(dir, id);
+  assert.equal((await o.resume()).status, 'done');
+  assert.deepEqual(onBranch(dir, feature).filter((f) => f === 'wip.txt' || f.startsWith('.claude')), ['wip.txt']);
 });
 
 // A resume and a stop of one paused run in two processes (`worca resume` vs a UI Stop): the stop

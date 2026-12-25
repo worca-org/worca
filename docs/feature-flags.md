@@ -163,12 +163,15 @@ For each flag, the first of these that applies wins:
 Then `requires` is applied: a flag is on only when everything it requires is on.
 
 Unknown keys in `WORCA_FLAGS` or `settings.json` are ignored, with one warning per key. A
-non-boolean stored value is ignored. A key removed from the registry drops out of `settings.json`
-on the next write.
+non-boolean stored value is ignored. A key in `settings.json` that was a flag once (`REMOVED_FLAGS`
+and `UPGRADED_FLAGS` in the registry) is ignored without a warning, and the next write of
+`settings.json` drops a removed one. A misspelt key leaves with the next change of a flag, or when it
+is reset by name.
 
 The API: `GET /api/flags` lists every flag that is not retiring. `PATCH /api/flags` takes
 `{ key: true | false | null }` (`null` = back to the default), applies `requires`, and answers
-400 for an unknown key or a bad value, and 409 `{ code: 'locked' }` for a `WORCA_FLAGS` key.
+400 for an unknown key or a bad value, and 409 `{ code: 'locked' }` for a `WORCA_FLAGS` key. `null`
+also clears an unknown key that is stored, and one that was a flag once (`worca flags reset <key>` too).
 
 ## Lifecycle
 
@@ -181,6 +184,12 @@ Every flag ends. When `reviewBy` passes, `test/flags-registry.test.mjs` fails un
 - **extends** it: sets `extendedOn: 'YYYY-MM-DD'` and a non-empty `extendReason`. The 90-day window
   then runs from `extendedOn`;
 - **removes** it, feature and all.
+
+A key that leaves the registry goes into `REMOVED_FLAGS` there, so an install that still stores it sees
+no warning. When a step at start still reads the stored value (to turn it into a setting, say), it goes
+into `UPGRADED_FLAGS` instead. A change of another flag leaves such a key in `settings.json`, so the step
+still finds it. It goes when the step moves the value into a setting, or when it is reset by name.
+(`gitAutomations` is only read, once for each database, so it stays until it is reset.)
 
 What CI checks:
 

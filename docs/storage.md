@@ -307,6 +307,22 @@ Everything that used to be a per-run `.json`/`.md` control file (
 plan/review **markdown**, `prompt.md`, and `extras/` remain on disk (their
 existence is indexed in the database).
 
+### A JSON file with a typing error
+
+You can edit the files that hold what you set. When one of them (`settings.json`, `plugins/plugins.lock.json`, a
+plugin's `secrets.json`, a script's `<key>.tests.json`, …) is there but cannot be read, because of a missing comma, half
+a file or a missing read permission, Worca reads it as empty and **never writes over it**: a change that would is
+refused with a message that names the file (and the line, where the parser gives one), and nothing in the file is lost.
+Correct the file and the next change works, without a restart; or move it away to start with a new one. When the file
+cannot be read only for now (too many open files, a disk error), the message says to try again. An empty file is a fresh
+start, like a missing one. A list where Worca keeps an object, or the other way (`"models": {}`), is refused in the same
+way. Over the API such a change is refused with 409, or with 400 where settings and models are saved. `error` names the
+file; some 409 answers also have the code `JSON_UNREADABLE`. What Worca only keeps for itself (a run's `run.json`,
+caches) it writes anew.
+
+For `settings.json` the start of Worca, the `worca` commands (on stderr) and the Settings page say so too. Until the
+file is corrected, Worca goes by its defaults for what it cannot read, and has none of the keys saved there.
+
 ### Workflow history and versions (v102)
 
 Behind the experimental flag `workflowTests`; the data is kept either way.

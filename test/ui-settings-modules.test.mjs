@@ -335,6 +335,11 @@ test('the Settings page: a failed read is said above the tabs; an edited card is
   await a.view.load();
   assert.match(byId('settingsLoadMsg').textContent, /^Could not load settings: Worca's server could not be reached\./);
 
+  page.answers['GET /api/settings'] = { root: '', default: '/home/w', theme: 'dark', settingsProblem: 'settings.json is not valid JSON (line 3, column 1)' };
+  await a.view.load();
+  assert.deepEqual([byId('settings-root').placeholder, byId('settingsLoadMsg').hidden, byId('settingsLoadMsg').textContent],
+    ['/home/w', false, 'Could not load settings: settings.json is not valid JSON (line 3, column 1)'], 'the page paints the defaults and says why');
+
   page.answers['GET /api/settings'] = { root: '/one', default: '/home/w', theme: 'dark' };
   await a.view.load();
   assert.deepEqual([byId('settings-root').value, byId('settings-root').placeholder, byId('settingsLoadMsg').hidden], ['/one', '/home/w', true]);
@@ -342,7 +347,7 @@ test('the Settings page: a failed read is said above the tabs; an edited card is
   page.answers['GET /api/settings'] = { root: '/two', theme: 'light' };
   await a.view.load();
   assert.equal(byId('settings-root').value, '/typed');
-  assert.deepEqual(a.asked.filter(([n]) => n === 'paintTheme').map((x) => x[1]), ['dark', 'light'], 'what shows outside the card follows');
+  assert.deepEqual(a.asked.filter(([n]) => n === 'paintTheme').map((x) => x[1]), ['dark', 'dark', 'light'], 'what shows outside the card follows');
   await page.settle();
 });
 
@@ -426,4 +431,7 @@ test('Team memory: a change whose answer was lost never says that it did not hap
     page.click(page.$(sel)); await page.settle(12);
     assert.ok(toasts().at(-1).startsWith(title) && toasts().at(-1).includes(UNREACHABLE_DETAIL), `${name}: ${toasts().join('\n')}`);
   }
+  page.answers[`POST ${BASE}/sync`] = { status, flush: { ok: false, code: 'PUSH_REJECTED', stderr: 'To github.com:acme/api.git\n ! [remote rejected] HEAD -> worca-memory (pre-receive hook declined)', hint: null } };
+  page.click(page.$('.mem-team-sync')); await page.settle(12);
+  assert.match(toasts().at(-1), /^The push failed.*! \[remote rejected\] HEAD -> worca-memory \(pre-receive hook declined\)/, 'a refused push says why, not where it went');
 });

@@ -1,8 +1,8 @@
 // ui/public/node-tunables.mjs — PURE tunables resolution (no DOM, no fetch),
-// shared by the New Pipeline agents accordion (app.js) and the Ask Worca run card
+// shared by the New run form (new-run/agent-rows.mjs) and the Ask Worca run card
 // (ask-panel.mjs). The two panels must never drift: this is the one definition.
-// Moved verbatim out of app.js (2026-09-06); app.js keeps thin wrappers that add
-// its own ports source (panelPortsFn, which can fall back to the Composer index).
+// The form keeps thin wrappers that add its own ports source (panelPortsFn in
+// new-run/workflow-picker.mjs, which can fall back to the Composer index).
 import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { runsOn } from '../../src/shared/connections.mjs';
@@ -233,7 +233,7 @@ export function buildGraphNodeRows(tpl, registry, runConfig, opts = {}) {
   // wf_default only: the legacy per-ROLE storage, layered under the per-node one
   // exactly as resolveGraph does (sel -> legacy -> node config).
   const legacySteps = opts.legacySteps || null;
-  // app.js hands its own panelPortsFn (falls back to the Composer's index for
+  // new-run/agent-rows.mjs hands its own panelPortsFn (falls back to the Composer's index for
   // agents the palette omits); the card and the tests use the registry alone.
   const portsFn = typeof opts.portsFn === 'function' ? opts.portsFn : portsFnFor(reg);
   // Settings › Memory (the built-in Memory defragment workflow only): GET /api/workflows/:id

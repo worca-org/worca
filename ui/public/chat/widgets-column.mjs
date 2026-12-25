@@ -1,4 +1,4 @@
-// ui/public/chat/widgets-column.mjs — a chat's widgets beside the conversation (plan 02 C8, README S8). app.js makes
+// ui/public/chat/widgets-column.mjs — a chat's widgets beside the conversation (plan 02 C8, README S8). chat-page.mjs makes
 // one host with createChatWidgets; the panel mounts it on `aside.chat-widgets` and tells it the chat on screen, the view
 // and every change of the page's width (ask-panel.mjs, C7). It loads the stored column of the chat on screen
 // (`GET /api/ask/threads/:id/widgets`), paints it in the stored order (the browser never sorts, D2), folds and hides with
@@ -90,7 +90,7 @@ async function reasonOf(res) {
  *   openFile: (run: string, path: string, list?: object[]) => void, openRun: (ref: object) => void, openGroup: (id: string) => void,
  *   openAttachment: (threadId: string, att: object) => void, notify: (o: object) => void, pressTimeoutMs?: number }} deps
  *   `openFile`'s `list`: the files a run's card counted (C8), when it has them;
- *   `pressTimeoutMs`: a press with no answer by then is said as failed (C12); `controls`: app.js's chatRunControls
+ *   `pressTimeoutMs`: a press with no answer by then is said as failed (C12); `controls`: run-controls.mjs's chatRunControls
  *   (resume, openShipIt, prHost), which a run card's actions call
  * @returns {{ mount(slots: object, ctx: object): { onSignal(frame), onFrame(frame), relayout(), reload(), sheetOpen(),
  *   closeSheet(), destroy() }, onFrame(frame) }}  the host's `onFrame` hands a frame to every mounted column

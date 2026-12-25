@@ -27,6 +27,7 @@ import { planForTicket } from '../core/run-plan-start.mjs';
 import { projectKey } from '../core/store.mjs';
 import { RUN_PLAN_ERRORS, planTitle } from '../shared/plan-input.mjs';
 import { uniqueExtrasNames } from '../shared/extras-names.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
 import { pauseReasonWords } from './render.mjs';
 import { listNotifications, markAllRead, unreadCount, addNotification, resolveEndedPauses } from '../core/notifications.mjs';
@@ -260,7 +261,7 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
   if (planIn.plan && repeat) fail(RUN_PLAN_ERRORS.repeat);
   const request = {
     projectDir,
-    workflowId: flags.workflow || 'wf_default',
+    workflowId: flags.workflow || DEFAULT_WORKFLOW_ID,
     ...(flags.guardrailsId ? { guardrailsId: flags.guardrailsId } : {}),
     ...(flags.title ? { title: flags.title } : {}),
     ...(flags.mock ? { mock: true } : {}),

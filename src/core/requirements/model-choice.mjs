@@ -8,7 +8,7 @@ export { featureModel, scopeOf, defaultChoice, briefDefault, recommendedModel, c
 import { editable } from './edits.mjs';
 import { RequirementsError } from './spec.mjs';
 import { isStarting, STARTING_MESSAGE } from './starting.mjs';
-import { requireFeature, updateFeature, appendTurn } from './store.mjs';
+import { updateFeature, appendTurn } from './store.mjs';
 
 /** D3: switch a feature's harness, model and effort, as a `model` turn. Callers validate the pick with checkChoice first (the API route does). Refused while busy, archived or starting. */
 export async function setFeatureModel(seq, choice, { by = null } = {}, d = {}) {

@@ -4,12 +4,12 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import fs, { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -192,9 +192,13 @@ test('the folder it runs in: a run\'s own work folder, a folder that is gone, on
   const work = join(worcaHome(), 'runs', 'abcd1234', 'work');
   mkdirSync(work, { recursive: true });
   const task = ['--prompt', 'x'];
+  writeFileSync(join(folder, 'a file.txt'), 'text');
+  t.after(() => rmSync(join(folder, 'a file.txt')));
   await refusals(t, [
     ['the work folder of a run without a project', ['--project', work, ...task], NO_PROJECT_ERRORS.register],
     ['a Folder project whose folder is gone', ['--project', gone, ...task], `The folder is missing: ${gone}`],
+    ['a path no project has, with nothing there', ['--project', join(gone, 'typo'), ...task], `The folder is missing: ${join(gone, 'typo')}`],
+    ['a file', ['--project', join(folder, 'a file.txt'), ...task], `The folder is missing: ${join(folder, 'a file.txt')}`],
     ['a Folder project after another run\'s branch', ['--project', folder, ...task, '--source-from-previous', '--after', 'x'],
       "a Folder project run cannot start from the previous run's branch"],
     ['a Folder project that passes', ['--project', folder, ...task, '--wait'], '--wait needs --at "<when>"'],
@@ -224,6 +228,17 @@ test('the budget and the team total stop a run, and only warn a schedule', async
   for (const more of [['--yes'], ['--past-team-cap', '--reason', 'hotfix']]) {
     assert.match((await worca(t, [...on, ...more, '--workflow', 'wf_gone'])).refused, /wf_gone/, more[0]);
   }
+});
+
+test('from a project\'s folder in another spelling than the registered one: the next run belongs with the earlier runs from there', RESPELLED, async (t) => {
+  const { disk, typed } = respelledTmpDir('worca-bare-run-typed-');
+  const shop = join(disk, 'Shop');
+  renameSync(gitDir('bare-run-typed'), shop);
+  await addProject({ name: 'typed', path: join(typed[0].path, 'Shop') });
+  const { id } = await seedPipeline(shop, { title: 'earlier', status: 'done' });
+  const got = await worca(t, ['--project', shop, '--prompt', 'x', '--after', id]);
+  assert.deepEqual([got.code, got.refused], [0, null]);
+  assert.deepEqual(listTickets({ projectDir: shop }).map((x) => x.projectDir), [shop]);
 });
 
 test('the workflow, its plan, the guardrail set and the memory flags', async (t) => {

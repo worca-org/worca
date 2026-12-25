@@ -13,6 +13,13 @@ export const LOST = Symbol('no answer');
 /** A 200 whose body cannot be read: the connection dropped half way, or a proxy sent its own page. */
 export const CUT_OFF = Symbol('a body that cannot be read');
 
+/** An answer that comes when `release()` is called: `[answer, release]`. `body` is what it says, or a function of what was asked. */
+export const held = (body) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  return [async (...asked) => { await gate; return typeof body === 'function' ? body(...asked) : body; }, release];
+};
+
 export function usePage({ beforeEach, afterEach }) {
   const page = { calls: [], answers: {} };
   const kept = new Map();

@@ -87,39 +87,77 @@ const projectRepo = () => {
   return dir;
 };
 
-test('the lines Worca adds to info/exclude never land in a file a link there leads to', POSIX, async () => {
+/** The links that lead info/exclude out of the repository, each with the file beside `outside` it leads to. */
+const EXCLUDE_LINKS = [
+  ['settings.json', (dir, outside) => symlinkSync(outside, join(dir, '.git', 'info', 'exclude'))],                        // the file
+  ['none', (dir, outside) => symlinkSync(join(dirname(outside), 'none'), join(dir, '.git', 'info', 'exclude'))],          // a link that leads nowhere
+  ['exclude', (dir, outside) => { rmSync(join(dir, '.git', 'info'), { recursive: true }); symlinkSync(dirname(outside), join(dir, '.git', 'info')); }],   // the folder
+];
+/** `fn` with agents set to run as another OS user. */
+async function asAgentUser(fn) {
+  const user = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/nonexistent-agent-home' };
+  const before = Object.fromEntries(Object.keys(user).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, user);
+  try { return await fn(); } finally {
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+}
+
+test('where agents run as another OS user, the lines Worca adds to info/exclude never land in a file a link there leads to', POSIX, () => asAgentUser(async () => {
   for (const [name, then, add] of EXCLUDES) {
-    const mine = privateFile();
-    for (const plant of [
-      (dir) => symlinkSync(mine.file, join(dir, '.git', 'info', 'exclude')),                                          // the file
-      (dir) => symlinkSync(join(dirname(mine.file), 'none'), join(dir, '.git', 'info', 'exclude')),                   // a link that leads nowhere
-      (dir) => { rmSync(join(dir, '.git', 'info'), { recursive: true }); symlinkSync(dirname(mine.file), join(dir, '.git', 'info')); },   // the folder
-    ]) {
+    for (const [, plant] of EXCLUDE_LINKS) {
+      const mine = privateFile();
       const dir = projectRepo();
-      plant(dir);
+      plant(dir, mine.file);
       if (then === 'refuses') await assert.rejects(add(dir), /worca will not write .* config where git would stage it: .*Add \/\.cursor\/cli\.json to .*exclude yourself/s, name);
       else await add(dir);
       mine.untouched(name);
       assert.deepEqual(readdirSync(dirname(mine.file)), ['settings.json'], `${name}: nothing made beside it`);
     }
   }
+}));
+
+test('on a person\'s own machine an info/exclude they link out of the repository gets its line there', POSIX, async () => {
+  for (const [name, , add] of EXCLUDES) {
+    for (const [at, plant] of EXCLUDE_LINKS) {
+      const mine = privateFile();
+      const dir = projectRepo();
+      plant(dir, mine.file);
+      await add(dir);
+      const had = at === 'settings.json' ? 'mine\n' : '';
+      assert.match(readFileSync(join(dirname(mine.file), at), 'utf8'), new RegExp(`^${had}\\n?# worca: .*\\n/\\.(?:cursor/cli|claude/settings\\.local)\\.json\\n$`), `${name}: ${at}`);
+      assert.deepEqual(git(dir, 'status', '--porcelain', '-uall').split('\n'), ['?? .mcp.json'], `${name}: ${at}: git leaves worca's file out`);
+    }
+    const none = projectRepo();
+    symlinkSync('/dev/null', join(none, '.git', 'info', 'exclude'));
+    await add(none);
+    assert.notDeepEqual(git(none, 'status', '--porcelain', '-uall').split('\n'), ['?? .mcp.json'], `${name}: linked to the null device, worca's file is there and git shows it`);
+  }
 });
 
-test('an info/exclude that is a link inside the repository\'s own git folder still gets its line', POSIX, async () => {
-  for (const [name, , add] of EXCLUDES) {
-    const dir = projectRepo();
-    writeFileSync(join(dir, '.git', 'shared-exclude'), '# ours\n');
-    symlinkSync('../shared-exclude', join(dir, '.git', 'info', 'exclude'));
-    await add(dir);
-    assert.match(readFileSync(join(dir, '.git', 'shared-exclude'), 'utf8'), /^# ours\n[\s\S]*\/\.(?:cursor|claude)\//, name);
-  }
-  // A linked worktree's lines go to the repository's one info/exclude.
-  const main = projectRepo();
-  git(main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
-  const wt = join(tmpDir('worca-exclude-wt-'), 'wt');
-  git(main, 'worktree', 'add', '-q', '--detach', wt);
-  appendGitExclude(wt, gitExcludeFile(wt), '/x\n');
-  assert.equal(readFileSync(join(main, '.git', 'info', 'exclude'), 'utf8'), '/x\n');
+test('an info/exclude in the repository\'s own git folder gets its line, whoever runs the agents: a link inside it, none yet, a linked worktree', POSIX, async () => {
+  const lines = async () => {
+    for (const [name, , add] of EXCLUDES) {
+      const dir = projectRepo();
+      writeFileSync(join(dir, '.git', 'shared-exclude'), '# ours\n');
+      symlinkSync('../shared-exclude', join(dir, '.git', 'info', 'exclude'));
+      await add(dir);
+      assert.match(readFileSync(join(dir, '.git', 'shared-exclude'), 'utf8'), /^# ours\n[\s\S]*\/\.(?:cursor|claude)\//, name);
+      const bare = projectRepo();
+      rmSync(join(bare, '.git', 'info'), { recursive: true });
+      await add(bare);
+      assert.match(readFileSync(join(bare, '.git', 'info', 'exclude'), 'utf8'), /\/\.(?:cursor|claude)\//, `${name}: no info folder yet`);
+    }
+    // A linked worktree's lines go to the repository's one info/exclude.
+    const main = projectRepo();
+    git(main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    const wt = join(tmpDir('worca-exclude-wt-'), 'wt');
+    git(main, 'worktree', 'add', '-q', '--detach', wt);
+    appendGitExclude(wt, gitExcludeFile(wt), '/x\n');
+    assert.equal(readFileSync(join(main, '.git', 'info', 'exclude'), 'utf8'), '/x\n');
+  };
+  await lines();
+  await asAgentUser(lines);
 });
 
 // These run in the server's own thread, so a wait would stop Worca for everybody: each in a child that must end, and none
@@ -260,7 +298,7 @@ const PLAIN_WRITES = {
     'src/core/workflow-tests/result.mjs': 1, 'ui/routes/models/export-plugin.mjs': 2,
   },
   'Worca\'s own home, where no agent writes': {
-    'src/cli/container-hardened.mjs': 1, 'src/cli/container-mounts.mjs': 2, 'src/cli/container.mjs': 4, 'src/core/agent-gen.mjs': 1,
+    'src/cli/container-hardened.mjs': 1, 'src/cli/container-mounts.mjs': 2, 'src/cli/container.mjs': 3, 'src/core/agent-gen.mjs': 1,
     'src/core/ask/web-deps.mjs': 1, 'src/core/design/read-bundle.mjs': 1, 'src/core/engines/project-files.mjs': 1, 'src/core/exec-env/box-image.mjs': 1,
     'src/core/git-free/plugin-repo.mjs': 5, 'src/core/git-free/team-branch.mjs': 2,
     'src/core/memory-store.mjs': 2, 'src/core/memory-team.mjs': 1, 'src/core/metrics/ledger.mjs': 1,

@@ -4,10 +4,12 @@ import { mkdirSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { dryRun, treeHashOf, planSplit } from '../tools/split-by-feature.mjs';
+import { recordGit } from './helpers/git-record.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const REPO = new URL('../', import.meta.url).pathname;
-const worktrees = () => execFileSync('git', ['-C', REPO, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+const git = recordGit();
+const worktreesChanged = () => git.ranIn(REPO).filter((args) => /(^| )worktree (add|remove|move|prune|repair)\b/.test(args));
 /** The working tree as git would archive it after `git add -A` (tracked + untracked, not ignored), so the test sees
  *  uncommitted changes too. */
 const exportWorktree = (dir) => {
@@ -19,16 +21,15 @@ const exportWorktree = (dir) => {
 };
 
 test('dry run: same tree hash twice, equivalent, gate passed, second apply 0 files, split-tree tests green, no worktree made', { timeout: 1_200_000 }, () => {
-  const wtBefore = worktrees();
   if (planSplit({ root: REPO }).alreadySplit) {                 // the migrated checkout: refused, nothing built
     const s = dryRun({ repo: REPO, exportTree: exportWorktree, tests: 'none' });
-    assert.equal(worktrees(), wtBefore);
+    assert.deepEqual(worktreesChanged(), []);
     assert.equal(s.ok, false); assert.deepEqual(s.problems, ['HEAD is already split (ui/public/parts.json exists)']);
     return;
   }
   const a = dryRun({ repo: REPO, exportTree: exportWorktree });
   const b = dryRun({ repo: REPO, exportTree: exportWorktree, tests: 'none' });
-  assert.equal(worktrees(), wtBefore);
+  assert.deepEqual(worktreesChanged(), []);
   assert.deepEqual(a.problems, []);
   assert.equal(a.ok, true);
   assert.equal(a.treeHash, b.treeHash);

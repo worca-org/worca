@@ -215,6 +215,41 @@ test('app: consent names Needs git on the source line; the Add dialog\'s chip is
   assert.equal(d.querySelector('#toasts > .toast.err .tt').textContent, 'an update is already running');
 });
 
+test('app: an install answered after its dialog was closed leaves the dialog the person opened since', async () => {
+  let release;
+  const MKT = { id: 'gl', url: 'https://github.com/a/m', name: 'GL', lastSync: { sha: 'a'.repeat(40) }, plugins: [{ name: 'gl-plugin', subdir: 'p', inventory: {} }] };
+  const proj = { key: 'k1', name: 'billing', slug: 'billing', hasOrigin: null, enabled: false, record: true, recordsLocally: false, repoInput: true };
+  const d = await boot({
+    '/api/marketplaces': () => json({ marketplaces: [MKT] }),
+    '/api/policy/scopes': () => json({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, homes: [], requirements: [{ name: 'gl-plugin', state: 'missing', homes: [], marketplace: 'gl' }], blockedPlugins: [], anyEnabled: false }),
+    '/api/plugins/install': () => new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ ok: true }) }); }),
+    '/api/team-metrics/scopes': () => json({ projects: [proj], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false }),
+  });
+  d.defaultView.location.hash = '#marketplace';
+  await settle();
+  d.documentElement.dataset.git = 'off';   // the dialog then waits for the answer before it closes
+  const install = d.createElement('button'); install.className = 'pl-policy-install'; install.dataset.name = 'gl-plugin'; install.dataset.marketplace = 'gl';
+  d.querySelector('section[data-view="team-policy"]').append(install);
+  install.click();
+  await settle();
+  [...d.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === 'Install').click();
+  await settle();
+  assert.equal(typeof release, 'function', 'the install is out');
+  d.getElementById('plugin-modal-close').click();
+  const cell = d.createElement('div'); cell.className = 'tm-cell'; cell.dataset.key = 'k1';
+  const enable = d.createElement('button'); enable.className = 'tm-enable'; cell.append(enable);
+  d.getElementById('proj-detail').replaceChildren(cell);
+  enable.click();
+  await settle();
+  const repo = d.querySelector('#plugin-modal-body input.tm-repo');
+  repo.value = 'acme/typed';
+  repo.dispatchEvent(new d.defaultView.Event('input', { bubbles: true }));
+  release();
+  await settle();
+  assert.equal(d.getElementById('plugin-modal').classList.contains('hidden'), false);
+  assert.equal(d.querySelector('#plugin-modal-body input.tm-repo')?.value, 'acme/typed');
+});
+
 test('app: a required plugin\'s Update 409 → the Update dialog says Needs git, and Update all waits for it', async () => {
   const req = (name) => ({ name, state: 'outdated', homes: [], marketplace: '' });
   const d = await boot({

@@ -88,6 +88,8 @@ test('read tolerates a garbage file and returns a prototype-free map; write is a
       assert.equal(empty.seededBuiltin, false);
       assert.deepEqual({ ...empty.marketplaces }, {}); // A5: null-proto map -> spread to compare under assert/strict
       const state = { seededBuiltin: true, marketplaces: { x: { id: 'x', url: '/tmp/x', name: 'X', plugins: [], warnings: [], lastSync: null, addedAt: 'now' } } };
+      assert.throws(() => writeMarketplaces(state), { code: 'JSON_UNREADABLE' }, 'no write goes over it');
+      rmSync(marketplacesFile());
       writeMarketplaces(state);
       const rt = readMarketplaces();
       assert.equal(rt.seededBuiltin, true);
@@ -368,6 +370,27 @@ test('seedBuiltinMarketplace: the builtin repo moved on GitHub; plugins installe
   writePluginsLock({});
 });
 
+test('over a damaged plugins lock a used cache stays, and the builtin moves only once its plugins can follow', async () => {
+  const { root } = await makeMarketRepo('locked-out', ['x1']);
+  const OLD = { url: 'https://github.com/someone/worca-cc', ref: 'dev' };
+  writeMarketplaces({ seededBuiltin: false, marketplaces: {} });
+  const before = seedBuiltinMarketplace({ source: OLD });
+  const added = await addMarketplace(root);
+  const lock = { a: { marketplace: before.id, repo: OLD.url, version: '1.0.0' }, x1: { marketplace: added.id, repo: root, version: '0.1.0' } };
+  writePluginsLock(lock);
+  const file = join(pluginsRoot(), 'plugins.lock.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  assert.deepEqual(removeMarketplace(added.id), { ok: true, id: added.id });
+  assert.ok(existsSync(repoCacheDir(root)), 'a plugin may still run from it');
+  assert.throws(() => seedBuiltinMarketplace({ source: GH }), { code: 'JSON_UNREADABLE' });
+  assert.deepEqual(Object.keys(readMarketplaces().marketplaces), [before.id], 'nothing moved');
+  writeFileSync(file, good);
+  const moved = seedBuiltinMarketplace({ source: GH });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).a.marketplace, moved.id);
+  writePluginsLock({});
+});
+
 test('seedBuiltinMarketplace: WORCA_BUILTIN_MARKETPLACE swaps the builtin to a checkout at HEAD, and back', () => {
   writeMarketplaces({ seededBuiltin: false, marketplaces: {} });
   const gh = seedBuiltinMarketplace({ source: GH });
@@ -539,6 +562,7 @@ test('syncErrorOf: a failed sync as { message, code, at } — an HTTP status, ne
     { name: 'git: a local repo that is gone', run: () => assert.deepEqual(syncErrorOf(gitErr("fatal: repository '/srv/gone' does not exist\n"), AT), want("repository '/srv/gone' does not exist", 'UNREACHABLE')) },
     { name: 'git: an origin that is not a repository', run: () => assert.deepEqual(syncErrorOf(gitErr("fatal: '/srv/gone' does not appear to be a git repository\nfatal: Could not read from remote repository.\n"), AT), want("'/srv/gone' does not appear to be a git repository", 'UNREACHABLE')) },
     { name: 'git: credentials in a URL are masked', run: () => assert.deepEqual(syncErrorOf(gitErr("fatal: repository 'https://u:tok123@git.acme.dev/a/b/' not found\n"), AT), want("repository 'https://***@git.acme.dev/a/b/' not found", 'UNREACHABLE')) },
+    { name: 'git over ssh: what the host said, not that git could not read', run: () => assert.deepEqual(syncErrorOf(gitErr("Cloning into bare repository 'x'...\ngit@git.acme.dev: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"), AT), want('git@git.acme.dev: Permission denied (publickey).', 'UNREACHABLE')) },
     { name: 'git: an empty repo', run: () => assert.deepEqual(syncErrorOf(gitErr("fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.\n"), AT), want('repository has no commits yet', 'SYNC_FAILED')) },
     { name: 'a missing branch', run: () => assert.deepEqual(syncErrorOf(new Error('branch "nope" not found'), AT), want('branch "nope" not found', 'SYNC_FAILED')) },
     { name: 'GitHub over HTTPS: its own message', run: () => assert.deepEqual(syncErrorOf(new GithubError('GITHUB_NETWORK', 'GitHub unreachable (ENOTFOUND)'), AT), want('GitHub unreachable (ENOTFOUND)', 'UNREACHABLE')) },

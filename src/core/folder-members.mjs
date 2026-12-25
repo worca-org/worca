@@ -6,7 +6,7 @@ import { folderFiles } from './project-kind.mjs';
 import { folderCopyRoot } from './folder-copy.mjs';
 import { removeFolderTree } from './real-folder.mjs';
 import { PROJECT_KEY_RE } from './store.mjs';
-import { readRunManifest, updateRunManifest, copyRunManifestTo, rmGuarded, liveRetainMembers } from './run-manifest.mjs';
+import { readRunManifest, updateRunManifest, copyRunManifestTo, releaseRunRoot, liveRetainMembers } from './run-manifest.mjs';
 
 export const FOLDER_MEMBERS_DIR = 'members';
 const PIPELINE_ID_RE = /^[0-9a-f]{8}$/;
@@ -37,7 +37,7 @@ export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, 
   const runRoot = join(worcaHome, 'runs', pipelineId);
   const copy = join(runRoot, 'repos', memberKey);
   let removed = true;
-  if (await folderCopyRoot(copy, { pipelineId, key: memberKey, home: worcaHome })) {
+  if (await folderCopyRoot(copy, { pipelineId, key: memberKey, home: worcaHome }).catch(() => null)) {
     try { await removeFolderTree(join(worcaHome, 'runs'), copy); } catch (e) {
       removed = false;
       console.warn(`[worca] folder run ${pipelineId}: could not remove the copy of ${memberKey}: ${e?.message || e}`);
@@ -55,7 +55,7 @@ export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, 
   const pending = (Array.isArray(pendingMembers) ? pendingMembers : []).filter((m) => m?.projectKey !== memberKey);
   if (liveRetainMembers(retain).length || pending.length) return { removed, runRootRemoved: false };
   await copyRunManifestTo(runRoot, pipelineDir);
-  const r = await rmGuarded(runRoot, { worcaHome, pipelineId });
+  const r = await releaseRunRoot(runRoot, { worcaHome, pipelineId, pipelineDir });
   return { removed, runRootRemoved: !!r.removed };
 }
 

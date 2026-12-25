@@ -12,7 +12,7 @@ import { pressEscape, discardPrompt } from './helpers/popups.mjs';
 import { GHE_HOST_LINE, COPILOT_MOVE_LINE } from '../ui/public/setup-assistant/answers.mjs';
 import { vaultChoiceView } from '../ui/public/setup-assistant/step-models.mjs';
 import {
-  open, reply, deferred, settle, focus, providerReads, check, SETTINGS, PROVIDERS, BROKER, CATALOG, DETECT, STEPS3, COPILOT_ROUTES,
+  open, reply, deferred, settle, focus, providerReads, check, SETTINGS, PROVIDERS, BROKER, DETECT, STEPS3, COPILOT_ROUTES,
 } from './helpers/setup-guide-rig.mjs';
 
 const CLAUDE_ROW = 'builtin.claude';

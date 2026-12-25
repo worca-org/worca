@@ -382,6 +382,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
   }
 
   const store = await import('../core/plugin-store.mjs');
+  const { pluginsLockToChange } = await import('../core/plugins-lock.mjs');
   const repoMod = await import('../core/plugin-repo.mjs');
   const manifestMod = await import('../core/plugin-manifest.mjs');
   // MCP registry (§4.4): persist the bases of servers that became honoured with
@@ -411,7 +412,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         let repoUrl = a.repo;
         let marketplace = a.marketplace || null;
         if (!repoUrl && marketplace) {
-          const m = mkt.listMarketplaces().find((x) => x.id === marketplace);
+          const m = Object.values(mkt.readMarketplaces({ toChange: true }).marketplaces).find((x) => x.id === marketplace);
           if (!m) fail(`unknown marketplace "${marketplace}"; see: worca marketplace list`);
           repoUrl = m.url;
         }
@@ -472,6 +473,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
       case 'list': {
         const plugins = store.listInstalledPlugins();
         if (!plugins.length) {
+          pluginsLockToChange();   // a damaged lock lists nothing: say that
           out('No plugins installed. Browse marketplaces with `worca marketplace list` or add one with `worca marketplace add <repo-url>`.');
           return 0;
         }
@@ -527,8 +529,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const a = pluginArgs(rest, [], ['--purge']);
         const name = a._[0];
         if (!name) fail(`Usage: worca plugin ${verb} <name>${verb === 'remove' ? ' [--purge]' : ''}`);
-        const { readPluginsLock } = await import('../core/plugins-lock.mjs');
-        if (verb === 'purge' && !Object.hasOwn(readPluginsLock(), name)) {
+        if (verb === 'purge' && !Object.hasOwn(pluginsLockToChange(), name)) {
           await store.purgePluginData(name);   // a removed plugin's leftover data/ — what the remove note tells users to run
           out(`purged ${name}: data/ deleted (config, secrets, state)`);
           return 0;
@@ -554,6 +555,7 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         const a = pluginArgs(rest, [], ['--fix']);
         const names = a._[0] ? [a._[0]] : store.listInstalledPlugins().map((p) => p.name);
         if (!names.length) {
+          pluginsLockToChange();
           out('No plugins installed.');
           return 0;
         }

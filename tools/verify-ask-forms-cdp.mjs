@@ -39,7 +39,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- a home of the proof's own + the app server in process. It listens with its /ws: the question frame needs it.
 const proj = await proof.tempDir('worca-askforms-proj-');
-const { mod: { runs, _testing }, base } = await startProofServer({ home: await proof.tempDir('worca-askforms-home-'),
+const { mod: { _testing, _testing: { ctx: { runs } } }, base } = await startProofServer({ home: await proof.tempDir('worca-askforms-home-'),
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });

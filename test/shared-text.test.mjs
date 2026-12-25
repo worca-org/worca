@@ -1,7 +1,7 @@
 // The small text and value helpers src/shared used to define per file.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { plural, pluralWord, clip, andList } from '../src/shared/text.mjs';
+import { plural, pluralWord, clip, andList, stopAfter } from '../src/shared/text.mjs';
 import { isObj, isMaskedEcho } from '../src/shared/is.mjs';
 import { maskModelEnvValue } from '../src/core/model-env.mjs';
 import { quotesCheck } from '../src/shared/workflow-tests/exact-checks.mjs';
@@ -25,6 +25,10 @@ test('clip keeps a text of the limit whole and ends a longer one with an ellipsi
 
 test('andList: none, one, two, three', () => {
   assert.deepEqual([[], ['a'], ['a', 'b'], ['a', 'b', 'c']].map(andList), ['', 'a', 'a and b', 'a, b and c']);
+});
+
+test('stopAfter closes a sentence, and adds nothing to a text that brings its own mark', () => {
+  assert.deepEqual(['18:00', '06:00 PM', '06:00 p.m.', 'Done!', 'Why?', ''].map(stopAfter), ['.', '.', '', '', '', '.']);
 });
 
 test('isMaskedEcho knows every value the server masks, and no key a person types', () => {

@@ -48,6 +48,15 @@ test('runOutcomeModel: what the run gets, per state and per choice (Origin · la
   assert.equal(o(block({ dirty: true, checkedOutHere: false })).text, 'Up to date', 'dirt elsewhere is not this checkout');
 });
 
+test('runOutcomeModel: a base the branch list does not hold is said to be missing, unless the status read knows it', () => {
+  const o = (b, over = {}) => runOutcomeModel(b, { base: 'gone/x', notFound: true, ...over });
+  for (const b of [null, block({ state: 'missing' }), block({ state: 'unknown' })]) assert.deepEqual([o(b).text, o(b).tone, o(b).blocked], ['There is no branch gone/x here', 'amber', false]);
+  assert.match(o(null, { member: true }).note, /this project starts from its default branch/);
+  assert.doesNotMatch(o(null).note, /default branch/);
+  assert.equal(o(undefined).text, 'Checking…');
+  assert.equal(o(block({ state: 'behind', behind: 1 })).text, 'Gets 1 new commit from origin first');
+});
+
 test('listRowModel: one action at most, and only one Worca can take', () => {
   const m = (over) => listRowModel(block(over));
   assert.deepEqual([m({}).label, m({}).action], ['Up to date', null]);

@@ -624,7 +624,7 @@ test('a leftover checkout goes with its registration; a link put above it, or in
     mkdirSync(join(other, sub), { recursive: true }); writeFileSync(join(other, sub, 'keep.txt'), 'theirs\n');
     let done = false;
     const plant = (p) => { const at = placeOf(p); if (done || !at.startsWith(below) || at.endsWith('locked') || (nth -= 1) > 0) return; done = true; renameSync(dir, `${dir}-away`); symlinkSync(other, dir); };
-    const undo = ['rm', 'lstat'].map((fn) => patchFs(fn, (orig) => async (p, ...a) => { plant(p); return orig(p, ...a); }));
+    const undo = ['rm', 'lstat', 'unlink', 'rmdir'].map((fn) => patchFs(fn, (orig) => async (p, ...a) => { plant(p); return orig(p, ...a); }));
     return { other, assertKept: () => { assert.deepEqual([done, existsSync(join(other, sub, 'keep.txt'))], [true, true]); }, restore: () => undo.reverse().forEach((f) => f()) };
   };
   await checkRows([

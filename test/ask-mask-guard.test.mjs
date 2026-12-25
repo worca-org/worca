@@ -134,6 +134,14 @@ test('a note that changed since the chat read it is named as that, wherever else
   kept(restoreMarks(redactTagged(old), now, { known: [now, old], all: [now, old], stale: [old] }), old, 'a value another text of the chat still holds');
 });
 
+test('the login of an npm registry goes back whole, and its mark without the tag is refused', () => {
+  const text = '//reg.corp/:_authToken=0paque-t0ken\n//reg.corp/:_password="aHVudGVyMg=="\n';
+  const seen = redactTagged(text);
+  assert.match(seen, /^\S+_authToken=\*{3}#[0-9a-f]{8}\n\S+_password="\*{3}#[0-9a-f]{8}"\n$/);
+  assert.deepEqual(restoreMarks(`# moved\n${seen}`, text), { ok: true, value: `# moved\n${text}` });
+  for (const line of redactAskText(text).trim().split('\n')) refused(restoreMarks(line, text), 'untagged', line);
+});
+
 test('a mark that is the text\'s own, or hides nothing, stays; with `strict` only its own, as many as it holds', () => {
   const own = 'echo "AKIA***"\n<redacted#00000001> stays\n';
   for (const strict of [false, true]) kept(restoreMarks(`${own}more\n`, own, { strict }), `${own}more\n`);

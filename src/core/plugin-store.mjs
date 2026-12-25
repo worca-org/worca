@@ -15,13 +15,14 @@ import {
 } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 import { WORCA_PLUGIN_APIS, WORCA_ASK_FORMS_API } from './plugin-api.mjs';
+import { atomicTmpName } from './fs-atomic.mjs';
 import { pathInside } from './fs-scope.mjs';
 import {
   normalizeManifest, validatePluginDir, apiSatisfies, dataContractIssues, apiMismatch, negotiatedApi,
   mcpBlockIgnored, MCP_NEEDS_API_5,
 } from './plugin-manifest.mjs';
 import {
-  pluginsRoot, pluginDir, pluginCurrentDir, pluginDataDir, readPluginsLock, writePluginsLock,
+  pluginsRoot, pluginDir, pluginCurrentDir, pluginDataDir, pluginsLockToChange, readPluginsLock, writePluginsLock,
   DIR_NAME_RE,
 } from './plugins-lock.mjs';
 import { addPluginRepo, fetchCandidate, exportVersion, repoCacheDir, removeSnapshotRoot } from './plugin-repo.mjs';
@@ -365,7 +366,7 @@ const rmLink = (path) => {
   rmSync(path, { recursive: true, force: true });
 };
 
-/** Atomic swap (§6.1 step 3): write current.tmp symlink, rename(2) over current.
+/** Atomic swap (§6.1 step 3): write a symlink under a name of its own, rename(2) over current.
  *  Windows can't create a plain symlink without elevated privileges/Developer
  *  Mode, and can't rename() a directory reparse point over an existing one
  *  (EPERM). It CAN create a directory JUNCTION unprivileged, so there we
@@ -380,17 +381,15 @@ function swapCurrent(name, target) {
     symlinkSync(resolve(pluginDir(name), target), current, 'junction');
     return;
   }
-  const tmp = `${current}.tmp`;
-  rmLink(tmp);
+  const tmp = atomicTmpName(current);   // the CLI and the server can swap one plugin at the same time
   symlinkSync(target, tmp);
-  renameSync(tmp, current);
+  try { renameSync(tmp, current); } catch (err) { rmLink(tmp); throw err; }
 }
 
 /** §6.1 step 4: failure before swap+lock landed -> delete the partial version
  *  dir, restore/remove current, tidy now-empty dirs. Prior state untouched. */
 function cleanupFailedVersion(name, versionDir, prevCurrent) {
   rmSync(versionDir, { recursive: true, force: true });
-  rmLink(`${pluginCurrentDir(name)}.tmp`);
   if (prevCurrent) { try { swapCurrent(name, prevCurrent); } catch { /* best effort */ } }
   else rmLink(pluginCurrentDir(name));
   for (const d of [join(pluginDir(name), 'versions'), pluginDir(name)]) {
@@ -433,7 +432,7 @@ export const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  */
 export async function installPlugin({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
   if (!name) throw new Error('installPlugin: name is required');
-  const lock = readPluginsLock();
+  const lock = pluginsLockToChange();
   if (lock[name]) throw new Error(`plugin "${name}" is already installed`);
   // A marketplace that tracks a branch (the builtin: dev) pins its tip and records it, so updates follow it.
   // Imported here: marketplaces.mjs reaches this module through plugin-inventory.mjs.
@@ -502,7 +501,7 @@ function stalePreview(name, expectSha, candidateSha) {
  * shortcut too, so consent on one commit never confirms another.
  */
 export async function updatePlugin(name, { exec = defaultExec, expectSha = null } = {}) {
-  const lock = readPluginsLock();
+  const lock = pluginsLockToChange();
   const entry = lock[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
   if (entry.linked) throw new Error(`plugin "${name}" is dev-linked; update the working dir instead`);
@@ -676,7 +675,7 @@ export function pluginReferences(name) {
  * retain secrets without saying so (the returned note names the leftover path).
  */
 export async function uninstallPlugin(name, { purge = false } = {}) {
-  const lock = readPluginsLock();
+  const lock = pluginsLockToChange();
   const entry = lock[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
   // Agents AND scripts (spec §6.3, §8.2): a saved workflow that still places one
@@ -758,7 +757,7 @@ export function listOrphanPluginData() {
 /** Purge an ORPHAN's leftovers (spec §6.3 tail), with the vault entries its secrets held. Installed plugins purge
  *  via uninstallPlugin({purge:true}) — refusing here keeps one purge path each. */
 export async function purgePluginData(name) {
-  if (Object.hasOwn(readPluginsLock(), name)) {   // own keys: "constructor" is a name, not an installed plugin
+  if (Object.hasOwn(pluginsLockToChange(), name)) {   // own keys: "constructor" is a name, not an installed plugin
     throw Object.assign(
       new Error(`plugin "${name}" is still installed; uninstall with purge instead`),
       { code: 'INSTALLED' },
@@ -786,7 +785,7 @@ async function removeDataWithSecrets(name, rm) {
 
 /** Enable/disable (spec §6.5): lockfile flag only; no file removal. */
 export function setPluginEnabled(name, enabled) {
-  const lock = readPluginsLock();
+  const lock = pluginsLockToChange();
   if (!lock[name]) throw new Error(`plugin "${name}" is not installed`);
   lock[name] = { ...lock[name], enabled: !!enabled };
   writePluginsLock(lock);
@@ -862,7 +861,7 @@ export function listInstalledPlugins({ marketplaces = null } = {}) {
 export async function doctorPlugin(name) {
   const checks = [];
   const c = (id, ok, detail) => checks.push({ id, ok: !!ok, detail });
-  const entry = readPluginsLock()[name];
+  const entry = pluginsLockToChange()[name];
   c('installed', !!entry, entry ? 'lockfile entry present' : `no plugins.lock.json entry for "${name}"`);
   if (!entry) return { ok: false, checks };
   const cur = pluginCurrentDir(name);
@@ -957,7 +956,7 @@ export async function linkPlugin(name, absDir) {
   if (v.manifest.name !== name) {
     throw new Error(`manifest name "${v.manifest.name}" does not match "${name}"`);
   }
-  const lock = readPluginsLock();
+  const lock = pluginsLockToChange();
   swapCurrent(name, dir); // absolute target; atomic like any other swap
   lock[name] = {
     repo: null, subdir: '', pinnedSha: null,
@@ -992,7 +991,7 @@ export async function linkPlugin(name, absDir) {
  *   ignored:Array<{file:string, reason:string}>}>}
  */
 export async function reimportPlugin(name) {
-  if (!readPluginsLock()[name]) throw new Error(`plugin "${name}" is not installed`);
+  if (!pluginsLockToChange()[name]) throw new Error(`plugin "${name}" is not installed`);
   const cur = pluginCurrentDir(name);
   if (!existsSync(cur)) throw new Error(`plugin "${name}": current symlink missing or dangling`);
   const workflows = await importPluginWorkflows(name, cur);

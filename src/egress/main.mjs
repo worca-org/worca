@@ -16,11 +16,11 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import process from 'node:process';
 import { createProxy, readEgressPolicy, parseAllow } from '../core/egress-proxy.mjs';
-import { createUpstreamConnector, resolveUpstream } from '../core/upstream-proxy.mjs';
-import { watchProxyLogin, markLoginRejected, redactProxyLine } from '../core/proxy-credentials.mjs';
+import { createUpstreamConnector, resolveUpstream, ProxyError } from '../core/upstream-proxy.mjs';
+import { watchProxyLogin, redactProxyLine } from '../core/proxy-credentials.mjs';
 import { readSecretVar } from '../core/secret-env.mjs';
 import { MIN_SECRET, EGRESS_SECRET_VAR } from '../core/egress-sidecar-client.mjs';
-import { readSidecarSettings, createLoginSource } from './store.mjs';
+import { createSettingsSource, createLoginSource } from './store.mjs';
 import { createSidecarApi } from './api.mjs';
 
 const EX_CONFIG = 78;
@@ -59,6 +59,11 @@ const listen = (server, port, host) => new Promise((resolve, reject) => {
   server.listen(port, host, () => { server.off('error', reject); resolve(server.address().port); });
 });
 
+/** In the corporate proxy's place while nobody can tell which one to use: every host is refused, with the reason. Going
+ *  direct instead would open a way past the corporate proxy. */
+const refuseAll = (why) => ({ route: () => 'upstream', tunnel: async () => { throw new ProxyError(502, why); }, close: () => {},
+  forward: (_req, res) => res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end(`Worca: ${why}\n`) });
+
 /**
  * Start the sidecar. Resolves {ports: {proxy, api}, close, status, rebuild}.
  * @param {{config: object, env?: object, log?: (l: string) => void, pollMs?: number, now?: () => number}} o
@@ -69,55 +74,74 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
   if (dataDir) mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const managed = !!config.loginFile;
   const say = (l) => { try { log(l); } catch { /* a logger must not take the sidecar down */ } };
-  const logins = createLoginSource({ dataDir, env, loginFile: config.loginFile, onDrop: (why) => say(`Corporate proxy: ${why}`) });
   // Managed mode: the operator owns the proxy too (its env), so the settings file is never read.
-  const settings = () => (managed || !dataDir ? {} : readSidecarSettings(dataDir));
+  const settings = createSettingsSource({ dataDir: managed ? null : dataDir, waitMs: pollMs });
+  const logins = createLoginSource({ dataDir, env, settings, loginFile: config.loginFile, now, onDrop: (why) => say(`Corporate proxy: ${why}`) });
+  let told = null;
+  const tellProblem = () => {
+    const problem = settings.problem();
+    if (problem && problem !== told) say(`Corporate proxy: ${problem}`);
+    told = problem;
+  };
 
   let connector = null;
   let currentKey = null;
+  let builtFor = null;         // the settings of the last rebuild
   let upstreamError = null;
+  let refused = null;          // why nothing is connected to (refuseAll), or null
+  let loginUnusable = false;
   let warnings = [];
-  const keyOf = (np, login) => JSON.stringify([np, login && !login.error ? [login.id, login.savedAt, login.rejected && login.rejected.at] : login && login.error]);
+  const settingsKey = () => JSON.stringify([settings.known() || settings.problem(), settings.current()]);
+  const keyOf = (login) => JSON.stringify([settingsKey(), login && !login.error ? [login.id, login.savedAt, login.rejected && login.rejected.at] : login && login.error]);
   const server = createProxy({ ...(config.policy ? { policy: config.policy } : { allow: config.allow }),
     log: (line) => { if (/ DENY /.test(line)) say(line); } });
 
   /** Build the connector for the current settings and login; swap it in when either changed (D7: open tunnels finish on the old one). */
   function rebuild({ force = false } = {}) {
-    const np = settings();
-    const login = logins.current(np);
-    const key = keyOf(np, login);
+    const np = settings.current();
+    const login = logins.current();
+    loginUnusable = !!(login && login.error);
+    const key = keyOf(login);
     if (!force && key === currentKey) return false;
     currentKey = key;
+    builtFor = settingsKey();
     const up = np.enabled === false ? null : resolveUpstream({ env, settings: np, login: login && !login.error ? login : null, anyScheme: !np.upstream });
-    upstreamError = up && up.error ? up.error : null;
+    refused = !settings.known() && (!up || up.error) ? `the egress sidecar cannot tell which corporate proxy to use, so it connects to nothing: ${settings.problem()}` : null;
+    upstreamError = refused || (up && up.error ? up.error : null);
     warnings = up && !up.error ? up.warnings : [];
-    if (login && login.error) say(`Corporate proxy: the saved login cannot be used (${login.error})`);
+    if (loginUnusable) say(`Corporate proxy: the saved login cannot be used (${login.error})`);
     const next = up && !up.error ? createUpstreamConnector(up, {
       log: (l) => say(`Corporate proxy: ${redactProxyLine(l)}`),
       startTripped: !!(up.login && up.login.rejected),
-      onTrip: ({ upstream, loginId }) => {
-        if (managed) logins.markManagedRejected(upstream, now);
-        else if (loginId) markLoginRejected(loginId, { home: dataDir, upstream });
-      },
+      onTrip: ({ upstream, loginId }) => logins.markRejected(loginId, upstream),
     }) : null;
-    server.useConnector(next, up && !up.error ? { connectTimeoutMs: up.timeouts.connectMs, idleTimeoutMs: up.timeouts.idleMs } : {});
+    server.useConnector(next ?? (refused ? refuseAll(refused) : null), up && !up.error ? { connectTimeoutMs: up.timeouts.connectMs, idleTimeoutMs: up.timeouts.idleMs } : {});
     connector = next;
     const via = connector ? connector.status() : null;
     say(via ? `Corporate proxy: via ${via.upstream}${via.login ? `, logged in as ${via.login}` : ', no login'}${via.state === 'tripped' ? ' (proxy needs login)' : ''}`
-      : `Corporate proxy: none${upstreamError ? ` (${upstreamError})` : ''}; connections go direct`);
+      : `Corporate proxy: ${refused || `none${upstreamError ? ` (${upstreamError})` : ''}; connections go direct`}`);
     return true;
   }
+  tellProblem();
   rebuild({ force: true });
   const stopWatch = dataDir && !managed ? watchProxyLogin(() => rebuild(), { home: dataDir, intervalMs: pollMs }) : () => {};
-  let lastManaged = logins.managedSig();
-  const managedTimer = managed ? setInterval(() => { const s = logins.managedSig(); if (s !== lastManaged) { lastManaged = s; rebuild(); } }, pollMs) : null;
-  managedTimer?.unref();
+  // What a person changes in an editor: the operator's login file, or the settings file. It counts once it reads the same twice.
+  // While nothing changed the saved login is not read again: one read that fails would stop it for that time. One that could
+  // not be used is, because a later read may find it well.
+  let seen = logins.managedSig();
+  const managedSettled = () => { const last = seen; seen = logins.managedSig(); return seen === last; };
+  const editTimer = managed || dataDir ? setInterval(() => {
+    settings.poll();
+    tellProblem();
+    try { if (managed ? managedSettled() : loginUnusable || settingsKey() !== builtFor) rebuild(); } catch { /* the timer must not take the sidecar down */ }
+  }, pollMs) : null;
+  editTimer?.unref();
 
   const ports = { proxy: await listen(server, config.port, config.host) };
   let api = null;
   if (config.secret) {
-    api = createSidecarApi({ secret: config.secret, dataDir, env, managed, settings, logins, rebuild, now,
-      live: () => connector, upstreamError: () => upstreamError, warnings: () => warnings,
+    api = createSidecarApi({ secret: config.secret, dataDir, env, managed, settings, logins, rebuild,
+      live: () => connector, refused: () => refused, upstreamError: () => upstreamError, warnings: () => [settings.problem(), ...warnings].filter(Boolean),
       policy: () => (config.policy ? { mode: config.policy.mode, allow: config.policy.allow, deny: config.policy.deny } : { mode: 'allowlist', allow: config.allow, deny: [] }) });
     ports.api = await listen(api, config.apiPort, config.host);
   } else {
@@ -128,7 +152,7 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
     connector: () => connector,
     rebuild,
     close: async () => {
-      stopWatch(); if (managedTimer) clearInterval(managedTimer);
+      stopWatch(); clearInterval(editTimer);
       await new Promise((r) => { server.close(() => r()); server.closeAllConnections?.(); });
       if (api) await new Promise((r) => { api.close(() => r()); api.closeAllConnections?.(); });
       connector?.close();

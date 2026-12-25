@@ -1,7 +1,7 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join, basename } from 'node:path';
+import { basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir, templateRepo } from './helpers/git-dir.mjs';
 import { projectKey } from '../src/core/store.mjs';

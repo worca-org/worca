@@ -6,7 +6,7 @@ import {
   renderInstalledHeader, renderPolicyCard, renderAttention, renderAllInstalled, renderLeftover, renderNothingInstalled, renderInstalledTab,
 } from '../ui/public/marketplace/installed-view.mjs';
 import { attention } from '../ui/public/marketplace/installed-model.mjs';
-import { kindTile, glyphTile, KINDS } from '../ui/public/marketplace/kinds.mjs';
+import { glyphTile, KINDS } from '../ui/public/marketplace/kinds.mjs';
 import { channelBadge } from '../ui/public/plugins-view.mjs';
 import { renderRemoveDialog, renderBlockedDialog, renderPurgeDialog } from '../ui/public/marketplace/remove-view.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';

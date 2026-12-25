@@ -7,6 +7,7 @@
 import { ringSvg, ringDash, RING_R, INNER_R, MINI_R } from './account-menu.mjs';
 import { BUDGET_WARN_AT } from './stats-view.mjs';
 import { h as el, svg } from './dom.mjs';
+import { clockTime } from '../../src/shared/format.mjs';
 
 const ENGINE_ORDER = ['claude', 'codex', 'gemini'];
 /** The names on screen (the requirement's and the mocks'), not engineLabel's "OpenAI Codex". */
@@ -77,24 +78,14 @@ export function pctText(pct) {
   return pct >= 100 ? 'Reached' : `${pct}%`;
 }
 
-function fmt(locale, timeZone, o) {
-  try { return new Intl.DateTimeFormat(locale, { ...o, ...(timeZone ? { timeZone } : {}) }); }
-  catch { return new Intl.DateTimeFormat(undefined, o); }
-}
-const timeOf = (ms, { locale, timeZone } = {}) => fmt(locale, timeZone, { hour: '2-digit', minute: '2-digit' }).format(ms);
-const dayKey = (ms, timeZone) => fmt('en-CA', timeZone, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
-
-/** "14:50" when the reset is today, "Thu 09:00" otherwise, in the person's locale. */
+/** "14:50" when the reset is today, "Thu 09:00" otherwise, on the person's own clock. */
 export function resetText(ms, { now = Date.now(), locale, timeZone } = {}) {
-  if (!finite(ms)) return '';
-  const t = timeOf(ms, { locale, timeZone });
-  if (dayKey(ms, timeZone) === dayKey(now, timeZone)) return t;
-  return `${fmt(locale, timeZone, { weekday: 'short' }).format(ms)} ${t}`;
+  return finite(ms) ? clockTime(ms, { now, locale, timeZone }) : '';
 }
 
 /** "as of" is always the time alone. */
 export function asOfText(ms, { locale, timeZone } = {}) {
-  return finite(ms) ? timeOf(ms, { locale, timeZone }) : '';
+  return finite(ms) ? clockTime(ms, { locale, timeZone }) : '';
 }
 
 /** One accessible-name part per drawn ring: "Session · Codex: 86%, resets 14:50". */
@@ -160,8 +151,15 @@ export function renderUsageMenu(menu, model, { doc = globalThis.document, now = 
       r.dataset.tone = w.tone;
       r.dataset.engine = b.engine;
       r.dataset.kind = w.kind;
+      const when = resetText(w.resetsAt, opts);
+      const time = clockTime(w.resetsAt, { locale, timeZone });
+      const day = when.slice(0, -time.length).trim();
+      const dated = /\d/.test(day);
+      const piece = (t) => el(doc, 'span', 'uw-piece', t);
+      const reset = el(doc, 'span', dated ? 'uw-reset is-dated' : 'uw-reset');
+      reset.append(...(dated ? [piece(`resets ${day}`), ' ', piece(time)] : ['resets ', piece(when)]));
       r.append(ringSvg(doc, 'mini-ring', 20, MINI_R, w.pct / 100), el(doc, 'span', 'uw-kind', w.label),
-        el(doc, 'span', 'uw-pct', pctText(w.pct)), el(doc, 'span', 'uw-reset', `resets ${resetText(w.resetsAt, opts)}`));
+        el(doc, 'span', 'uw-pct', pctText(w.pct)), reset);
       group.appendChild(r);
     }
     parts.push(group);

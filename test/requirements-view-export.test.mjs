@@ -428,6 +428,23 @@ test('setup: with no connection picked yet, or after a load that failed half way
   }
 });
 
+test('setup: saved labels that are not the default ones are where the dialog starts: Escape closes it unasked', async () => {
+  for (const labels of [[], ['shop'], ['worca', 'shop']]) {
+    const said = labels.join(' ') || 'no labels';
+    await openSetupFrom(SETUP_ROUTES({ ...SAVED, labels }));
+    await settle();
+    assert.deepEqual([...dlg().querySelectorAll('.req-export-lab')].map(text), labels, said);
+    await addLabel(q('setup-lab-in'), 'web');
+    pressEscape(window);
+    assert.ok(discardPrompt(document) && dlg(), `${said}: a label of the person's is still a change`);
+    keepEditing(document);
+    await settle();
+    q(`setup-lab-x-${labels.length}`).click();
+    pressEscape(window);
+    assert.deepEqual([discardPrompt(document), dlg()], [null, null], said);
+  }
+});
+
 test('setup: a label typed before the setup loaded is a change; Escape asks after the load too', async () => {
   const slow = held((b) => optionsAnswer(b));
   await openSetupFrom({ ...SETUP_ROUTES(SAVED), [`POST ${SETUP_URL}/options`]: slow.route });
@@ -439,9 +456,29 @@ test('setup: a label typed before the setup loaded is a change; Escape asks afte
   assert.equal(q('setup-project').value, 'SHOP', 'loaded');
   pressEscape(window);
   assert.ok(discardPrompt(document), 'the load does not make the typed words the starting point');
-  discardChanges(document);
+  keepEditing(document);
   await settle();
-  assert.equal(dlg(), null);
+  input.value = '';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), dlg()], [null, null], 'taken back: nothing is changed');
+});
+
+test('setup: another Connection and back: it asks while the project is not the saved one, and not once it is again', async () => {
+  await openSetupFrom(SETUP_ROUTES(SAVED));
+  await settle();
+  const pick = async (ui, value) => { q(ui).value = value; q(ui).dispatchEvent(new window.Event('change', { bubbles: true })); await settle(); };
+  const [saved, other] = [...q('setup-conn').options].map((o) => o.value);
+  await pick('setup-conn', other);
+  await pick('setup-conn', saved);
+  assert.equal(q('setup-project').value, 'OPS', 'the only project of the other connection');
+  pressEscape(window);
+  assert.ok(discardPrompt(document), 'another project than the saved one');
+  keepEditing(document);
+  await settle();
+  await pick('setup-project', 'SHOP');
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), dlg()], [null, null]);
 });
 
 test('the question over an export dialog stays usable: a live repaint and a resize to a phone with Feature chat open leave it alone', async () => {

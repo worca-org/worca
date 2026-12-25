@@ -5,9 +5,10 @@
 // and nothing else owns its cleanup. A file that fails keeps its folders, named on stderr, for a look at what the
 // test left.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const made = new Set();
 let hooked = false;
@@ -25,3 +26,19 @@ export function tmpDir(prefix) {
   }
   return dir;
 }
+
+/** A new temp folder with a capital and an accent in its name: `disk`, its real path as it stands on the disk, and `typed`,
+ *  the other ways to type that path that open the same folder here, [{ how, path }]. Empty where letter case and accents
+ *  count (Linux): a test that only loops over it takes RESPELLED as its options. */
+export function respelledTmpDir(prefix) {
+  const disk = join(realpathSync.native(tmpDir(prefix)), 'Worca Cafe\u0301');
+  mkdirSync(disk);
+  const typed = [['in another letter case', disk.replace('Worca Cafe', 'worca cafe')], ['with the other form of an accent', disk.normalize('NFC')]]
+    .map(([how, path]) => ({ how, path })).filter(({ path }) => path !== disk && existsSync(path));
+  return { disk, typed };
+}
+
+/** Skips a test, with the reason in the report, on a disk that has one way only to type a folder. */
+export const RESPELLED = {
+  skip: process.platform !== 'darwin' && !existsSync(fileURLToPath(import.meta.url).toUpperCase()) && 'letter case and accents count on this disk',
+};

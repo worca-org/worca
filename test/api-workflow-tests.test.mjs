@@ -48,7 +48,7 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'workflowTests';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   store = await import('../src/core/workflow-tests/store.mjs');
   service = await import('../src/core/workflow-tests/service.mjs');
   routesMod = await import('../src/core/workflow-tests/routes.mjs');
@@ -183,7 +183,7 @@ test('errors: unknown workflow, a bad example, an unknown example; a workflow th
 });
 
 test("the server's liveRun carries a paused try's reason: a drain-paused try stops the test as a drain", async () => {
-  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps({ ...(await import('../ui/server.mjs')), serverMockMode: () => true });
+  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps({ ...(await import('../ui/server.mjs'))._testing.ctx, serverMockMode: () => true });
   const key = 'wft-drain-paused';
   runs.set(key, { id: key, status: 'paused', pauseReason: 'drain', pauseDetail: null, pipelineId: null, orch: { state: { totalCostUsd: 0 } }, isTest: true, settled: true });
   try {

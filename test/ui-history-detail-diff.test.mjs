@@ -5,7 +5,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   WINDOW, settle, go, KEY, ROW, DETAIL, ok, fail, openDetail, click, secOf, PATCH,
-  diffResults, diffDetail, patchArm, filesOf, fileOf, paneOf, MAX_FILE_SECTION_CODE_UNITS,
+  diffResults, diffDetail, patchArm, filesOf, fileOf, paneOf,
   MAX_HIGHLIGHT_INPUT_BYTES, detailOn, historyFetch,
 } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';

@@ -11,10 +11,11 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pluginDir, pluginDataDir } from '../src/core/plugins-lock.mjs';
+import { marketplacesFile } from '../src/core/marketplaces.mjs';
+import { pluginDir, pluginDataDir, pluginsLockFile } from '../src/core/plugins-lock.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -143,6 +144,27 @@ test('POST /api/plugins/install -> { ok, inventory }; plugin then lists', async 
   assert.ok(p, 'installed plugin listed');
   assert.equal(p.enabled, true);
   assert.equal(p.pinnedSha, repoSha);
+});
+
+test('over a damaged list of plugins or marketplaces every route says so, never "not found", and leaves it alone', async () => {
+  const { marketplaces } = await (await get('/api/marketplaces')).json();
+  const market = `/api/marketplaces/${encodeURIComponent(marketplaces.find((m) => m.url === repoDir).id)}`;
+  for (const [file, name, calls] of [
+    [pluginsLockFile(), 'plugins.lock.json', [() => get('/api/plugins/local-src/config'), () => post('/api/plugins/local-src/enable', { enabled: false }), () => del('/api/plugins/local-src')]],
+    [marketplacesFile(), 'marketplaces.json', [() => post(`${market}/refresh`, {}), () => del(market)]],
+  ]) {
+    const good = await readFile(file, 'utf8');
+    const bad = good.slice(0, -4);
+    await writeFile(file, bad);
+    for (const call of calls) {
+      const r = await call();
+      const { error } = await r.json();
+      assert.equal(r.status, 409, `${call}: ${error}`);
+      assert.ok(error.includes(`${name} is not valid JSON`), error);
+    }
+    assert.equal(await readFile(file, 'utf8'), bad);
+    await writeFile(file, good);
+  }
 });
 
 test('POST /api/plugins/install refuses a sha that is not a full commit id, and the store survives (G8)', async () => {

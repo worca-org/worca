@@ -6,8 +6,7 @@
 // reaches a file or a log line. Offline: ElevenLabs, ffmpeg and the kit tools are injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import promoNarrate, { layoutTimeline, musicSections, LAYOUT } from '../scripts/promo-narrate.mjs';

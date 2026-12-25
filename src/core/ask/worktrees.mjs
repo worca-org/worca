@@ -7,11 +7,13 @@
 // ids are shape-checked before they reach any path (the store.mjs doctrine:
 // these paths feed recursive removes).
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, sep } from 'node:path';
-import { pathInside } from '../fs-scope.mjs';
+import { pathInside, realOnDisk } from '../fs-scope.mjs';
 import { readGitPointer } from '../git-pointer.mjs';
+import { mayBeThere } from '../real-folder.mjs';
+import { unseenIn } from '../git-available.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { listProjects } from '../projects.mjs';
 import { readStoreMeta, findPipelineRowById } from '../runs/run-rows.mjs';
@@ -42,7 +44,7 @@ const parse = (v, fallback) => { if (v == null) return fallback; try { return JS
 
 /**
  * `<askRoot>/<threadId>/wt` — refuses a thread id the store never minted, and
- * REALPATHS the dir once it exists. openAskWorktree stores a realpath'd
+ * gives the REAL path, spelled as on the disk. openAskWorktree stores a realpath'd
  * worktree_dir (git emits realpaths; the base is realpath'd), so without this
  * every later `worktreeDirFor`/lookup would MISS on a symlinked home (macOS
  * `/var` -> `/private/var`, any home on a symlinked mount).
@@ -52,7 +54,7 @@ export function worktreesDir(threadId) {
     throw new Error('worktreesDir: refusing a thread id the store never minted');
   }
   // The real path of ask/, then the chat's own folders as they are: a link the agent put there is never followed.
-  try { return join(realpathSync(askRoot()), threadId, 'wt'); } catch { return join(askRoot(), threadId, 'wt'); }
+  return join(realOnDisk(askRoot()), threadId, 'wt');
 }
 
 /** `<askRoot>/<threadId>/wt/<wtId>` — both ids shape-checked. */
@@ -84,6 +86,13 @@ export function getAskWorktree(threadId, wtId) {
   return r ? rowToWorktree(r) : null;
 }
 
+/** Refuses a run's branch that is gone, and says so when git did not tell. */
+async function assertBranch(projectDir, branch) {
+  const there = await branchExists(projectDir, branch, { must: true })
+    .catch((err) => { throw new AskWorktreeError(`the branch ${branch} could not be checked: ${err.message}; try again`); });
+  if (!there) throw new AskWorktreeError(`branch ${branch} no longer exists; use get_run_diff for the recorded diff`);
+}
+
 /** (projectKey, ref) directly, or runId → the record's feature branch;
  *  workspace records need projectKey to pick the member (§5 steps 1-3). */
 async function resolveTarget({ projectKey, ref, runId }) {
@@ -103,9 +112,7 @@ async function resolveTarget({ projectKey, ref, runId }) {
       const member = members.find((m) => m.projectKey === projectKey);
       const b = (meta.branches || {})[projectKey];
       if (!member || !b || !liveFeature(b)) throw new AskWorktreeError(`run ${runId} has no member ${projectKey} with a feature branch`);
-      if (!(await branchExists(member.projectDir, b.feature))) {
-        throw new AskWorktreeError(`branch ${b.feature} no longer exists; use get_run_diff for the recorded diff`);
-      }
+      await assertBranch(member.projectDir, b.feature);
       return { projectKey, projectDir: member.projectDir, ref: b.feature, runId };
     }
     const branch = parse(row.branch, {}) || {};
@@ -113,9 +120,7 @@ async function resolveTarget({ projectKey, ref, runId }) {
     const meta = readStoreMeta(row.project_key);
     const projectDir = meta && meta.path;
     if (!projectDir) throw new AskWorktreeError(`run ${runId}: project directory unknown`);
-    if (!(await branchExists(projectDir, branch.feature))) {
-      throw new AskWorktreeError(`branch ${branch.feature} no longer exists; use get_run_diff for the recorded diff`);
-    }
+    await assertBranch(projectDir, branch.feature);
     return { projectKey: row.project_key, projectDir, ref: branch.feature, runId };
   }
   if (!projectKey || !ref) throw new AskWorktreeError('open_worktree: give (projectKey and ref) or runId');
@@ -183,7 +188,7 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
   }
   const wtId = newWtId();
   threadFolder(threadId, 'wt');
-  // Re-read AFTER mkdir: worktreesDir() realpaths an existing dir, so the stored
+  // Re-read AFTER mkdir: worktreesDir() gives the real path of an existing dir, so the stored
   // worktree_dir matches BOTH what `git worktree list` reports AND every later
   // worktreesDir()/worktreeDirFor() lookup. Reading `base` before mkdir would get
   // the un-realpath'd form and every subsequent lookup would miss on a symlinked
@@ -269,7 +274,7 @@ async function ownCommitTips(probe) {
 
 /** Is `cwd` the folder `dir` or inside it, as either is written or by real path (a linked cwd leans toward "inside")? */
 function cwdInside(cwd, dir) {
-  const forms = (p) => { try { return [p, realpathSync(p)]; } catch { return [p]; } };
+  const forms = (p) => [p, realOnDisk(p)];
   return forms(dir).some((root) => forms(cwd).some((c) => pathInside(root, c, { fold: process.platform === 'win32' })));
 }
 
@@ -281,9 +286,10 @@ const terminalOpenIn = (dir) => prepare("SELECT cwd FROM terminal_sessions WHERE
  * changed within ASK_LIMITS.worktreeCapIdleMs), clean (CLEAN_CHECK_ARGS: a person can edit in it from the chat's
  * terminal), holds no commit that no branch, remote branch or tag has, has no submodule, nested repository or lock
  * (gitDirHold), and has no open terminal. The times and the terminals are read again right before the removal: a chat
- * can wake while git checks. A check that fails keeps it. Nothing else is lost but ignored files: the chat's history
- * is in the database. Returns the freed worktree, or null when none qualifies. This runs in the chat's MCP child,
- * which cannot see the server's live turns, so a turn that outlasts the idle time without moving its checkout can lose it.
+ * can wake while git checks. A check that fails keeps it, and so does a folder that git could not open. Nothing else is
+ * lost but ignored files: the chat's history is in the database. Returns the freed worktree, or null when none qualifies.
+ * This runs in the chat's MCP child, which cannot see the server's live turns, so a turn that outlasts the idle time
+ * without moving its checkout can lose it.
  */
 async function freeIdleAskWorktree(exceptThreadId) {
   const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeCapIdleMs).toISOString();
@@ -293,11 +299,11 @@ async function freeIdleAskWorktree(exceptThreadId) {
                         WHERE w.thread_id != ? AND w.updated_at < ? AND t.updated_at < ?
                         ORDER BY max(w.updated_at, t.updated_at), w.created_at`).all(exceptThreadId, cutoff, cutoff);
   for (const wt of rows.map(rowToWorktree)) {
-    if (existsSync(wt.path)) {
+    if (mayBeThere(wt.path)) {
       const probe = (args) => runGitCapture(wt.path, args);
       if (await gitDirHold(probe)) continue;
       const st = await probe(CLEAN_CHECK_ARGS);
-      if (!st.ok || st.stdout.trim()) continue;
+      if (!st.ok || st.stdout.trim() || unseenIn(st).unseen) continue;
       const tips = await ownCommitTips(probe);
       if (!tips) continue;
       const own = await probe(['log', '-n', '1', '--format=%H', ...tips, '--not', '--branches', '--remotes', '--tags']);
@@ -377,7 +383,7 @@ export async function sweepAskWorktrees({ log = () => {} } = {}) {
   }
   const live = new Set();
   for (const wt of rows) {
-    if (existsSync(wt.path)) {
+    if (mayBeThere(wt.path)) {
       live.add(await realpath(wt.path).catch(() => wt.path));
       continue;
     }

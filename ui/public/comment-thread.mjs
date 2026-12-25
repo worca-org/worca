@@ -37,9 +37,8 @@ const DAY = 24 * HOUR;
 
 /**
  * The card's time label (D11): relative for the last seven days, then the calendar
- * date WITH the year, so a fixture from last year renders the same forever. UTC
- * date parts, exactly like the `hdCmtStamp` tooltip it sits under — the suite pins
- * UTC instants and sets no TZ, so a local-time label would fail east of +13.
+ * date WITH the year, so a fixture from last year renders the same forever. The
+ * reader's own day, as in the tooltip it sits under (`stamp`).
  * The absolute stamp belongs in `title`, not here.
  */
 export function commentWhen(iso, now = Date.now()) {
@@ -51,5 +50,5 @@ export function commentWhen(iso, now = Date.now()) {
   if (diff < DAY) return `${Math.floor(diff / HOUR)}h ago`;
   if (diff < 7 * DAY) return `${Math.floor(diff / DAY)}d ago`;
   const d = new Date(t);
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }

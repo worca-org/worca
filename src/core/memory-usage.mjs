@@ -13,10 +13,12 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from './projects.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { inRealFolder } from './real-folder.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { withLock } from './metrics/lock.mjs';
 import { parseMemoryFile } from './memory-store.mjs';
+import { isObj } from '../shared/is.mjs';
 
 export const USAGE_SCHEMA = 1;
 export const USAGE_SIGNALS = Object.freeze(['hit', 'read', 'edit']);
@@ -140,11 +142,13 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally) {
 
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 const emptyCounts = () => ({ hit: 0, read: 0, edit: 0 });
+const USAGE_FILE = { holds: (v) => (v.schema ?? USAGE_SCHEMA) === USAGE_SCHEMA && isObj(v.notes ?? {}) };
 
 /**
  * Merge `events` (`[{file, note, signal, trigger?}]`, already one per note and signal) into the usage files: one
  * read-modify-write per file touched, under that file's lock; day buckets past 90 days are dropped. Best-effort by
- * contract: the caller logs a failure and drops the tally (U6).
+ * contract: the caller logs a failure and drops the tally (U6). A file that cannot be read or written fails the merge
+ * only after the others got theirs.
  */
 export async function recordMemoryUsage(events, { now = Date.now() } = {}) {
   const byFile = new Map();
@@ -156,12 +160,13 @@ export async function recordMemoryUsage(events, { now = Date.now() } = {}) {
   const day = dayOf(now);
   const cutoff = dayOf(now - KEEP_DAYS * 86_400_000);
   const at = new Date(now).toISOString();
+  let failed = null;
   for (const [file, list] of byFile) {
     const path = usageFile(file);
     await withLock(`${path}.lock`, async () => {
-      let doc = null;
-      try { doc = JSON.parse(await readFile(path, 'utf8')); } catch { doc = null; }
-      if (!doc || doc.schema !== USAGE_SCHEMA || typeof doc.notes !== 'object' || !doc.notes) doc = { schema: USAGE_SCHEMA, notes: {} };
+      const doc = readJsonToChange(path, USAGE_FILE);
+      doc.schema = USAGE_SCHEMA;
+      doc.notes ??= {};
       for (const e of list) {
         const n = doc.notes[e.note] || (doc.notes[e.note] = { days: {}, last: {}, triggers: [] });
         const b = n.days[day] || (n.days[day] = emptyCounts());
@@ -171,6 +176,7 @@ export async function recordMemoryUsage(events, { now = Date.now() } = {}) {
       }
       for (const n of Object.values(doc.notes)) for (const d of Object.keys(n.days || {})) if (d < cutoff) delete n.days[d];
       writeJsonAtomic(path, doc);
-    }, LOCK_OPTS);
+    }, LOCK_OPTS).catch((err) => { failed ??= err; });
   }
+  if (failed) throw failed;
 }

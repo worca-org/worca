@@ -19,6 +19,7 @@ import { lastToast } from './helpers/feedback.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
@@ -663,7 +664,8 @@ function blurOnDisable(btn) {
 }
 
 test('checkout: no box on the card; at Advanced too the Local copy row says where it stands; Archive stays blocked', async () => {
-  const ctx = await bootDetail({ rows: [checkoutRow()] });
+  const at = new Date().toISOString();
+  const ctx = await bootDetail({ rows: [checkoutRow({ at })] });
   atAdvanced(ctx);
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
@@ -671,7 +673,7 @@ test('checkout: no box on the card; at Advanced too the Local copy row says wher
   assert.equal(keptShown(doc), false);
   assert.equal(keptBtn(doc, 'apply-kept'), null);
   assert.equal(actionsRowOf(doc), null, 'no Actions tab row on the card');
-  assert.match(checkoutTextOf(doc), /^Local copy open · since \d{1,2}:\d{2}$/);
+  assert.equal(checkoutTextOf(doc), `Local copy open · since ${clockTime(at)}`);
   assert.deepEqual(buttonsOf(simpleRowOf(doc)), ['Discard']);
   assert.doesNotMatch(cardMainOf(doc).textContent, /worktree/i);
   assert.doesNotMatch(glanceOf(doc).querySelector('.hd-result').textContent, /worktree/i);
@@ -688,8 +690,9 @@ test('checkout row: before Check out there is no row (the head offers Try it); a
   const doc = ctx.window.document;
   assert.equal(simpleRowOf(doc), null);
   assert.ok(headOf(doc, 'try'), 'the head offers Try it');
-  await deliverRows(ctx, [checkoutRow({ worktreeDir: '/Users/ada/app', external: true, policy: 'external' })]);
-  assert.match(checkoutTextOf(doc), /^Linked to your folder · since \d{1,2}:\d{2}$/);
+  const at = new Date().toISOString();
+  await deliverRows(ctx, [checkoutRow({ at, worktreeDir: '/Users/ada/app', external: true, policy: 'external' })]);
+  assert.equal(checkoutTextOf(doc), `Linked to your folder · since ${clockTime(at)}`);
   assert.deepEqual(buttonsOf(simpleRowOf(doc)), ['Unlink']);
   assert.equal(doc.querySelectorAll('#hist-detail .hd-glance .rd-result .rd-srow-checkout').length, 1, 'patched in place, never stacked');
 });
@@ -1025,7 +1028,8 @@ test('Simple: an unchanged row repainted keeps the same checkout button node (D1
   assert.equal(doc.activeElement, before, 'the Results rebuild detaches the row for a moment; focus comes back');
 });
 
-test('Actions tab: Download patch asks for the member\'s diff; a clean folder says so and keeps focus', async () => {
+test('Actions tab: Download patch asks for the member\'s diff; a clean folder says so and keeps focus; a patch that is not whole says what it lacks', async () => {
+  let answer = { ok: true, status: 204, json: async () => ({}) };
   const actModel = {
     runId: ROW.id, workspace: false, finished: true, enabled: true,
     members: [{ projectKey: KEY, projectName: 'Alpha', branch: ROW.branch, state: 'checked-out',
@@ -1037,7 +1041,7 @@ test('Actions tab: Download patch asks for the member\'s diff; a clean folder sa
     arms: (url) => {
       if (url.endsWith('/api/actions/running')) return ok([]);
       if (url.includes(`/api/runs/${ROW.id}/actions?`)) return ok(actModel);
-      if (url.includes(`/api/runs/${ROW.id}/checkout/diff?`)) return Promise.resolve({ ok: true, status: 204, json: async () => ({}) });
+      if (url.includes(`/api/runs/${ROW.id}/checkout/diff?`)) return Promise.resolve(answer);
       return null;
     },
   });
@@ -1055,6 +1059,14 @@ test('Actions tab: Download patch asks for the member\'s diff; a clean folder sa
   assert.match(req.url, new RegExp(`^/api/runs/${ROW.id}/checkout/diff\\?projectKey=${KEY}&member=${KEY}$`));
   assert.equal(lastToast(doc).title, 'Nothing uncommitted');
   assert.equal(doc.activeElement, btn, 'focus is back on the button');
+  const URL_ = ctx.window.URL; const real = [URL_.createObjectURL, URL_.revokeObjectURL, URL.createObjectURL, URL.revokeObjectURL];
+  for (const U of [URL_, URL]) { U.createObjectURL = () => 'blob:x'; U.revokeObjectURL = () => {}; }
+  try {
+    answer = { ok: true, status: 200, blob: async () => ({}), headers: { get: (n) => (n === 'X-Diff-Left-Out' ? encodeURIComponent('no right to nötes/') : null) } };
+    click(ctx.window, btn);
+    await settle(ctx.window, 4);
+    assert.deepEqual([lastToast(doc).title, lastToast(doc).detail], ['The patch is not whole', 'no right to nötes/']);
+  } finally { [URL_.createObjectURL, URL_.revokeObjectURL, URL.createObjectURL, URL.revokeObjectURL] = real; }
 });
 
 test('kept work: Apply to branch commits the retained work and clears the head', async () => {
@@ -1094,7 +1106,7 @@ test('kept work: a commit that fails again keeps the head and shows git\'s messa
     rows: [retainedRow()],
     arms: (url) => (url.includes('/apply-retained')
       ? fail(409, { ok: false, code: 'COMMIT_FAILED', error: 'lint failed: 3 errors', applied: [],
-        failed: [{ projectKey: KEY, branch: ROW.branch, step: 'commit', message: 'lint failed: 3 errors' }], remaining: 1 })
+        failed: [{ projectKey: KEY, branch: ROW.branch, step: 'commit', message: 'warning: LF will be replaced by CRLF\nlint failed: 3 errors' }], remaining: 1 })
       : null),
   });
   await openDetail(ctx, '');

@@ -4,6 +4,7 @@
 import { el, btn, startInto, mockNote } from './test-ui.mjs';
 import { fmtUsd, fmtUsdFine, parseUsd } from '../../../src/shared/workflow-tests/checks.mjs';
 import { aboutUsd, fmtDuration } from '../../../src/shared/workflow-tests/compare.mjs';
+import { stopAfter } from '../../../src/shared/text.mjs';
 import { icon } from '../icons.mjs';
 import { CRITERIA_PHASE_TEXT } from '../../../src/shared/workflow-tests/criteria-text.mjs';
 import { DISK_IN_USE, diskInUseSub, fmtGb, PHASES, PHASE_SUB, PHASES_TITLE, phasesShownFor, nowText, forMinutes, RUNNING_LEAD, FROM_LEAD,
@@ -12,7 +13,7 @@ import { DISK_IN_USE, diskInUseSub, fmtGb, PHASES, PHASE_SUB, PHASES_TITLE, phas
 
 const DOT = { passed: 'ok', failed: 'no', running: 'run' };
 /** A stored detail is one line with no full stop (runner.mjs pauseVerdict, quickCheck); a server refusal may have one. */
-const full = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
+const full = (s) => `${s}${stopAfter(s)}`;
 /** C7: why a test stopped. Drain and budget store no detail: their sentences are fixed. */
 const STOPPED = {
   cap: (p) => `Stopped: the cost went over ${fmtUsd(p.capUsd)}.`,   // a limit is exact: only estimates say "about"

@@ -19,11 +19,13 @@ test('collapsed: "Add a release" (a quiet small button with the plus icon), and 
   assert.equal(add.querySelectorAll('.ic').length, 1, 'run 4 D15: the plus icon, no typed "+"');
   assert.ok(row.el.hasAttribute('data-release-row'));
   assert.deepEqual(row.check(), { ok: true, value: null });
+  assert.equal(row.added(), false);
 });
 
 test('expanded with a tag hint: the version line and its source; check() sends the version', () => {
   const row = mount(TAG);
   row.el.querySelector('.release-row-add').click();
+  assert.equal(row.added(), true);
   assert.equal(lineOf(row.el), 'Release v1.12.0 · draft after merge · Edit');
   assert.equal(row.el.querySelector('.release-row-source').textContent, 'Last tag v1.11.0 + minor');
   assert.deepEqual(row.check(), { ok: true, value: { version: 'v1.12.0' } });

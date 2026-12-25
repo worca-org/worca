@@ -321,7 +321,7 @@ function composerKit({ io, seed, session = null, canvas = true }) {
       return { ok: true, meta: a.meta, markdown: redactAskText(a.markdown).slice(0, 16384) };
     },
     async getWorkflow(id) {
-      const wf = id === 'wf_default' ? GRAPH_DEFAULT_WORKFLOW : id === MEMORY_DEFRAG_WORKFLOW_ID ? GRAPH_MEMORY_DEFRAG_WORKFLOW : await io.readWorkflow(String(id || ''));
+      const wf = id === GRAPH_DEFAULT_WORKFLOW.id ? GRAPH_DEFAULT_WORKFLOW : id === MEMORY_DEFRAG_WORKFLOW_ID ? GRAPH_MEMORY_DEFRAG_WORKFLOW : await io.readWorkflow(String(id || ''));
       if (!wf) return { ok: false, error: `no workflow "${id}"` };
       return { ok: true, id: wf.id, name: wf.name, domain: wf.domain || '', nodes: wf.nodes || [], wires: wf.wires || [] };
     },

@@ -41,7 +41,7 @@ import { resolveRerunOf, planRefState } from './runs/run-state.mjs';
 import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch } from './git-info.mjs';
 import { clearStaleGitLocks, staleGitLockNote } from './git-lock.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
-import { openFolder, removeFolderTree } from './real-folder.mjs';
+import { mayBeThere, openFolder, removeFolderTree } from './real-folder.mjs';
 import { entryId, gitPathOf, injectedRecordsOf, openCheckout } from './mount-folder.mjs';
 import { copyRegularFile, readRegularText, readRegularTextSync } from './regular-file.mjs';
 import { claimPipelineCommand, discardPendingPipelineCommands, controlCheckIntervalMs } from './pipeline-commands.mjs';
@@ -67,7 +67,7 @@ import { roleOf, roleAuthState, modelForJob } from './model-roles.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
 import { mountDirs, validateMemoryScope, memoryWorkPath, MEMORY_RULES_REL } from './memory-sync.mjs';
 import { memoryRoot } from './memory-store.mjs';
-import { readCostCapOverride, totalWindowSpendUsd, costWindowStart, recordCostDelta } from './cost-budget.mjs';
+import { readCostCapOverride, totalWindowSpendUsd, costWindowStart, recordCostDelta, overCapText } from './cost-budget.mjs';
 import {
   readRunManifest, updateRunManifest, appendRunManifestWarnings, rescueModifiedMounts, removeInjectedPaths,
 } from './run-manifest.mjs';
@@ -129,7 +129,7 @@ import { userClaudeSignIn } from './claude-user-settings.mjs';
 import { readRunTags } from './run-tags-store.mjs';
 import { missingRequired } from '../shared/tag-dimensions.mjs';
 import { byActor } from './identity.mjs';
-import { capabilitiesOf, WORKSPACE_RESYNTH_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText } from './mcp/registry.mjs';
 import { loadCatalog } from './mcp/catalog.mjs';
@@ -148,7 +148,7 @@ import { finalizeWorkspaceScan, WORKSPACE_GRAPH_FILE } from './workspace-scan-ru
 import { readWorkspaceMap, resynthBlocker } from './workspaces.mjs';
 import { STORED_MAP_FILE } from './workspace-map/join.mjs';
 import { redactSecrets } from '../shared/workspace-map/redact.mjs';
-import { proseHead, redactAskText, redactHead, redactTail } from './ask/redact.mjs';
+import { proseHead, redactAskText } from './ask/redact.mjs';
 // Night mode (src/core/night/*): a decider answers the open question while the user is away.
 import { effectiveNightConfig } from './night/effective.mjs';
 import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
@@ -162,8 +162,8 @@ import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './sessi
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
 import { effortOn, connectionLabel } from '../shared/connections.mjs';
 import { readyEnginesCached } from './engines/ready-cache.mjs';
-import { gitAvailable, gitMissingResult } from './git-available.mjs';
-import { guardedGitEnv } from './git-guard.mjs';
+import { ENGLISH_GIT, gitAvailable, gitMissingResult, wholeAnswer } from './git-available.mjs';
+import { abortedGit, guardedGitEnv } from './git-guard.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
 
 // worca-cc repo root; holds skills/. fileURLToPath, never URL.pathname: the
@@ -196,7 +196,7 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 
 // The setup stage while a git run makes its worktree: defined in a leaf module the workflow-test runner reads, re-exported here.
 import { WORKTREE_STAGE } from './setup-stages.mjs';
-import { ERR_STREAM, errStreamAttr, firstLine, clip, autoChoice, autoAnswerPayload } from './run-text.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
@@ -207,7 +207,7 @@ import * as codeGraph from './run-code-graph.mjs';
 import * as mergeBases from './run-merge-bases.mjs';
 import * as gitSetup from './run-git-setup.mjs';
 import * as runTeardown from './run-teardown.mjs';
-export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, autoChoice, autoAnswerPayload };
+export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload };
 
 /** Consecutive failed state writes that pause a running run (3.6). */
 const PERSIST_FAILURE_PAUSE = 3;
@@ -620,18 +620,6 @@ export function mergeSkills(existing, incoming) {
   return (realAfter > real.length || overflow > wasOverflow) ? out : null;
 }
 
-/** clip(), but keeping HEAD and TAIL with an ellipsis between when over budget.
- *  For runner exit details the frame ("claude exited with code N") leads and
- *  the terminal cause sits at the END — the runner tail-caps for that reason —
- *  so a head-only clip discards exactly the cause. Tail gets the larger share. */
-export function clipMiddle(text, n) {
-  if (!text) return '';
-  const s = String(text).replace(/\s+/g, ' ').trim();
-  if (s.length <= n) return s;
-  const head = Math.floor((n - 1) / 3);
-  return redactHead(s, head) + '…' + redactTail(s, n - 1 - head);
-}
-
 /** Longest pause detail we persist/broadcast (the run log keeps the full text). */
 export const PAUSE_DETAIL_MAX = 400;
 
@@ -891,7 +879,7 @@ export class RunHarness extends EventEmitter {
     this.guardrailHonorByKey = null;
     // Which saved workflow topology to run (default reproduces today's pipeline) and
     // the runner registry the dispatcher consults (overridable for tests).
-    this.workflowId = this.opts.workflowId || 'wf_default';
+    this.workflowId = this.opts.workflowId || DEFAULT_WORKFLOW_ID;
     // The Workspace scan reads, compares and saves a WORKSPACE: refuse it on any other target
     // (the CLI's --workflow, an Ask card) before a pipeline exists.
     if (capabilitiesOf(this.workflowId).needsWorkspace && !this.isWorkspace) {
@@ -1892,6 +1880,8 @@ export class RunHarness extends EventEmitter {
     const engineGateNodes = await this._engineResumeGate(rp);
     // The remote preflight, likewise before the claim: a refused resume keeps the row paused.
     { const r = this.execEnvStartRefusal(); if (r) throw markTerminal(new Error(r)); }
+    // Likewise a run.json that cannot be read for now: it names what Worca mounted. Read once (re-assembly below).
+    let resumeManifest = await readRunManifest(join(worcaHome(), 'runs', row.id), { strict: true });
     // The snapshot can be stale: a stop or an archive (claimPausedForStop, claimForArchive, in this process or another) may have
     // claimed the row since it was read. Take the row over ATOMICALLY, here: after the engine hooks,
     // so a rejected point or gate leaves the row alone, and before the rehydration awaits anything.
@@ -2030,10 +2020,8 @@ export class RunHarness extends EventEmitter {
       // run suppressed. (Fallback keeps old-shape resume points working.)
       this.toolInstruction = typeof rp.toolInstruction === 'string' ? rp.toolInstruction : (this.state.tools?.instruction || '');
 
-      /** The persisted manifest, read once on a detached resume (re-assembly below). */
-      let resumeManifest = null;
       try {
-        resumeManifest = await this._reattachCheckouts(row, rehydrated);
+        resumeManifest = await this._reattachCheckouts(row, rehydrated, { manifest: resumeManifest });
       } catch (err) {
         if (err?.code === CHECKOUT_GONE) attached = true;   // the run ends here, with the checkouts still there registered
         throw err;
@@ -2096,7 +2084,7 @@ export class RunHarness extends EventEmitter {
         this.state.titleProvisional = rp.titleProvisional === true;
         replayedSkills = await this._replaySetup();
         // The replay (re)wrote the run manifest; the re-assembly below reads it.
-        if (this.runRootMode === 'detached') resumeManifest = await readRunManifest(this.runRoot);
+        if (this.runRootMode === 'detached') resumeManifest = await readRunManifest(this.runRoot, { strict: true });
       }
       // A run paused while its graph was still building (the build stops with the run) gets it now:
       // reused when that build had finished, else rebuilt in the background. The replay above did it already.
@@ -2337,10 +2325,10 @@ export class RunHarness extends EventEmitter {
    * from a checkout that is gone, and the stop must still land.
    * @param {object} row the pipelines row
    * @param {{checkpointRef:string|null, memberWorktrees:Array}} rehydrated _engineRehydrate's result
-   * @param {{strict?:boolean}} [opts]
+   * @param {{strict?:boolean, manifest?:object|null}} [opts] `manifest`: run.json, when the caller has read it
    * @returns {Promise<object|null>} the run manifest read on a detached run (resume re-assembles from it)
    */
-  async _reattachCheckouts(row, rehydrated, { strict = true } = {}) {
+  async _reattachCheckouts(row, rehydrated, { strict = true, manifest = null } = {}) {
     await this._loadTryExcludes();   // a test try's kept-out paths, before anything diffs or commits
     const meta = this._restoreRecordedShape(row);
     let resumeManifest = null;
@@ -2353,8 +2341,8 @@ export class RunHarness extends EventEmitter {
     if (this.runRootMode === 'detached') {
       // Rehydrate the §8.8 injected set from the manifest FIRST, so teardown still
       // excludes/rescues/cleans even if re-assembly is skipped or degrades; the
-      // re-assembly result then overwrites it.
-      resumeManifest = await readRunManifest(this.runRoot);
+      // re-assembly result then overwrites it. Strict: without that set a commit would take in what Worca mounted.
+      resumeManifest = manifest ?? await readRunManifest(this.runRoot, { strict: true });
       if (resumeManifest?.injectedPaths) this.injectedPaths = injectedRecordsOf(resumeManifest);
     }
 
@@ -2393,7 +2381,7 @@ export class RunHarness extends EventEmitter {
 
     // ── worktree re-attach (single-project; workspace below) ──
     let wt = this.state.branch?.worktreeDir;
-    if (wt && !existsSync(wt)) {
+    if (wt && !mayBeThere(wt)) {
       // A workspace's `branch` mirrors a member, and the member loop below warns for it.
       if (strict || !this.isWorkspace) gone(`worktree missing: ${wt}`, 'nothing to commit or remove');
       wt = null;
@@ -2421,9 +2409,8 @@ export class RunHarness extends EventEmitter {
       }
     }
     this.checkpointRef = rehydrated.checkpointRef;
-    // §5.3: cwd for every spawn. Detached workspace runs start at the neutral run
-    // root; everything else at the recorded worktree — identical to a legacy run
-    // that never paused.
+    // §5.3: cwd for every spawn. Detached workspace runs start at the neutral run root; everything else at the recorded
+    // worktree — identical to a legacy run that never paused.
     this.runCwd = (this.runRootMode === 'detached' && this.isWorkspace)
       ? this.runRoot
       : (wt || null);
@@ -2444,7 +2431,7 @@ export class RunHarness extends EventEmitter {
       }
       for (const p of rehydrated.memberWorktrees) {
         if (p.projectKey && p.worktreeDir) {
-          if (!existsSync(p.worktreeDir)) {
+          if (!mayBeThere(p.worktreeDir)) {
             gone(`worktree missing: ${p.worktreeDir}`, 'nothing to commit or remove');
             continue;
           }
@@ -2467,6 +2454,7 @@ export class RunHarness extends EventEmitter {
     // A run paused before the diff-base fix persisted the project checkout's HEAD as its base.
     // Correct it from the recorded worktree start before anything diffs, persists or renders it.
     await this._reconcileDiffBases();
+    await runTeardown.checkBranchTips(this, row);
     return attached();
   }
 
@@ -2647,8 +2635,8 @@ export class RunHarness extends EventEmitter {
   _resolveMemberBranches(m, opts) { return gitSetup.resolveMemberBranches(this, m, opts); }
   _ensureGitCheckpointFor(dir) { return gitSetup.ensureGitCheckpointFor(this, dir); }
   _mirrorPrimaryCheckpoint() { return gitSetup.mirrorPrimaryCheckpoint(this); }
-  _ensureGitCheckpoint() { return gitSetup.ensureGitCheckpoint(this); }
-  _ensureGitCheckpointAll() { return gitSetup.ensureGitCheckpointAll(this); }
+  _ensureGitCheckpoint(opts) { return gitSetup.ensureGitCheckpoint(this, opts); }
+  _ensureGitCheckpointAll(opts) { return gitSetup.ensureGitCheckpointAll(this, opts); }
   _pendingStart(key) { return gitSetup.pendingStart(this, key); }
   _reusedBranchBase(m, source, featureRaw, pending, syncRecord) { return gitSetup.reuseBaseOfMember(this, m, source, featureRaw, pending, syncRecord); }
   _ensureLocalSource(m, name, opts) { return gitSetup.ensureLocalSource(this, m, name, opts); }
@@ -2702,7 +2690,7 @@ export class RunHarness extends EventEmitter {
   }
   /** The run's own checkout at `dir` (or its work/, or the run root), opened level by level from the folder above every
    *  run, which no agent can rename an entry of: what a caller does through it stays there, whatever an agent puts at its
-   *  path meanwhile. null: `dir` is no such folder, or a link stands on the way. Close it when done. */
+   *  path meanwhile. null: `dir` is no such folder, or a link stands on the way; throws as openCheckout. Close it when done. */
   async _openCheckout(dir) {
     if (this.runRootMode !== 'detached') return openCheckout(dir);
     const id = this.pipeline?.id;
@@ -2711,32 +2699,32 @@ export class RunHarness extends EventEmitter {
     if (!id || !parts.includes(id) || !(below.length === 0 || (below.length === 1 && below[0] === WORK_DIR_NAME) || (below.length === 2 && below[0] === 'repos'))) return null;
     return openFolder(join(worcaHome(), 'runs'), [id, ...below]);
   }
-  /** Teardown: rescue what an agent changed in worca's mounts of the checkout `dir`. */
+  /** Teardown: rescue what an agent changed in worca's mounts of the checkout `dir`. Why some of it could not be saved for now, else null. */
   async _rescueMounts(key, dir) {
-    const checkout = await this._openCheckout(dir);
-    if (!checkout) return;
+    let unopened = null; const checkout = await this._openCheckout(dir).catch((err) => { unopened = err.message; });
+    if (!checkout) return unopened;
+    const unsaved = [];
     try {
-      const rescued = await rescueModifiedMounts({
+      for (const w of await rescueModifiedMounts({
         baseDir: checkout, entries: (this.injectedPaths?.[key] ?? []).filter((e) => !e?.path || !this._leadsElsewhere(key, e, dir)), pipelineDir: this.pipeline?.dir || null, scope: key,
-        pipelineId: this.pipeline?.id, links: this._mountLinks(key),
-      });
-      for (const w of rescued) await this._recordRunWarning(w);
+        pipelineId: this.pipeline?.id, links: this._mountLinks(key), unsaved,
+      })) await this._recordRunWarning(w);
     } finally { await checkout.close(); }
+    return unsaved.length ? `what an agent changed in ${unsaved.join(', ')} could not be saved` : null;
   }
-  /** Teardown: remove worca's mounts from the checkout `dir`. What a link an agent planted hides stays, with a warning. */
+  /** Teardown: remove worca's mounts from the checkout `dir`. What a link an agent planted hides stays, with a warning. false: some are left. */
   async _removeMounts(key, dir) {
-    if (!existsSync(dir)) return;
-    const checkout = await this._openCheckout(dir);
-    if (!checkout) {
-      await this._recordRunWarning(`the checkout at ${dir} is not the run's own folder; nothing was removed from it`);
-      return;
-    }
+    if (!mayBeThere(dir)) return true;
+    let why = "is not the run's own folder";
+    const checkout = await this._openCheckout(dir).catch((err) => { why = `cannot be opened (${err.code})`; });
+    if (!checkout) { await this._recordRunWarning(`the checkout at ${dir} ${why}; nothing was removed from it`); return false; }
     const failed = [];
     const refused = await removeInjectedPaths(checkout, this._injectedFor(key, dir), { links: this._mountLinks(key), failed }).finally(() => checkout.close());
     // The rules copy is on record before it is made: one a link kept Worca from making is not there to be left.
     const left = refused.filter((p) => p !== MEMORY_RULES_REL || this.opts.resume || this._rulesIn === key);
     if (failed.length) await this._recordRunWarning(`${failed.map((f) => `\`${f.path}\` (${f.reason})`).join(', ')} could not be removed from the checkout at the end of the run.`);
     if (left.length) await this._recordRunWarning(`${left.map((p) => `\`${p}\``).join(', ')} left alone at the end of the run: the way there leaves the checkout through a link worca does not use (only one the project's own folder has too, to a place outside that folder).`);
+    return !failed.length;
   }
 
   // The copies of Folder members, and the working folder of a run without a project (run-folder-members.mjs).
@@ -3704,7 +3692,7 @@ export class RunHarness extends EventEmitter {
    *  re-synthesis owns the workspace (workspace-map/start.mjs), which would refuse Re-scan. The
    *  server checks the same before launching (afterMembersChanged); this is the race-proof re-check. */
   async _freezeStoredMap() {
-    if (!this.isWorkspace || this.workflowId !== WORKSPACE_RESYNTH_WORKFLOW_ID || !this.pipeline?.dir) return;
+    if (!this.isWorkspace || !capabilitiesOf(this.workflowId).startsFromStoredMap || !this.pipeline?.dir) return;
     const dest = join(this.pipeline.dir, STORED_MAP_FILE);
     if (existsSync(dest)) return;
     const wsId = this.workspace.id || this.workspaceKey;
@@ -3853,12 +3841,12 @@ export class RunHarness extends EventEmitter {
     const { spentHere, ownCap, teamPipe } = this._pipelineCaps();
     if (ownCap != null && spentHere >= ownCap && !readCostCapOverride(this.pipeline.id)) {
       this._capReached(REASON.COST_PIPELINE,
-        `pipeline cost limit reached ($${spentHere.toFixed(2)} >= $${ownCap.toFixed(2)})`);
+        `pipeline cost limit reached (${overCapText(spentHere, ownCap)})`);
     }
     // The team SOFT cap, whether or not it is the tighter number: the local override never
     // bypasses it — only the team override ("continue past team cap") does.
     if (teamPipe && teamPipe.kind === 'soft' && spentHere >= teamPipe.value && !hasPipelineOverride(this.pipeline.id)) {
-      const detail = `team cost cap reached ($${spentHere.toFixed(2)} >= $${Number(teamPipe.value).toFixed(2)}, ${home})`;
+      const detail = `team cost cap reached (${overCapText(spentHere, teamPipe.value)}, ${home})`;
       this._teamCapBreach('pipeline', teamPipe, detail, REASON.COST_PIPELINE_POLICY);
     }
     const period = this._effectiveResetPeriod();
@@ -3874,12 +3862,12 @@ export class RunHarness extends EventEmitter {
             // Acknowledged once for this window (design §7): the run proceeds and the record says so.
             if (!this._policyWarned.has('total-ack')) { this._policyWarned.add('total-ack'); this._persistPolicyState({ overrides: ['total'], ...(ack.reason ? { reason: ack.reason } : {}) }); }
           } else {
-            const detail = `team total cap reached ($${spent.toFixed(2)} >= $${tot.cap.toFixed(2)} this ${w}, ${home})`;
+            const detail = `team total cap reached (${overCapText(spent, tot.cap)} this ${w}, ${home})`;
             this._teamCapBreach('total', tot.team, detail, REASON.COST_TOTAL_POLICY);
           }
         } else {
           this._capReached(REASON.COST_TOTAL,
-            `total cost limit reached ($${spent.toFixed(2)} >= $${tot.cap.toFixed(2)} this ${w})`);
+            `total cost limit reached (${overCapText(spent, tot.cap)} this ${w})`);
         }
       }
     }
@@ -4581,7 +4569,7 @@ export class RunHarness extends EventEmitter {
         const ex = this._excludePathspecs(key);
         const gitOpts = this._tryGitEnv() ? { env: this._tryGitEnv() } : {};   // final review I2
         const [ns, num, patch] = await Promise.all([
-          diffNameStatus(dir, base, undefined, ex, gitOpts),
+          diffNameStatus(dir, base, undefined, ex, { ...gitOpts, onFail: (said) => this._log('results', 'warn', `git could not list what changed in ${key}, so the results may show fewer changes than the run made: ${firstLine(said)}`) }),
           diffNumstat(dir, base, undefined, ex, gitOpts),
           diffPatch(dir, base, undefined, ex, gitOpts),
         ]);
@@ -4841,7 +4829,7 @@ export class RunHarness extends EventEmitter {
    */
   async _gitIndexWrite(args, opts) {
     const res = await this._git(args, opts);
-    if (res.ok) return res;
+    if (res.ok || (this.abort.signal.aborted && !opts?.ignoreAbort)) return res;
     const cleared = await clearStaleGitLocks(opts?.cwd || this.projectDir);
     if (!cleared.length) return res;
     for (const lock of cleared) await this._recordRunWarning(staleGitLockNote(lock));
@@ -4866,6 +4854,8 @@ export class RunHarness extends EventEmitter {
    */
   async _git(args, { cwd, ignoreAbort = false, timeoutMs = HARNESS_GIT_TIMEOUT_MS, hooks = false, env: extraEnv = null } = {}) {
     if (!gitAvailable()) return gitMissingResult();
+    const stopped = () => !ignoreAbort && this.abort.signal.aborted;
+    if (stopped()) return abortedGit();   // before the guard too: it asks git for the config
     const tryEnv = this._tryGitEnv();   // final review I2: a try's git runs none of the copy's hooks, under the guard
     // Security G2 (dev): the repository's config commands never run; the guard lists config over the try's env when there
     // is one (its no-hooks settings stay in force even for `hooks: true`), else over process.env.
@@ -4874,7 +4864,8 @@ export class RunHarness extends EventEmitter {
     try {
       env = await guardedGitEnv(cwd || this.projectDir, hooks ? { hooks, env: stripHostCredentials(base) } : (tryEnv ? { env: tryEnv } : {}));
     } catch (err) { return { ok: false, code: -1, stdout: '', stderr: err.message }; }
-    if (extraEnv) env = { ...env, ...extraEnv };   // e.g. GIT_INDEX_FILE for a throwaway index (slice-worktree.mjs)
+    env = { ...env, ...(hooks ? {} : ENGLISH_GIT), ...extraEnv };   // e.g. GIT_INDEX_FILE for a throwaway index (slice-worktree.mjs)
+    if (stopped()) return abortedGit();
     return new Promise((resolveP) => {
       let child;
       try {
@@ -4912,7 +4903,7 @@ export class RunHarness extends EventEmitter {
       child.stdout?.on('data', (d) => (stdout += d.toString()));
       child.stderr?.on('data', (d) => (stderr += d.toString()));
       child.on('error', (err) => done({ ok: false, code: -1, stdout, stderr: stderr || err.message }));
-      child.on('close', (code) => done({ ok: code === 0, code: code ?? -1, stdout, stderr }));
+      child.on('close', (code) => done(wholeAnswer({ ok: code === 0, code: code ?? -1, stdout, stderr })));
     });
   }
 
@@ -6549,12 +6540,12 @@ export class RunHarness extends EventEmitter {
     // builds a new orchestrator, so this one never dispatches again).
     this._mcpClosed = true;
     await this._mcpTail;
+    await runTeardown.noteBranchTips(this);   // not later: nothing slow between the word 'paused' and the row that says it
     // A stop is final (#1659): one that landed while the pause was unwinding is never written over with 'paused'.
     if (this.state.status === 'stopped') return await this._settleStopped();
-    // D7: a pause that landed BEFORE run()'s setup finished (a converted setup failure,
-    // or a user pause racing one — run()'s pause branch catches a plain error while
-    // 'pausing') must replay that setup on resume; a completed setup never leaves a
-    // stale stamp behind (resume() re-arms the consumed point, which may carry one).
+    // D7: a pause that landed BEFORE run()'s setup finished (a converted setup failure, or a user pause racing one: run()'s
+    // pause branch catches a plain error while 'pausing') must replay that setup on resume; a completed setup never leaves
+    // a stale stamp behind (resume() re-arms the consumed point, which may carry one).
     const rp = this.state.resumePoint;
     // ABOVE the `if (rp …)` — a pause counts whether or not the engine produced a resume point.
     this._metricsIv.pauses += 1;
@@ -6723,9 +6714,9 @@ export class RunHarness extends EventEmitter {
     // none, ever) — the primary's own ref on an all-git workspace, so all-git runs replay exactly as before.
     const firstGit = this.isWorkspace ? this.members.find((m) => this._memberWorkMode(m.projectKey) === 'git') : null;
     if (this.isWorkspace) {
-      if (firstGit && !this.checkpointRefs[firstGit.projectKey]) await this._ensureGitCheckpointAll();
+      if (firstGit && !this.checkpointRefs[firstGit.projectKey]) await this._ensureGitCheckpointAll({ replay: true });
     } else if (!this.checkpointRef) {
-      await this._ensureGitCheckpoint();
+      await this._ensureGitCheckpoint({ replay: true });
     } else {
       const onlyKey = this.members[0]?.projectKey;
       if (onlyKey && !this.checkpointRefs[onlyKey]) {

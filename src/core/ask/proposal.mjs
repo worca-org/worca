@@ -6,11 +6,11 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { listProjects as realListProjects } from '../projects.mjs';
 import { readWorkspace as realReadWorkspace, isGitRepo as realIsGitRepo, memberWorkMode as realMemberWorkMode, WORKSPACE_KEY_RE } from '../workspaces.mjs';
-import { readWorkflow as realReadWorkflow, assertRunnableWorkflow as realAssertRunnableWorkflow, GRAPH_MEMORY_DEFRAG_WORKFLOW } from '../workflows.mjs';
+import { readWorkflow as realReadWorkflow, assertRunnableWorkflow as realAssertRunnableWorkflow } from '../workflows.mjs';
 import { readGuardrailSet as realReadGuardrailSet } from '../guardrail-store.mjs';
 import { validateMemoryScope } from '../memory-sync.mjs';
 import { checkRunPrBody } from '../pr-auto.mjs';
-import { isWorkspaceScanWorkflow } from '../graph/builtin-workflows.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../graph/builtin-workflows.mjs';
 import { sanitizeBranchName, isValidSourceRef } from '../worktree.mjs';
 import { deriveBranchName } from '../naming.mjs';
 import { flagEnabled } from '../flags.mjs';
@@ -434,13 +434,13 @@ export function createProposalValidator({
         workspaceId: ws.id, workspaceName: ws.name, members };
     }
     // ── workflow ───────────────────────────────────────────────────────────
-    const workflowId = str(inp.workflowId) || 'wf_default';
+    const workflowId = str(inp.workflowId) || DEFAULT_WORKFLOW_ID;
     let wf = null;
     try { wf = await assertRunnableWorkflow(workflowId); }
     catch (err) { errors.push(err && err.message ? err.message : PROPOSAL_ERRORS.unknownWorkflow(workflowId)); }
     // The Workspace scan starts only through the Workspaces routes (D2): POST /api/run refuses it,
     // so a card for it could never start.
-    if (wf && isWorkspaceScanWorkflow(wf.id)) { errors.push(PROPOSAL_ERRORS.scanWorkflow); wf = null; }
+    if (wf && capabilitiesOf(wf.id).needsWorkspace) { errors.push(PROPOSAL_ERRORS.scanWorkflow); wf = null; }
 
     // ── memoryScope (agent memory §7.3): the same gate as POST /api/run ──────
     let memoryScope = null;
@@ -516,8 +516,8 @@ export function createProposalValidator({
       const parsed = parseOverlayNodes(inp.nodes, { what: 'nodes', keys: PROPOSAL_NODE_KEYS });
       if (parsed.error) errors.push(...parsed.errors);
       else if (parsed.nodes && wf) {
-        if (wf.auto === true || wf.id === 'wf_auto') errors.push(PROPOSAL_ERRORS.nodesAuto);
-        else if (wf.id === GRAPH_MEMORY_DEFRAG_WORKFLOW.id) errors.push(PROPOSAL_ERRORS.nodesDefrag);
+        if (wf.auto === true || capabilitiesOf(wf.id).decidesTopology) errors.push(PROPOSAL_ERRORS.nodesAuto);
+        else if (capabilitiesOf(wf.id).takesMemoryScope) errors.push(PROPOSAL_ERRORS.nodesDefrag);
         else {
           const r = await checkNodes(parsed.nodes, { wf, target, engine, policyHome, auth: authAnswer });
           errors.push(...r.errors);
@@ -701,7 +701,8 @@ export function createProposalValidator({
     // proposal of a saved workflow whose run is on Claude Code is told so, beside the card — the chat cannot learn it any
     // other way before the run dies. The engine is the one the run would take (the same cascade as checkNodes).
     const handed = AUTH_STATES.has(authAnswer) ? authAnswer : process.env.WORCA_ASK_CLAUDE_AUTH;
-    const plainSavedRun = handed === 'signed-out' && !cardNodes && wf.auto !== true && wf.id !== 'wf_auto' && wf.id !== GRAPH_MEMORY_DEFRAG_WORKFLOW.id;
+    const { decidesTopology, takesMemoryScope } = capabilitiesOf(wf.id);
+    const plainSavedRun = handed === 'signed-out' && !cardNodes && wf.auto !== true && !decidesTopology && !takesMemoryScope;
     const signedOutNote = plainSavedRun
       && (engine || resolveEngine(target.target === 'workspace' ? { workspace: true } : { projectDir: target.projectDir })) === 'claude';
     return {

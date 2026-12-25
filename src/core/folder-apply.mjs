@@ -4,11 +4,10 @@
 // This is the ONLY code that writes the real folder, and only on Apply. Never runs git.
 // Paths in every payload are `/`-separated; path.join per segment happens only at the fs boundary.
 import { createHash, randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { lstat, stat, readlink, symlink, unlink, rmdir, mkdir, chmod, rename, rm, readdir, writeFile, realpath } from 'node:fs/promises';
 import { join, dirname, basename, resolve, relative, sep } from 'node:path';
 import { folderFiles } from './project-kind.mjs';
-import { pathInside } from './fs-scope.mjs';
+import { pathInside, realOrNullSync } from './fs-scope.mjs';
 import { folderMemberFiles } from './folder-members.mjs';
 import {
   readFolderManifest, scanChanges, buildChangesPatch, writeChangesFiles, writeChangesJson, readChangesFile, rewriteLinkTarget,
@@ -19,7 +18,7 @@ import { recordArtifact } from './runs/artifact-index.mjs';
 import { byActor } from './identity.mjs';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
-import { readRunManifest, updateRunManifest, copyRunManifestTo, rmGuarded } from './run-manifest.mjs';
+import { readRunManifest, updateRunManifest, copyRunManifestTo, releaseRunRoot } from './run-manifest.mjs';
 import { errText } from '../shared/error-text.mjs';
 
 const isWin = process.platform === 'win32';
@@ -209,10 +208,7 @@ async function stillInsideReal(t, p) {
  *  root (every copy-side open is checked inside it, M3), else null. */
 async function insideCopy(t, p) {
   const root = await folderCopyRoot(t.copyDir, { pipelineId: t.pipelineId, key: t.memberKey });
-  if (!root) return null;
-  try {
-    return pathInside(root, realpathSync(dirname(inCopy(t, p)))) ? root : null;
-  } catch { return null; }
+  return root && pathInside(root, realOrNullSync(dirname(inCopy(t, p)))) ? root : null;
 }
 const outsideCopy = (p) => Object.assign(new Error(`refusing to read outside the run's copy: ${p}`), { code: 'COPY_OUTSIDE' });
 const copyChanged = (p) => Object.assign(new Error(`the run's copy changed while it was read: ${p}`), { code: 'COPY_CHANGED' });
@@ -559,6 +555,6 @@ export async function releaseFolderCopy(pipelineId, pipelineDir) {
     await updateRunManifest(runRoot, { retain: null });
     await copyRunManifestTo(runRoot, pipelineDir);
   }
-  const r = await rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId });
+  const r = await releaseRunRoot(runRoot, { worcaHome: worcaHome(), pipelineId, pipelineDir });
   return { removed: r.removed, warnings: r.ok ? [] : [r.reason] };
 }

@@ -4,6 +4,7 @@ import { jsonFetch } from '../http.mjs';
 import { decorFromState, isGraphManifest } from '../graph/run-decor.mjs';
 import { workModeOf } from '../run-kind.mjs';
 import { createSavedLog } from '../run-page/saved-log.mjs';
+import { barIntoHeader } from '../run-page/page-parts.mjs';
 import { createSlideDetail } from '../detail-shell.mjs';
 import { newerBaseCheck } from '../base-check.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
@@ -92,20 +93,19 @@ export function createHistoryDetail({ host: el, deps }) {
   const {
     hdMarkdown, state, MAX_LOG_LINES, bindMarkdownReady, pageMarkdown, buildHdMemory, buildHdTask, detailTabsOf,
     initDetailTabs, buildHdDiff, personShown, personLabel, buildHdActions, buildChangesTab, buildMemberChanges,
-    hdFolderMembers, memberChangesTotal, isDisplayableArtifact, buildHdArtifacts, paintAwayAnswers, paintHdSavePreset,
+    hdFolderMembers, memberChangesTotal, buildHdArtifacts, paintAwayAnswers, paintHdSavePreset,
     paintHdPublish, scheduleLimitResume, repaintLimitNotices, upsertRun, memoFor, histRun, paintRunsList, readLastRun,
     forgetLastRun, pickResumeModel, resumePipelineOnEngine, dropHistoryRun, dropArchivedRun, loadHistoryView,
-    confirmModal, alertRun, fmtResetAtLocal, pauseRun, showResumePending, seedResumedLog, postResume, resumeAsks,
+    confirmModal, alertRun, pauseRun, showResumePending, seedResumedLog, postResume, resumeAsks,
     settleFinishedParkedCopy, openStopModal, paintHistory, openReportModal, hideViewer, latestPipelineRun, runAction,
     renderRunningView, leaveSavedRun, landOnResumedRun, rdModelRun, withPrWatch, updateNavCounts, readyFor,
     paintRerunCarrier, runLiveHere, paintLimitItem, paintResumeEngineItems, personChip,
-    paintMemberBars, groupHomeOf, paintAutoBadge, openRunArtifact, paintGroupLine, paintRunPlace, rdCheckoutGroup,
-    paintActionsRowValue, paintPageHead, stateLineChips, paintRunKindChip, paintResultCard, tasksDoneOf, resultFiles,
-    nowModelLabels, paintHdHead, repaintRunNeed, openShipItModal, histPrEligible, paintHdPush, setCtaContent,
-    writeHistoryCache, actionsCall, actionsRunUrl, refreshActionsModel, rdRepaintOpenGlance, showViewer, pokeAskRuns,
+    paintMemberBars, groupHomeOf, paintAutoBadge, openRunArtifact, paintGroupLine, paintActionsRowValue,
+    nowModelLabels, paintHdHead, repaintRunNeed, openShipItModal, histPrEligible, paintHdPush,
+    writeHistoryCache, actionsRunUrl, refreshActionsModel, rdRepaintOpenGlance, showViewer, pokeAskRuns,
     appendLogRec, buildLogFilterBar, runsLayout, closeShipItModal, rememberRun, destroyActionsIn, paintActionsHeaders,
-    destroyGraphMounts, backToRunsList, barIntoHeader, watchPageTitle, forgetNoRunChats, focusRunsRow, closeStopModal,
-    closeReportModal, histCanShip, loadHistoryArchived, graphModelLabel, paintGraphFor,
+    destroyGraphMounts, backToRunsList, watchPageTitle, forgetNoRunChats, focusRunsRow, closeStopModal,
+    closeReportModal, histCanShip, loadHistoryArchived, graphModelLabel, paintGraphFor, historyRowsEdited,
   } = deps;
 
   const savedTabs = createSavedTabs({
@@ -114,7 +114,7 @@ export function createHistoryDetail({ host: el, deps }) {
       buildHdMemory: (...a) => buildHdMemory(...a), buildHdTask: (...a) => buildHdTask(...a), buildHdDiff: (...a) => buildHdDiff(...a),
       buildHdActions: (...a) => buildHdActions(...a), hdChangesOf: (...a) => hdChangesOf(...a), buildChangesTab: (...a) => buildChangesTab(...a),
       buildMemberChanges: (...a) => buildMemberChanges(...a), hdFolderMembers: (...a) => hdFolderMembers(...a),
-      memberChangesTotal: (...a) => memberChangesTotal(...a), isDisplayableArtifact: (...a) => isDisplayableArtifact(...a),
+      memberChangesTotal: (...a) => memberChangesTotal(...a),
       buildHdArtifacts: (...a) => buildHdArtifacts(...a), initDetailTabs: (...a) => initDetailTabs(...a),
       hdCurrentRecord: (...a) => hdCurrentRecord(...a), detailTabsOf: (...a) => detailTabsOf(...a), hdRunOf: (...a) => hdRunOf(...a),
       bindMarkdownReady: (...a) => bindMarkdownReady(...a), pageMarkdown: (...a) => pageMarkdown(...a), personShown: (...a) => personShown(...a),
@@ -129,7 +129,7 @@ export function createHistoryDetail({ host: el, deps }) {
   const savedActions = createSavedActions({
     host: el,
     deps: {
-      fmtResetAtLocal: (...a) => fmtResetAtLocal(...a), confirmModal: (...a) => confirmModal(...a),
+      confirmModal: (...a) => confirmModal(...a),
       latestPipelineRun: (...a) => latestPipelineRun(...a), histRun: (...a) => histRun(...a), rdModelRun: (...a) => rdModelRun(...a),
       withPrWatch: (...a) => withPrWatch(...a), memoFor: (...a) => memoFor(...a), runAction: (...a) => runAction(...a),
       upsertRun: (...a) => upsertRun(...a), loadHistoryView: (...a) => loadHistoryView(...a), alertRun: (...a) => alertRun(...a),
@@ -138,7 +138,8 @@ export function createHistoryDetail({ host: el, deps }) {
       historyRunUrl: (...a) => historyRunUrl(...a), hideViewer: (...a) => hideViewer(...a), renderRunningView: (...a) => renderRunningView(...a),
       landOnResumedRun: (...a) => landOnResumedRun(...a), updateNavCounts: (...a) => updateNavCounts(...a),
       paintRunsList: (...a) => paintRunsList(...a), readLastRun: (...a) => readLastRun(...a), forgetLastRun: (...a) => forgetLastRun(...a),
-      dropHistoryRun: (...a) => dropHistoryRun(...a), paintHistory: (...a) => paintHistory(...a), paintHdLive: (...a) => paintHdLive(...a),
+      dropHistoryRun: (...a) => dropHistoryRun(...a), historyRowsEdited: (...a) => historyRowsEdited(...a),
+      paintHistory: (...a) => paintHistory(...a), paintHdLive: (...a) => paintHdLive(...a),
       paintHdSavePreset: (...a) => paintHdSavePreset(...a), paintHdBase: (...a) => paintHdBase(...a), paintHdPr: (...a) => paintHdPr(...a),
       paintHdBanners: (...a) => paintHdBanners(...a), paintHdPublish: (...a) => paintHdPublish(...a),
       scheduleLimitResume: (...a) => scheduleLimitResume(...a), repaintLimitNotices: (...a) => repaintLimitNotices(...a),
@@ -162,16 +163,13 @@ export function createHistoryDetail({ host: el, deps }) {
       hdPipelineRun: (...a) => hdPipelineRun(...a), paintHdActions: (...a) => paintHdActions(...a), hdCurrentRecord: (...a) => hdCurrentRecord(...a), hdWorkMode: (...a) => hdWorkMode(...a),
       hdChangesOf: (...a) => hdChangesOf(...a), hdCanTry: (...a) => hdCanTry(...a), hdFolderMembers: (...a) => hdFolderMembers(...a),
       paintMemberBars: (...a) => paintMemberBars(...a), groupHomeOf: (...a) => groupHomeOf(...a), paintGroupLine: (...a) => paintGroupLine(...a),
-      paintRunPlace: (...a) => paintRunPlace(...a), rdCheckoutGroup: (...a) => rdCheckoutGroup(...a),
-      paintActionsRowValue: (...a) => paintActionsRowValue(...a), paintPageHead: (...a) => paintPageHead(...a),
-      stateLineChips: (...a) => stateLineChips(...a), paintRunKindChip: (...a) => paintRunKindChip(...a), paintHdHead: (...a) => paintHdHead(...a),
+      paintActionsRowValue: (...a) => paintActionsRowValue(...a), paintHdHead: (...a) => paintHdHead(...a),
       memoFor: (...a) => memoFor(...a), hdModelRun: (...a) => hdModelRun(...a), readyFor: (...a) => readyFor(...a),
       paintLimitItem: (...a) => paintLimitItem(...a), paintResumeEngineItems: (...a) => paintResumeEngineItems(...a),
       hdLiveRun: (...a) => hdLiveRun(...a), hdResumeReason: (...a) => hdResumeReason(...a), gateHdResume: (...a) => gateHdResume(...a),
       hdPauseOf: (...a) => hdPauseOf(...a), paintHdResumeSwitch: (...a) => paintHdResumeSwitch(...a), hdRunEngine: (...a) => hdRunEngine(...a),
       hdLimitPauseOf: (...a) => hdLimitPauseOf(...a), repaintRunNeed: (...a) => repaintRunNeed(...a), hdHash: (...a) => hdHash(...a),
-      hdRunOf: (...a) => hdRunOf(...a), hdChecks: (...a) => hdChecks(...a), isDisplayableArtifact: (...a) => isDisplayableArtifact(...a),
-      paintResultCard: (...a) => paintResultCard(...a), tasksDoneOf: (...a) => tasksDoneOf(...a), resultFiles: (...a) => resultFiles(...a),
+      hdRunOf: (...a) => hdRunOf(...a), hdChecks: (...a) => hdChecks(...a),
       nowModelLabels: (...a) => nowModelLabels(...a), personShown: (...a) => personShown(...a), personChip: (...a) => personChip(...a),
       paintAutoBadge: (...a) => paintAutoBadge(...a), openRunArtifact: (...a) => openRunArtifact(...a),
       get histDetailState() { return histDetailState; }, get historyCache() { return deps.historyCache; }, get HD_RESUMABLE() { return HD_RESUMABLE; },
@@ -192,7 +190,7 @@ export function createHistoryDetail({ host: el, deps }) {
   const detailPr = createDetailPr({
     deps: {
       openShipItModal: (...a) => openShipItModal(...a), histPrEligible: (...a) => histPrEligible(...a), paintHdPush: (...a) => paintHdPush(...a),
-      hdRunOf: (...a) => hdRunOf(...a), setCtaContent: (...a) => setCtaContent(...a),
+      hdRunOf: (...a) => hdRunOf(...a),
       get histDetailState() { return histDetailState; },
     },
   });
@@ -201,10 +199,11 @@ export function createHistoryDetail({ host: el, deps }) {
   const retainedWork = createRetainedWork({
     deps: {
       state,
-      writeHistoryCache: (...a) => writeHistoryCache(...a), confirmModal: (...a) => confirmModal(...a),
+      historyRowsEdited: (...a) => historyRowsEdited(...a), writeHistoryCache: (...a) => writeHistoryCache(...a),
+      confirmModal: (...a) => confirmModal(...a),
       refreshActionsModel: (...a) => refreshActionsModel(...a), paintHistory: (...a) => paintHistory(...a), showViewer: (...a) => showViewer(...a),
       rdRepaintOpenGlance: (...a) => rdRepaintOpenGlance(...a), paintHdGlance: (...a) => paintHdGlance(...a), pokeAskRuns: (...a) => pokeAskRuns(...a),
-      actionsCall: (...a) => actionsCall(...a), actionsRunUrl: (...a) => actionsRunUrl(...a), hdCurrentRecord: (...a) => hdCurrentRecord(...a),
+      actionsRunUrl: (...a) => actionsRunUrl(...a), hdCurrentRecord: (...a) => hdCurrentRecord(...a),
       hdCanTry: (...a) => hdCanTry(...a), paintActionsRowValue: (...a) => paintActionsRowValue(...a), paintHdHead: (...a) => paintHdHead(...a),
       get historyCache() { return deps.historyCache; }, get histDetailState() { return histDetailState; }, get runs() { return deps.runs; },
     },
@@ -472,6 +471,7 @@ export function createHistoryDetail({ host: el, deps }) {
         // Single run: the list button's click already proved "no PR".
         rec.pr = null;
       }
+      historyRowsEdited();
       paintHdPr(screen, rec, data);
       paintHdAfter(screen, rec, data);
       void paintHdSavePreset(screen, data);

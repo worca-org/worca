@@ -463,13 +463,15 @@ export function cardAlert(card, opts) {
 const CONTROLS = 'input, select, textarea';
 const valueOf = (n) => (n.type === 'checkbox' || n.type === 'radio' ? n.checked : n.value);
 
-/** The dirty baseline of `root`: each control's value (a checkbox or radio: checked), skipping
- *  [data-dirty-ignore] subtrees, buttons and file inputs. trackDirty and modal-guard.mjs share it. */
-export function controlSnapshot(root) {
-  return JSON.stringify([...root.querySelectorAll(CONTROLS)]
+/** Each control of `root` with its value (a checkbox or radio: checked), skipping [data-dirty-ignore] subtrees, buttons
+ *  and file inputs. trackDirty and modal-guard.mjs share it. */
+export function controlValues(root) {
+  return new Map([...root.querySelectorAll(CONTROLS)]
     .filter((n) => !n.closest('[data-dirty-ignore]') && n.type !== 'button' && n.type !== 'file')
-    .map(valueOf));
+    .map((n) => [n, valueOf(n)]));
 }
+/** The dirty baseline of `root`: those values alone. */
+export const controlSnapshot = (root) => JSON.stringify([...controlValues(root).values()]);
 
 /**
  * Save stays disabled until a control in `card` differs from the last clean snapshot; an

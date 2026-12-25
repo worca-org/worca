@@ -40,7 +40,7 @@ function renderedHtml(stage) {
   return copy.innerHTML;
 }
 
-/** Close the popup open in `doc`, if any: an entry point that opens the chat beside the page (app.js openChat), where
+/** Close the popup open in `doc`, if any: an entry point that opens the chat beside the page (chat/chat-route.mjs openChat), where
  *  the route to Chat used to close it. */
 export function closeOpenViewer(doc, opts) {
   const open = OPEN.get(doc);

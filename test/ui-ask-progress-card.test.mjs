@@ -1,5 +1,5 @@
 // test/ui-ask-progress-card.test.mjs — a run's line in the chat driven from inside
-// the real app shell (chat flow plan C18): app.js's askRunStore seam (plan D1/D17/D23)
+// the real app shell (chat flow plan C18): chat/run-snapshots.mjs's askRunStore seam (plan D1/D17/D23)
 // feeding the run lines of a started proposal and of a track_run card. Boot preamble copied from
 // test/ui-ask-card.test.mjs:1-189 (the house convention: duplicated per suite,
 // no shared harness), including the `runResponse` override, the `runBodies`
@@ -147,7 +147,7 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (app.js:5357-5386) restores the selection from
+  // renderProjectOptions (new-run/project-picker.mjs) restores the selection from
   // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
   // selected — with a cleared store selectedProjectPath() would be '' and the
   // page context would carry no projectDir. Seed the remembered name.

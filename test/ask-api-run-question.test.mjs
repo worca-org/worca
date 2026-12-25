@@ -31,7 +31,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  wake = { ...mod.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
+  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
@@ -46,7 +46,7 @@ after(async () => {
   // A card's question wakes its chat (run-events.mjs): a mock turn no test here waits for. With no live run every wake
   // that has not started is refused (its question is not open); the turns that did start must end BEFORE WORCA_MOCK
   // goes: a turn reads it when it is built, a few awaits after it starts, and without it spawns the real claude.
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   await idle();
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
   if (srv) {
@@ -108,7 +108,7 @@ function setup({ origin = 'card', card = { title: 'Plan team accounts', brief: '
   orch.answer = (id, payload, by) => { answered.push({ id, payload, by }); return true; };
   const entry = { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: 'Plan team accounts', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   mod._testing.attachAskFollower(orch, { threadId: thread.id, runId, cardId, ...(quiet ? { quiet } : {}) });
   const ask = (q) => { entry.pendingQuestion = q; orch.emit('question', q); };
   return { thread, pid, runId, cardId, orch, entry, ask, answered };
@@ -124,7 +124,7 @@ function askingRun() {
   const orch = fakeOrch(pid);
   const entry = { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: 'Plan team accounts', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: PQ() };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   return { pid, runId, orch, entry };
 }
 const QCARD = (s) => ({ type: 'run-question', run: s.pid, runId: s.runId, questionId: 'q1', step: 'Split',
@@ -167,7 +167,7 @@ test('a tracked run\'s question posts its card and no waiting notice; the answer
     s.ask(PQ());
     assert.deepEqual(qCards(s.thread.id).map((b) => [b.state, b.card]), [['proposed', QCARD(s)]], origin);
     assert.deepEqual(waitingNotices(s.thread.id), [], origin);
-    mod.answerRun(s.runId, 'q1', ANSWER, 'local');
+    mod._testing.ctx.answerRun(s.runId, 'q1', ANSWER, 'local');
     assert.deepEqual(qCards(s.thread.id).map((b) => [b.state, b.card.by]), [['answered', 'you']], origin);
     assert.equal(youAnswered(s.thread.id).length, 1, origin);
   }
@@ -190,7 +190,7 @@ test('a run that already asks when the chat starts to track it gets its card, on
   assert.equal(qCards(other.id).length, 1);
   assert.equal(qCards(thread.id).length, 1);
   // The answer flips both.
-  mod.answerRun(r.runId, 'q1', ANSWER, 'local');
+  mod._testing.ctx.answerRun(r.runId, 'q1', ANSWER, 'local');
   assert.deepEqual(r.orch.answered.map((a) => a.id), ['q1']);
   for (const t of [thread, other]) assert.deepEqual(qCards(t.id).map((b) => [b.state, b.card.by]), [['answered', 'you']]);
   // Only an OPEN card counts: the same question open again (a resumed run asks it anew) and a follower attached after
@@ -204,7 +204,7 @@ test('a run that already asks when the chat starts to track it gets its card, on
     const orch = fakeOrch(undefined);
     n += 1;
     const runId = `uuid-run-${n}`;
-    mod.runs.set(runId, { id: runId, runId, kind: 'run', orch, pipelineId: null, title: 'x', status: 'running', events: [], pendingQuestion: PQ() });
+    mod._testing.ctx.runs.set(runId, { id: runId, runId, kind: 'run', orch, pipelineId: null, title: 'x', status: 'running', events: [], pendingQuestion: PQ() });
     linkRun(t.id, { runId, pipelineId: null, status: 'running' });
     for (let i = 0; i < 2; i += 1) mod._testing.attachAskFollower(orch, { threadId: t.id, runId, cardId: null });
     assert.deepEqual(qCards(t.id), []);
@@ -258,7 +258,7 @@ test('answered by the chat\'s owner: the card is answered by you and one line fo
   const s = setup();
   s.ask(PQ());
   const [block] = qCards(s.thread.id);
-  const out = mod.answerRun(s.runId, 'q1', ANSWER, 'local');
+  const out = mod._testing.ctx.answerRun(s.runId, 'q1', ANSWER, 'local');
   assert.equal(out, true);
   assert.deepEqual(s.answered, [{ id: 'q1', payload: ANSWER, by: 'local' }]);
   const now = findCard(s.thread.id, block.id).block;
@@ -269,7 +269,7 @@ test('answered by the chat\'s owner: the card is answered by you and one line fo
   assert.equal(lines[0].text, 'You answered: Write these four plans? Yes, all four');
   assert.deepEqual(lines[0].blocks, [{ kind: 'notice', lead: 'You answered', text: 'Write these four plans? Yes, all four' }]);
   // Resolved once: a second resolution finds nothing open and adds nothing.
-  assert.equal(mod.resolvePending(s.entry, { reason: 'answered' }), false);
+  assert.equal(mod._testing.ctx.resolvePending(s.entry, { reason: 'answered' }), false);
   assert.equal(youAnswered(s.thread.id).length, 1);
 });
 
@@ -278,14 +278,14 @@ test('on a shared deployment another person\'s answer reads Answered elsewhere, 
   try {
     const a = setup({ createdBy: 'ada' });
     a.ask(PQ());
-    mod.answerRun(a.runId, 'q1', ANSWER, 'bob');
+    mod._testing.ctx.answerRun(a.runId, 'q1', ANSWER, 'bob');
     const [ba] = qCards(a.thread.id);
     assert.deepEqual([ba.state, ba.card.by], ['answered', 'elsewhere']);
     assert.deepEqual(youAnswered(a.thread.id), []);
     // The owner answering on the same deployment is "you".
     const b = setup({ createdBy: 'ada' });
     b.ask(PQ());
-    mod.answerRun(b.runId, 'q1', ANSWER, 'ada');
+    mod._testing.ctx.answerRun(b.runId, 'q1', ANSWER, 'ada');
     const [bb] = qCards(b.thread.id);
     assert.deepEqual([bb.state, bb.card.by], ['answered', 'you']);
     assert.equal(youAnswered(b.thread.id).length, 1);
@@ -296,7 +296,7 @@ test('Away mode and a recovery that settled itself: Answered elsewhere, no line'
   for (const reason of ['night-mode', 'network-back']) {
     const s = setup();
     s.ask(PQ('q1', { kind: 'recovery' }));
-    assert.equal(mod.resolvePending(s.entry, { id: 'q1', reason }), true);
+    assert.equal(mod._testing.ctx.resolvePending(s.entry, { id: 'q1', reason }), true);
     const [b] = qCards(s.thread.id);
     assert.deepEqual([b.state, b.card.by], ['answered', 'elsewhere'], reason);
     assert.deepEqual(youAnswered(s.thread.id), [], reason);
@@ -307,7 +307,7 @@ test('a pause, a stop and a failure close the card with their words; a restart\'
   for (const reason of ['paused', 'stopped', 'error', 'done']) {
     const s = setup();
     s.ask(PQ());
-    mod.resolvePending(s.entry, { reason });
+    mod._testing.ctx.resolvePending(s.entry, { reason });
     const [b] = qCards(s.thread.id);
     const want = reason === 'done' ? 'other' : reason;
     assert.deepEqual([b.state, b.card.reason], ['closed', want], reason);
@@ -329,7 +329,7 @@ test('a pause, a stop and a failure close the card with their words; a restart\'
   // the boot is closed before its first await; a run that asks while the boot's later sweeps await keeps its card open.
   const stale = setup();
   stale.ask(PQ('q3'));
-  const boot = mod.bootMaintenance();
+  const boot = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   const [sb] = qCards(stale.thread.id);
   assert.deepEqual([sb.state, sb.card.reason], ['closed', 'restart'], 'swept before the first await');
   const live = setup();
@@ -342,7 +342,7 @@ test('a pause, a stop and a failure close the card with their words; a restart\'
 test('a resumed run that asks the same question again gets a new card; the closed one stays closed', () => {
   const s = setup();
   s.ask(PQ());
-  mod.resolvePending(s.entry, { reason: 'paused' });
+  mod._testing.ctx.resolvePending(s.entry, { reason: 'paused' });
   // The resume builds a new orchestrator and a fresh follower on the same link.
   const orch2 = new EventEmitter();
   orch2.state = { ...s.orch.state };
@@ -354,7 +354,7 @@ test('a resumed run that asks the same question again gets a new card; the close
   orch2.emit('question', PQ());
   const cards = qCards(s.thread.id);
   assert.deepEqual(cards.map((b) => b.state), ['closed', 'proposed']);
-  mod.answerRun(s.runId, 'q1', ANSWER, 'local');
+  mod._testing.ctx.answerRun(s.runId, 'q1', ANSWER, 'local');
   assert.deepEqual(qCards(s.thread.id).map((b) => [b.state, b.card.reason || b.card.by]), [['closed', 'paused'], ['answered', 'you']]);
 });
 

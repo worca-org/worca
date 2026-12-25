@@ -96,8 +96,8 @@ shows Logs at Advanced). See [UI levels](ui-levels.md).
 A run in a Folder project works on a copy of the folder. Instead of **Diff** and **Actions** it has **Changes**, at
 every level, listing each file it added, updated or deleted. You land the work with **Apply to folder** or drop it
 with **Discard**. Files that changed in the folder since the run started are skipped, and the dialog lists them.
-**Archive** and **Delete** remove the copy too. If you didn't apply its changes, they ask first and say so. A run that
-ended after you were asked is left alone.
+**Archive** and **Delete** remove the copy too. If you didn't apply its changes, they ask first and say so. If the
+run ended after you were asked, they ask once more before its changes go.
 
 A run with **No project** works in its own folder. It opens on **Artifacts** at every level and has no **Diff**,
 **Changes** or **Actions**. If Worca stopped before it could save the run's files with the run, they are only in that

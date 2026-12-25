@@ -348,7 +348,7 @@ test('a running run shows no block', async () => {
 });
 
 // ---- Ship it's base line (the dialog that opens the PR) agrees with the detail and with the branch now ----
-const REMOTES = { ok: true, remotes: [{ name: 'origin', fetchUrl: 'u', pushUrl: 'u', host: 'github.com', owner: 'me', repo: 'repo', slug: 'me/repo' }],
+const REMOTES = { ok: true, remotes: [{ name: 'origin', host: 'github.com', owner: 'me', repo: 'repo', slug: 'me/repo' }],
   defaults: { pushRemote: 'origin', baseRemote: 'origin' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux', branches: { origin: ['feat/log-ux', 'main'] } };
 /** bootBase with Create PR reachable: gh available, no PR yet, the remotes the dialog loads. */

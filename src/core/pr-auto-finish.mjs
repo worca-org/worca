@@ -17,7 +17,7 @@ import { withBillTo, normalizeBillTo } from './billing.mjs';
 import { asPersonMode } from './github-credentials.mjs';
 import { personGithubToken } from './broker-client.mjs';
 import { forgeOf, parseRemoteUrl } from './forge.mjs';
-import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
+import { workspaceMembers, liveFeature, runCommits } from './workspace-prs.mjs';
 import { readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl } from './run-sequences.mjs';
 import { RETAIN_REASONS } from './run-manifest.mjs';
 import { memberRunNumber } from '../shared/run-sequence-words.mjs';
@@ -76,14 +76,12 @@ export function commitFailedReason(st) {
   return failed ? `the run kept uncommitted work (commit failed${stepOf(failed.commitFailed)})` : null;
 }
 
-/** The gate's "no commits" reason for a run (null when its branch holds work, or the run is a workspace run). */
-export async function noWorkReason(st, { branchExists: exists = branchExists, commitsAhead: ahead = commitsAhead } = {}) {
+/** The gate's "no commits" reason for a run (null when its branch holds work, or the run is a workspace run). Throws when git did not say. */
+export async function noWorkReason(st, deps = DEFAULTS) {
   if (st.target === 'workspace') return null;
   const feature = liveFeature(st.branch);   // 07-3 C14: a dropped name may be a newer run's branch
-  if (!feature || !(await exists(st.projectDir, feature)) || !((await ahead(st.projectDir, st.branch.source, feature)) > 0)) {
-    return `the run committed no work on ${feature || 'a branch'}`;
-  }
-  return null;
+  const work = feature ? await runCommits({ projectDir: st.projectDir, source: st.branch.source, feature }, deps) : 0;
+  return work > 0 ? null : `the run committed no work on ${feature || 'a branch'}`;
 }
 
 /** The first done, non-planning member whose run kept uncommitted work (a sequence's one PR refuses it), else null. */
@@ -125,6 +123,12 @@ export function createPrAutoFinisher(deps = {}) {
     ? workspaceMembers(st).filter((m) => m.workMode !== 'folder' && m.projectDir).map((m) => m.projectDir)
     : [st.projectDir].filter(Boolean));
 
+  /** The final word for a run whose PR a person has to open: noted as a problem, for nothing asks again. */
+  function failed(st, final, reason) {
+    notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: reason });
+    return record(st.id, outcome('failed', final, { reason }));
+  }
+
   /** Steps 6-10 shared by a run and a stacked sequence member: null when the PR may be opened, else the outcome that stops it. */
   async function gate(st, final) {
     if (st.status !== 'done') return record(st.id, outcome('skipped', false, { reason: `the run ended with status ${st.status}` }));
@@ -134,14 +138,11 @@ export function createPrAutoFinisher(deps = {}) {
     const memberPrs = Object.values(d.readMemberPrStates(st.id) || {});
     const live = [had, ...memberPrs].find((p) => p && p.url && p.state !== 'CLOSED');
     if (live) return record(st.id, outcome('skipped', final, { reason: `the run already has one (${live.url})` }));
-    const noWork = await noWorkReason(st, d);
+    let noWork;
+    try { noWork = await noWorkReason(st, d); } catch (err) { return failed(st, final, `${err.message}. Use Create PR on the run's page.`); }
     if (noWork) return record(st.id, outcome('skipped', final, { reason: noWork }));
     const account = await d.accountCheck({ startedBy: st.startedBy, repoUrls: await d.pushRemoteUrls(repoDirsOf(st)) });
-    if (!account.ok) {
-      notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: account.reason });
-      return record(st.id, outcome('failed', final, { reason: account.reason }));
-    }
-    return null;
+    return account.ok ? null : failed(st, final, account.reason);
   }
 
   const openedLine = (draft, url) => `Opened ${draft ? 'a draft pull request' : 'a pull request ready for review'}: ${url}`;
@@ -160,8 +161,7 @@ export function createPrAutoFinisher(deps = {}) {
       return record(st.id, outcome('opened', true, { urls: urlsOf(r), draft, fellBack: !!r.fellBack }));
     }
     if (r.error === 'the run changed no repository') return record(st.id, outcome('skipped', true, { reason: r.error }));
-    notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: r.error });
-    return record(st.id, outcome('failed', true, { reason: r.error }));
+    return failed(st, true, r.error);
   }
 
   /** A stacked sequence member's own PR, on its stacked base. */
@@ -169,10 +169,7 @@ export function createPrAutoFinisher(deps = {}) {
     const stopped = await gate(st, final);
     if (stopped) return stopped;
     const r = await d.withBillTo(st.startedBy, () => d.openMemberPr(st.id, { actor: st.startedBy || 'worca', draft: wantDraft, onDraftFallback: draftFallbackLogger(st.id) }));
-    if (!r.ok) {
-      notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: r.error });
-      return record(st.id, outcome('failed', final, { reason: r.error }));
-    }
+    if (!r.ok) return failed(st, final, r.error);
     if (r.existed || r.pr?.existed) return record(st.id, outcome('skipped', final, { reason: `the run already has one (${r.pr.url})` }));
     const draft = !!r.newDraft;
     say(st.id, 'info', openedLine(draft, r.pr.url));

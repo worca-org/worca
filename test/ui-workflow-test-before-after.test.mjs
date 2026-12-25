@@ -5,7 +5,6 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { renderSideBySide } from '../ui/public/workflows/test-compare.mjs';
 import { pathInto, checkWords } from '../ui/public/workflows/test-ui.mjs';

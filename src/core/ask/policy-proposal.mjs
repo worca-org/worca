@@ -3,7 +3,7 @@
 // and the event/notice text of the policy card. Pure: every reader is injected (policy-deps.mjs
 // binds the real ones), so the MCP child validates for the model's self-correction and the parent
 // turn re-validates authoritatively (the metrics-proposal.mjs split). Nothing here writes —
-// applying a card is the cards route's business (ui/routes/chat/thread-cards.mjs), behind the user's click.
+// applying a card is the server's business (ui/server/card-kinds.mjs), behind the user's click.
 //
 // Why a card at all (docs/team-policy.md "Chat"): every kind pushes to a shared branch or
 // changes what a whole team's runs start from. Outward-facing and read by teammates — never a

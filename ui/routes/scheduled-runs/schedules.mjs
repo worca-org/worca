@@ -18,6 +18,7 @@ import { readWorkspace } from '../../../src/core/workspaces.mjs';
 import { isValidSourceRef } from '../../../src/core/worktree.mjs';
 import { engineLabel, engineRefusalFor } from '../../../src/shared/engine-switch.mjs';
 import { describeRule, isValidTimeZone, localDate, normalizeRule, previewOccurrences } from '../../../src/shared/schedule/recurrence.mjs';
+import { LIVE, sqlStatuses } from '../../../src/shared/run-status.mjs';
 import { resumeTargetDirs } from '../../../src/core/run-resume.mjs';
 import { badRequest } from '../http.mjs';
 
@@ -181,7 +182,7 @@ app.get('/api/schedules/after-candidates', async (req, res) => {
   // An interrupted run that kept its resume point is still going (core's pipelineGate waits for it); one without
   // a point ended and resolveAfterRef refuses it under done, so it is no candidate.
   const rows = getDb().prepare(`SELECT id, title, status FROM pipelines WHERE ${where}
-      AND (status IN ('created', 'starting', 'running', 'pausing', 'paused') OR (status = 'interrupted' AND resume_point IS NOT NULL))
+      AND (status IN (${sqlStatuses([...LIVE, 'paused'])}) OR (status = 'interrupted' AND resume_point IS NOT NULL))
       AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at DESC LIMIT 50`)
     .all(workspaceId || projectKey(projectDir));
   const byPipeline = new Map(rows.map((r) => [r.id, { pipelineId: r.id, runId: null, title: r.title || null, status: r.status }]));

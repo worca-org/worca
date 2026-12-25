@@ -2,7 +2,7 @@
 // Get the diff (read-only, a linked folder too) and Apply to branch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, rm, realpath, chmod } from 'node:fs/promises';
+import { mkdir, writeFile, rm, realpath, chmod } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -67,6 +67,29 @@ test('Get the diff: a checkout\'s uncommitted changes as a patch; the folder\'s 
   git(dir, ['checkout', '--', 'README.md']);
   await rm(join(dir, 'new.txt'));
   assert.equal((await fetch(`${base}/api/runs/${id}/checkout/diff?projectKey=${key}`)).status, 204, 'clean: nothing to download');
+});
+
+test('Get the diff with a folder that git may not open: nothing else uncommitted is no "nothing", and a patch says what it lacks', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const { id, key } = await doneRun('worca-cc/diff-shut');
+  const co = await fetch(`${base}/api/runs/${id}/checkout?projectKey=${key}`, { method: 'POST', headers: JSONH, body: '{}' });
+  const dir = (await co.json()).members[0].worktreeDir;
+  const shut = join(dir, 'nötes');
+  await mkdir(shut);
+  await writeFile(join(shut, 'mine.txt'), 'mine\n');
+  await chmod(shut, 0);
+  const says = `could not open directory 'nötes/': Permission denied. Make it and its folder accessible or delete it in ${dir}, then try again.`;
+  const get = () => fetch(`${base}/api/runs/${id}/checkout/diff?projectKey=${key}`);
+  try {
+    const none = await get();
+    assert.deepEqual([none.status, await none.json()], [500, { error: says, code: 'DIFF_FAILED' }]);
+    await writeFile(join(dir, 'README.md'), '# hi\nmore\n');
+    const part = await get();
+    assert.deepEqual([part.status, decodeURIComponent(part.headers.get('x-diff-left-out'))], [200, says]);
+    assert.match(await part.text(), /^\+more$/m);
+  } finally { await chmod(shut, 0o755); }
+  const all = await get();
+  assert.equal(all.headers.get('x-diff-left-out'), null);
+  assert.match(await all.text(), /^\+mine$/m);
 });
 
 test('Get the diff works on a linked folder (the person\'s own clone) without staging anything', async () => {

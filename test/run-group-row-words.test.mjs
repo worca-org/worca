@@ -6,7 +6,7 @@ import { groupRow } from '../ui/public/runs-list.mjs';
 import { GROUP_ROW_STATES, ROW_TIME, rowAt, NOW } from './fixtures/group-row-states.mjs';
 import { GROUP_CARD_STATES } from './fixtures/group-card-states.mjs';
 
-const opts = { time: ROW_TIME, at: rowAt };
+const opts = { time: ROW_TIME, at: rowAt, now: NOW };
 
 for (const s of GROUP_ROW_STATES) {
   test(`board ${s.board} ${s.key} (${s.kind}): the line`, () => {
@@ -43,6 +43,7 @@ test('archived, planning, growth stop, not-started', () => {
 
 test('paused for another reason, unknown PR, several PRs', () => {
   const p = state('paused');
+  assert.deepEqual(groupRowLine(p, { ...opts, now: NOW + 100 * 60e3 }), { lead: 'Paused at run 3', rest: ['usage limit'] }, 'the limit has reset: the run did not go on');
   const members = p.members.map((m) => (m.model === p.model.current ? { ...m, run: { ...m.run, pauseReason: 'cost_total' } } : m));
   assert.deepEqual(groupRowLine(clone(p, { members }), opts), { lead: 'Paused at run 3', rest: ['total budget'] });
   const r = state('ready');

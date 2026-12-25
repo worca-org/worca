@@ -2,13 +2,13 @@
 // discovery and the consent inventory equal to the git path's (P6 Task 3).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { addPluginRepo, repoSnapshotRoot, removeSnapshotRoot } from '../src/core/plugin-repo.mjs';
 import { inventoryFromCache } from '../src/core/plugin-inventory.mjs';
-import { readPluginsLock, writePluginsLock } from '../src/core/plugins-lock.mjs';
+import { pluginsLockFile, readPluginsLock, writePluginsLock } from '../src/core/plugins-lock.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
@@ -196,6 +196,22 @@ test('a pin naming its commit by a tag or an abbreviated sha keeps that commit\'
     await addPluginRepo(url);
   }
   assert.deepEqual(snapshotFolders(repoSnapshotRoot(url)), [s1, s2, ...later.slice(-3)].sort());
+});
+
+test('snapshots: none is removed while the plugins lock cannot be read', async (t) => {
+  const url = 'https://github.com/acme/lockless';
+  const { sha: s1 } = gh.repo('acme/lockless', { files: MARKET });
+  withNoGit(t);
+  await addPluginRepo(url);
+  writePluginsLock({ ...readPluginsLock(), lockless: { repo: url, subdir: 'plugins/alpha', pinnedSha: s1, version: '0.1.0', enabled: true } });
+  const good = readFileSync(pluginsLockFile(), 'utf8');
+  writeFileSync(pluginsLockFile(), good.slice(0, -4));
+  for (let i = 1; i <= 4; i++) {
+    gh.commit('acme/lockless', { files: { 'plugins/alpha/n.md': `${i}\n` } });
+    await addPluginRepo(url);
+  }
+  assert.ok(snapshotFolders(repoSnapshotRoot(url)).includes(s1), 'the installed plugin still has its commit');
+  writeFileSync(pluginsLockFile(), good);
 });
 
 test('a snapshot folder without its meta file (a removal cut short) is rebuilt, never read as complete', async (t) => {

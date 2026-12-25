@@ -9,7 +9,7 @@ import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_WORKSPACE_SCAN_WORKFLOW, RESERVED_WORKFLOW_IDS, isReservedWorkflowId, WORKSPACE_SCAN_DEFAULT_MODELS,
-  GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, isWorkspaceScanWorkflow,
+  GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, capabilitiesOf,
 } from '../src/core/graph/builtin-workflows.mjs';
 import {
   readWorkflow, assertRunnableWorkflow, resolveGraph, listWorkflows, writeGraphWorkflow,
@@ -87,9 +87,9 @@ test('wf_workspace_resynth: seed -> synth -> render, no code graph, reserved, a 
     'n_synth.synthesis->n_render.synthesis', 'n_render.workspace->n_end.result']);
   assert.deepEqual(wf.nodes[2].config, GRAPH_WORKSPACE_SCAN_WORKFLOW.nodes.find((x) => x.id === 'n_synth').config, 'the same synth config as the full scan');
   assert.equal(isReservedWorkflowId(WORKSPACE_RESYNTH_WORKFLOW_ID), true);
-  assert.equal(isWorkspaceScanWorkflow('wf_workspace_scan'), true);
-  assert.equal(isWorkspaceScanWorkflow('wf_workspace_resynth'), true);
-  assert.equal(isWorkspaceScanWorkflow('wf_default'), false);
+  assert.equal(capabilitiesOf('wf_workspace_scan').readOnlyBranches, true);
+  assert.equal(capabilitiesOf('wf_workspace_resynth').readOnlyBranches, true);
+  assert.equal(capabilitiesOf('wf_default').readOnlyBranches, false);
   assert.equal(await readWorkflow(WORKSPACE_RESYNTH_WORKFLOW_ID), wf);
 });
 

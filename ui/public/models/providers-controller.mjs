@@ -4,7 +4,9 @@ import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
 import { cardAlert, notify, withButton } from '../feedback.mjs';
 import { renderProvidersTab, toggleProviderRow } from './providers-tab.mjs';
 import { providerModelCounts } from './provider-state.mjs';
+import { focusTwin } from './focus-twin.mjs';
 import { PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
+import { isMaskedEcho } from '../../../src/shared/is.mjs';
 import {
   applyImagesPreset, collectImagesRow, collectOpenRouterRow, collectProviderRow, collectSoundRow, collectSpeechRow, formatSpeechBytes,
   imagesRowProblem, showImagesSaveError, showImagesTest, syncCopilotHostField,
@@ -14,11 +16,13 @@ import { failedTitle } from '../action-errors.mjs';
 
 // Typing survives a redraw (a fold, another row's Save, Refresh usage, a sign-in, a catalogue change). Every drawn field
 // is stamped with what it was drawn with (data-drawn); before the next draw each field whose value differs is read,
-// keyed by its row, its classes and data-provider/-kind/-field, and put back into its twin once drawn. A Save re-stamps
-// its own row (patchProviderFlow), so the row just saved shows the server's values.
+// keyed by its row, its classes and data-provider/-kind/-field, and put back into its twin once drawn. A Save stamps its
+// own row with what it sent (patchProviderFlow), so the row just saved shows the server's values, and a field changed after
+// the click keeps the change, put back to its old value too. The cursor goes to the twin too.
 const PV_FIELDS = 'input, select';
 const pvValue = (c) => (c.type === 'checkbox' ? String(c.checked) : c.value);
 const pvFieldKey = (c) => [c.className, c.dataset.provider || '', c.dataset.kind || '', c.dataset.field || ''].join('|');
+const pvFocusKey = (c) => `${c.closest('.mv-pv-card[data-row]')?.dataset.row || ''}|${pvFieldKey(c)}`;
 /** The image model is one field drawn two ways (the service's list, or a typed id): carried by its field alone. */
 const isImagesModel = (c) => c.matches('.mv-im-model-pick, .mv-im-model');
 
@@ -26,12 +30,25 @@ function stampProviderFields(scope) {
   for (const c of scope.querySelectorAll(PV_FIELDS)) c.dataset.drawn = pvValue(c);
 }
 
-/** The edited fields on screen, row by row; the image service and the speech engines marked as leads. */
+/** The row's fields count as drawn with what a Save sent. A masked key put back (another image service does it) is no edit:
+ *  the key it stands for may have given way to the one just saved. */
+function stampSentFields(row, sent) {
+  for (const c of row.querySelectorAll(PV_FIELDS)) {
+    const drawn = isMaskedEcho(c.value) ? c.value : sent.get(pvFieldKey(c));
+    if (drawn !== undefined) c.dataset.drawn = drawn;
+  }
+}
+
+/** The edited fields on screen, row by row; the image service and the speech engines marked as leads. An edited image
+ *  service takes its row along: put back alone it would fill the row with its own defaults. Not an untouched key, which
+ *  never follows the address to another origin (applyImagesPreset, and the server on a Save). */
 function providerEdits(root) {
   const edits = [];
   for (const item of root.querySelectorAll('.mv-pv-card[data-row]')) {
+    const service = item.querySelector('.mv-im-service');
+    const moved = !!service && service.dataset.drawn !== pvValue(service);
     for (const c of item.querySelectorAll(PV_FIELDS)) {
-      if (c.dataset.drawn === pvValue(c)) continue;
+      if (c.dataset.drawn === pvValue(c) && !(moved && c.dataset.field !== 'apiKey')) continue;
       edits.push({ row: item.dataset.row, key: isImagesModel(c) ? 'model' : pvFieldKey(c), value: pvValue(c), lead: c.matches('.mv-im-service, .mv-sp-engine') });
     }
   }
@@ -132,6 +149,7 @@ export function createProvidersController({ host: el, deps }) {
    *  read drew is taken away, so no flow acts on a payload that is gone (a Save would send a form of defaults). */
   function renderProvidersViewBody() {
     if (!el.providersList) return;
+    const refocus = focusTwin(el.providersList, pvFocusKey);
     if (!deps.mvState.providers) { providersDrawnKey = ''; el.providersList.replaceChildren(); return; }
     const counts = providerCounts();
     const edits = providerEdits(el.providersList);
@@ -140,6 +158,7 @@ export function createProvidersController({ host: el, deps }) {
     restoreProviderEdits(el.providersList, edits);
     syncCopilotHostField(el.providersList);   // a restored Account choice shows or hides the GHE.com host
     syncCopilotSignInButton();
+    refocus();
     providersDrawnKey = providersKey(counts);
     // OpenRouter's free-model allowance, read afresh each time the card is drawn.
     refreshFreeDaily({ force: true });
@@ -267,19 +286,24 @@ export function createProvidersController({ host: el, deps }) {
     }
   }
 
+  /** What a Save of the row sends, field by field (stampSentFields). */
+  const rowValues = (name) => new Map([...(providerItem(name)?.querySelectorAll(PV_FIELDS) || [])].map((c) => [pvFieldKey(c), pvValue(c)]));
+
   // The row's Save button shows busy → "Saved"; the row's line carries only errors.
-  // `onError(message, code)`, when given, shows a refused Save in the row's own place instead of the card's alert.
-  async function patchProviderFlow(name, body, { btn = null, onError = null } = {}) {
+  // `onError(message, code)`, when given, shows a refused Save in the row's own place instead of the card's alert. `sent`:
+  // rowValues of the moment `body` was collected, when that is not now.
+  async function patchProviderFlow(name, body, { btn = null, onError = null, sent = rowValues(name) } = {}) {
     setProviderMsg(name, '');
     const wasConnected = name === 'copilot' && !!(deps.mvState.providers && deps.mvState.providers.copilot && deps.mvState.providers.copilot.connected);
     const r = await withButton(btn, async () => {
       const { ok, status, data } = await jsonResult('PATCH', `/api/providers/${encodeURIComponent(name)}`, body);
       if (!ok) return { ok: false, error: refusalText(status, data), code: data.code, status };
       deps.mvState.providers = data;
-      // The row just saved shows what the server keeps (a typed key gives way to its masked echo): its fields count as
-      // drawn, so neither redraw below carries them over. Other rows keep what was typed in them.
+      // The row just saved shows what the server keeps (a typed key gives way to its masked echo): what was sent counts as
+      // drawn, so neither redraw below carries it over. Other rows keep what was typed in them, and so does this one what
+      // was changed while the Save was out.
       const saved = providerItem(name);
-      if (saved) stampProviderFields(saved);
+      if (saved) stampSentFields(saved, sent);
       repaintProviders();
       // Readiness may have changed: the catalog's needs-sign-in state and every picker follow.
       await refreshModelsEverywhere();
@@ -321,6 +345,7 @@ export function createProvidersController({ host: el, deps }) {
   async function copilotSaveFlow(btn, again = false) {
     const body = collectProviderRow(providerRoot(), 'copilot');
     if (!body) return false;
+    const sent = rowValues('copilot');   // the question and the read below take their time
     const c = (deps.mvState.providers && deps.mvState.providers.copilot) || {};
     // The server's normalization (normalizeGheHost), so an unchanged host typed with https:// or a trailing / asks nothing.
     const toHost = body.accountType === 'ghe-com'
@@ -342,7 +367,7 @@ export function createProvidersController({ host: el, deps }) {
       asked = now;
     }
     let changed = false;
-    const saved = await patchProviderFlow('copilot', { ...body, agreedSignOut }, { btn, onError: (message, code, status) => {
+    const saved = await patchProviderFlow('copilot', { ...body, agreedSignOut }, { btn, sent, onError: (message, code, status) => {
       if (code === 'COPILOT_SIGN_IN_CHANGED' && !again) changed = true;
       else setProviderMsg('copilot', message, true, failedTitle(status));
     } });

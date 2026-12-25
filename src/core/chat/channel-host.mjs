@@ -27,7 +27,9 @@ import { enabledPlugins, pluginCurrentDir } from '../plugins-lock.mjs';
 import { readPluginConfig, readPluginState, writePluginState } from '../plugin-config.mjs';
 import { encodeFrame, decodeFrame, isValidMessage, isValidSendOptions, isValidHistory, CONTROL_LIMITS, MAX_FRAME_BYTES, INBOUND_LIMITS, FILE_REF_RE, FILE_LIMITS } from './channel-protocol.mjs';
 import { redactMessengerTokens } from './redact.mjs';
+import { streamTail } from '../ask/redact.mjs';
 import { isMockEnv } from '../model-env.mjs';
+import { lastWords } from '../../shared/error-text.mjs';
 
 const CHILD_PATH = fileURLToPath(new URL('./channel-worker-child.mjs', import.meta.url));
 
@@ -281,9 +283,9 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
 
     // Out of file handles, the child has no streams and only its 'error' comes (heard below).
     proc.stdin?.on('error', () => { /* EPIPE on dying child: exit handler owns recovery */ });
-    let stderrTail = '';
+    const stderrTail = streamTail(32_000, w.redact);
     proc.stderr?.setEncoding('utf8');
-    proc.stderr?.on('data', (d) => { stderrTail = (stderrTail + d).slice(-32_000); });
+    proc.stderr?.on('data', (d) => stderrTail.add(d));
 
     const rl = proc.stdout ? createInterface({ input: proc.stdout, crlfDelay: Infinity }) : null;
     rl?.on('line', (line) => {
@@ -322,8 +324,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       const healthyLongEnough = w.healthySince && Date.now() - w.healthySince > _healthyAfterMs;
       w.consecutiveFailures = healthyLongEnough ? 1 : w.consecutiveFailures + 1;
       w.healthySince = null;
-      // Masked before it is cut: the plugin's own secrets are known here, and a part of one is not.
-      const detail = w.spawnErrorDetail || w.redact(stderrTail.trim().split('\n').pop()).slice(-2000) || `exit ${signal || code}`;
+      const detail = w.spawnErrorDetail || lastWords(stderrTail.text()).slice(-2000) || `exit ${signal || code}`;
       w.spawnErrorDetail = null;
       if (w.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         log('error', `[chat:${w.key}] giving up after ${w.consecutiveFailures} failures: ${w.redact(detail)}`);

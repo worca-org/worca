@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { buildRunsModel, renderRunsList, roundLine } from '../ui/public/runs-list.mjs';
+import { buildRunsModel, listLine, renderRunsList, roundLine } from '../ui/public/runs-list.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -248,6 +248,7 @@ test('app (D4): rounds of an archived run stay out of the active list once the a
 
 test('a group row with a PR draws no chip; a spans-projects list names the group; a usage-limit pause names the clock', async () => {
   const { GROUP_ROW_STATES, NOW } = await import('./fixtures/group-row-states.mjs');
+  const { dueTime } = await import('../src/shared/format.mjs');
   const item = (key, over = {}) => ({ ...GROUP_ROW_STATES.find((s) => s.key === key).item, groupName: 'worca-cc', ...over });
   const list = (rows, spansProjects) => render({ sections: [{ id: 'running', title: 'Running', count: rows.length, rows }], spansProjects, now: NOW, view: { show: 'all' } });
   const base = item('in-review');
@@ -255,8 +256,19 @@ test('a group row with a PR draws no chip; a spans-projects list names the group
   assert.equal(list([rv], false).querySelector('.runs-item.is-group .pr-chip'), null, 'no PR chip on the group row');
   assert.equal(list([rv], false).querySelector('.runs-row-rest').textContent.includes('worca-cc'), false);
   assert.match(list([rv], true).querySelector('.runs-row-rest').textContent, / · worca-cc$/);
-  const p = list([item('paused')], false).querySelector('.runs-row-rest').textContent;
-  assert.match(p, /usage limit, goes on at \d\d:\d\d/);
+  const reset = new Date(Date.now() + 2 * 86_400_000).toISOString();   // on another day: the row names it
+  const paused = item('paused');
+  paused.members = paused.members.map((mb, i) => (i === 2 ? { ...mb, run: { ...mb.run, limitResetAt: reset } } : mb));
+  const says = (row, words) => {
+    assert.equal(list([row], false).querySelector('.runs-row-rest').textContent, words);
+    assert.ok(listLine(row).endsWith(words), listLine(row));
+  };
+  says(paused, ` · usage limit, resets ${dueTime(reset)}`);
+  // A resume that is planned: when the run goes on. One that is over says nothing of it.
+  const resumesAt = (iso) => ({ ...paused, members: paused.members.map((mb, i) => (i === 2 ? { ...mb, resumesAt: iso } : mb)) });
+  const resume = new Date(Date.now() + 2 * 86_400_000 + 300_000).toISOString();
+  says(resumesAt(resume), ` · usage limit, resumes ${dueTime(resume)}`);
+  says(resumesAt(new Date(Date.now() - 60_000).toISOString()), ` · usage limit, resets ${dueTime(reset)}`);
 });
 
 test('a reviewer-stopped row: the line plus the whole reason is the tooltip, never markup; a person\'s stop has no tooltip', () => {

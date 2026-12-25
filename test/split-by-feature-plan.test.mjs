@@ -271,22 +271,13 @@ test('on the split tree, --check fails on a movable route left in ui/server.mjs 
   assert.match(errs.at(-1), HINT);
 });
 
-test('on the split tree, --check fails on a route in a function of ui/server.mjs, on an export the list lacks and on a listed name that is gone', { skip: SPLIT_ONLY }, async (t) => {
+test('on the split tree, --check fails on a route in a function of ui/server.mjs, and on an export it may not have', { skip: SPLIT_ONLY }, async (t) => {
   const d = plannerCopy(t);
   const s = readFileSync(join(d, 'ui/server.mjs'), 'utf8');
   writeFileSync(join(d, 'ui/server.mjs'), `${s}\nfunction zzLate() { app.get('/api/settings/zz-late', (q, r) => r.json({})); }\nexport const zzNew = zzLate;\n`);
-  const LIST = join(d, 'tools/split-by-feature/server-exports.json');
-  writeFileSync(LIST, JSON.stringify([...JSON.parse(readFileSync(LIST, 'utf8')), 'zzGone']));
   const errs = [];
   assert.equal(await main(['--check', '--root', d], { out: () => {}, err: (m) => errs.push(m) }), 1);
-  assert.deepEqual(errs.filter((e) => /zz/.test(e)).map((e) => e.split(/ \(|, /)[0]), ['route GET /api/settings/zz-late', 'ui/server.mjs exports zzNew',
-    'tools/split-by-feature/server-exports.json lists zzGone'], errs.join('\n'));
-});
-
-test('server-exports.json only loses names: a new reader takes a server name from the context, or from the module that has it', () => {
-  const names = JSON.parse(readFileSync(join(ROOT, 'tools/split-by-feature/server-exports.json'), 'utf8'));
-  assert.ok(names.length <= 38, `${names.length} names, 38 at most`);
-  assert.deepEqual(names, [...new Set(names)].sort());
+  assert.deepEqual(errs.filter((e) => /zz/.test(e)).map((e) => e.split(/ \(|, /)[0]), ['route GET /api/settings/zz-late', 'ui/server.mjs exports zzNew'], errs.join('\n'));
 });
 
 test('size-caps-raises.json: a cap is at most the last raise of its file; every raise goes up and says why', () => {

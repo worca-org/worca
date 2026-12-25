@@ -76,6 +76,7 @@ jobs:
               - 'src/**'
               - 'ui/server.mjs'
               - 'ui/server/**'
+              - 'ui/routes/**'
               - 'agents/**'
               - 'skills/**'
               - 'scripts/**'
@@ -285,7 +286,7 @@ jobs:
           - group: theme
             proofs: "verify:theme"
           - group: composer + run-monitor + the rest
-            proofs: "verify:composer verify:run-monitor verify:memory verify:scripts verify:ask-forms verify:workspace-map verify:flags verify:requirements verify:ticket-updates verify:chat-layout verify:design-preview verify:design-stage verify:run-page verify:tool-panel-head verify:setup-guide"
+            proofs: "verify:composer verify:run-monitor verify:memory verify:scripts verify:ask-forms verify:workspace-map verify:flags verify:requirements verify:ticket-updates verify:chat-layout verify:design-preview verify:design-stage verify:run-page verify:tool-panel-head verify:settings-links verify:setup-guide"
           - group: runs + schedules
             proofs: "verify:group-card verify:group-row verify:option-mark verify:run-line verify:runs-list verify:schedule-dialog verify:schedules verify:schedules-line"
     steps:

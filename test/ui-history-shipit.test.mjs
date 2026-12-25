@@ -95,7 +95,7 @@ const prArm = (body) => (url, opts) => (
 const PR_OK = { ok: true, url: 'https://x/pull/7', mergeable: 'MERGEABLE', existed: false };
 
 const FORK_REMOTES = { ok: true,
-  remotes: [remote('origin', 'me', 'https://github.com/me/repo.git'), remote('upstream', 'up', 'git@github.com:up/repo.git')],
+  remotes: [remote('origin', 'me'), remote('upstream', 'up')],
   defaults: { pushRemote: 'origin', baseRemote: 'upstream' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux',
   branches: { origin: ['feat/log-ux', 'main'], upstream: ['feat/log-ux', 'main'] } };
@@ -1366,20 +1366,114 @@ test('Ship it: the remotes it filled in after opening are not a change — a bac
       assert.ok(discardPrompt(window.document), 'asks first');
       assert.ok(isOpen(window));
     } },
-    { name: 'words typed before the remotes landed still ask', run: async () => {
+    { name: 'words typed before the remotes landed still ask, and not once they are gone again', run: async () => {
       let release;
       const remotesGate = new Promise((r) => { release = r; });
       const ctx = await bootShip({ arms: (url) => (/\/api\/pr\/remotes\?/.test(url) ? remotesGate : null) });
       const { window } = ctx;
       await openDetail(ctx);
       click(window, hdPr(window));
+      click(window, tabOf(modalOf(window), 'preview'));
+      click(window, tabOf(modalOf(window), 'text'));
       typeInto(window, descOf(modalOf(window)), 'my own words');
       release({ ok: true, status: 200, json: async () => FORK_REMOTES });
       await settle(window);
       assert.equal(modalOf(window).querySelector('.shipit-remotes').hidden, false, 'the remotes landed after the typing');
       pressEscape(window);
       assert.ok(discardPrompt(window.document), 'the late fill never hides what was typed');
+      keepEditing(window.document);
+      await settle(window);
+      typeInto(window, descOf(modalOf(window)), '');
+      pressEscape(window);
+      assert.deepEqual([discardPrompt(window.document), isOpen(window)], [null, false], 'nothing is changed any more');
     } },
+  ]);
+});
+
+// Every answer that can land between a press and its result, in the order a slow server gives them.
+test('Create PR: a draft the person asked for is their change whatever loads meanwhile; one a setting made is not', async () => {
+  const held = (match, body) => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    return { arm: (url) => (match(url) ? gate.then(() => ok(body)) : null), release };
+  };
+  const isRemotes = (url) => /\/api\/pr\/remotes\?/.test(url);
+  const isSettings = (url) => url.endsWith(`/api/projects/${KEY}/settings`);
+  const WATCH_ON = { effective: { watchNewPrs: { value: true, source: 'project' } } };
+  const open = async (o) => {
+    const ctx = await bootShip(o);
+    await openDetail(ctx);
+    click(ctx.window, hdPr(ctx.window));
+    await settle(ctx.window);
+    return { window: ctx.window, modal: modalOf(ctx.window) };
+  };
+  await checkRows([
+    { name: 'Generate, then the remotes come', run: async () => {
+      const g = gatedDescribe({ honorAbort: false });
+      const remotes = held(isRemotes, FORK_REMOTES);
+      const { window, modal } = await open({ arms: withArms(remotes.arm, g.arm) });
+      click(window, genBtnOf(modal));
+      remotes.release(); await settle(window, 6);
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      assert.equal(descOf(modal).value, 'Drafted.');
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } },
+    { name: 'Generate, then the project\'s Watch setting comes', run: async () => {
+      const g = gatedDescribe();
+      const settings = held(isSettings, WATCH_ON);
+      const { window, modal } = await open({ arms: withArms(settings.arm, g.arm) });
+      click(window, genBtnOf(modal));
+      settings.release(); await settle(window, 4);
+      assert.equal(watchBox(modal).checked, true);
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } },
+    { name: 'Generate, then the base branch changed and changed back', run: async () => {
+      const g = gatedDescribe({ honorAbort: false });
+      const { window, modal } = await open({ remotes: CHAIN_REMOTES, arms: g.arm });
+      const start = baseSelOf(modal).value;
+      click(window, genBtnOf(modal)); await settle(window);
+      pickBase(window, modal, 'release'); await settle(window);
+      pickBase(window, modal, start); await settle(window);
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      assert.equal(descOf(modal).value, 'Drafted.');
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } },
+    { name: 'a tab pressed, then the automatic draft comes: nothing to ask about', run: async () => {
+      const g = gatedDescribe();
+      const { window, modal } = await open({ arms: withArms(appSettingsArm({ autoGeneratePrDescription: true }), g.arm) });
+      await settle(window, 6);
+      for (const mode of ['preview', 'text']) click(window, tabOf(modal, mode));
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      assert.equal(descOf(modal).value, 'Drafted.');
+      pressEscape(window);
+      assert.deepEqual([discardPrompt(window.document), isOpen(window)], [null, false]);
+    } },
+    { name: 'a tab pressed, then the project\'s Watch setting comes: nothing to ask about', run: async () => {
+      const settings = held(isSettings, WATCH_ON);
+      const { window, modal } = await open({ arms: settings.arm });
+      for (const mode of ['preview', 'text']) click(window, tabOf(modal, mode));
+      settings.release(); await settle(window, 4);
+      assert.equal(watchBox(modal).checked, true);
+      pressEscape(window);
+      assert.deepEqual([discardPrompt(window.document), isOpen(window)], [null, false]);
+    } },
+    ...[false, true].map((early) => ({ name: `a release version confirmed ${early ? 'before' : 'after'} the remotes come`, run: async () => {
+      const remotes = held(isRemotes, FORK_REMOTES);
+      const { window, modal } = await open({ arms: remotes.arm });
+      if (!early) { remotes.release(); await settle(window, 6); }
+      click(window, modal.querySelector('.release-row-add'));
+      const version = modal.querySelector('.release-row-input');
+      version.value = 'v2.0.0';
+      version.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      assert.match(modal.querySelector('.release-row-text').textContent, /v2\.0\.0/);
+      if (early) { remotes.release(); await settle(window, 6); }
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } })),
   ]);
 });
 

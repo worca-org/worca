@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   classifyTask, ClassifierError, buildClassifierSystemPrompt, buildClassifierUserPrompt, parseShapeReply, checkShapeModels,
-  agentVocabulary, summarizeTools, renderAgentCards, shapeForPrompt, withCardsSignal, TASK_TEXT_CAP, EXTRA_TEXT_CAP,
+  agentVocabulary, summarizeTools, renderAgentCards, withCardsSignal, TASK_TEXT_CAP, EXTRA_TEXT_CAP,
   REPO_LOOK_TOOLS, REPO_LOOK_MAX_TOOL_CALLS, REPO_LOOK_MAX_TURNS, REPO_LOOK_TIMEOUT_MS, CLASSIFIER_TIMEOUT_MS,
 } from '../src/core/auto/classify.mjs';
 import { normalizeShape, SHAPE_LIMITS } from '../src/shared/graph/assemble.mjs';

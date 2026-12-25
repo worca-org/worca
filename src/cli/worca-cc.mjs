@@ -26,7 +26,7 @@ import {
 } from '../core/projects.mjs';
 import { projectKey } from '../core/store.mjs';
 import { fmtUsd } from '../shared/format.mjs';
-import { effectiveDebugSpawn, migrateCorporateProxyFlag, migrateSecretVaultFlag, readinessIgnore, tightenSettingsFileMode } from '../core/settings.mjs';
+import { effectiveDebugSpawn, migrateCorporateProxyFlag, migrateSecretVaultFlag, readinessIgnore, tightenSettingsFileMode, warnSettingsProblem } from '../core/settings.mjs';
 import { flagArgs } from './args.mjs';
 import { COMMANDS } from './commands.mjs';
 import { argsWith, attachAndDrive, budgetRefusalDetail, drainTeamPushes, flushed } from './shared.mjs';
@@ -378,7 +378,8 @@ async function cmdAdd(argv) {
   // Always route through normalizeProjectPath so display, storage, and
   // basename() all see exactly the same string addProject will persist.
   const target = normalizeProjectPath(rawPath) || resolve(process.cwd());
-  const name = (rawName && rawName.trim()) || basename(target);
+  const typedName = rawName && rawName.trim();
+  const name = typedName || basename(target);
   try {
     await addProject({ name, path: target });
     out(`Added project "${name}" -> ${target}`);
@@ -390,7 +391,12 @@ async function cmdAdd(argv) {
     await teamMemoryHint(target);
     return 0;
   } catch (err) {
-    process.stderr.write(`worca: ${err?.message || err}\n`);
+    // Another project has the folder's own name: whoever typed no name is told how to give one. Not when this path is
+    // registered (its key is; the same folder typed in another spelling can be added): no name helps there.
+    const nameTaken = !typedName && /already exists$/.test(err?.message || '')
+      && !(await listProjects()).some((p) => p.key === projectKey(target));
+    const again = nameTaken ? `; pick another name: \`worca add <name>${rawPath ? ` --path ${JSON.stringify(target)}` : ''}\`` : '';
+    process.stderr.write(`worca: ${err?.message || err}${again}\n`);
     return 1;
   }
 }
@@ -403,17 +409,14 @@ async function cmdAdd(argv) {
  */
 async function cmdReadiness(argv) {
   const err = (msg) => { process.stderr.write(`worca readiness: ${msg}\n`); return 1; };
-  const opts = { project: null, engines: [], json: false, force: false };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--json') opts.json = true;
-    else if (a === '--force') opts.force = true;
-    else if (a === '--project' || a === '--engine') {
-      const v = argv[++i];
-      if (!v || v.startsWith('--')) return err(`${a} needs a value`);
-      if (a === '--engine') opts.engines.push(v); else opts.project = v;
-    } else return err(`unknown option "${a}". Usage: worca readiness [--project <key|path>] [--engine <name>]... [--json] [--force]`);
-  }
+  const noValue = (flag) => `${flag} needs a value`;
+  const unknown = (word) => `unknown option "${word}". Usage: worca readiness [--project <key|path>] [--engine <name>]... [--json] [--force]`;
+  let bad = null;
+  const { _: words, project, engine: engines = [], json, force } = flagArgs(argv, { value: ['--project'], repeat: ['--engine'], bool: ['--json', '--force'], strict: true },
+    ({ kind, flag, word }) => { bad ??= kind === 'missing' ? noValue(flag) : unknown(word); });
+  bad ??= words.length ? unknown(words[0]) : project === '' ? noValue('--project') : engines.includes('') ? noValue('--engine') : null;
+  if (bad) return err(bad);
+  const opts = { project, engines, json, force };
 
   const { evaluateReadiness, readinessEnabled } = await import('../core/repo-readiness/evaluate.mjs');
   if (!opts.force && !readinessEnabled()) {
@@ -804,7 +807,7 @@ async function cmdResume(argv) {
   if (budget.pipelineLimitUsd != null && spentSoFar >= budget.pipelineLimitUsd
       && !ignoreCap && !readCostCapOverride(id)) {
     process.stderr.write(`worca: pipeline cost limit reached: ${fmtUsd(spentSoFar, { round: 'fixed' })} spent `
-      + `>= $${budget.pipelineLimitUsd.toFixed(2)} cap. Resume anyway: worca resume ${id} --ignore-cost-cap\n`);
+      + `>= ${fmtUsd(budget.pipelineLimitUsd, { round: 'fixed' })} cap. Resume anyway: worca resume ${id} --ignore-cost-cap\n`);
     return 1;
   }
 
@@ -895,6 +898,7 @@ async function main() {
   // The sidecar's shared secret leaves the environment before anything is spawned (src/core/egress-sidecar-client.mjs).
   sealEgressSecret();
   tightenSettingsFileMode();   // settings.json holds provider keys: owner-only (0600) on POSIX, never fatal
+  warnSettingsProblem();
   // The graduated flags become settings, once, before anything reads them (the proxy, the secret migration).
   await migrateCorporateProxyFlag();
   await migrateSecretVaultFlag();
@@ -950,6 +954,6 @@ async function main() {
 main()
   .then((code) => process.exit(code ?? 0))
   .catch((err) => {
-    process.stderr.write(`worca: fatal: ${err?.stack || err?.message || err}\n`);
+    process.stderr.write(`worca: fatal: ${err?.code === 'JSON_UNREADABLE' ? err.message : err?.stack || err?.message || err}\n`);
     process.exit(1);
   });

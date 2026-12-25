@@ -9,7 +9,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { existsSync, writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -18,6 +18,8 @@ import { listArtifacts, readPipelineForResume } from '../src/core/artifacts.mjs'
 import { getDb } from '../src/core/db.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 
 useTempHome(after);
@@ -335,4 +337,17 @@ test('a done run with NO file changes still persists results.json (no 0-byte dif
   const arts = await listArtifacts(orch.getState().id);
   assert.ok(arts.some((a) => a.kind === 'results'), 'results indexed');
   assert.ok(!arts.some((a) => a.kind === 'diff-patch'), 'diff-patch not indexed');
+});
+
+test('changes git could not list are said in the log, never saved as "nothing changed" without a word', { skip: process.platform === 'win32' && 'a shell script stands in for git' }, async () => {
+  const repo = await freshRepo();
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = tmpDir('partial-diff-bin-');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor w in "$@"; do [ "$w" = --name-status ] && kill -9 $$; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const logs = [];
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  editOnWorktree(orch, 'finished work\n');
+  orch.on('log', (l) => logs.push(l));
+  await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` }, async () => assert.equal((await orch.run()).status, 'done'));
+  assert.ok(logs.some((l) => l.level === 'warn' && /git could not list what changed in .*may show fewer changes than the run made/.test(l.text)), JSON.stringify(logs.filter((l) => l.level === 'warn')));
 });

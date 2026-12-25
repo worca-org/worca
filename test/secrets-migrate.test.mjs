@@ -7,7 +7,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakeAccounts, fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
+import { HUNG_STORE, fakeAccounts, fileFakeOsStore, hungBudget, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { diffTrees, snapshotTree } from './helpers/flag-off.mjs';
 import { CANARY, MCP_SERVER, PLUGIN, SAVED_AT, liveEntries, readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -24,7 +24,7 @@ after(() => {
 });
 
 const { migrateSecretsIfEnabled, startSecretVault } = await import('../src/core/secrets/flag.mjs');
-const { migrateWaitMs, MIGRATE_LOCK_WAIT_MS, MIGRATE_STORES } = await import('../src/core/secrets/migrate.mjs');
+const { migrateSecrets, migrateWaitMs, MIGRATE_LOCK_WAIT_MS, MIGRATE_STORES } = await import('../src/core/secrets/migrate.mjs');
 const { settingsSecretLiterals, swapSettingsSecretLiterals, readSettings, setSecretVaultEnabled, migrateSecretVaultFlag } = await import('../src/core/settings.mjs');
 const { mcpSecretLiteralCount, migrateMcpSecretLiterals } = await import('../src/core/mcp/store.mjs');
 const { pluginSecretLiterals, swapPluginSecretLiterals } = await import('../src/core/plugin-config.mjs');
@@ -403,8 +403,6 @@ test('vault off: the gate returns off', async () => {
 
 // ---- the notice, round trips, the vault off or the deadline mid-run (D19) and the rename-time check (D20) ----
 
-const { migrateSecrets } = await import('../src/core/secrets/migrate.mjs');
-
 test('a failure after the settings store records only the settings keys in the notice', async () => {
   const c = fresh();
   const vault = await vaultForHome({ home: c.worca });
@@ -494,7 +492,7 @@ test('the deadline between a put and its swap: the file keeps its literal; a rer
 
 test('a store that is present but refuses or hangs: every config file keeps its bytes, no vault, no notice; a later start moves all', async () => {
   const keep = process.env.WORCA_TEST_STORE_TIMEOUT_MS;
-  process.env.WORCA_TEST_STORE_TIMEOUT_MS = '300';
+  const limit = (ms) => { if (ms === undefined) delete process.env.WORCA_TEST_STORE_TIMEOUT_MS; else process.env.WORCA_TEST_STORE_TIMEOUT_MS = ms; };
   const cases = [{ failProbe: 'set-locked' }, { failProbe: 'set-denied' }, { failProbe: 'timeout' }, { failSetKey: 'locked' }, { failSetKey: 'never-answers' }];
   try {
     for (const fake of cases) {
@@ -503,24 +501,24 @@ test('a store that is present but refuses or hangs: every config file keeps its 
       const files = Object.values(secretFiles(c.home, c.worca));
       const bytes = () => files.map((f) => readFileSync(f, 'hex'));
       const before = bytes();
+      limit(HUNG_STORE.WORCA_TEST_STORE_TIMEOUT_MS);
       const t0 = Date.now();
       const r = await startSecretVault({ reason: 'start', deployment: 'local', log });
-      assert.ok(Date.now() - t0 < 3000, `${name}: took ${Date.now() - t0} ms`);
+      assert.ok(Date.now() - t0 < hungBudget(3000), `${name}: took ${Date.now() - t0} ms`);
       assert.ok(['skipped', 'failed'].includes(r.state), `${name}: ${r.state}`);
       assert.deepEqual(bytes(), before, name);
       assert.equal(existsSync(vaultFileOf(c.worca)), false, name);
       assert.equal(readNotice({ home: c.worca }), null, name);
       // Work that lost the race ends on its own (its store calls are time-limited) and releases the lock it ran under.
-      await waitFor(() => !existsSync(join(c.worca, MIGRATE_LOCK_FILE)), { timeout: 3_000 });
+      await waitFor(() => !existsSync(join(c.worca, MIGRATE_LOCK_FILE)), { timeout: hungBudget(3000) });
       writeFakeState(c.state, { state: 'available' });
+      limit(keep);
       const again = await startSecretVault({ reason: 'start', deployment: 'local', log });
       assert.equal(again.state, 'done', `${name}: ${JSON.stringify(again)}`);
       const got = await readSecrets(c);
       for (const s of secretSlots()) assert.equal(got[s.id].ref, true, `${name} ${s.id}`);
     }
-  } finally {
-    if (keep === undefined) delete process.env.WORCA_TEST_STORE_TIMEOUT_MS; else process.env.WORCA_TEST_STORE_TIMEOUT_MS = keep;
-  }
+  } finally { limit(keep); }
 });
 
 test('an install that had the flag on starts with the same vault bytes and no new notice', async () => {

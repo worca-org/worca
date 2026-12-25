@@ -19,7 +19,8 @@ import { listSchedules, getSchedule, listTickets, getTicket } from '../scheduler
 import { workspaceMetricsStatus } from '../metrics/sync.mjs';
 import { workspacePolicyStatus } from '../policy/sync.mjs';
 import { createWorkspaceWithHomes } from '../workspace-scan-run.mjs';
-import { isWorkspaceScanWorkflow } from '../graph/builtin-workflows.mjs';
+import { capabilitiesOf } from '../graph/builtin-workflows.mjs';
+import { LIVE, sqlStatuses } from '../../shared/run-status.mjs';
 import { createWorkspaceChangeValidator } from './workspace-proposal.mjs';
 
 /** A run that owns the workspace, by its pipeline row (any process: CLI, another UI) — any run
@@ -28,10 +29,10 @@ import { createWorkspaceChangeValidator } from './workspace-proposal.mjs';
  *  names the template). */
 function liveRun(workspaceId) {
   const rows = getDb().prepare(
-    "SELECT status, json_extract(CASE WHEN json_valid(stepper) THEN stepper END, '$.template.id') AS wf FROM pipelines WHERE workspace_key = ? AND archived_at IS NULL AND status IN ('created', 'starting', 'running', 'pausing', 'paused')",
-  ).all(workspaceId).filter((r) => r.status !== 'paused' || isWorkspaceScanWorkflow(r.wf));
+    `SELECT status, json_extract(CASE WHEN json_valid(stepper) THEN stepper END, '$.template.id') AS wf FROM pipelines WHERE workspace_key = ? AND archived_at IS NULL AND status IN (${sqlStatuses([...LIVE, 'paused'])})`,
+  ).all(workspaceId).filter((r) => r.status !== 'paused' || capabilitiesOf(r.wf).readOnlyBranches);
   if (!rows.length) return null;
-  return rows.every((r) => isWorkspaceScanWorkflow(r.wf)) ? 'scan' : 'run';
+  return rows.every((r) => capabilitiesOf(r.wf).readOnlyBranches) ? 'scan' : 'run';
 }
 
 /** The workspace's open schedules and one-off scheduled runs, with the per-member bits of their stored request. */

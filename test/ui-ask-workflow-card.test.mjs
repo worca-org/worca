@@ -106,7 +106,7 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (app.js:5357-5386) restores the selection from
+  // renderProjectOptions (new-run/project-picker.mjs) restores the selection from
   // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
   // selected — with a cleared store selectedProjectPath() would be '' and the
   // page context would carry no projectDir. Seed the remembered name.

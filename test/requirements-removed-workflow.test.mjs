@@ -5,9 +5,7 @@
 // the dynamic import); the jsdom globals the Requirements view needs are set only inside its own row.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
@@ -88,7 +86,7 @@ test('a start sent anyway answers 400 with the sentence; startFeature rejects wi
     goal: { text: 'Customers cancel', measure: 'fewer calls' }, criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }],
     assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }] } });
   const sent = [];
-  const startRun = (body) => { sent.push(body); return mod.invokeStartRun(body, null, {}); };
+  const startRun = (body) => { sent.push(body); return mod._testing.ctx.invokeStartRun(body, null, {}); };
   await assert.rejects(startFeature(f.seq, { workflowId: 'wf_shape' }, { by: 'po' }, { startRun, target: { ok: true, path: dir, name: 'shopgone' } }),
     (err) => { assert.ok(err instanceof RequirementsError, String(err)); assert.equal(err.code, 'BAD_REQUEST'); assert.equal(err.message, GONE); return true; });
   assert.equal(sent.length, 1, 'the start reached the run handler');

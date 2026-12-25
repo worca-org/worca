@@ -38,8 +38,9 @@ import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
 import { agentWorktree, isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -703,6 +704,34 @@ test('sweep: a lookup failure (throwing statusOf / retainOf / membersOf, or no s
   ]);
 });
 
+test('sweep: a run folder that cannot be opened, or a file in it that cannot be copied out for now, stays for the next sweep; the others still go', async () => {
+  const home = await tmp('worca-cc-rr-unopened-');
+  const repo = await freshRepo();
+  const pipelineDir = await tmp('worca-cc-rr-unopened-pipe-');
+  const bad = await seedRunRoot(home, 'aaaopen1', repo);
+  const stray = await seedRunRoot(home, 'bbbstray', repo);
+  const good = await seedRunRoot(home, 'zzzgood2', repo);
+  await updateRunManifest(bad.runRoot, { injectedPaths: { key1: [{ path: '.claude/skills/demo', kind: 'skill', source: home }] } });
+  await writeFile(join(stray.runRoot, 'notes.md'), 'only here\n');
+  const sweep = () => sweepRunRoots({ worcaHome: home, statusOf: () => 'done', pipelineDirOf: async () => pipelineDir, log: () => {} });
+  const res = await withUnopenable((name) => name === 'aaaopen1' || name === 'notes.md', sweep);
+  assert.deepEqual([res.failed, res.keep, res.removed], [[bad.runRoot], [stray.runRoot], [good.runRoot]]);
+  assert.ok(existsSync(bad.worktreeDir), 'nothing of it is touched');
+  assert.ok(res.warnings.some((w) => w.includes(`${bad.runRoot} cannot be opened (EMFILE)`)), JSON.stringify(res.warnings));
+  assert.equal(await readFile(join(stray.runRoot, 'notes.md'), 'utf8'), 'only here\n');
+  assert.deepEqual((await sweep()).removed, [bad.runRoot, stray.runRoot]);
+  assert.equal(await readFile(join(pipelineDir, 'stray', 'notes.md'), 'utf8'), 'only here\n');
+});
+
+test('sweep: a run.json that names a folder no disk can have does not keep the run folder for good', async () => {
+  const home = await tmp('worca-cc-rr-names-');
+  const repo = await freshRepo();
+  const list = [{ path: '.claude/skills/demo', kind: 'skill', source: home }];
+  const { runRoot } = await seedRunRoot(home, 'aaaname1', repo);
+  await updateRunManifest(runRoot, { injectedPaths: { ['x'.repeat(300)]: list, ['\u00e9'.repeat(200)]: list, 'x\0y': list } });
+  assert.deepEqual((await sweepRunRoots({ worcaHome: home, statusOf: () => 'done', pipelineDirOf: async () => home, log: () => {} })).removed, [runRoot]);
+});
+
 test('sweep: a checkout somebody moved out of the run folder still works after the folder is reclaimed', async () => {
   const home = await tmp('worca-cc-rr-moved-');
   const repo = await freshRepo();
@@ -994,6 +1023,19 @@ test('sweepLegacyWorktrees (mode=detached): a still-referenced path is skipped e
   assert.deepEqual(res.removed, []);
   assert.deepEqual(res.keep, [wt.worktreeDir]);
   assert.ok(existsSync(wt.worktreeDir));
+});
+
+test('sweepLegacyWorktrees: a path a row still claims is kept when the project is registered in another spelling', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-legacy-typed-');
+  for (const { how, path } of typed) {
+    const repo = await freshRepo();
+    renameSync(repo, join(disk, 'Shop'));
+    const make = (id) => createWorktree({ projectDir: join(disk, 'Shop'), pipelineId: id, sourceBranch: 'main', featureBranch: `worca-cc/${id}` });
+    const [kept, free] = [await make('refd0002'), await make('free0002')];
+    const res = await sweepLegacyWorktrees(join(path, 'Shop'), { statusOf: () => 'done', mode: 'detached', referencedPaths: [kept.worktreeDir], log: () => {} });
+    assert.deepEqual([existsSync(kept.worktreeDir), existsSync(free.worktreeDir), res.keep.length], [true, false, 1], how);
+    rmSync(join(disk, 'Shop'), { recursive: true });
+  }
 });
 
 // ── Phase 7: the legacy sweep's THREE-STATE rule, the registry fan-out, and the

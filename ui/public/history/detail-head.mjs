@@ -26,6 +26,10 @@ import { costTriggerFocused, glanceCostNote, paintCostBreakdown, runCostText } f
 import { hdCheckoutFor, hdRetainedFor } from './retained-work.mjs';
 import { estTitle, fmtDate } from '../page-util.mjs';
 import { isPaused, liveTotalMs, RD_TERMINAL } from '../runs/step-model.mjs';
+import { isDisplayableArtifact } from '../run-page/open-artifact.mjs';
+import {
+  paintPageHead, paintResultCard, paintRunKindChip, paintRunPlace, rdCheckoutGroup, resultFiles, stateLineChips, tasksDoneOf,
+} from '../run-page/page-parts.mjs';
 
 // Build a <ul class="issues"> from merged check/finding rows (mirrors the gate card's issue list, ask/gate-card.mjs).
 export function issueList(rows) {
@@ -149,10 +153,9 @@ export function createDetailHead({ deps }) {
   const {
     paintRerunCarrier, runLiveHere, paintFolderBars, hdPipelineRun, paintHdActions,
     hdCurrentRecord, hdWorkMode, hdChangesOf, hdCanTry, hdFolderMembers, paintMemberBars, groupHomeOf, paintGroupLine,
-    paintRunPlace, rdCheckoutGroup, paintActionsRowValue, paintPageHead, stateLineChips, paintRunKindChip,
-    paintHdHead, memoFor, hdModelRun, readyFor, paintLimitItem, paintResumeEngineItems, hdLiveRun, hdResumeReason,
+    paintActionsRowValue, paintHdHead, memoFor, hdModelRun, readyFor, paintLimitItem, paintResumeEngineItems, hdLiveRun, hdResumeReason,
     gateHdResume, hdPauseOf, paintHdResumeSwitch, hdRunEngine, hdLimitPauseOf, repaintRunNeed, hdHash, hdRunOf,
-    hdChecks, isDisplayableArtifact, paintResultCard, tasksDoneOf, resultFiles, nowModelLabels, personShown,
+    hdChecks, nowModelLabels, personShown,
     personChip, paintAutoBadge, openRunArtifact,
   } = deps;
 

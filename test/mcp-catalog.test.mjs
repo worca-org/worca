@@ -23,7 +23,10 @@ const serversFile = () => join(worcaHome(), 'mcp', 'servers.json');
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'worca-cc.mjs');
 
 let bootMaintenance;
-before(async () => { ({ bootMaintenance } = await import('../ui/server.mjs')); });
+before(async () => {
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(ctx));
+});
 
 async function reset() {
   for (const name of Object.keys(readPluginsLock())) await uninstallPlugin(name, { purge: true });

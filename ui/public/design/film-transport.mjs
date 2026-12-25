@@ -1,9 +1,8 @@
-// A video's timeline and transport (M9, L5, L7.7, L7.18, L7.21): the mockup's timeline (`canvas/src/engine.js`
-// `_blockRect`, `_renderTimeline`) in the bottom 128 px of the well. The parent draws one block per scene from the
-// plan's durations, with its status and, while building, its agent's crew colour; it cannot read the frames, so no
-// block holds a picture (L7.7). Only over the run doc with nothing live (`run`) does the bar gain the transport, a
-// playhead, pointer scrub and slider keys, and its film time comes only from the frame's `time` messages: nothing here
-// moves by itself. kind-chrome.mjs decides the mode.
+// A video's timeline and transport (M9, L5, L7.7, L7.18, L7.21): the mockup's timeline in the bottom 128 px of the
+// well. The parent draws one block per scene from the plan's durations, with its status and, while building, its
+// agent's crew colour; it cannot read the frames, so no block holds a picture (L7.7). Only over the run doc with
+// nothing live (`run`) does the bar gain the transport, a playhead, pointer scrub and slider keys, and its film time
+// comes only from the frame's `time` messages: nothing here moves by itself. kind-chrome.mjs decides the mode.
 
 import { icon } from '../icons.mjs';
 import { h, setText, setAttr } from '../dom.mjs';

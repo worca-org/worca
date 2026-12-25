@@ -463,7 +463,9 @@ export function dockerClient(runner, { env = process.env, resources = null, look
       const r = await c(args, { timeoutMs: 10 * 60_000 });   // a first pull of another image can take a while
       if (r.code !== 0) {
         if (DAEMON_RE.test(r.stderr)) throw unreachableError(firstLine(r.stderr));
-        throw Object.assign(new Error(`docker run failed: ${firstLine(r.stderr) || `exit ${r.code}`}`), { stderr: r.stderr });
+        // Docker first says that it has to pull the image, and names the failure on a `docker: …` line.
+        const why = firstLine(r.stderr.split('\n').find((l) => l.startsWith('docker: ')) || r.stderr) || `exit ${r.code}`;
+        throw Object.assign(new Error(`docker run failed: ${why}`), { stderr: r.stderr });
       }
       const h = handle(name);
       onLog(`container ${name}: ${fromSettings.memory} memory, ${fromSettings.cpus} CPUs, ${fromSettings.pids} processes${fromSettings.runtime ? `, runtime ${fromSettings.runtime}` : ''}, no mounts, network only through Worca (${network ? 'listed hosts' : 'open'})`);

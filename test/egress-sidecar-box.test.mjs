@@ -6,7 +6,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { rmSync, existsSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
 import { startFakeUpstream as startFakeModel, GOOD_KEY } from './helpers/fake-model-upstream.mjs';

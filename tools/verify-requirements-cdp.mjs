@@ -59,7 +59,7 @@ const AFTER_HOLD_MS = HOLD_MS + 14_000;
 const projDir = path.join(home, 'shop');
 // A start needs a git repository with one commit (the run's worktree base).
 const git = (...a) => execFileSync('git', a, { cwd: projDir, stdio: 'ignore' });
-const { mod: { runs }, base } = await startProofServer({ home,
+const { mod: { _testing: { ctx: { runs } } }, base } = await startProofServer({ home,
   env: {
     WORCA_MOCK_READ_MS: String(READ_MS),
     WORCA_MOCK_DOWNLOAD_MS: '2500',   // a mock download waits, so "Downloading…" can be seen

@@ -40,7 +40,7 @@ function mount({ routes = {} } = {}) {
   const host = document.createElement('div');
   const msgEl = document.createElement('p');
   document.body.replaceChildren(host, msgEl);
-  const deps = { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '', notify: (o) => toasts.push(o) };
+  const deps = { confirmModal: async () => true, workflowLabel: () => '', notify: (o) => toasts.push(o) };
   const view = createSchedulesView({ host, msgEl, deps });
   return { view, toasts, msgEl, calls, host };
 }

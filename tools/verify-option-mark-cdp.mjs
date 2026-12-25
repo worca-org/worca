@@ -37,12 +37,12 @@ const { mod, base, load } = await startProofServer({ home,
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
     process.chdir(proj);
   } });
-const { runs } = mod;
+const { runs, designBuilds } = mod._testing.ctx;
 // Both runs still wait at Clarify at the end: until they have stopped they write into the home that is being removed.
 proof.atEnd(async () => {
   for (const r of runs.values()) r.orch?.stop?.();
-  mod.designBuilds?.pauseAll();
-  await mod.designBuilds?.settled();
+  designBuilds.pauseAll();
+  await designBuilds.settled();
   while ([...runs.values()].some((r) => r.orch && !r.settled)) await sleep(50);
 });
 const { projectKey } = await load('src/core/store.mjs');

@@ -8,7 +8,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { updateProvider, updateOpenRouter } from '../src/core/settings.mjs';
 import { openRouterKeyFor, openRouterRouting, upstreamSettings, providerReadiness } from '../src/core/bridge/registry.mjs';
 import { handleMessages, semaphore, _resetBridgeWarnings } from '../src/core/bridge/upstream.mjs';

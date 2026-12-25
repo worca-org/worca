@@ -16,7 +16,7 @@ import { fanOutDirective } from '../src/core/phases.mjs';
 import { assembleSkills, skillsRelFor } from '../src/core/run-context.mjs';
 import { renderMemoryBlock, MEMORY_BLOCK_INTRO } from '../src/core/memory-store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' };
@@ -173,6 +173,14 @@ test('writableRootsInWorcaHome: only the run store and a run\'s own folder may b
   // Through a link: the real path decides.
   const link = join(out, 'link'); symlinkSync(home, link);
   assert.deepEqual(writableRootsInWorcaHome({ roots: [join(link, 'plugins'), join(link, 'store', 'proj-1', 'plans')], home }), [join(link, 'plugins')]);
+  // Typed in another spelling: the folder on the disk decides.
+  const { disk, typed } = respelledTmpDir('worca-codex-typed-');
+  mkdirSync(join(disk, '.worca-cc', 'plugins'), { recursive: true });
+  for (const { how, path } of typed) for (const [at, own] of [[path, disk], [disk, path]]) {
+    const its = (...p) => join(at, '.worca-cc', ...p);
+    assert.deepEqual(writableRootsInWorcaHome({ cwd: at, roots: [its('plugins'), its('store'), its('store', 'proj-1', 'plans'), its('new')], home: join(own, '.worca-cc') }),
+      [at, its('plugins'), its('store'), its('new')], how);
+  }
 });
 
 test('runCodexProcess refuses a writable root inside Worca\'s home before it spawns or writes anything', POSIX, async () => {

@@ -503,6 +503,24 @@ test('Settings sidebar: tabs keep their order, labels and gates, each with one i
       assert.ok(window.document.getElementById('pr-settings-card').classList.contains('is-found'));
       assert.equal(subLinks(window).length > 0, true, 'the list is still there after the landing');
     } },
+    { name: 'a link shows its card before the page has read anything; its first field gets the focus, and the card its highlight, once the values are in', run: async () => {
+      const { window } = await boot();
+      let answer;
+      const read = new Promise((r) => { answer = r; });
+      await app.fresh({ fetchHandler: (u) => (u.includes('/api/settings') ? read.then(() => ok({ root: '/tmp/x', default: '/tmp/x' })) : null) });
+      const card = window.document.getElementById('budget-settings-card');
+      let shows = 0;
+      card.scrollIntoView = () => { shows += 1; };
+      window.location.hash = 'settings/runs/budget-settings-card';   // one route, as in a browser (go() makes two)
+      await ticks();
+      assert.equal(shows, 1);
+      assert.equal(card.contains(window.document.activeElement), false, 'nobody types over a value that is still to come');
+      assert.equal(card.classList.contains('is-found'), false);
+      answer();
+      await ticks();
+      assert.equal(window.document.activeElement, card.querySelector('input'));
+      assert.ok(card.classList.contains('is-found'));
+    } },
     { name: 'picking the link that is already open lands on its card again; a modifier click leaves the page alone', run: async () => {
       const { window } = await boot();
       await go(window, 'settings/runs/pr-settings-card');

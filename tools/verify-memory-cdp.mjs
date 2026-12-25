@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- a one-commit git project + the app server in process. settings.json lives under HOME, which WORCA_HOME does NOT
 // cover: the proof's own home keeps the developer's memory caps and defrag thresholds out of check 1's health badge.
 const proj = await proof.tempDir('worca-mem-proj-');
-const { mod: { runs }, base, load } = await startProofServer({ home: await proof.tempDir('worca-mem-home-'),
+const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-mem-home-'),
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });

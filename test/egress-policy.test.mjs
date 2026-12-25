@@ -18,6 +18,7 @@ import {
 import {
   startEgressPolicy, egressChildEnv, inheritsEgressProxy, egressNotice, egressSummary, EGRESS_PROXY_VAR,
 } from '../src/core/egress-policy.mjs';
+import { loadBudget } from './helpers/load-budget.mjs';
 import { deploymentFacts } from '../src/core/deployment.mjs';
 import { buildSpawnEnv } from '../src/core/claude-runner.mjs';
 
@@ -143,7 +144,8 @@ function rawRequest(port, text) {
     sock.on('data', (d) => { out += d; });
     sock.on('end', () => res(out));
     sock.on('error', rej);
-    setTimeout(() => { sock.destroy(); res(out); }, 1500).unref();
+    // Every request here is answered and closed; the limit only ends a request that hangs, so it can be long.
+    setTimeout(() => { sock.destroy(); res(out); }, 10_000).unref();
   });
 }
 
@@ -362,8 +364,10 @@ test('DoS: an upstream that refuses or never answers is a 502/504, not a crash o
     const h = await rawRequest(pport, `GET http://127.0.0.1:${dead}/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
     assert.match(h, /^HTTP\/1\.1 502/);
     // A blackholed address: either the connect timeout (504) or an unreachable network (502).
+    const t0 = Date.now();
     const t = await rawRequest(pport, 'CONNECT 10.255.255.1:443 HTTP/1.1\r\nHost: x\r\n\r\n');
     assert.match(t, /^HTTP\/1\.1 50[24]/);
+    assert.ok(Date.now() - t0 < loadBudget(1500), `answered after ${Date.now() - t0} ms, with a 300 ms limit`);
     await alive(pport, o);
   } finally { proxy.close(); o.server.close(); }
 });

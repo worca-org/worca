@@ -10,9 +10,10 @@ import { mkdir, readdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { GLOBAL_SCOPE, listMemoryDir, projectScope, readMemory, removeMemory, scopeKey, writeMemory, isValidMemoryName } from './memory-store.mjs';
-import { baselineKey, syncHash, withStoreLock } from './memory-sync.mjs';
+import { baselineKey, goneNotes, syncHash, withStoreLock } from './memory-sync.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { readJsonFile } from './json-file.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { openFolder } from './real-folder.mjs';
 import { readRegularText } from './regular-file.mjs';
 
@@ -26,6 +27,11 @@ async function readRun(root, runId) {
   const j = await readJsonFile(runFile(root, runId), null);
   return j && Array.isArray(j.items) ? j : { runId, items: [] };
 }
+/** readRun for a writer: a file that is there and cannot be read throws, so what waits in it is not lost. */
+function runToChange(root, runId) {
+  const j = readJsonToChange(runFile(root, runId), { holds: (v) => Array.isArray(v.items ?? []) });
+  return { ...j, runId, items: j.items ?? [] };
+}
 async function writeRun(root, doc) {
   const file = runFile(root, doc.runId);
   if (!doc.items.length) { await unlink(file).catch(() => {}); return; }
@@ -37,22 +43,26 @@ async function writeRun(root, doc) {
  * Collect what one execution changed in the writable copy `mount` against `baseline` (writeFrozenCopies), store it as
  * proposals of run `runId`, and put the copy back from the frozen `entries` (a changed note gets its frozen text, a new
  * file goes, an emptied or deleted note comes back). An EMPTIED or deleted note is a deletion proposal (the memory tool
- * set has no unlink, so emptying is how an agent removes one); a new empty file is ignored. `dirs`: the run's mount dirs
- * ({ scope, rel }). An agent can swap any folder or note of the copy for a link: each folder is reached without following
- * one (a missing one is skipped, as syncBack does: nothing in it counts as deleted). Never throws for one file's sake.
+ * set has no unlink, so emptying is how an agent removes one), and so is one swapped for a link; a new empty file is
+ * ignored. A note that is there and cannot be read is not proposed and not put back: the next capture that can read it
+ * takes it. `dirs`: the run's mount dirs ({ scope, rel }). An agent can swap any folder or note of the copy for a link: each folder is reached without following
+ * one (a missing one is skipped, as syncBack does: nothing in it counts as deleted). Never throws for one file's sake;
+ * the run's own proposal file, when it cannot be read, throws before the copy is touched, so the next sync finds it all.
  * @returns {Promise<{ proposed: Array<{scope:string, name:string, kind:'write'|'delete'}>, rejected: Array<{scope:string, name:string, reason:string}> }>}
  */
 export async function captureProposals({ root, runId, mount, dirs, baseline, entries, executionId = null, agentKey = null, now = new Date().toISOString(), onWarn }) {
   const frozen = new Map((entries || []).map((e) => [baselineKey(e.rel, e.name), e]));
   const proposed = [], rejected = [], found = [];
+  runToChange(root, runId);
   for (const d of dirs || []) {
-    const folder = await openFolder(dirname(mount), [basename(mount), ...d.rel.split('/')]).catch(() => null);
-    if (!folder) { onWarn?.(`memory: mount dir ${d.rel} is missing; nothing in it became a proposal`); continue; }
+    let why = 'is missing';
+    const folder = await openFolder(dirname(mount), [basename(mount), ...d.rel.split('/')]).catch((err) => { why = `could not be read (${err.code})`; });
+    if (!folder) { onWarn?.(`memory: mount dir ${d.rel} ${why}; nothing in it became a proposal`); continue; }
     try { await collect(d, folder); } finally { await folder.close(); }
   }
   if (found.length) {
     await withStoreLock(root, async () => {
-      const doc = await readRun(root, runId);
+      const doc = runToChange(root, runId);
       for (const f of found) {
         const scope = scopeKey(f.d.scope);
         const id = proposalId(runId, scope, f.name);
@@ -88,11 +98,9 @@ export async function captureProposals({ root, runId, mount, dirs, baseline, ent
       if (was) await writeFileAtomic(at, was.text);
       else await unlink(at).catch(() => {});
     }
-    for (const key of Object.keys(baseline)) {
-      if (!key.startsWith(`${d.rel}/`) || seen.has(key)) continue;
+    for (const { key, name } of await goneNotes(folder, d.rel, baseline, { listed: seen, linkIsGone: true, warn: (t) => onWarn?.(t) })) {
       const was = frozen.get(key);
       if (!was) continue;
-      const name = key.slice(d.rel.length + 1).replace(/\.md$/, '');
       found.push({ d, name, kind: 'delete', text: null, baseHash: syncHash(was.text) });
       await writeFileAtomic(folder.at(`${name}.md`), was.text);
     }

@@ -438,7 +438,7 @@ test('a pill pick stops the page scope from following', async () => {
   ctx.panel.destroy();
 });
 
-test('a scope app.js sets (a project just added from the chat) is a pick too', async () => {
+test('a scope the page sets (a project just added from the chat) is a pick too', async () => {
   const state = { options: OPTIONS };
   let scope = DEMO;
   const ctx = makePanel({ fetchHandler: api(state), getPageContext: () => ({ view: 'runs' }), deps: { getPageScope: () => scope } });
@@ -488,7 +488,7 @@ test('moving host mid-reply keeps the live row, its orb and the queue: nothing i
   const gets = state.gets;
   const section = ctx.doc.createElement('section');
   ctx.doc.body.appendChild(section);
-  section.appendChild(ctx.panel.root);                      // app.js moves the root, then flips the host
+  section.appendChild(ctx.panel.root);                      // chat/side-column.mjs moves the root, then flips the host
   ctx.panel.setHost('page');
   ctx.panel.pushServerFrame(frames[2]);
   ctx.flush();
@@ -583,7 +583,7 @@ test('moving host keeps a pinned reply at the bottom: a scroller that comes back
   ctx.panel.setHost('dock');                                // moved with the chat open (the panel API allows it)
   assert.equal(t.scrollTop, 1000, 'back at the bottom');
   assert.equal(ctx.doc.querySelector('.ask-jump').hidden, true, 'still pinned: no Jump to latest');
-  ctx.panel.close();                                        // app.js's own order: hide, move, flip the host, show
+  ctx.panel.close();                                        // side-column.mjs's own order: hide, move, flip the host, show
   ctx.doc.body.appendChild(ctx.panel.root);
   t.scrollTop = 0;
   ctx.panel.setHost('page');
@@ -821,7 +821,7 @@ test('moving host keeps a reader who scrolled up where they were: no jump to the
 
 test('#958 keeps a reader\'s place from the Chat page to the Chat page only: the side column shows the chat again at the bottom', async () => {
   // The column slides in from 0px wide and a host move changes the width: a pixel place taken at another width lands on
-  // another message there. app.js's own order: hide, move, flip the host, show.
+  // another message there. side-column.mjs's own order: hide, move, flip the host, show.
   for (const [from, to, top] of [['page', 'page', 700], ['dock', 'dock', 2300], ['page', 'dock', 2300], ['dock', 'page', 2300]]) {
     const state = { snap: snapOf([userRow('askm_u0000001', 1, 'hi')]) };
     const ctx = makePanel({ fetchHandler: api(state) });

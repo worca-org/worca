@@ -76,7 +76,7 @@ test('a "Build it" message on a fresh design hands over to the engine and lands 
   assert.equal(cards[0].card.designId, d.design.id);
   const { getBuild } = await import('../src/core/design/store.mjs');
   assert.equal(getBuild(cards[0].card.buildId).createdBy, 'local', 'billed to the chat\'s person: local on a single-person install');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 test('the turn is a normal Ask turn: the Ask system prompt with the design rules last, MCP servers, a suggestion, the [design chat] block', async () => {
   const { DESIGN_CHAT_RULES } = await import('../src/core/ask/prompt.mjs');
@@ -175,11 +175,11 @@ test('the server hand-off: a build that ends before its card is stored still lan
   const { join } = await import('node:path');
   const { designWorkDir } = await import('../src/core/design/paths.mjs');
   const d = await designThread('Direct');
-  const r = await mod.designChatActions.apply({ kind: 'design-start', brief: 'A landing page' }, { threadId: d.threadId, by: 'local' });
+  const r = await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'A landing page' }, { threadId: d.threadId, by: 'local' });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.match(r.block.id, /^card_[0-9a-f]{8}$/);
   assert.equal(existsSync(join(designWorkDir(d.design.id), '.kit', 'CONTRACT.md')), true, 'the web kit is staged before the build');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
   r.posted(false);
   const snap = (await call('GET', `/api/ask/threads/${d.threadId}`)).body;
   const row = snap.messages.find((m) => (m.blocks || []).some((b) => b.id === r.block.id));
@@ -196,7 +196,7 @@ test('while the design flag is off, a chat with a design is a plain chat: its me
     const turn = mod._testing.askJobs.get(d.threadId)?.turn;
     assert.equal(turn.design, false);
     assert.doesNotMatch(turn.prompt, /^\[design chat\]$/m);
-    assert.deepEqual(await mod.designChatActions.apply({ kind: 'design-start', brief: 'x' }, { threadId: d.threadId, by: 'local' }),
+    assert.deepEqual(await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'x' }, { threadId: d.threadId, by: 'local' }),
       { ok: false, notice: 'Design is switched off.' }, 'an event turn\'s hand-off reads the flag too');
   } finally {
     process.env.WORCA_FLAGS = 'design';

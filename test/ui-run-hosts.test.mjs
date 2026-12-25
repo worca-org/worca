@@ -481,7 +481,7 @@ test('label helpers (incl. nodeLabelLookup/agentNodeIdSet) read the v2 graph; a 
       assert.equal(np.runDotClass(r), 'violet');
       const label = np.runStepLabel(r);
       assert.deepEqual([label.n, label.m, label.name], [0, 1, 'Planner'], 'n/m are DONE agent nodes over agent nodes');
-      // `active` reaches a run model ONLY through onState (app.js's single writer),
+      // `active` reaches a run model ONLY through onState (runs/run-events.mjs, the single writer),
       // which bumps the decor generation — activeNodes reads the memoised reducer
       // output, so poking r.active directly would still show the last generation.
       np.onState(r, { status: 'running', stepper: MANIFEST,

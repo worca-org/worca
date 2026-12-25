@@ -8,7 +8,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { upstreamMessage, upstreamCode, mapUpstreamError } from '../src/core/bridge/errors.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
 import { isOpenRouter, adaptOpenRouterChatBody } from '../src/core/bridge/openrouter.mjs';

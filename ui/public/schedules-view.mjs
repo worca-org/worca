@@ -75,8 +75,8 @@ const NOT_CANCELLED = 'The waiting run may not have been cancelled';
  * @param {HTMLElement} [o.headlineEl] the page's headline (#schedules-headline, an h2: the top bar's h1 names the page)
  * @param {HTMLElement} [o.dayBtn]     the "Any day" button (#schedules-day)
  * @param {HTMLElement} [o.msgEl]      a .form-msg line for load errors
- * @param {object} o.deps  { confirmModal, notify, targetLabel, workflowLabel, onCounts, openRun, personLabel, personShown,
- *   personIni, labelResumeTarget, groupHrefOf, gitOn, projectLabel, runGroups, openExample, editSeries, changeTicket }
+ * @param {object} o.deps  { confirmModal, notify, workflowLabel, onCounts, openRun, personLabel, personShown,
+ *   groupHrefOf, gitOn, projectLabel, runGroups, openExample, editSeries, changeTicket }
  */
 export function createSchedulesView({ host, headlineEl = null, dayBtn = null, msgEl = null, deps }) {
   const tz = browserTimeZone();
@@ -277,10 +277,9 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
 
   // ── painting ──────────────────────────────────────────────────────────────────────────────────────────────────
   function buildModel() {
-    const pass = {};
-    for (const k of ['personShown', 'personLabel', 'projectLabel', 'workflowLabel', 'gitOn']) {
-      if (typeof deps[k] === 'function') pass[k] = deps[k];
-    }
+    const { personShown, personLabel, projectLabel, workflowLabel, gitOn } = deps;
+    // Only what is there: the model has a stand-in for each of them.
+    const pass = Object.fromEntries(Object.entries({ personShown, personLabel, projectLabel, workflowLabel, gitOn }).filter(([, fn]) => typeof fn === 'function'));
     // The model names a group; app.js's groupHrefOf finds the group of a run or ticket (a notice's ids): ask by a member.
     if (typeof deps.groupHrefOf === 'function') {
       pass.groupHrefOf = (g) => {

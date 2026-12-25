@@ -37,7 +37,7 @@ function mount(held) {
   };
   const host = document.createElement('div');
   document.body.replaceChildren(host);
-  const view = createSchedulesView({ host, msgEl: document.createElement('p'), deps: { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '', notify: () => {} } });
+  const view = createSchedulesView({ host, msgEl: document.createElement('p'), deps: { confirmModal: async () => true, workflowLabel: () => '', notify: () => {} } });
   return { view, calls, release, host };
 }
 const ACT = { 'Run now': 'run', 'Skip next': 'skip' };

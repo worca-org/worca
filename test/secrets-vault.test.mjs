@@ -7,9 +7,11 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createFakeOsStore, fakeAccounts, peekKey, writeFakeState } from './helpers/os-store-fake.mjs';
 import { VAULT_FILE, VAULT_LOCK_FILE } from '../src/core/secrets/files.mjs';
-import { VAULT_REF_PREFIX, VaultError as RefsVaultError } from '../src/core/secrets/refs.mjs';
+import { VAULT_REF_PREFIX, VaultError as RefsVaultError, refId } from '../src/core/secrets/refs.mjs';
 import { TEST_OS_STORE_ENV, osItemName } from '../src/core/secrets/os-store.mjs';
-import { createVault, vaultFile, assertVaultLockFree, openVaultIfEnabled, readVaultEntriesSync, VaultError } from '../src/core/secrets/vault.mjs';
+import {
+  createVault, vaultFile, assertVaultLockFree, openVaultIfEnabled, readVaultEntriesSync, VaultError, deleteVault, entryDigest, inspectVault,
+} from '../src/core/secrets/vault.mjs';
 import { withMcpLock } from '../src/core/mcp/store.mjs';
 import { setSecretVaultEnabled } from '../src/core/settings.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -558,9 +560,6 @@ test('readVaultEntriesSync round-trips and refuses a wrong key and a tampered fi
 });
 
 // ---- deleteVault (export) ----
-
-const { deleteVault, entryDigest, inspectVault } = await import('../src/core/secrets/vault.mjs');
-const { refId } = await import('../src/core/secrets/refs.mjs');
 
 // The step-5 snapshot export takes: every entry id → its digest, read through a transaction.
 async function snapshotOf(vault) {

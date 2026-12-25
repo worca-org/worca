@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rm, writeFile } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -34,7 +34,7 @@ before(async () => {
   process.env.WORCA_IDENTITY_HEADER = H;
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ readPipeline } = await import('../src/core/artifacts.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

@@ -4,6 +4,7 @@
 // `export <id>` / `session export <id>` print `exportDoc` (a sub-session) and record the id.
 import { writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { shq } from '../../src/core/exec-env/shell.mjs';
 
 /** The `--format json` lines of one successful OpenCode run whose reply is `text`. */
 export function opencodeReplyLines(text, sessionID = 'ses_fake0000000000000000000001', { cost = 0.0123, tokens = null } = {}) {
@@ -40,9 +41,9 @@ export function fakeOpencode(dir, reply, { lines: given = null, exit = 0, stderr
   const record = `const fs=require("fs");let s="";try{s=fs.readFileSync(0,"utf8")}catch{}` +
     `fs.writeFileSync(${JSON.stringify(rec)},JSON.stringify({args:process.argv.slice(1),env:process.env,cwd:process.cwd(),stdin:s}))`;
   const shell = '#!/bin/sh\n' +
-    (version === null ? 'if [ "$1" = "--version" ]; then exit 127; fi\n' : `if [ "$1" = "--version" ]; then echo ${JSON.stringify(version)}; exit 0; fi\n`) +
-    `if [ "$1" = "providers" ]; then printf '%s\\n' ${JSON.stringify(providersText)}; exit 0; fi\n` +
-    (authText === null ? '' : `if [ "$1" = "auth" ]; then printf '%s\\n' ${JSON.stringify(authText)}; exit 0; fi\n`) +
+    (version === null ? 'if [ "$1" = "--version" ]; then exit 127; fi\n' : `if [ "$1" = "--version" ]; then printf '%s\\n' ${shq(version)}; exit 0; fi\n`) +
+    `if [ "$1" = "providers" ]; then printf '%s\\n' ${shq(providersText)}; exit 0; fi\n` +
+    (authText === null ? '' : `if [ "$1" = "auth" ]; then printf '%s\\n' ${shq(authText)}; exit 0; fi\n`) +
     (modelsText === null ? '' : `if [ "$1" = "models" ]; then node -e '${record}' -- "$@" </dev/null; cat ${JSON.stringify(models)}; exit 0; fi\n`) +
     `if [ "$1" = "export" ]; then echo "$2" >> ${JSON.stringify(exports)}; cat ${JSON.stringify(exp)}; exit 0; fi\n` +
     (exportCommand !== 'session-export' ? '' : `if [ "$1" = "session" ] && [ "$2" = "export" ]; then echo "$3" >> ${JSON.stringify(exports)}; cat ${JSON.stringify(exp)}; exit 0; fi\n`) +

@@ -1,5 +1,5 @@
 // test/ui-chat-run-controls.test.mjs — worca Chat P3 inside the real app shell: the run snapshot the chat card reads
-// (askRunStore), the run controls app.js hands the card (window.__np.chatRunControls), and the registered card going
+// (askRunStore), the run controls the Chat page hands the card (window.__np.chatRunControls), and the registered card going
 // live from WS frames. Boots app.js through test/helpers/run-page-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -221,7 +221,7 @@ test('the registered progress line goes live from frames, says the run waits whi
   ctx.dispatch(STATE());
   await ctx.settle();
   const build = chatCardBuilder('progress');
-  assert.equal(typeof build, 'function', 'app.js registered the run line');
+  assert.equal(typeof build, 'function', 'the Chat page registered the run line');
   const doc = ctx.window.document;
   const opened = [];
   const built = build({ kind: 'card', id: 'card_00000001', state: 'tracked', card: { type: 'progress', pipelineId: PID, runId: RUN_ID, projectKey: 'proj-00000001', title: 'Fix login', label: 'proj' } },
@@ -581,7 +581,7 @@ test('a line for a run another process drives (REST only, no live model here) sh
   built.dispose();
 });
 
-test('app.js registers the "→ run" composer add-on', async () => {
+test('the Chat page registers the "→ run" composer add-on', async () => {
   await bootApp();
   assert.ok(composerAddons().some((a) => a.id === 'direction'));
 });

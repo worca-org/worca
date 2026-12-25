@@ -34,7 +34,7 @@ const NEUTRAL = {
 const row = (nodeId, status) => ({ key: `x:${nodeId}:1`, executionId: `x:${nodeId}:1`, nodeId, status, ordinal: 1 });
 const DONE_ROWS = [row('n_a', 'done'), row('n_b', 'done'), row('n_c', 'done')];
 
-/** A live snapshot as app.js askRunSnapshot gives it (only what the facts read). */
+/** A live snapshot as chat/run-snapshots.mjs askRunSnapshot gives it (only what the facts read). */
 const held = (over = {}, run = {}) => {
   const status = over.status || 'running';
   return {

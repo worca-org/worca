@@ -32,7 +32,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  if (mod) await stopAndSettle(mod.runs);   // a run a broken gate let through: settled before its folder goes
+  if (mod) await stopAndSettle(mod._testing.ctx.runs);   // a run a broken gate let through: settled before its folder goes
   ghTesting.reset(); gh.close();
   if (srv) await new Promise((r) => srv.close(r));
   rmSync(root, { recursive: true, force: true });

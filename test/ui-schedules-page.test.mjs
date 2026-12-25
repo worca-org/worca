@@ -84,7 +84,7 @@ function mount(state, deps = {}, { section = false } = {}) {
   document.body.replaceChildren(root);
   const view = createSchedulesView({ host, headlineEl, dayBtn, msgEl, deps: {
     confirmModal: async (o) => { confirms.push(o); return deps.confirmAnswer ?? true; },
-    notify: (o) => toasts.push(o), targetLabel: () => '', workflowLabel: (id) => id, projectLabel: () => 'app',
+    notify: (o) => toasts.push(o), workflowLabel: (id) => id, projectLabel: () => 'app',
     openRun: (x) => calls.openRun.push(x), editSeries: (s) => calls.editSeries.push(s.id), changeTicket: (t) => calls.changeTicket.push(t.id),
     openExample: (ex) => calls.openExample.push(ex.id), ...deps,
   } });

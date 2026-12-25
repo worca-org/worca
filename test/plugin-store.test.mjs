@@ -6,7 +6,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readlinkSync, lstatSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readlinkSync, lstatSync, readFileSync, symlinkSync } from 'node:fs';
 import { join, dirname, isAbsolute, resolve } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -160,7 +160,7 @@ test('installPlugin: happy path — export, setup, precheck, symlink swap, lock,
   assert.equal(existsSync(join(current, 'worca-cc-plugin.json')), true, 'current resolves');
   assert.equal(existsSync(join(current, 'node_modules')), true, 'fake npm ci ran');
   assert.ok(calls.some((c) => isNpm(c[0], c.slice(1)) && /(^| )ci( |$)/.test(c.join(' ')) && c.join(' ').includes('--ignore-scripts') && c.join(' ').includes('--omit=dev')));
-  assert.equal(existsSync(`${current}.tmp`), false, 'swap left no current.tmp');
+  assert.deepEqual(readdirSync(pluginDir(NAME)).sort(), ['current', 'versions'], 'the swap left nothing of its own');
 
   const entry = readPluginsLock()[NAME];
   assert.equal(entry.repo, origin.root);
@@ -216,7 +216,7 @@ test('updatePlugin: swap to candidate; GC keeps last 2 versions; atomic swap', a
   await updatePlugin(NAME, { exec });
   const kept = readdirSync(join(pluginDir(NAME), 'versions')).sort();
   assert.deepEqual(kept, [sha2.slice(0, 7), sha3.slice(0, 7)].sort(), 'GC keeps current + previous only');
-  assert.equal(existsSync(`${pluginCurrentDir(NAME)}.tmp`), false);
+  assert.deepEqual(readdirSync(pluginDir(NAME)).sort(), ['current', 'versions']);
   // no candidate -> no-op
   const noop = await updatePlugin(NAME, { exec });
   assert.equal(noop.updated, false);
@@ -300,6 +300,23 @@ test('linkPlugin: dev-mode absolute symlink + linked lock entry', async () => {
   assert.equal(row.linked, true);
   assert.equal(row.contributions.agents, 1);
   await assert.rejects(() => linkPlugin('wrong-name', dev), /does not match/);
+});
+
+test('a swap of current leaves the link another process is about to swap in, and takes its own away when it fails', { skip: process.platform === 'win32' && 'no temporary link there' }, async () => {
+  const dev = join(scratch, 'dev-swapped');
+  writeTree(dev, PLUGIN_FILES('swapped-plugin'));
+  const cur = pluginCurrentDir('swapped-plugin');
+  const theirs = `${cur}.tmp`;
+  mkdirSync(dirname(cur), { recursive: true });
+  symlinkSync('versions/abc1234', theirs);
+  await linkPlugin('swapped-plugin', dev);
+  assert.deepEqual([readlinkSync(cur), readlinkSync(theirs)], [dev, 'versions/abc1234']);
+
+  rmSync(cur); mkdirSync(cur);   // a link cannot be renamed over a folder
+  const before = readdirSync(dirname(cur));
+  await assert.rejects(() => linkPlugin('swapped-plugin', dev), { syscall: 'rename' });
+  assert.deepEqual(readdirSync(dirname(cur)), before);
+  await uninstallPlugin('swapped-plugin', { purge: true });
 });
 
 // --- orphan data listing + purge (spec: docs/superpowers/specs/2026-07-13-plugin-purge-ui-design.md) ---

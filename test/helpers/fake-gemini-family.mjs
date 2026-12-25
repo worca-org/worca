@@ -4,6 +4,7 @@
 // `resumeError` (with `resumeExit`) answers a `--resume` the way the real CLI answers an unknown session: stderr only.
 import { writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { shq } from '../../src/core/exec-env/shell.mjs';
 
 /** The stream-json lines of one successful Antigravity (`agy`) run whose reply is `text`. */
 export function geminiReplyLines(text, sessionId = '00000000-0000-4000-8000-0000000000e1') {
@@ -28,9 +29,9 @@ export function qwenReplyLines(text, sessionId = '00000000-0000-4000-8000-000000
 /**
  * @param {string} dir
  * @param {'agy'|'qwen'} name
- * @param {{lines?:object[], exit?:number, stderr?:string, resumeError?:string|null, resumeExit?:number, modelsOut?:string|null, signedOut?:boolean, loginStatus?:{exit:number, stderr?:string}|null}} [o]
+ * @param {{lines?:object[], exit?:number, stderr?:string, resumeError?:string|null, resumeExit?:number, modelsOut?:string|null, signedOut?:boolean, loginStatus?:{exit:number, stderr?:string}|null, sh?:string}} [o] `sh`: a command the agent runs in its cwd
  */
-function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, resumeExit = 1, resumeStdout = null, modelsOut = null, signedOut = false, loginStatus = null, version = '1.5.30' } = {}) {
+function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, resumeExit = 1, resumeStdout = null, modelsOut = null, signedOut = false, loginStatus = null, version = '1.5.30', sh = '' } = {}) {
   const bin = join(dir, name);
   const rec = join(dir, `${name}-record.json`);
   const out = join(dir, `${name}-out.jsonl`);
@@ -45,7 +46,7 @@ function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, 
     'mcpConfig:r(p.join(process.cwd(),".agents","mcp_config.json")),userMcpConfig:r(p.join(process.env.HOME||"",".gemini","config","mcp_config.json")),settings:si>=0?r(a[si+1]):null,policy:pi>=0?r(a[pi+1]):null,system:r(process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH)}))';
   // loginStatus {exit, stderr}: `login --status` answers anything else (agy exits 2 on a flag it does not know).
   const loginBranch = loginStatus
-    ? `if [ "$1" = "login" ] && [ "$2" = "--status" ]; then echo ${JSON.stringify(loginStatus.stderr || '')} >&2; exit ${loginStatus.exit}; fi\n`
+    ? `if [ "$1" = "login" ] && [ "$2" = "--status" ]; then printf '%s\\n' ${shq(loginStatus.stderr || '')} >&2; exit ${loginStatus.exit}; fi\n`
     : signedOut
     ? 'if [ "$1" = "login" ] && [ "$2" = "--status" ]; then echo "Not logged in." >&2; exit 1; fi\n'
     : 'if [ "$1" = "login" ] && [ "$2" = "--status" ]; then echo "Signed in as test@example.com (Google OAuth)."; exit 0; fi\n';
@@ -53,11 +54,11 @@ function fakeBin(dir, name, { lines, exit = 0, stderr = '', resumeError = null, 
     ? `if [ "$1" = "models" ]; then cat ${JSON.stringify(modelsFile)}; exit 0; fi\n`
     : 'if [ "$1" = "models" ]; then exit 1; fi\n';
   const resume = resumeStdout
-    ? `for a in "$@"; do if [ "$a" = "--resume" ]; then cat > /dev/null; printf '%s\\n' ${JSON.stringify(resumeStdout)}; exit ${resumeExit}; fi; done\n`
+    ? `for a in "$@"; do if [ "$a" = "--resume" ]; then cat > /dev/null; printf '%s\\n' ${shq(resumeStdout)}; exit ${resumeExit}; fi; done\n`
     : resumeError
-      ? `for a in "$@"; do if [ "$a" = "--resume" ]; then cat > /dev/null; echo ${JSON.stringify(resumeError)} >&2; exit ${resumeExit}; fi; done\n` : '';
-  writeFileSync(bin, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${JSON.stringify(version)}; exit 0; fi\n${loginBranch}${modelsBranch}${resume}` +
-    `node -e '${record}' -- "$@"\ncat ${JSON.stringify(err)} >&2\ncat ${JSON.stringify(out)}\nexit ${exit}\n`);
+      ? `for a in "$@"; do if [ "$a" = "--resume" ]; then cat > /dev/null; printf '%s\\n' ${shq(resumeError)} >&2; exit ${resumeExit}; fi; done\n` : '';
+  writeFileSync(bin, `#!/bin/sh\nif [ "$1" = "--version" ]; then printf '%s\\n' ${shq(version)}; exit 0; fi\n${loginBranch}${modelsBranch}${resume}` +
+    `node -e '${record}' -- "$@"\n${sh ? `${sh}\n` : ''}cat ${JSON.stringify(err)} >&2\ncat ${JSON.stringify(out)}\nexit ${exit}\n`);
   chmodSync(bin, 0o755);
   const read = () => (existsSync(rec) ? JSON.parse(readFileSync(rec, 'utf8')) : null);
   return { bin, record: read, args: () => read()?.args ?? null, env: () => read()?.env ?? null };

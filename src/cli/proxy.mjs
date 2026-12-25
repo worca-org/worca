@@ -71,7 +71,7 @@ function readLine(question, { input, output }) {
 
 /** Prints the shared sentence (stateLine, D12); only the "Corporate proxy:" and "Login:" lines are CLI-only. */
 export function printStatus(st, out) {
-  if (st.state === 'not-configured' || st.state === 'error') out('Corporate proxy: none in use');
+  if (!st.upstream) out('Corporate proxy: none in use');
   else out(`Corporate proxy: ${st.upstream} (${st.authLabel}, from ${st.source === 'settings' ? 'settings' : 'HTTPS_PROXY'})`);
   out(st.login ? `Login: ${st.login.label}, saved ${st.login.savedAt ? `${st.login.savedAt.slice(0, 16).replace('T', ' ')} UTC` : 'at an unknown time'}`
     : `Login: none saved${st.loginError ? ` (${st.loginError})` : ''}`);

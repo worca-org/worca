@@ -1,7 +1,7 @@
 // test/plugins-lock.test.mjs — plugin path helpers + plugins.lock.json IO (spec §5).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   pluginsRoot, pluginDir, pluginsLockFile,
@@ -23,6 +23,7 @@ test('readPluginsLock: missing file -> {}; corrupt/non-object -> {}', () => {
   assert.deepEqual(readPluginsLock(), {});
   writeFileSync(pluginsLockFile(), '[1,2]');
   assert.deepEqual(readPluginsLock(), {});
+  rmSync(pluginsLockFile());   // no write goes over it
 });
 
 test('round-trip preserves entries INCLUDING unknown keys', () => {

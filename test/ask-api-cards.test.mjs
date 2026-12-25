@@ -75,8 +75,8 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  mod._testing.ctx.runs.clear();
   if (srv) {
     // A RED WS test never reaches ws.close(), and an upgraded socket is NOT
     // destroyed by closeAllConnections() — server.close()'s callback then never
@@ -150,7 +150,7 @@ function autoAnswerRun(runId) {
   let last = null;
   const tick = async () => {
     if (stopped) return;
-    const pq = mod.runs.get(runId)?.pendingQuestion;
+    const pq = mod._testing.ctx.runs.get(runId)?.pendingQuestion;
     if (pq && pq !== last) {
       last = pq;
       const payload = (pq.kind === 'clarify' || pq.kind === 'questions')
@@ -279,7 +279,7 @@ test('workspace card: Start posts the workspace body; entry kind is workspace-ru
   assert.equal(start.status, 200);
   const { runId } = await start.json();
   const stopPump = autoAnswerRun(runId);
-  assert.equal(mod.runs.get(runId).kind, 'workspace-run');
+  assert.equal(mod._testing.ctx.runs.get(runId).kind, 'workspace-run');
   await waitFor(() => frames(w.msgs, thread.id, 'ask-message').some((m) => /Run finished/.test(m.message.text)));
   stopPump();
   w.ws.close();
@@ -293,16 +293,16 @@ test('/api/run pair validation: 400 on half a pair, unknown thread, unknown card
     { ...body, askThreadId: 'ask_ffffffff', askCardId: 'card_ffffffff' },
   ];
   for (const b of rejects) {
-    const n = mod.runs.size;
+    const n = mod._testing.ctx.runs.size;
     assert.equal((await post('/api/run', b)).status, 400);
-    assert.equal(mod.runs.size, n, 'a rejected ask pair creates no run entry (validated BEFORE the run exists)');
+    assert.equal(mod._testing.ctx.runs.size, n, 'a rejected ask pair creates no run entry (validated BEFORE the run exists)');
   }
   const { thread, card } = await proposeCard({ projectKey }, 'propose again');
   await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'dismissed' });
-  const n = mod.runs.size;
+  const n = mod._testing.ctx.runs.size;
   const r = await post('/api/run', { ...body, askThreadId: thread.id, askCardId: card.id });
   assert.equal(r.status, 409, 'a dismissed card cannot start a run');
-  assert.equal(mod.runs.size, n, 'the 409 also creates no run entry');
+  assert.equal(mod._testing.ctx.runs.size, n, 'the 409 also creates no run entry');
 });
 
 test('dismiss: {block} on success, 400 other states, 404 unknown, 409 not proposed; other tabs refresh; the card\'s pending comment ids stay', async () => {
@@ -419,10 +419,10 @@ test('a superseded card cannot start (409), and no run is created', async () => 
   const { updateCardBlock } = await import('../src/core/ask/store.mjs');
   const { thread, card } = await proposeCard({ projectKey }, 'propose one to supersede');
   updateCardBlock(thread.id, card.id, { state: 'superseded', supersededBy: 'card_0000beef' });
-  const n = mod.runs.size;
+  const n = mod._testing.ctx.runs.size;
   const r = await post('/api/run', { projectDir, prompt: card.card.brief, workflowId: card.card.workflowId, title: card.card.title, askThreadId: thread.id, askCardId: card.id });
   assert.equal(r.status, 409);
-  assert.equal(mod.runs.size, n);
+  assert.equal(mod._testing.ctx.runs.size, n);
 });
 
 test('R-B: dismissing WHILE the turn still streams survives finishMessage (live reducer re-emits)', async (tc) => {
@@ -530,7 +530,7 @@ test('the run gate refuses a template whose agent is gone BEFORE any run is crea
     wires: [],
   });
   const { thread, card } = await proposeCard({ projectKey }, 'propose a doomed run');
-  const before = mod.runs.size;
+  const before = mod._testing.ctx.runs.size;
   const start = await post('/api/run', {
     projectDir, prompt: card.card.brief, workflowId: ghost.id,
     guardrailsId: 'normal', title: card.card.title,
@@ -538,7 +538,7 @@ test('the run gate refuses a template whose agent is gone BEFORE any run is crea
   });
   assert.equal(start.status, 400, 'refused before anything is spawned');
   assert.match((await start.json()).error, /unknown agent "ghost-agent-zz"/);
-  assert.equal(mod.runs.size, before, 'no run entry was created');
+  assert.equal(mod._testing.ctx.runs.size, before, 'no run entry was created');
   const snap = await snapshot(thread.id);
   assert.deepEqual(snap.runLinks, [], 'no run link for a refused launch');
   const block = snap.messages.flatMap((m) => m.blocks || []).find((b) => b.kind === 'card' && b.id === card.id);
@@ -585,7 +585,7 @@ test('DELETE while a followed run lives: run unaffected, followers detached, no 
   const del = await fetch(`${base}/api/ask/threads/${thread.id}`, { method: 'DELETE' });
   assert.equal(del.status, 200);
   assert.equal(mod._testing.askFollowers.get(thread.id), undefined, 'follower set dropped');
-  await waitFor(() => ['done', 'error', 'stopped'].includes(String(mod.runs.get(runId)?.status)));
+  await waitFor(() => ['done', 'error', 'stopped'].includes(String(mod._testing.ctx.runs.get(runId)?.status)));
   stopPump();
   assert.equal((await fetch(`${base}/api/ask/threads/${thread.id}`)).status, 404);
 });
@@ -603,7 +603,7 @@ test('double Start for one card launches exactly one run: the loser is 409 with 
     askThreadId: thread.id, askCardId: card.id,
     sourceBranch: 'main',                    // forces the isValidSourceRef git spawn — the real await window
   };
-  const runsBefore = mod.runs.size;
+  const runsBefore = mod._testing.ctx.runs.size;
   const w = openWs();
   await w.opened;
   // Two DISTINCT sockets (fetch may queue same-origin requests behind one
@@ -624,7 +624,7 @@ test('double Start for one card launches exactly one run: the loser is 409 with 
   try {
     const statuses = [a.status, b.status].sort();
     assert.deepEqual(statuses, [200, 409], `one winner, one 409 — got ${statuses}`);
-    assert.equal(mod.runs.size, runsBefore + 1, 'exactly one run entry was created');
+    assert.equal(mod._testing.ctx.runs.size, runsBefore + 1, 'exactly one run entry was created');
     const loser = a.status === 200 ? b : a;
     assert.match(loser.body.error, /no longer proposed|card is started/);
     const snap = await snapshot(thread.id);
@@ -632,7 +632,7 @@ test('double Start for one card launches exactly one run: the loser is 409 with 
     assert.equal(snap.runLinks[0].runId, started[0]);
     await waitFor(() => frames(w.msgs, thread.id, 'ask-message').some((m) => /Run finished/.test(m.message.text)));
   } finally {
-    await waitFor(() => started.every((id) => /^(done|error|stopped)$/.test(mod.runs.get(id)?.status || 'done')), 20000).catch(() => {});
+    await waitFor(() => started.every((id) => /^(done|error|stopped)$/.test(mod._testing.ctx.runs.get(id)?.status || 'done')), 20000).catch(() => {});
     pumps.forEach((stop) => stop());
     w.ws.close();
   }
@@ -677,7 +677,7 @@ test('project card: Schedule → scheduled flip; cancel → proposed again; sche
   const snap = await snapshot(thread.id);
   assert.equal(snap.runLinks[0].runId, again.runId);
   assert.ok(!snap.messages.some((m) => m.role === 'system' && /^Run started/.test(m.text)), 'no "Run started" row (plan 05, D8)');
-  await waitFor(() => mod.runs.get(again.runId) && ['done', 'error', 'stopped'].includes(mod.runs.get(again.runId).status), 60000);
+  await waitFor(() => mod._testing.ctx.runs.get(again.runId) && ['done', 'error', 'stopped'].includes(mod._testing.ctx.runs.get(again.runId).status), 60000);
   stopPump();
 });
 
@@ -741,7 +741,7 @@ const SETTLED = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
 async function untilSettled(runId, ms = 90000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
-    const e = mod.runs.get(runId);
+    const e = mod._testing.ctx.runs.get(runId);
     if (e && SETTLED.has(String(e.status || ''))) return e;
     await sleepMs(50);
   }
@@ -760,15 +760,15 @@ async function branchThenStop(runId, ms = 90000) {
   const branchRow = (pid) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid)?.branch || 'null');
   const t0 = Date.now();
   let pid = null;
-  while (!pid && Date.now() - t0 < ms) { pid = mod.runs.get(runId)?.pipelineId || null; if (!pid) await sleepMs(50); }
+  while (!pid && Date.now() - t0 < ms) { pid = mod._testing.ctx.runs.get(runId)?.pipelineId || null; if (!pid) await sleepMs(50); }
   while (!branchRow(pid)?.worktreeDir && Date.now() - t0 < ms) await sleepMs(50);
-  const e = mod.runs.get(runId);
+  const e = mod._testing.ctx.runs.get(runId);
   if (e && !SETTLED.has(String(e.status || ''))) await post('/api/stop', { runId });
   await untilSettled(runId);
 }
 /** The set the started run's orchestrator holds, and the note it got about a refused Permissive default; then stop it. */
 async function startedGuardrails(runId) {
-  const e = mod.runs.get(runId);
+  const e = mod._testing.ctx.runs.get(runId);
   const got = { id: e.orch.guardrailsId, note: e.orch._guardrailsNote || null };
   await branchThenStop(runId);
   return got;
@@ -787,7 +787,7 @@ test('guardrails: a workspace Chat-card start with no set and a Permissive defau
     const r = await post('/api/run', { prompt: 'x', workspaceId, askThreadId: thread.id, askCardId: 'card_9d000001' });
     assert.equal(r.status, 200, await r.clone().text());
     const { runId } = await r.json();
-    const e = mod.runs.get(runId);
+    const e = mod._testing.ctx.runs.get(runId);
     try {
       assert.equal(e.orch.guardrailsId, 'normal');
       assert.match(e.orch._guardrailsNote || '', /Guardrails: Normal, not Permissive/);

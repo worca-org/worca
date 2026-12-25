@@ -5,12 +5,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
-  BUDGET_WARN_AT, renderKpiRow,
+  renderKpiRow,
   costPauseWords, fmtResetAt, renderStatsBody,
   renderGroupsCard, groupsToCsv, statsQuery, renderStatsView,
   renderSpendChart, renderPeopleCard,
 } from '../ui/public/stats-view.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;

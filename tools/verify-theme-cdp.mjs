@@ -100,7 +100,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // settings.json lives under HOME, which WORCA_HOME does NOT cover: the proof's own home keeps the developer's STORED
 // THEME, budget caps and root out of every sample and out of the committed light baseline.
 const proj = await proof.tempDir('worca-theme-proj-');
-const { mod: { runs }, base, load } = await startProofServer({ home: await proof.tempDir('worca-theme-home-'),
+const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-theme-home-'),
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -398,7 +398,7 @@ const states = [
   // Walked in table order (tabAt): the state names are positions in the run pages' tab tables, which contrast-baseline
   // keys on, and "More" reorders the buttons.
   ['running-detail-tabs', async () => { const shown = await ev(`[...document.querySelectorAll('#run-detail .rd-tabs [role=tab]')].filter((b) => b.offsetParent).length`); if (shown < 2) throw new Error(`running-detail shows ${shown} tab(s): nothing to audit`); const n = await ev(`document.querySelectorAll('#run-detail .rd-tab').length`); for (let i = 1; i < n; i += 1) { await ev(`${tabAt('#run-detail .rd-tab', i)}.click();0`); await freeze('tab'); await auditCurrent(`running-detail-tab-${i}`); } }],
-  // No finished Running page: a finished run IS its saved run (app.js rdSavedRoute), and after
+  // No finished Running page: a finished run IS its saved run (run-page/hand-off.mjs rdSavedRoute), and after
   // the reload every go() does, #running/<id> lands on #history/… — the history-detail states.
   // The just-finished mock run LINGERS as a live row and the list hides its History row
   // until the linger key is cleared (app.js isLingering).
@@ -929,7 +929,7 @@ const key = (v) => `${v.state}|${v.kind}|${v.sig}|${v.hover || ''}|${v.fg}|${v.b
 // The light theme's intended drift and the logo/chevron rewrites: excluded from the identity compare
 // AND from the light gates (their colours change on purpose, so their baseline keys change too).
 const ALLOW_DRIFT = [/(^|[\s.])logo($|[\s.])|logo-mark|ask-pill-logo|ask-header-logo/, /hist-pr-link|hd-pr-link/, /mv-cost-rate-unit/,
-  /origin-review|pl-setup-cmd|pl-diffstat|sp-row|sp-label|src-badge|grv-source-row/, /fanout-toggle/, /ins-select/,
+  /origin-review|pl-setup-cmd|pl-diffstat|sp-row|sp-label|grv-source-row/, /fanout-toggle/, /ins-select/,
   // 2026-12-12, the one Schedules page: the `schedules` state (same id and name) no longer draws the tabbed panes, so
   // their rows (.sched-tabs, .sched-feed*, .sched-list, .sched-item and what they hold) vanish from it.
   /sched-(tabs|feed|list|item)/];

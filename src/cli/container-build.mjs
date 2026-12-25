@@ -11,10 +11,14 @@ import process from 'node:process';
 
 import { worcaHome, listProjects } from '../core/projects.mjs';
 import { readProjectExecEnv } from '../core/config.mjs';
+import { flagArgs } from './args.mjs';
 import { detectRuntime, dotenvValue, isLoopbackProxy, composeValue } from './container.mjs';
 import { hardenedProjectName, selectBox, terminalAsk } from './container-hardened.mjs';
 import { keyOf } from './exec-env.mjs';
 import { normalizeEnvSpec } from '../core/exec-env/env-spec.mjs';
+import { readJsonToChange } from '../core/json-store.mjs';
+import { scrubGitText } from '../core/git-text.mjs';
+import { lastWords } from '../shared/error-text.mjs';
 import { PROJECT_KEY_RE } from '../core/store.mjs';
 import {
   BUILD_DIR, PROBE_SCRIPT, boxBaseImage, boxImageState, boxImageTag, checkBoxProbe, parseBoxProbe, parseLabels,
@@ -48,22 +52,18 @@ function defaultExec(cmd, args, { cwd, capture = false, env, maxBuffer = 16 * 10
 }
 
 function parse(argv) {
-  const o = { projects: [], status: false, json: false, dryRun: false, reset: false, dir: null, runtime: null, help: false, box: null };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--project' || a === '--dir' || a === '--runtime') {
-      const v = argv[++i];
-      if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
-      if (a === '--project') o.projects.push(v); else o[a.slice(2)] = v;
-    } else if (a === '--status') o.status = true;
-    else if (a === '--json') o.json = true;
-    else if (a === '--dry-run') o.dryRun = true;
-    else if (a === '--reset') o.reset = true;
-    else if (a === '--hardened' || a === '--plain') o.box = a.slice(2);
-    else if (a === '--yes' || a === '-y') o.yes = true;
-    else if (a === 'help' || a === '--help' || a === '-h') o.help = true;
-    else throw new Error(`unknown option ${a} (see: worca container build --help)`);
-  }
+  const o = { box: argv.findLast((w) => w === '--hardened' || w === '--plain')?.slice(2) ?? null };   // the last one counts
+  const unknown = (word) => { throw new Error(`unknown option ${word} (see: worca container build --help)`); };
+  const a = flagArgs(argv, {
+    value: ['--dir', '--runtime'], repeat: ['--project'],
+    bool: ['--status', '--json', '--dry-run', '--reset', '--hardened', '--plain', '--yes', '--help'],
+    strict: true,
+  }, ({ kind, flag, word }) => {
+    if (kind === 'missing') throw new Error(`${flag} needs a value`);
+    if (word === '-y') o.yes = true; else if (word === '-h') o.help = true; else unknown(word);
+  });
+  for (const word of a._) if (word === 'help') o.help = true; else unknown(word);
+  Object.assign(o, { projects: a.project ?? [], dir: a.dir ?? null, runtime: a.runtime ?? null, status: !!a.status, json: !!a.json, dryRun: !!a['dry-run'], reset: !!a.reset, yes: o.yes || !!a.yes, help: o.help || !!a.help });
   if ([o.status, o.dryRun, o.reset].filter(Boolean).length > 1) throw new Error('--status, --dry-run and --reset exclude each other');
   if (o.json && !o.status) throw new Error('--json goes with --status');
   if (o.projects.length && (o.status || o.reset)) throw new Error('--project goes with a build or --dry-run');
@@ -126,7 +126,7 @@ export function boxSpecs({ exec, bin, dir, env }) {
   let list = null;
   try { list = JSON.parse(text.trim()); } catch { list = null; }
   if (r.status !== 0 || !Array.isArray(list)) {
-    const why = String(r.stderr || '').trim().split('\n').pop() || `exit ${r.status}`;
+    const why = scrubGitText(lastWords(r.stderr), 300) || `exit ${r.status}`;
     return { error: `cannot read the environment specs in the hardened box (${why}). Its Worca may be older than this one: update the image (WORCA_TAG in .env, then worca container pull --hardened)` };
   }
   if (list.length > BOX_SPECS_MAX_PROJECTS) return { error: `the hardened box listed ${list.length} projects (at most ${BOX_SPECS_MAX_PROJECTS}); nothing was built` };
@@ -235,8 +235,8 @@ export async function cmdContainerBuild(argv, { out, c = (_n, s) => s, fail, exe
   try { base = boxBaseImage(baseEnv); } catch (err) { fail(err.message); return 1; }
   const record = readBoxImageRecord(dir);
   const envImage = envFile('WORCA_IMAGE');
-  let state = {};
-  try { state = JSON.parse(readFileSync(join(dir, '.worca-container.json'), 'utf8')); } catch { /* none */ }
+  let state;
+  try { state = readJsonToChange(join(dir, '.worca-container.json')); } catch (err) { fail(err.message); return 1; }   // it names the box
   const hardened = selectBox(o.box, state) === 'hardened';
   // The hardened box's specs, read once from inside it (null: the host's projects).
   let inBox = null;

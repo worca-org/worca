@@ -12,7 +12,7 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import {
   addDiffComment, addDiffCommentReply, listDiffComments, getDiffComment, setDiffCommentResolved,
   deleteDiffComment, unresolvedCounts, onDiffCommentsChanged, stampSentRunId,
-  DiffCommentError, COMMENT_BODY_MAX,
+  COMMENT_BODY_MAX,
 } from '../src/core/diff-comments.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';

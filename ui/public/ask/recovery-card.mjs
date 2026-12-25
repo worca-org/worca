@@ -2,6 +2,7 @@
 // to retry by itself, and Retry beside one give-up button. Moved out of ui/public/shape/step-card.mjs (plan 08, slice
 // 08-2); the old file re-exports renderRecoveryCard.
 import { cardHead, answerSender, errLine, ownButton } from './card-chrome.mjs';
+import { dueTime } from '../../../src/shared/format.mjs';
 
 /** The recovery card's title; `who` is the step label (nodeLabel), '' when unknown. */
 export function recoveryTitle(who = '') {
@@ -28,8 +29,7 @@ function appendRecoveryBody(doc, panel, rec) {
   if (rec.network && typeof rec.network === 'object') {
     const note = doc.createElement('div');
     note.className = 'gate-intro recovery-network';
-    const until = new Date(rec.network.until).toTimeString().slice(0, 5);
-    note.textContent = `Waiting for network… ${rec.network.host} is unreachable. worca picks Retry by itself when it answers again (until ${until}). You can still Retry now or Pause.`;
+    note.textContent = `Waiting for network… ${rec.network.host} is unreachable. worca picks Retry by itself when it answers again (until ${dueTime(rec.network.until)}). You can still Retry now or Pause.`;
     panel.appendChild(note);
   }
 }

@@ -17,7 +17,7 @@ function members(n, cur, run, { titles = TITLES, tail = 'waiting', plain } = {})
     const k = i + 1;
     const title = titles[i] || `Run ${k}`;
     const base = { position: k, title, pipelineId: `p${k}`, startedAt: new Date(T0 + i * 12 * 60e3).toISOString(), cost: 2.5 + k };
-    if (k < cur || cur === 0) return { ...base, run: done(i) };
+    if (k < cur || cur === 0) return { ...base, endedAt: T0 + k * 12 * 60e3, run: done(i) };
     if (k === cur) return { ...base, run };
     return { ...base, pipelineId: null, ticketId: `t${k}`, run: undefined, after: k - 1, startedAt: null, cost: null, tail, plain };
   });

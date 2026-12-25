@@ -13,7 +13,7 @@ import { validatePluginDir } from '../../../src/core/plugin-manifest.mjs';
 import { listPluginModels, modelSecretsSchema } from '../../../src/core/plugin-models.mjs';
 import { fetchCandidate } from '../../../src/core/plugin-repo.mjs';
 import { COMMIT_SHA_RE, doctorPlugin, installPlugin, installedInventory, linkPlugin, listInstalledPlugins, listOrphanPluginData, pluginReferences, purgePluginData, pythonNoticeFor, setPluginEnabled, uninstallPlugin, updatePlugin } from '../../../src/core/plugin-store.mjs';
-import { readPluginsLock } from '../../../src/core/plugins-lock.mjs';
+import { pluginsLockToChange, readPluginsLock } from '../../../src/core/plugins-lock.mjs';
 import { clearBindingsForProfile } from '../../../src/core/source-bindings.mjs';
 import { registerTicketUpdatesRoutes } from '../../../src/core/ticket-updates-routes.mjs';
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
@@ -40,19 +40,19 @@ function reloadChatWorkers(name) {
 }
 function requirePlugin(req, res) {
   const name = req.params.name;
-  if (!ctx.PLUGIN_NAME_RE.test(name) || !Object.hasOwn(readPluginsLock(), name)) {   // own keys: "constructor" is not installed
+  try {   // the strict reads: a damaged file says so, instead of "not found" for what is installed
+    if (ctx.PLUGIN_NAME_RE.test(name) && Object.hasOwn(pluginsLockToChange(), name)) return name;   // own keys: "constructor" is not installed
     res.status(404).json({ error: 'plugin not found' });
-    return null;
-  }
-  return name;
+  } catch (err) { sendPluginError(res, err); }
+  return null;
 }
 function requireMarketplace(req, res) {
   const id = req.params.id;
-  if (!ctx.MARKETPLACE_ID_RE.test(id) || !Object.hasOwn(readMarketplaces().marketplaces, id)) {
+  try {
+    if (ctx.MARKETPLACE_ID_RE.test(id) && Object.hasOwn(readMarketplaces({ toChange: true }).marketplaces, id)) return id;
     res.status(404).json({ error: 'marketplace not found' });
-    return null;
-  }
-  return id;
+  } catch (err) { sendPluginError(res, err); }
+  return null;
 }
 
 // Map plugin-core err.code -> HTTP (mirrors agentErrorStatus). The uninstall
@@ -66,6 +66,7 @@ function pluginErrorStatus(code) {
   if (code === 'EXISTS') return 409;
   if (code === 'GIT_MISSING') return 409;
   if (code === 'STALE_PREVIEW') return 409;
+  if (code === 'JSON_UNREADABLE') return 409;
   if (typeof code === 'string' && code.startsWith('GITHUB_')) return 502;   // P6: GitHub answered (or not) over HTTPS
   return 500;
 }

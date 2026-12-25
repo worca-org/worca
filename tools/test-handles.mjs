@@ -3,7 +3,8 @@
 // with the handles folder in the URL's query, never in the environment. There it takes a baseline of the
 // process's active resources (the stdio pipes) and, at exit, writes what was added since to a sidecar file the
 // runner reads once that file completes. A sidecar, not stderr: the reporter prints a child's stderr verbatim,
-// and pipe writes at exit are asynchronous on macOS. Imported without the query (a unit test), it installs nothing.
+// and pipe writes at exit are asynchronous on macOS. For the same reason it makes the process write its results at once, as
+// on Linux. Imported without the query (a unit test), it installs nothing.
 // Nothing here may change a run's result: every error is swallowed.
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -64,6 +65,9 @@ if (dir && isMainThread) {
     if (i > 0 && process.execArgv[i - 1] === '--import') process.execArgv.splice(i - 1, 2);
     // Touch stdio first so its pipes are in the baseline, not reported as held.
     void process.stdout; void process.stderr;
+    // The file's results go to the runner over stdout, and forceExit ends the process as soon as they are written. On macOS
+    // a write to a pipe goes on in the background: while the runner was busy, the last results were lost without a word.
+    process.stdout._handle?.setBlocking?.(true);
     const baseline = process.getActiveResourcesInfo();
     process.on('exit', () => {
       try {

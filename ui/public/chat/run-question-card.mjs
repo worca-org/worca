@@ -15,7 +15,7 @@ export { RUN_QUESTION_TYPE };
 const NOT_SENT = 'Answer not sent. It is still in the form; check the connection and send it again.';
 const call = (fn, ...a) => (typeof fn === 'function' ? fn(...a) : undefined);
 
-/** One run-question block → { el, dispose }. `controls` = { paintQuestion, releaseQuestion, answer } (app.js's
+/** One run-question block → { el, dispose }. `controls` = { paintQuestion, releaseQuestion, answer } (run-controls.mjs's
  *  chatRunControls); `ctx.runStore` feeds the live run. */
 export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   const doc = ctx.doc || document;
@@ -115,7 +115,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   };
 }
 
-/** Register the card in the chat's card registry (app.js, beside registerQuestionCard()). */
+/** Register the card in the chat's card registry (chat-page.mjs, beside registerQuestionCard()). */
 export function registerRunQuestionCard({ controls = {} } = {}) {
   registerChatCard(RUN_QUESTION_TYPE, (block, ctx) => buildRunQuestionCard(block, ctx, controls));
 }

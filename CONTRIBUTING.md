@@ -196,6 +196,9 @@ cannot cut. CI's tail lengths are in the
 Quarantined tests workflow, in the `tail measure` job summary; they cover the
 fast tier only.
 
+A test file whose last results never reach the runner fails the run, with a line that
+names it: otherwise its missing tests would look like none.
+
 ### Checks that gate merges
 
 Three workflows decide whether a pull request into `dev` can merge; each runs on every
@@ -247,6 +250,9 @@ time is in that file, so run `npm run test:timings` and commit the result. `node
 tools/suite-guard.mjs` runs the check by hand; `--list` prints the files that boot
 per test today.
 
+It also refuses a top-level `await` below a file's first test: the runner may end the file before the tests below it are
+registered, and they are lost without a word. Await above the first test, or inside a test or a hook.
+
 The same guard keeps tests off the text of product source. A test that reads
 `ui/public/app.js` and matches a regex fails when code moves or gets a new name,
 and says nothing about what the code does. So a new test file may not read source
@@ -284,6 +290,9 @@ gives its callers, or hand in what the test needs as an argument.
   named `_…`, `…ForTest` or `…ForTests`, in `src`, `ui`, `plugins` and `extension`.
 - **What does not:** a `_testing` property inside another object, a class field, and
   `materializeForTest` and `projectsForTests`, which are product features.
+- **The server's context:** tests read what the running server holds through one seam,
+  `_testing.ctx` of `ui/server.mjs`. The guard does not count what stands on the
+  context, so put a name there for a route or a server module, never for a test alone.
 - **To move a seam:** move it. It costs one wherever it sits.
 - **To lower the number:** delete the seam, run `node tools/suite-guard.mjs` and set
   `seams` to the number it prints. Run it again after you merge `dev`: when both sides
@@ -330,6 +339,32 @@ says what it does.
 
 The rule holds for every new comment in product code. Test files were not swept, so
 older test comments can still carry codes or line numbers.
+
+## Guards over the source
+
+Some tests read the source tree and fail on a pattern, not on a behaviour. Their message names the file, and often
+what to do. The table has the ones that a change is most likely to meet; the guards for the suite, comments,
+`src/shared/`, UI levels, looks and flags are described in their own sections.
+
+| Test | It fails on |
+|---|---|
+| `test/size-caps.test.mjs` | A code file under `src`, `ui` or `tools` that is over 1,000 lines without a cap, or over its cap in `tools/split-by-feature/size-caps.json`. Move code out, then run `node tools/split-by-feature.mjs --write-caps`, which lowers the cap. |
+| `test/no-duplicate-imports.test.mjs` | Two import statements for one module in one file, or an imported name that the file does not use. |
+| `test/deps-passed.test.mjs` | A `create…({ deps })` function under `ui/public` that is not handed a dep it reads, or is handed one that nobody reads. |
+| `test/core-import-floor.test.mjs`, `test/runs-import-floor.test.mjs` | A module at the bottom of `src/core/` (the data folder, the database, the run store) that imports one standing on it, or product code that imports the run store through `src/core/artifacts.mjs`. |
+| `test/server-package-files.test.mjs` | A module of the web server that the npm package or the `engine` filter of `ci.yml` leaves out, or one that imports `ui/server.mjs` back. |
+| `test/route-errors.test.mjs` | A route that answers a 5xx with an error's own text, unscrubbed. |
+| `test/git-raw-spawn-lint.test.mjs` | A git call in `src/` that starts git by itself, turns the git guard off or adds a worktree past `guardedWorktreeAdd`, and is not listed there with its reason. Use `runGit` (`src/core/git-run.mjs`). |
+| `test/engine-cli-guard.test.mjs` | An engine under `src/core/engines/` that starts its CLI past the shared resolver, or through a shell. |
+| `test/secrets-doors.test.mjs` | A module that opens a secret file which belongs to another store, or that loads the vault from outside `src/core/secrets/`. |
+| `test/ask-redact.test.mjs` | Text that is cut before its credentials are masked: half a key is no longer recognised. |
+| `test/run-log-tail.test.mjs` | A plain `readFile` on a file that a run left behind: it would follow a link. |
+| `test/public-assets.test.mjs` | A test or a tool that reads `ui/public/style.css`, `ui/public/index.html` or `ui/server.mjs` by its path instead of through `readStyleCss`, `readIndexHtml` or `readServerSource`. (A new test reads no source as text, see Testing.) |
+| `test/windows-paths.test.mjs` | `new URL(…, import.meta.url).pathname` used as a file path in code that runs in Node: it is wrong on Windows. |
+| `test/gate-audit-actor.test.mjs` | `.catch(() => {})` after `appendAudit(…)` or `_persist()` in `src` or `ui`: they never reject. |
+| `test/ui-css-collisions.test.mjs` | Two stylesheets that give one property of one selector different values. |
+| `test/ui-stacking-layers.test.mjs` | A `z-index` of 10 or more that is not one of the `--z-*` layers. |
+| `test/issue-number-names.test.mjs` | An issue number in the name of a tool, a test, an npm script, a workflow or a job. |
 
 ## Project structure
 

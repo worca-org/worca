@@ -12,6 +12,7 @@ import { testModel } from '../../../src/core/model-test.mjs';
 import { randomBytes } from 'node:crypto';
 import { planSetupApply, commitSetupPlan, SetupFieldError, SetupConflictError, runSetupSteps } from '../../../src/core/setup/apply.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
+import { sendError } from '../http.mjs';
 import process from 'node:process';
 
 const SETUP_JOB_TTL_MS = 60 * 60_000;
@@ -89,6 +90,7 @@ app.post('/api/setup/apply', async (req, res) => {
     ctx.setupRunning = null;                                        // every early return releases the lock
     if (err instanceof SetupFieldError) return res.status(400).json({ error: err.message, field: err.field, ...(err.code ? { code: err.code } : {}) });
     if (err instanceof SetupConflictError) return res.status(409).json({ error: err.message, code: err.code });
+    if (err?.code === 'JSON_UNREADABLE') return sendError(res, err);
     console.error('[setup] apply failed before its steps:', err);
     return res.status(500).json({ error: plan ? 'Settings were not saved. Try Apply again.' : 'Worca could not check this setup. Try Apply again.' });
   }

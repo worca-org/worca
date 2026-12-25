@@ -14,7 +14,7 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { askFileRoots, defaultFileDeps, createAskFileReader } from '../src/core/ask/file-deps.mjs';
 import { buildMcpConfig } from '../src/core/ask/spawn.mjs';
 import { buildSystemPrompt, DESIGN_CHAT_RULES, DESIGN_LOCKED_FILES } from '../src/core/ask/prompt.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json lives under $HOME/.worca-cc (the Ask slot, the Ask caps): HOME is a scratch dir too.
@@ -131,6 +131,25 @@ test('a real read: work/ and the project open, .env stays protected, versions/ a
     const toProj = join(scratch, 'to-app');
     symlinkSync(proj, toProj);
     assert.deepEqual(askFileRoots({ home, threadId: T, design: { workDir: work, projectDir: toProj } })[1], toProj, 'a link to an ordinary folder is kept');
+  }
+});
+
+test('a project typed in another spelling reads in a Design chat; one that is typed into the Worca home does not', RESPELLED, (t) => {
+  const home = worcaHome();
+  const work = join(home, 'design', ID, 'work');
+  t.after(() => rmSync(join(home, 'design'), { recursive: true, force: true }));
+  mkdirSync(work, { recursive: true });
+  const { disk, typed } = respelledTmpDir('worca-design-typed-');
+  mkdirSync(join(disk, '.worca-cc', 'store'), { recursive: true });
+  writeFileSync(join(disk, 'a.md'), 'project notes\n');
+  for (const { how, path } of typed) {
+    const env = { WORCA_ASK_ENGINE: 'codex', WORCA_ASK_DESIGN_ROOTS: JSON.stringify({ workDir: work, projectDir: path }) };
+    const { files } = defaultFileDeps({ threadId: T, env });
+    for (const dir of [path, disk]) assert.match(files.readFile({ path: join(dir, 'a.md') }).text, /project notes/, how);
+    const its = join(disk, '.worca-cc');
+    const design = { workDir: join(its, 'design', ID, 'work'), projectDir: join(path, '.worca-cc', 'store') };
+    assert.equal(askFileRoots({ home: its, threadId: T, design }).includes(design.projectDir), false, `${how}: the store of the home`);
+    assert.equal(askFileRoots({ home: its, threadId: T, design: { ...design, projectDir: path } }).includes(path), false, `${how}: a folder that holds the home`);
   }
 });
 

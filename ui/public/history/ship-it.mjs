@@ -12,6 +12,7 @@ import { HISTORY_PR_TIMEOUT_MS } from './history-cache.mjs';
 import { option } from '../page-util.mjs';
 import { failedTitle } from '../action-errors.mjs';
 import { RD_TERMINAL } from '../runs/step-model.mjs';
+import { setCtaContent } from '../run-page/pr-button.mjs';
 
 /** Single run: Into hides when it holds nothing (no base name, no branch pick, no remotes). */
 function paintShipItInto(modal) {
@@ -114,7 +115,7 @@ async function shipItAutoDraftOn() {
 
 export function createShipIt({ deps }) {
   const {
-    setCtaContent, setMdEditMode, histCanShip, loadHistoryView, historyDetailUrl, patchHistoryPr, confirmModal,
+    setMdEditMode, histCanShip, loadHistoryView, historyDetailUrl, patchHistoryPr, confirmModal,
     paintShipItTry, setMergePill, mergePillOwner, scheduleMergeRecheck, shipItBaseRecheck, hdShowsRun,
     openShipItWsModal, paintHdSavePreset, paintHdAfter, paintHdPr, paintHdHeaderMeta,
   } = deps;
@@ -156,7 +157,7 @@ export function createShipIt({ deps }) {
   // simply omits the fields (the server applies its defaults). The base-branch pick
   // needs only the chain, which a failed remote list still carries; without it the
   // plain source text stays and the POST omits baseBranch.
-  async function loadShipItRemotes(modal, record, gen, isClosed) {
+  async function loadShipItRemotes(modal, record, gen, isClosed, guard) {
     const box = modal.querySelector('.shipit-remotes');
     const pushSel = modal.querySelector('.shipit-push-remote');
     const baseSel = modal.querySelector('.shipit-base-remote');
@@ -164,9 +165,8 @@ export function createShipIt({ deps }) {
     const branchSel = modal.querySelector('.shipit-base-branch');
     box.hidden = true;
     modal._remotes = [];
-    pushSel.innerHTML = ''; baseSel.innerHTML = '';
+    guard.fill(() => { for (const sel of [pushSel, baseSel, branchSel]) sel.innerHTML = ''; });   // what the last run's dialog left
     branchWrap.hidden = true;
-    branchSel.innerHTML = '';
     setShipItRemotesDisabled(modal, true);
     modal.querySelector('#shipit-into-label').textContent = 'Into';   // a previous run's host suffix never carries over
     paintShipItInto(modal);                                            // nothing loaded yet: an empty Into hides
@@ -182,75 +182,80 @@ export function createShipIt({ deps }) {
     try {
       const { ok, data } = await jsonResult('GET', `/api/pr/remotes?${qs}`);
       if (gen !== shipItRemotesGen || isClosed()) return;              // stale: cancelled or re-opened since
-      if (modal._releaseRow && data && data.release) modal._releaseRow.setHint(data.release);   // Shaper s4
-      // The run's GitHub issue source: merging the PR closes it (the server adds the Closes line).
-      const issue = data && data.issue;
-      if (issue && typeof issue.slug === 'string' && Number.isInteger(issue.number)) {
-        closes.textContent = `Will close ${issue.slug}#${issue.number}`;
-        closes.hidden = false;
-      }
-      const remotes = ok && Array.isArray(data.remotes) ? data.remotes.filter((r) => r && r.name) : [];
-      modal._remotes = remotes;
-      const names =(list) => (Array.isArray(list) ? list.filter((b) => typeof b === 'string' && b) : []);
-      const chain = names(data.chain);
-      if (!remotes.length && !chain.length) return;
-      if (remotes.length) {
-        const d = data.defaults || {};
-        fillRemoteSelect(pushSel, remotes, d.pushRemote);
-        fillRemoteSelect(baseSel, remotes, d.baseRemote);
-      }
-      // Hidden still means "no remotes loaded" (the POST sends the remotes whenever it shows); one remote shows only
-      // the branch, so the remote fields inside it show from two up.
-      box.hidden = !remotes.length;
-      const many = remotes.length > 1;
-      modal.querySelector('.shipit-base-remote-field').hidden = !many;
-      modal.querySelector('.shipit-push-field').hidden = !many;
-      modal.querySelector('.shipit-into-row').dataset.cols = many ? '2' : '1';
-      // The base remote's branches come with the list (one per remote), so a switch
-      // of the base remote re-lists them without a fetch of its own.
-      const byRemote = data.branches && typeof data.branches === 'object' ? data.branches : {};
-      const paintBranches = () => fillShipItBaseSelect(branchSel, chain, box.hidden ? null : baseSel.value,
-        box.hidden ? [] : names(byRemote[baseSel.value]), data.defaultBase);
-      if (chain.length) {
-        paintBranches();
-        branchWrap.hidden = false;
-        modal.querySelector('.shipit-base').textContent = '';
-      }
-      paintShipItInto(modal);
-      const paintBaseCheck = () => modal._paintShipBase?.();   // the pick may name another base now
-      paintBaseCheck();
-      // Confirm may already have been pressed (okBtn disabled = POST in flight, sent
-      // without the fields): paint the list, but keep it locked until that POST settles.
-      setShipItRemotesDisabled(modal, modal.querySelector('.shipit-ok').disabled);
-      // Warn (never block) when the base gained commits on the remote since the run started.
-      const bs = data.baseStatus && typeof data.baseStatus === 'object' ? data.baseStatus : null;
-      const paintBaseWarn = () => {
-        if (!baseWarn) return;
-        // A base the base remote does not have (a run started from a local-only branch) cannot take a PR.
-        const pick = shipItChosenBase(modal, record);
-        if (!box.hidden && pick && Array.isArray(byRemote[baseSel.value]) && !byRemote[baseSel.value].includes(pick)) {
-          baseWarn.hidden = false;
-          baseWarn.textContent = `${pick} is not on ${baseSel.value}. Push it there first, or pick a base branch that is.`;
-          return;
-        }
-        const n = bs && Number(bs.movedSinceRun);
-        // Measured on bs.remote: a PR into another remote's copy of the same branch name says nothing.
-        const sameRemote = box.hidden || !baseSel.value || baseSel.value === (bs && bs.remote ? bs.remote : 'origin');
-        const on = !!(bs && n > 0 && bs.base && sameRemote && shipItChosenBase(modal, record) === bs.base);
-        baseWarn.hidden = !on;
-        baseWarn.textContent = on ? `${bs.remote || 'origin'}/${bs.base} has ${n} new commit${n === 1 ? '' : 's'} since this run started. The PR may need an update.` : '';
-      };
-      const paintHint = () => paintShipItRemotesHint(modal, remotes, record);
-      paintHint();
-      paintBaseWarn();
-      // Property assignment, not addEventListener: re-runs per open without stacking.
-      pushSel.onchange = paintHint;
-      const targetChanged = () => modal._shipTargetChanged?.();   // a draft written for the old target (openShipItModal)
-      baseSel.onchange = () => { if (chain.length) paintBranches(); paintHint(); paintBaseWarn(); paintBaseCheck(); targetChanged(); };
-      branchSel.onchange = () => { paintHint(); paintBaseWarn(); paintBaseCheck(); targetChanged(); };
+      guard.fill(() => paintShipItRemotes(modal, record, { ok, data }, { box, pushSel, baseSel, branchWrap, branchSel, closes, baseWarn }));
     } catch {
       /* remotes unavailable: block stays hidden, POST omits the fields */
     }
+  }
+
+  /** The remotes' answer, drawn: the picks and what hangs on them. */
+  function paintShipItRemotes(modal, record, { ok, data }, { box, pushSel, baseSel, branchWrap, branchSel, closes, baseWarn }) {
+    if (modal._releaseRow && data && data.release) modal._releaseRow.setHint(data.release);   // Shaper s4
+    // The run's GitHub issue source: merging the PR closes it (the server adds the Closes line).
+    const issue = data && data.issue;
+    if (issue && typeof issue.slug === 'string' && Number.isInteger(issue.number)) {
+      closes.textContent = `Will close ${issue.slug}#${issue.number}`;
+      closes.hidden = false;
+    }
+    const remotes = ok && Array.isArray(data.remotes) ? data.remotes.filter((r) => r && r.name) : [];
+    modal._remotes = remotes;
+    const names =(list) => (Array.isArray(list) ? list.filter((b) => typeof b === 'string' && b) : []);
+    const chain = names(data.chain);
+    if (!remotes.length && !chain.length) return;
+    if (remotes.length) {
+      const d = data.defaults || {};
+      fillRemoteSelect(pushSel, remotes, d.pushRemote);
+      fillRemoteSelect(baseSel, remotes, d.baseRemote);
+    }
+    // Hidden still means "no remotes loaded" (the POST sends the remotes whenever it shows); one remote shows only
+    // the branch, so the remote fields inside it show from two up.
+    box.hidden = !remotes.length;
+    const many = remotes.length > 1;
+    modal.querySelector('.shipit-base-remote-field').hidden = !many;
+    modal.querySelector('.shipit-push-field').hidden = !many;
+    modal.querySelector('.shipit-into-row').dataset.cols = many ? '2' : '1';
+    // The base remote's branches come with the list (one per remote), so a switch
+    // of the base remote re-lists them without a fetch of its own.
+    const byRemote = data.branches && typeof data.branches === 'object' ? data.branches : {};
+    const paintBranches = () => fillShipItBaseSelect(branchSel, chain, box.hidden ? null : baseSel.value,
+      box.hidden ? [] : names(byRemote[baseSel.value]), data.defaultBase);
+    if (chain.length) {
+      paintBranches();
+      branchWrap.hidden = false;
+      modal.querySelector('.shipit-base').textContent = '';
+    }
+    paintShipItInto(modal);
+    const paintBaseCheck = () => modal._paintShipBase?.();   // the pick may name another base now
+    paintBaseCheck();
+    // Confirm may already have been pressed (okBtn disabled = POST in flight, sent
+    // without the fields): paint the list, but keep it locked until that POST settles.
+    setShipItRemotesDisabled(modal, modal.querySelector('.shipit-ok').disabled);
+    // Warn (never block) when the base gained commits on the remote since the run started.
+    const bs = data.baseStatus && typeof data.baseStatus === 'object' ? data.baseStatus : null;
+    const paintBaseWarn = () => {
+      if (!baseWarn) return;
+      // A base the base remote does not have (a run started from a local-only branch) cannot take a PR.
+      const pick = shipItChosenBase(modal, record);
+      if (!box.hidden && pick && Array.isArray(byRemote[baseSel.value]) && !byRemote[baseSel.value].includes(pick)) {
+        baseWarn.hidden = false;
+        baseWarn.textContent = `${pick} is not on ${baseSel.value}. Push it there first, or pick a base branch that is.`;
+        return;
+      }
+      const n = bs && Number(bs.movedSinceRun);
+      // Measured on bs.remote: a PR into another remote's copy of the same branch name says nothing.
+      const sameRemote = box.hidden || !baseSel.value || baseSel.value === (bs && bs.remote ? bs.remote : 'origin');
+      const on = !!(bs && n > 0 && bs.base && sameRemote && shipItChosenBase(modal, record) === bs.base);
+      baseWarn.hidden = !on;
+      baseWarn.textContent = on ? `${bs.remote || 'origin'}/${bs.base} has ${n} new commit${n === 1 ? '' : 's'} since this run started. The PR may need an update.` : '';
+    };
+    const paintHint = () => paintShipItRemotesHint(modal, remotes, record);
+    paintHint();
+    paintBaseWarn();
+    // Property assignment, not addEventListener: re-runs per open without stacking.
+    pushSel.onchange = paintHint;
+    const targetChanged = () => modal._shipTargetChanged?.();   // a draft written for the old target (openShipItModal)
+    baseSel.onchange = () => { if (chain.length) paintBranches(); paintHint(); paintBaseWarn(); paintBaseCheck(); targetChanged(); };
+    branchSel.onchange = () => { paintHint(); paintBaseWarn(); paintBaseCheck(); targetChanged(); };
   }
 
   // The PR description block is one reused DOM node like the rest of the modal:
@@ -390,6 +395,7 @@ export function createShipIt({ deps }) {
     // The in-flight Generate request (null when idle). Stop and done() abort
     // it; its handler acts only while it is still THIS open's current request.
     let genCtl = null;
+    let genAsked = false;                             // the person pressed Generate for the draft in flight
     // The draft describes the diff against one target (base remote + base branch): the target of the request in
     // flight, and the last draft that landed with the target it was written for (null until one does).
     let genTarget = null;
@@ -414,7 +420,7 @@ export function createShipIt({ deps }) {
     const descErr = q('.shipit-desc-err');
     // A form: a backdrop click never closes it; Escape asks once the description or a pick changed (what the
     // remotes fetch fills in afterwards is not a change). Cancel closes at once.
-    const guard = guardModal(modal, { kind: 'form', close: done, busy: () => posting });
+    const guard = guardModal(modal, { kind: 'form', close: done, busy: () => posting, isDirty: () => guard.changed() || !!relRow?.added() });
     guard.opened();
     const onCancel = () => guard.cancel();
     const stopGenerate = () => {
@@ -434,7 +440,7 @@ export function createShipIt({ deps }) {
       if (genCtl) {
         if (target === genTarget) return;
         stopGenerate();
-        void generate({ auto: true });
+        void generate({ auto: true, asked: genAsked });
       } else if (draft && target !== draft.target && descInput.value === draft.text) {
         void generate({ auto: true });
       }
@@ -442,9 +448,9 @@ export function createShipIt({ deps }) {
     modal._shipTargetChanged = onTargetChange;
     // auto: the autoGeneratePrDescription setting's draft on open, and the re-draft for another target (onTargetChange).
     // It never asks to replace (the callers only start it over an empty description or the dialog's own unedited draft)
-    // and, while the user has done nothing, its text becomes the guard's baseline: a draft nobody touched is not a change
-    // for Escape to ask about.
-    const generate = async ({ auto = false } = {}) => {
+    // and its text becomes the guard's baseline: a draft nobody touched is not a change for Escape to ask about.
+    // asked: the person pressed Generate for this draft, so it is theirs, also when another target starts it again.
+    const generate = async ({ auto = false, asked = !auto } = {}) => {
       if (genCtl) return;
       if (!auto && descInput.value.trim()) {
         const replace = await confirmModal({
@@ -456,6 +462,7 @@ export function createShipIt({ deps }) {
       }
       const ctl = new AbortController();
       genCtl = ctl;
+      genAsked = asked;
       setShipItGenerating(modal, true);
       descErr.hidden = true; descErr.textContent = '';
       const payload = { projectDir: record.projectDir || null, projectKey: record.projectKey, id: record.id };
@@ -472,10 +479,10 @@ export function createShipIt({ deps }) {
         if (closed || genCtl !== ctl) return;          // stopped, closed or re-opened since
         if (!ok) throw new Error(refusalText(status, dd, 'GET'));   // a draft stores nothing
         if (typeof dd.body !== 'string' || !dd.body.trim()) throw new Error('the model returned no description');
-        descInput.value = dd.body;
+        const put = () => { descInput.value = dd.body; };
+        if (asked) put(); else guard.fill(put);
         draft = { text: descInput.value, target };       // read back: the textarea's own line endings
         if (!q('.shipit-desc-preview').hidden) setMdEditMode(descBox, true);   // repaint an open Preview
-        if (auto && !guard.touched) guard.markClean();
       } catch (e2) {
         if (closed || genCtl !== ctl) return;
         descErr.hidden = false;
@@ -564,21 +571,17 @@ export function createShipIt({ deps }) {
     okBtn.addEventListener('click', onOk);
     cancelBtn.addEventListener('click', onCancel);
     descBox.addEventListener('click', onDescClick);
-    // The remote and base-branch picks this fetch fills in are the starting point, not a change. Not once
-    // the user typed or pressed something meanwhile: re-baselining then would hide that edit.
     // Settings › Runs › Pull requests: draft the description once the base and forge picks are known. Not over words
     // the user typed meanwhile, and not for a dialog closed or re-opened since.
     const autoDraft = shipItAutoDraftOn();
-    loadShipItRemotes(modal, record, gen, () => closed).then(async () => {
+    loadShipItRemotes(modal, record, gen, () => closed, guard).then(async () => {
       if (closed) return;
-      if (!guard.touched) guard.markClean();
       if (!(await autoDraft) || closed || gen !== shipItRemotesGen || genCtl || descInput.value.trim()) return;
       void generate({ auto: true });
     });
     shipItWatchDefault(record.projectKey).then((on) => {
       if (!on || closed || watchTouched || gen !== shipItRemotesGen) return;
-      watchIn.checked = true;
-      if (!guard.touched) guard.markClean();             // the setting is the starting point, not a change
+      guard.fill(() => { watchIn.checked = true; });     // the setting is the starting point, not a change
     });
     paintShipItTry(modal, record, gen, () => closed);
     return true;

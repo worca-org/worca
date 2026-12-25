@@ -13,16 +13,15 @@ import { renderStatusDot } from '../status-dot.mjs';
 import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
 import { RUN_QUESTION_TYPE } from '../../../src/shared/run-question.mjs';
+import { PROPOSAL_CARD_TYPES } from '../../../src/shared/chat-card-types.mjs';
 import { SEQUENCE_VERB_DONE, sequenceVerbWord } from '../../../src/shared/run-sequence-words.mjs';
 import { oldShaperCard } from '../../../src/shared/old-shaper-card.mjs';
 import { cardAwaitsPerson } from '../../../src/shared/chat-run-start.mjs';
 
-/** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
- *  run proposal. These ask for something or stand for work: one colours its turn's tick and adds the card's status line. */
+/** Every card type is in one of these two lists, and a test fails for a new type in neither: a settings card is one by its
+ *  name (PROPOSAL_CARD_TYPES). A card with no type is a run proposal. These ask for something or stand for work: one colours its turn's tick and adds the card's status line. */
 export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, RUN_QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
-  'pull-request', 'run-stop', 'changes', 'metrics', 'policy', 'proxy', 'away', 'schedule',
-  'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment',
-  'sequence-stop', 'run-sequence']);
+  ...PROPOSAL_CARD_TYPES, 'pull-request', 'run-stop', 'changes', 'workflow', 'sequence-stop', 'run-sequence']);
 /** And these never show on a moment: receipts and file lists only show what happened; commands are too many to say
  *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track
  *  (the design-gate card, a start_design the engine gate held, belongs to the design it starts); the old Shaper's

@@ -12,6 +12,7 @@
 
 import { button, h, svg } from './dom.mjs';
 import { setRunButton, icon } from './icons.mjs';
+import { gitReasonLine } from '../../src/shared/error-text.mjs';
 import { stamp as formatWhen } from '../../src/shared/format.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
@@ -341,7 +342,6 @@ export function teamStateBadge(state) {
   const [text, cls] = TEAM_STATES[state] || TEAM_STATES.local;
   return { text, cls };
 }
-const firstLine = (s) => String(s || '').trim().split('\n').find(Boolean) || '';
 /** Local notes the team does not hold as they are: what "Share existing notes" offers. */
 export const seedableCount = (status) => (status?.counts?.local || 0) + (status?.counts?.held || 0);
 
@@ -408,11 +408,11 @@ export function renderTeamCard(status, { doc = globalThis.document, busy = false
   if (r.lastError) {
     const err = h(doc, 'div', 'mem-team-error');
     err.setAttribute('role', 'alert');
-    err.appendChild(h(doc, 'div', '', `Last push failed${r.lastErrorAt ? ` (${formatWhen(r.lastErrorAt)})` : ''}: ${firstLine(r.lastError)}`));
+    err.appendChild(h(doc, 'div', '', `Last push failed${r.lastErrorAt ? ` (${formatWhen(r.lastErrorAt)})` : ''}: ${gitReasonLine(r.lastError)}`));
     if (r.hint) err.appendChild(h(doc, 'div', 'mem-team-hint', `To fix: ${r.hint}`));
     card.appendChild(err);
   }
-  if (r.lastFetchError) card.appendChild(h(doc, 'div', 'mem-team-warn', `Could not fetch the team's notes: ${firstLine(r.lastFetchError)}; the last fetched ones stay in use.`));
+  if (r.lastFetchError) card.appendChild(h(doc, 'div', 'mem-team-warn', `Could not fetch the team's notes: ${gitReasonLine(r.lastFetchError)}; the last fetched ones stay in use.`));
   const order = ['shared', 'pending', 'deleting', 'local', 'held', 'blocked', 'team'];
   const counts = order.filter((s) => status.counts?.[s]).map((s) => `${status.counts[s]} ${teamStateBadge(s).text.toLowerCase()}`);
   card.appendChild(h(doc, 'div', 'mem-team-counts', counts.join(' · ') || 'No notes yet.'));
@@ -462,7 +462,7 @@ function teamStartRefusal(err) {
     case 'NO_GIT': return 'Team memory needs git on this machine: install git, then switch it on.';
     case 'FOLDER_PROJECT': return 'Team memory needs a git project: this is a Folder project.';
     case 'NO_ORIGIN': return 'Team memory needs an origin remote: the team\'s notes live on a branch there. Add one, then switch it on.';
-    default: return firstLine(err?.message) || 'Team memory cannot be switched on for this project.';
+    default: return gitReasonLine(err?.message) || 'Team memory cannot be switched on for this project.';
   }
 }
 function teamButton(doc, cls, label, name, busy) {
@@ -485,8 +485,8 @@ function teamStateDetail(n, load) {
       return n.shadows ? 'The team has a different note of this name; yours is the one loaded here until you compare them.' : 'On this machine only.';
     case 'held': return 'Differs from the team\'s version and held: none of its changes are shared until you keep yours or take the team\'s.';
     case 'blocked': return `Not shared: ${n.reason || 'the secret check flagged it'}. Edit the note so the check passes; it is shared then.`;
-    case 'pending': return n.error ? `Waiting to be pushed; the last push failed (${firstLine(n.error)}).` : 'Waiting to be pushed.';
-    case 'deleting': return `Being removed from the team${n.error ? `; the last push failed (${firstLine(n.error)})` : ''}.${n.local ? ' Your local copy stays here.' : ''}`;
+    case 'pending': return n.error ? `Waiting to be pushed; the last push failed (${gitReasonLine(n.error)}).` : 'Waiting to be pushed.';
+    case 'deleting': return `Being removed from the team${n.error ? `; the last push failed (${gitReasonLine(n.error)})` : ''}.${n.local ? ' Your local copy stays here.' : ''}`;
     case 'shared':
       if (n.behind && !n.team) return 'No longer on the team: the next sync removes this copy if a teammate deleted the note, or keeps it as a local note.';
       return n.behind ? 'The team has a newer version: it replaces this copy at the next sync.' : `On the team${by ? ` (${by})` : ''}; your copy follows the team's changes.`;
@@ -556,7 +556,7 @@ export function renderSeedReview(preview, { doc = globalThis.document } = {}) {
   const wrap = h(doc, 'div', 'mem-seed');
   const notes = Array.isArray(preview?.notes) ? preview.notes : [];
   wrap.appendChild(h(doc, 'small', `hint mem-seed-fetch${preview?.fetchError ? ' warn' : ''}`, preview?.fetchError
-    ? `Could not reach the team branch (${firstLine(preview.fetchError)}); compared with the copy fetched ${formatWhen(preview.fetchedAt) || 'earlier'}.`
+    ? `Could not reach the team branch (${gitReasonLine(preview.fetchError)}); compared with the copy fetched ${formatWhen(preview.fetchedAt) || 'earlier'}.`
     : `Compared with the team branch as fetched ${formatWhen(preview?.fetchedAt) || 'just now'}.`));
   // A note recorded BLOCKED (an edit the check blocked, the host's refusal) stays here whatever the team holds: listed
   // with its reason, never a decision — the commit refuses one. A note the check would block only now is a clash still

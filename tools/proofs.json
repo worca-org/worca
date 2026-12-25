@@ -18,6 +18,7 @@
   { "name": "schedules", "file": "tools/verify-schedules-cdp.mjs", "script": "verify:schedules", "ci": "runs + schedules", "checks": 36 },
   { "name": "schedules-line", "file": "tools/verify-schedules-line-cdp.mjs", "script": "verify:schedules-line", "ci": "runs + schedules", "checks": 83 },
   { "name": "scripts", "file": "tools/verify-scripts-cdp.mjs", "script": "verify:scripts", "ci": "composer + run-monitor + the rest", "checks": 13 },
+  { "name": "settings-links", "file": "tools/verify-settings-links-cdp.mjs", "script": "verify:settings-links", "ci": "composer + run-monitor + the rest", "checks": 66 },
   { "name": "setup-guide", "file": "tools/verify-setup-guide-cdp.mjs", "script": "verify:setup-guide", "ci": "composer + run-monitor + the rest", "checks": 142 },
   { "name": "theme", "file": "tools/verify-theme-cdp.mjs", "script": "verify:theme", "ci": "theme", "checks": 126 },
   { "name": "ticket-updates", "file": "tools/verify-ticket-updates-cdp.mjs", "script": "verify:ticket-updates", "ci": "composer + run-monitor + the rest", "checks": 67 },

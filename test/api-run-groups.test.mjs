@@ -4,10 +4,12 @@ import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { app, runs } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome, PROJECT;
 

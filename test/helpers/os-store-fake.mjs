@@ -11,10 +11,19 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { writeJsonAtomic } from '../../src/core/json-atomic.mjs';
+import { STORE_TIMEOUT_MS } from '../../src/core/secrets/os-store.mjs';
+import { loadBudget } from './load-budget.mjs';
 
 export const FAKE_STATES = ['available', 'unavailable', 'locked', 'item-missing', 'different-key', 'never-answers'];
 
 export const FAIL_PROBE_MODES = ['set-locked', 'set-denied', 'timeout', 'wrong-value', 'missing', 'delete-failed'];
+
+/** The environment of a run whose store hangs: a short store time limit, because the run waits it out. A run whose store
+ *  answers keeps the product's own: at a start it covers the whole migration, which takes longer than this on a busy machine. */
+export const HUNG_STORE = Object.freeze({ WORCA_TEST_STORE_TIMEOUT_MS: '300' });
+
+/** How long such a run may take: more on a busy machine, never as long as the product's own store limit. */
+export const hungBudget = (ms) => Math.min(loadBudget(ms), STORE_TIMEOUT_MS - 1000);
 
 const OTHER_KEY = Buffer.alloc(32, 0x5a);
 const READ_BACK_KEY = Buffer.alloc(32, 0x6b);

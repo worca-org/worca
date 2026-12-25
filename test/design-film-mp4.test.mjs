@@ -222,6 +222,7 @@ test('the render fails with the child\'s own words, or its last stderr line, and
   };
   assert.equal((await fail((c) => { c.out('{"type":"error","message":"film did not become ready"}\n'); c.exit(1); })).message, 'film did not become ready');
   assert.equal((await fail((c) => { c.stderr.write('first\nlast words\n'); c.exit(1); })).message, 'last words');
+  assert.equal((await fail((c) => { c.stderr.write("node:internal:1\n    throw err;\n    ^\n\nError: Cannot find module '/job/x.mjs'\n    at a (node:internal:1:1) {\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v24.1.0\n"); c.exit(1); })).message, "Error: Cannot find module '/job/x.mjs'");
   assert.equal((await fail((c) => { c.exit(3); })).message, 'exit 3');
   assert.equal((await fail((c) => { c.out('{"type":"progress","done":300,"total":300}\n'); c.exit(0); })).message, 'the render ended without a video');
   const { spawned, spawnImpl } = fakeSpawn();

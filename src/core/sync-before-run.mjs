@@ -1,7 +1,6 @@
 // src/core/sync-before-run.mjs
 // Sync before run (plan §4.3, §0.2 C9, D2, D14): the per-member opts.sync a run start hands createOrchestratorFor, and the
-// interactive start's precheck that asks the person once about a diverged base or a failed fetch. Moved unchanged out of
-// ui/server.mjs, which imports and re-exports both.
+// interactive start's precheck that asks the person once about a diverged base or a failed fetch.
 import path from 'node:path';
 import { effectiveSyncSettings } from './project-sync.mjs';
 import { mapWithCap, fanoutCap } from './fanout.mjs';

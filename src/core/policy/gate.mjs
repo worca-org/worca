@@ -7,7 +7,7 @@
 // there to click (an unattended run).
 
 import { pipelineCostLimitUsd, totalCostLimitUsd, costLimitResetPeriod, readSettings } from '../settings.mjs';
-import { totalWindowSpendUsd, costWindowStart } from '../cost-budget.mjs';
+import { totalWindowSpendUsd, costWindowStart, overCapText } from '../cost-budget.mjs';
 import { projectKey } from '../store.mjs';
 import { resolveProjectPolicy, resolveWorkspacePolicy } from './sync.mjs';
 import { fieldsForRun, effectiveCap } from './effective.mjs';
@@ -38,7 +38,6 @@ export async function teamCapsForTarget({ projectDir = null, workspaceId = null 
   };
 }
 
-const usd = (n) => Number(n).toFixed(2);
 /** A person (identity.mjs actor) worth recording: not empty, not 'local'. */
 const personOf = (by) => (typeof by === 'string' && by.trim() && by !== 'local' ? by.trim() : null);
 
@@ -66,7 +65,7 @@ export async function checkTeamTotalGate(target, { pastTeamCap = false, reason =
     const ack = setTotalAck(ackKey, policy.home, windowStartMs, { reason: clean, ...(personOf(by) ? { by: personOf(by) } : {}) });
     return { blocked: false, caps, ack };
   }
-  return { blocked: true, caps, code: 'team_total', error: `team total cap reached ($${usd(spent)} >= $${usd(total.cap)} this ${w}, ${policy.home})`, policy: detail };
+  return { blocked: true, caps, code: 'team_total', error: `team total cap reached (${overCapText(spent, total.cap)} this ${w}, ${policy.home})`, policy: detail };
 }
 
 /**
@@ -92,5 +91,5 @@ export function checkTeamPipelineGate(caps, { pipelineId, spentSoFar = 0, pastTe
     // `fresh`: this request armed the override (the caller audits who and why).
     return { blocked: false, overridden: true, fresh: true, reason: clean || null };
   }
-  return { blocked: true, code: 'team_pipeline', error: `team cost cap reached ($${usd(spentSoFar)} >= $${usd(team.value)}, ${policy.home})`, policy: detail };
+  return { blocked: true, code: 'team_pipeline', error: `team cost cap reached (${overCapText(spentSoFar, team.value)}, ${policy.home})`, policy: detail };
 }

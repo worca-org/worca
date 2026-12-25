@@ -15,12 +15,16 @@ import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+import { isObj } from '../shared/is.mjs';
 import { readMcpFile, mcpjsonApproval } from './run-context.mjs';
 import { worcaHome } from './projects.mjs';
+import { realOnDisk } from './fs-scope.mjs';
 import { appendGitExclude, gitExcludeFile, projectFileOwned } from './engines/project-files.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { inRealFolder } from './real-folder.mjs';
 import { writeFileAtomic, writeJsonAtomic } from './fs-atomic.mjs';
+import { readJsonFileSync } from './json-file.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { SYNC_GIT_LIMIT, gitAvailable, gitMissingError } from './git-available.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
@@ -60,7 +64,7 @@ export function localSettingsTracked(projectDir) {
 }
 
 /** Keep `.claude/settings.local.json` out of git through the repository's own `info/exclude`, unless git already
- *  ignores it. Best-effort: outside a repository there is nothing to do, and a link that leads out of it is left alone. */
+ *  ignores it. Best-effort: outside a repository there is nothing to do, and without the line the approval stands all the same. */
 function keepOutOfGit(projectDir) {
   if (!gitAvailable()) return;
   const exclude = gitExcludeFile(projectDir);
@@ -133,6 +137,8 @@ async function readAgyRepoMcp(dir) {
 // Approve records a fingerprint of each entry in worca's own store, outside every repository, keyed by project.
 
 const AGY_PINS_FILE = 'agy-mcp-approvals.json';
+const agyPinsFile = () => join(worcaHome(), AGY_PINS_FILE);
+const AGY_PINS = { holds: (v) => isObj(v.projects ?? {}) };
 
 /** A stable fingerprint of one server entry: sha256 over its JSON with keys sorted at every level. */
 export function agyEntryFingerprint(entry) {
@@ -141,30 +147,28 @@ export function agyEntryFingerprint(entry) {
   return `sha256:${createHash('sha256').update(JSON.stringify(canon(entry ?? null))).digest('hex')}`;
 }
 
-function pinsKey(projectDir) {
-  try { return realpathSync(projectDir); } catch { return resolve(projectDir); }
+/** The keys the approvals of `projectDir` can be under. The last one is the key they are written with: the folder as it stands
+ *  on the disk, because a run started in a terminal has it so, whatever way the project was typed. An older Worca kept the
+ *  letter case and the accents that were typed. */
+function pinsKeys(projectDir) {
+  let typed;
+  try { typed = realpathSync(projectDir); } catch { typed = resolve(projectDir); }
+  return [typed, realOnDisk(projectDir)];
 }
 
-function readAllPins() {
-  try {
-    const doc = JSON.parse(readFileSync(join(worcaHome(), AGY_PINS_FILE), 'utf8'));
-    return doc && typeof doc === 'object' && !Array.isArray(doc) && doc.projects && typeof doc.projects === 'object' ? doc : { projects: {} };
-  } catch { return { projects: {} }; }
+/** The fingerprints approved for `projectDir`, `{ [name]: fingerprint }` per key they are under. */
+function agyPinsOf(projectDir, { projects } = readJsonFileSync(agyPinsFile(), {}, { accept: 'record' })) {
+  return (projectDir ? pinsKeys(projectDir) : []).map((key) => projects?.[key]).filter(isObj);
 }
 
-/** The pinned fingerprints approved for `projectDir`: `{ [name]: fingerprint }`. */
-function agyPinsOf(projectDir) {
-  const pins = projectDir ? readAllPins().projects[pinsKey(projectDir)] : null;
-  return pins && typeof pins === 'object' && !Array.isArray(pins) ? pins : {};
-}
-
+/** What was approved for these names before no longer counts, whichever key it is under. */
 function pinAgyServers(projectDir, entries, names) {
-  const doc = readAllPins();
-  const key = pinsKey(projectDir);
-  const pins = { ...(doc.projects[key] && typeof doc.projects[key] === 'object' ? doc.projects[key] : {}) };
+  const doc = readJsonToChange(agyPinsFile(), AGY_PINS);
+  for (const pins of agyPinsOf(projectDir, doc)) for (const n of names) delete pins[n];
+  const key = pinsKeys(projectDir).at(-1);
+  const pins = isObj(doc.projects?.[key]) ? { ...doc.projects[key] } : {};
   for (const n of names) pins[n] = agyEntryFingerprint(entries[n]);
-  doc.projects[key] = pins;
-  writeJsonAtomic(join(worcaHome(), AGY_PINS_FILE), doc, { mode: 0o600 });
+  writeJsonAtomic(agyPinsFile(), { ...doc, projects: { ...doc.projects, [key]: pins } }, { mode: 0o600 });
 }
 
 /**
@@ -177,8 +181,9 @@ async function agyVerdict(projectDir, entries, { homeDir = homedir(), git = true
   const pins = agyPinsOf(projectDir);
   return (name) => {
     if (claude(name) === 'disabled') return 'disabled';
-    if (!Object.hasOwn(pins, name)) return 'unapproved';
-    return pins[name] === agyEntryFingerprint(entries?.[name]) ? 'approved' : 'changed';
+    const approved = pins.filter((p) => Object.hasOwn(p, name)).map((p) => p[name]);
+    if (!approved.length) return 'unapproved';
+    return approved.includes(agyEntryFingerprint(entries?.[name])) ? 'approved' : 'changed';
   };
 }
 
@@ -352,6 +357,7 @@ export async function approveCommittedMcp(projectDir, names) {
   if (mcpNames.length && localSettingsTracked(projectDir)) {
     throw cerr('This repository tracks .claude/settings.local.json, so an approval there does not count. Approve the servers in ~/.claude/settings.json instead.', 'LOCAL_TRACKED');
   }
+  if (agyNames.length) readJsonToChange(agyPinsFile(), AGY_PINS);   // both files are written, or neither
   // Antigravity: pin the exact entry each name has now, in worca's store (never the repository's files).
   if (!mcpNames.length) { pinAgyServers(projectDir, agy.entries, agyNames); return; }
   const { real, base } = await localSettingsPlace(projectDir);

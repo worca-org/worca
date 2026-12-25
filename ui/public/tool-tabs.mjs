@@ -38,7 +38,7 @@ export function cleanScope(s) {
 }
 
 /**
- * The view for a page context (app.js toolPageContext): the project whose tabs show, the run or chat whose tabs show
+ * The view for a page context (chat/page-context.mjs toolPageContext): the project whose tabs show, the run or chat whose tabs show
  * beside them, and `blocked` (why no new tab opens here). null: a page about none of them (the panel keeps the last view).
  */
 export function viewOf(ctx = {}) {

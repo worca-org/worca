@@ -1,8 +1,8 @@
 // ui/public/source-pane.mjs
 // Declarative New-Pipeline pane for plugin task sources (spec §7.4). Pure DOM
-// construction: `call(op, args)` — injected by app.js, wrapping
+// construction: `call(op, args)` — injected by new-run/task-source.mjs, wrapping
 // POST /api/sources/call — is the ONLY I/O. Testable under jsdom with a fake
-// `call` and injected timers; app.js owns mounting + submit.
+// `call` and injected timers; new-run/ owns mounting + submit.
 
 import { h } from './dom.mjs';
 
@@ -19,7 +19,7 @@ export function debounce(fn, ms, timers = {}) {
 }
 
 // A task body is markdown (sources.mjs writes it under `# title` into the prompt).
-// `renderMarkdown(text)` — injected by app.js, the page's sanitized pipeline — returns
+// `renderMarkdown(text)` — handed in, the page's sanitized pipeline — returns
 // { kind: 'md', frag } or { kind: 'plain' }; without it, or before it is ready, the
 // body is a verbatim <pre>.
 function taskBody(doc, text, renderMarkdown) {

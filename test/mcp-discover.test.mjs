@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'nod
 import { join, dirname } from 'node:path';
 import { discoverMcpConfigs, discoverySources, classifyValue, homeConfigsAllowed } from '../src/core/mcp/discover.mjs';
 import { discoveryView } from '../src/core/ask/mcp-import.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const SECRET = 'sk-live-123';
 const put = (p, text) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
@@ -248,6 +248,15 @@ test('a project pinned through a symlink still finds its Claude Code local-scope
     const out = await discoverMcpConfigs({ home: f.home, platform: 'darwin', env: {}, projects: [{ key: 'shop-0000abcd', path: link }] });
     assert.deepEqual(out.servers.filter((s) => s.scope === 'local').map((s) => s.id), ['claude-code:local@shop-0000abcd:shop-db']);
   } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test('a project typed in another spelling still finds its Claude Code local-scope entry', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-mcp-typed-');
+  for (const { how, path } of typed) for (const [row, dir] of [[disk, path], [disk.normalize('NFC'), path]]) {
+    put(join(disk, '.claude.json'), JSON.stringify({ projects: { [row]: { mcpServers: { db: { command: 'pg-mcp' } } } } }));
+    const out = await discoverMcpConfigs({ home: disk, platform: 'darwin', env: {}, projects: [{ key: 'shop-0000abcd', path: dir }] });
+    assert.deepEqual(out.servers.filter((s) => s.scope === 'local').map((s) => s.name), ['db'], how);
+  }
 });
 
 test('a URL login inside a longer value (not a whole URL, not NAME=value) is still a secret', () => {

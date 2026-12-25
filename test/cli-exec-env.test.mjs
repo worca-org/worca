@@ -10,7 +10,7 @@ import { cmdExecEnv } from '../src/cli/exec-env.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readProjectExecEnv } from '../src/core/config.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const scratch = tmpDir('worca-cli-execenv-'); after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -51,6 +51,14 @@ test('spec --set stores the normalized spec; show prints it, as text and as JSON
   r = await run(['spec', '--project', KEY, '--json']);
   assert.equal(JSON.parse(r.out[0]).tools[0].name, 'node');
   assert.deepEqual(JSON.parse(r.out[0]), readProjectExecEnv(KEY).spec);
+});
+test('a directory typed in another spelling than the registered one is not that project: its runs would not get the spec', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cli-execenv-typed-');
+  await addProject({ name: 'cli-execenv-typed', path: disk });
+  for (const { how, path } of typed) {
+    assert.deepEqual((await run(['spec', '--project', path, '--set', specFile])).errs, [`${path} is not a registered project (see: worca list)`], how);
+  }
+  assert.equal(readProjectExecEnv(projectKey(disk)).spec, null);
 });
 test('specs lists every project with a spec, with it (what `worca container build` reads inside the hardened box)', async () => {
   const r = await run(['specs', '--json']);

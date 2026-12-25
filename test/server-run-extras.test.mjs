@@ -2,7 +2,6 @@
 // an empty file arrives as 0 bytes, a write that fails refuses the start or the schedule and names the file.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs, { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -23,7 +22,7 @@ const started = [];
 before(async () => {
   mod = await import('../ui/server.mjs');
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   dir = gitDir('server-run-extras');
 });
 after(async () => {

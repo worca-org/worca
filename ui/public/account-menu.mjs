@@ -8,6 +8,7 @@ import { bareReason, lostAnswer } from './action-errors.mjs';
 import { freeDailyRow } from './openrouter-free-view.mjs';
 import { button, h, svg } from './dom.mjs';
 import { ICONS, iconSvg } from './icons.mjs';
+import { stopAfter } from '../../src/shared/text.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -72,11 +73,12 @@ export function renderSpendCard(budget, { doc = globalThis.document, fmt = DEFAU
     const limit = hasLimit(b);
     const saved = limit ? null : windowSaved(b);
     const title = `Spend ${spendPeriod(b)}`;
+    const resets = fmtResetAt(b.windowEndMs);
     card.setAttribute('aria-label', title);
     card.dataset.spend = ring ? (ring.tone || 'ok') : 'none';
     card.title = `Estimated spend this ${periodWord(b)}: ${fmt.usd4(b.windowSpendUsd)}` +
       (limit ? ` of ${fmt.usd(b.totalLimitUsd)}` : '') +
-      ` · resets ${fmtResetAt(b.windowEndMs)}. Claude Code client-side estimate (total_cost_usd), not authoritative billing` +
+      ` · resets ${resets}${stopAfter(resets)} Claude Code client-side estimate (total_cost_usd), not authoritative billing` +
       (saved != null ? `. Saved this ${periodWord(b)}: ${signedUsd(fmt, saved)} (${SAVED_NOTE})` : '');
     const head = h(doc, 'div', 'mc-head');
     if (ring) head.appendChild(ringSvg(doc, 'mini-ring', 20, MINI_R, ring.ratio));
@@ -98,7 +100,7 @@ export function renderSpendCard(budget, { doc = globalThis.document, fmt = DEFAU
       if (saved != null) row('Saved', signedUsd(fmt, saved), saved >= 0 ? 'pos' : '');
     }
     card.appendChild(dl);
-    if (b.blocked) card.appendChild(h(doc, 'p', 'mc-note', `New runs are blocked until ${fmtResetAt(b.windowEndMs)}.`));
+    if (b.blocked) card.appendChild(h(doc, 'p', 'mc-note', `New runs are blocked until ${resets}${stopAfter(resets)}`));
   }
   if (fr) {
     const btn = button(doc, null, { cls: 'mi menu-item mc-free', title: fr.title,

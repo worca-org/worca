@@ -9,15 +9,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { forgetDeletedCheckouts } from '../checkout.mjs';
-import { createDetachedWorktree, removeWorktree, listLocalBranches, worktreeAdd } from '../worktree.mjs';
-import { forgetGoneWorktrees, worktreePathForBranch } from '../worktree-registry.mjs';
+import { createDetachedWorktree, removeWorktree, listLocalBranches, runGitCapture, worktreeAdd } from '../worktree.mjs';
+import { forgetGoneWorktrees, holderText, worktreePathForBranch } from '../worktree-registry.mjs';
 import { isSafeBranchName } from '../git-sync.mjs';
 import { branchWorktreeRoot } from './paths.mjs';
+import { sameDir } from './same-dir.mjs';
 import * as store from './store.mjs';
-import { gitAvailable, gitMissingError, GIT_MISSING } from '../git-available.mjs';
+import { gitAvailable, gitMissingError, unseenIn, GIT_MISSING } from '../git-available.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
 import { redactHead } from '../ask/redact.mjs';
 
@@ -41,7 +42,7 @@ const run = async (cmd, args, o = {}) => {
   if (!gitAvailable()) throw gitMissingError();
   return execFileP(cmd, args, { ...o, env: await guardedGitEnv(args[0] === '-C' ? args[1] : o.cwd, { env: o.env || process.env }) });
 };
-const detachedWarning = (branch, holder) => `Branch "${branch}" is checked out ${holder ? `in ${holder}` : 'elsewhere'}, so this folder is a detached copy of its latest commit. Commits made here are not on the branch.`;
+const detachedWarning = (branch, holder) => `Branch "${branch}" is checked out ${holder ? `in ${holderText(holder)}` : 'elsewhere'}, so this folder is a detached copy of its latest commit. Commits made here are not on the branch.`;
 
 /**
  * Attach the existing branch as-is: `git worktree add -- <dir> <branch>`. createWorktree is not used
@@ -73,7 +74,7 @@ export async function openBranchWorktree({ projectKey, projectDir, branch, by = 
   // One of these folders deleted by hand, or a run's checkout: git still counts it, and the branch would open detached.
   await forgetGoneWorktrees(projectDir, { dir });
   await forgetDeletedCheckouts({ projectDir, branch });
-  const holder = await worktreePathForBranch(projectDir, branch);
+  const holder = await worktreePathForBranch(projectDir, branch).catch(() => null);   // git did not say: `worktree add` refuses it itself
   const detached = !!holder;
   try {
     if (holder) await createDetachedWorktree({ projectDir, worktreeDir: dir, ref: branch });
@@ -108,6 +109,13 @@ export function removeBranchWorktree(dir, opts) {
   return run;
 }
 
+/** Work that git's own check before a removal does not see: new files, where the person's or the repository's settings hide
+ *  them, and what git may not look at. It would forget the checkout then, and find that it cannot delete that. */
+async function mayHoldWork(dir) {
+  const st = await runGitCapture(dir, ['status', '--porcelain', '--untracked-files=normal']);
+  return !!st.stdout.trim() || !!unseenIn(st).unseen;
+}
+
 async function removeNow(dir, { force = false, projectDirOf, isBusy = () => false }) {
   const row = store.getBranchWorktree(dir);
   if (!row) return { removed: false, reason: 'unknown' };
@@ -115,7 +123,8 @@ async function removeNow(dir, { force = false, projectDirOf, isBusy = () => fals
   if (row.detached && !force && (await hasUnreachedCommits(dir))) return { removed: false, reason: 'unpushed-commits' };
   const projectDir = await projectDirOf(row.projectKey);
   if (!projectDir) return { removed: false, reason: 'no-project' };
-  if (resolve(dir) === resolve(projectDir)) return { removed: false, reason: 'project-dir' };   // the person's own checkout: never
+  if (sameDir(dir, projectDir)) return { removed: false, reason: 'project-dir' };   // the person's own checkout: never
+  if (!force && (await mayHoldWork(dir))) return { removed: false, reason: 'dirty' };
   if (isBusy()) return { removed: false, reason: 'in-use' };
   const r = await removeWorktree({ projectDir, worktreeDir: dir, force });   // no `branch:` — the branch is the person's
   if (existsSync(dir)) return { removed: false, reason: r.ok ? 'busy' : 'dirty' };

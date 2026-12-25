@@ -11,6 +11,7 @@ import { guardModal } from '../modal-guard.mjs';
 import { baseCheckModel, newerBaseCheck } from '../base-check.mjs';
 import { crossRepoHint, fillRemoteSelect, fillShipItBaseSelect, shipItWatchDefault } from './ship-it.mjs';
 import { histWsMembers, histWsShippable, prLive, prStateOf, wsMemberNote, wsRollupPr } from './pr-eligible.mjs';
+import { paintPrCta, setCtaContent } from '../run-page/pr-button.mjs';
 
 function paintShipItRepoBase(row, rec) {
   row.baseNote.hidden = !(rec && rec.status === 'conflicts');
@@ -187,7 +188,7 @@ const shipMemberOf = (mb) => { const pr = mb.model && mb.model.pr;
 export function createShipItGroup({ deps }) {
   const {
     state, hdShowsRun, baseCheckReady, paintHdBase, baseCheckStale, baseAutoCheck, patchHistoryPr, setShipItLabel,
-    resetShipItDesc, loadRunGroups, paintGroupPageNow, setCtaContent, paintPrCta, paintWsMergePills,
+    resetShipItDesc, loadRunGroups, paintGroupPageNow, paintWsMergePills, historyRowsEdited,
   } = deps;
 
   /** Ship it's base lines describe the branch now: when a check it shows may be out of date (baseCheckStale), the
@@ -204,7 +205,7 @@ export function createShipItGroup({ deps }) {
   }
 
   // The single-repo loadShipItRemotes, per member row (GET /api/pr/remotes … &memberKey=).
-  async function loadShipItRowRemotes(record, row, gen, isClosed) {
+  async function loadShipItRowRemotes(record, row, gen, isClosed, guard) {
     const qs = new URLSearchParams({ id: record.id, memberKey: row.member.memberKey });
     if (record.projectKey) qs.set('projectKey', record.projectKey);
     const { ok, data } = await jsonResult('GET', `/api/pr/remotes?${qs}`);
@@ -215,14 +216,13 @@ export function createShipItGroup({ deps }) {
     row.remotes = remotes;
     if (remotes.length) {
       const d = data.defaults || {};
-      fillRemoteSelect(row.pushSel, remotes, d.pushRemote);
-      fillRemoteSelect(row.baseSel, remotes, d.baseRemote);
+      guard.fill(() => { fillRemoteSelect(row.pushSel, remotes, d.pushRemote); fillRemoteSelect(row.baseSel, remotes, d.baseRemote); });
       row.remotesBox.hidden = false;
     }
     const byRemote = data.branches && typeof data.branches === 'object' ? data.branches : {};
     const paintBranches = () => fillShipItBaseSelect(row.branchSel, chain, row.remotesBox.hidden ? null : row.baseSel.value,
       row.remotesBox.hidden ? [] : names(byRemote[row.baseSel.value]), data.defaultBase);
-    if (chain.length) { paintBranches(); row.branchWrap.hidden = false; row.baseLabel.textContent = ''; }
+    if (chain.length) { guard.fill(paintBranches); row.branchWrap.hidden = false; row.baseLabel.textContent = ''; }
     const paintHint = () => { row.hint.textContent = crossRepoHint(row.remotes, row.pushSel.value, row.baseSel.value, row.member.branch, shipItRowBase(row)); };
     paintHint();
     row.pushSel.onchange = paintHint;
@@ -318,7 +318,7 @@ export function createShipItGroup({ deps }) {
     }
     const guard = guardModal(modal, { kind: 'form', close: () => done(false), busy: () => posting });
     guard.opened();
-    shipItWatchDefault(view.projectKey).then((on) => { if (on && !closed && !watchTouched) { watchIn.checked = true; if (!guard.touched) guard.markClean(); } });
+    shipItWatchDefault(view.projectKey).then((on) => { if (on && !closed && !watchTouched) guard.fill(() => { watchIn.checked = true; }); });
     const onCancel = () => guard.cancel();
     const onOk = async () => {
       const mode = ctl.mode();
@@ -518,8 +518,7 @@ export function createShipItGroup({ deps }) {
     // s4: one switch for every PR in the batch: on only when every listed repository's project has the setting on.
     Promise.all(rows.map((r) => shipItWatchDefault(r.member.memberKey))).then((ons) => {
       if (!ons.length || !ons.every(Boolean) || closed || watchTouched || gen !== deps.shipIt.shipItRemotesGen) return;
-      watchIn.checked = true;
-      if (!guard.touched) guard.markClean();
+      guard.fill(() => { watchIn.checked = true; });
     });
     const onCancel = () => guard.cancel();
 
@@ -544,10 +543,11 @@ export function createShipItGroup({ deps }) {
           const dd = await jsonFetch('POST', '/api/pr', { ...shipItRowPayload(record, r, link), ...(watch ? { watch: true } : {}) });
           const pr = { state: 'OPEN', url: dd.url || '#', number: null };
           r.member.pr = pr;
+          historyRowsEdited();
           r.done = true;
           r.failed = false;
           r.mergeable = dd.mergeable || null;
-          r.pick.checked = false;
+          guard.fill(() => { r.pick.checked = false; r.el.dataset.dirtyIgnore = ''; });   // sent: nothing of this row is left to lose
           opened.push(r);
           if (!shipped) shipped = { opened: true, ...(dd.url ? { url: dd.url } : {}) };
           if (!closed) setShipItRowOpened(r, pr);
@@ -581,11 +581,11 @@ export function createShipItGroup({ deps }) {
       if (note) msgs.push(note);
       cardAlert(card, { title: lost ? 'It may not have been shipped' : 'Not shipped', detail: msgs.join(' ') });
       paintOk();
-      guard.markClean();                                 // the rows left are the retry, not unsaved edits
+      if (!failedRows.length) guard.markClean();         // only the note keeps it open: nothing waits for a retry
     };
     okBtn.addEventListener('click', onOk);
     q('.shipit-cancel').addEventListener('click', onCancel);
-    for (const r of rows) if (r.pick) loadShipItRowRemotes(record, r, gen, () => closed);
+    for (const r of rows) if (r.pick) loadShipItRowRemotes(record, r, gen, () => closed, guard);
     return true;
   }
 

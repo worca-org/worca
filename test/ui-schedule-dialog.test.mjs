@@ -694,6 +694,75 @@ test('the modal guard: the backdrop never closes; Escape closes while untouched;
       assert.equal($('#schedule-dialog'), null);
       assert.equal(doc.activeElement, doc.getElementById('opener'));
     } },
+    { name: 'a task typed and taken back is no change, whenever the list of runs came', run: async () => {
+      for (const early of [true, false]) {
+        const list = deferred();
+        const { doc, window, $, $$, done } = await openNew({ loadOptions: () => list.promise });
+        press(window, $('.sx-ns-chip[data-preset="after"]'));
+        await tick();
+        if (!early) { list.resolve(OPTIONS); await tick(2); }
+        setVal(window, $('#sx-ns-task'), 'Something else');
+        if (early) { list.resolve(OPTIONS); await tick(2); }
+        assert.equal($$('.sx-ns-opt').length, OPTIONS.length, 'the list is there');
+        pressEscape(window);
+        assert.ok(discardPrompt(doc), 'changed');
+        keepEditing(doc);
+        await tick();
+        setVal(window, $('#sx-ns-task'), 'Fix the flaky test');
+        press(window, $('.sx-ns-chip[data-preset="once"]'));
+        pressEscape(window);
+        assert.equal(discardPrompt(doc), null);
+        assert.equal(await done, null);
+      }
+    } },
+    { name: 'a look at the time zone, by Change and Done, is no change', run: async () => {
+      const { doc, window, $, done } = await openNew();
+      for (const hidden of [false, true]) { press(window, $('.sx-ns-tz-change')); assert.equal($('#sx-ns-tz').hidden, hidden); }
+      pressEscape(window);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(await done, null);
+    } },
+    { name: 'a look at After a run, whose list came while Once was picked, is no change', run: async () => {
+      const list = deferred();
+      const { doc, window, $, $$, done } = await openNew({ loadOptions: () => list.promise });
+      const kind = (preset) => press(window, $(`.sx-ns-chip[data-preset="${preset}"]`));
+      kind('after'); await tick();
+      kind('once');
+      list.resolve(OPTIONS); await tick(2);
+      kind('after');
+      assert.equal($$('.sx-ns-opt').length, OPTIONS.length);
+      kind('once');
+      pressEscape(window);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(await done, null);
+    } },
+    { name: 'a look at "More than once a day" that ends at Once again is no change; one that stays is', run: async () => {
+      const { doc, window, $, done } = await openNew();
+      const kind = (preset) => press(window, $(`.sx-ns-chip[data-preset="${preset}"]`));
+      kind('daily');
+      press(window, [...doc.querySelectorAll('button')].find((b) => b.textContent === 'More than once a day'));
+      pressEscape(window);
+      assert.ok(discardPrompt(doc));
+      keepEditing(doc);
+      kind('once');
+      pressEscape(window);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(await done, null);
+    } },
+    { name: '"Once a day" over a schedule with several times drops them: it asks', run: async () => {
+      const times = { freq: 'daily', interval: 1, times: ['09:00', '13:00', '17:00'], tz: TZ, anchor: '2026-12-01', end: { type: 'never' } };
+      const { doc, window, $, done, mod } = await open({ mode: 'edit', task: 'Nightly lint', targetLabel: 'acme',
+        initial: { rule: times, overlap: 'skip', maxFailures: 3, ifMissed: 'run', graceMin: 60 }, submit: async () => ({ ok: true }) });
+      const more = [...doc.querySelectorAll('button')].find((b) => b.textContent === 'Once a day');
+      press(window, more);
+      assert.equal(bold(doc), 'every day at 09:00');
+      pressEscape(window);
+      assert.ok(discardPrompt(doc));
+      keepEditing(doc);
+      assert.ok($('#schedule-dialog'));
+      mod.closeScheduleDialog();
+      assert.equal(await done, null);
+    } },
     { name: 'Close closes at once after a change', run: async () => {
       const { doc, window, $, done } = await openNew();
       setVal(window, $('#sx-ns-task'), 'Something else');

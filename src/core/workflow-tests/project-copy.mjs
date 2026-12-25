@@ -24,6 +24,7 @@ import { readRegularBytes, readRegularText } from '../regular-file.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { testError, PIN_MAX_CHANGES } from './store.mjs';
 import { lfsText, submodulesText, START_GONE_TEXT, CHANGES_TOO_BIG_TEXT } from '../../shared/workflow-tests/project-text.mjs';
+import { ENDED, sqlStatuses } from '../../shared/run-status.mjs';
 import { tryGitEnv, withSafeGitArgs } from './try-guard-env.mjs';
 
 const GIT_TIMEOUT_MS = 10 * 60_000;
@@ -250,7 +251,7 @@ function copyBusy(key) {
   try {
     getDb();
     return !!prepare(`SELECT 1 FROM pipelines p WHERE p.project_key = ? AND p.is_test IS NOT NULL AND p.archived_at IS NULL
-      AND (p.status IS NULL OR p.status NOT IN ('done', 'stopped', 'error', 'failed', 'interrupted')
+      AND (p.status IS NULL OR p.status NOT IN (${sqlStatuses([...ENDED, 'failed', 'interrupted'])})
         OR EXISTS (SELECT 1 FROM wf_test_tries t WHERE t.pipeline_id = p.id AND t.status = 'running')) LIMIT 1`).get(key);
   } catch { return true; }
 }

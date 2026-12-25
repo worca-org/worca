@@ -91,7 +91,7 @@ before(async () => {
   await putSkillMember('general', entry.id, { enabled: true }, { entry, siblingNames: [] });
   libSkillFile = join(entry.dir, 'SKILL.md');
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing, stopRun } = mod);
+  ({ _testing, _testing: { ctx: { runs, stopRun } } } = mod);
   settled = runSettled({ runs, answerRun: _testing.answerRun });
   artifacts = await import('../src/core/artifacts.mjs');
   srv = http.createServer(mod.app);

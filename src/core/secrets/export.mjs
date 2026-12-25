@@ -3,8 +3,10 @@
 // dropped. Local CLI only: only src/cli/secrets.mjs imports it (pinned by test/secrets-doors.test.mjs), and no HTTP
 // route reaches it.
 //
-// Order (D6): inspect (an unreadable vault refuses, no change); refuse while a Worca app runs for this home; confirm; the migration lock (MIGRATE_LOCK_FILE, so the lock order stays MIGRATE → a
-// store lock → the vault lock); in ONE vault transaction every reference of the owned stores resolved (any that does
+// Order (D6): inspect (an unreadable vault refuses, no change); refuse a config file that cannot be read (what it names
+// would look unused, and the vault is deleted at the end); refuse while a Worca app runs for this home; confirm; the
+// migration lock (MIGRATE_LOCK_FILE, so the lock order stays MIGRATE → a store lock → the vault lock); in ONE vault
+// transaction every reference of the owned stores resolved (any that does
 // not resolve for its owner refuses `unresolved`, writing nothing) and every entry snapshotted as a digest; the literals
 // restored per store, each slot only while it still holds that reference; every store re-read (zero references and the
 // restored values in place, else `changed`); then deleteVault (under the vault lock: an entry added or changed since
@@ -14,11 +16,12 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireLock } from '../metrics/lock.mjs';
-import { mcpSecretRefs, restoreMcpSecretRefs } from '../mcp/store.mjs';
+import { UnreadableJsonError, readJsonToChange } from '../json-store.mjs';
+import { McpStoreError, mcpSecretRefs, restoreMcpSecretRefs } from '../mcp/store.mjs';
 import { installedPluginNames, pluginSecretRefs, restorePluginSecretRefs } from '../plugin-config.mjs';
 import { worcaHome } from '../projects.mjs';
-import { NT_HASH_FIELD, restoreProxyLoginRef, storedLogin, storedRef } from '../proxy-credentials.mjs';
-import { readSettings, restoreSettingsSecretRefs, secretVaultSettingOn, setSecretVaultEnabled } from '../settings.mjs';
+import { NT_HASH_FIELD, proxyLoginFile, restoreProxyLoginRef, storedLogin, storedRef } from '../proxy-credentials.mjs';
+import { restoreSettingsSecretRefs, secretVaultSettingOn, setSecretVaultEnabled, settingsToChange } from '../settings.mjs';
 import { processAlive, readUiInstance } from '../ui-instance.mjs';
 import { PROXY_KEY_NAME, mcpKeyName, pluginKeyName, settingsKeyName } from '../../shared/secrets-notice.mjs';
 import { crashPoint, setCrashStore } from './crash-point.mjs';
@@ -38,16 +41,18 @@ const labelOf = (store) => store?.label ?? BACKEND_LABELS[store?.kind] ?? BACKEN
 
 // Every reference the owned stores hold, read fresh: `{ store, ref, field, name, ...slot }`. A settings reference
 // counts when this home owns settings.json, or when this home's vault holds it (`held(ref, field)`): a home that does
-// not own the file can still hold keys an earlier build sealed there, and its other references are left alone.
+// not own the file can still hold keys an earlier build sealed there, and its other references are left alone. A file
+// that is there and cannot be read throws: read as empty, it would name no secret and the vault would go without it.
 function storeRefs(home, ownsSettings, held = () => false) {
   const out = [];
-  for (const slot of settingsSecretSlots(readSettings())) {
+  for (const slot of settingsSecretSlots(settingsToChange())) {
     if (isVaultRef(slot.value) && (ownsSettings || held(slot.value, slot.field))) out.push({ store: 'settings', ref: slot.value, field: slot.field, name: settingsKeyName(slot), path: slot.path, modelId: slot.modelId });
   }
-  for (const r of mcpSecretRefs()) out.push({ store: 'mcp', ref: r.ref, field: r.field, name: mcpKeyName(r) });
+  for (const r of mcpSecretRefs({ strict: true })) out.push({ store: 'mcp', ref: r.ref, field: r.field, name: mcpKeyName(r) });
   for (const name of installedPluginNames()) {
-    for (const r of pluginSecretRefs(name)) out.push({ store: 'plugin', ref: r.ref, field: r.field, name: pluginKeyName({ name, profile: r.profile, key: r.key }), plugin: name, profile: r.profile, key: r.key });
+    for (const r of pluginSecretRefs(name, { strict: true })) out.push({ store: 'plugin', ref: r.ref, field: r.field, name: pluginKeyName({ name, profile: r.profile, key: r.key }), plugin: name, profile: r.profile, key: r.key });
   }
+  readJsonToChange(proxyLoginFile(home));
   const proxy = storedRef(home);
   if (proxy) out.push({ store: 'proxy', ref: proxy, field: NT_HASH_FIELD, name: PROXY_KEY_NAME });
   return out;
@@ -75,7 +80,8 @@ async function finish(home) {
  * VaultError.
  * @returns {Promise<{ outcome: 'exported'|'key-removed'|'nothing'|'cancelled'|'refused', restored: object,
  *   files: string[], keyRemoved: boolean, keyError?: string, setting: 'off'|'unchanged', reason?: string,
- *   unresolved?: string[], label?: string }>} `label` (exported, key-removed) names the OS store the key was in.
+ *   unresolved?: string[], message?: string, label?: string }>} `label` (exported, key-removed) names the OS store the key
+ *   was in; `message` (file-unreadable) the config file and what is wrong with it.
  */
 export async function exportSecrets({ home, env, store, confirm = async () => false, lockWaitMs = EXPORT_LOCK_WAIT_MS, log = () => {} } = {}) {
   const h = home ?? worcaHome();
@@ -94,6 +100,7 @@ export async function exportSecrets({ home, env, store, confirm = async () => fa
     const s = store ?? await primedVaultStore({ home: h, env: e });
     const first = await inspectVault({ home: h, store: s, timeoutMs });
     if (first.present && !first.readable) return refused(first.code ?? 'store-unavailable');
+    storeRefs(h, owns);
     if (serverRunning()) return refused('server-running');
     if (!(await confirm())) return result('cancelled');
 
@@ -104,6 +111,7 @@ export async function exportSecrets({ home, env, store, confirm = async () => fa
     });
   } catch (err) {
     if (err instanceof VaultError) return refused(err.code);
+    if (err instanceof UnreadableJsonError || (err instanceof McpStoreError && err.status === 409)) return refused('file-unreadable', { message: err.message });
     throw err;
   }
 }

@@ -17,6 +17,7 @@ import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
 import { sleep, waitFor } from './helpers/wait.mjs';
 
 const TOK = 'abcdefghijklmnopqrstuvwx';   // 24 chars, the minted shape
+const chrome = (await loadFindTools()).findChrome({ env: process.env });
 
 test('parsePreviewPath: port, token and the rest with its query; refusals for anything else', () => {
   assert.deepEqual(parsePreviewPath(`/preview/5173/${TOK}/src/a.js?v=1`), { port: 5173, token: TOK, rest: '/src/a.js?v=1', bare: false });
@@ -916,7 +917,6 @@ test('the markup passes stay linear on hostile input', () => {
   w.close();
 });
 
-const chrome = (await loadFindTools()).findChrome({ env: process.env });
 test('real Chrome, the headless capture path: a Next-style page through the proxy loads every /_next chunk (static, script-added, @import)', { skip: !chrome, timeout: 90_000 }, async () => {
   const C = '/_next/static/chunks/';
   const stub = await startNextDevStub({ pages: {

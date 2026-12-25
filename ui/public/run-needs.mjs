@@ -7,7 +7,7 @@ import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
 import { watchWhy } from '../../src/shared/run-model.mjs';
 import { ENDED_SET } from '../../src/shared/run-status.mjs';
-import { plural } from '../../src/shared/text.mjs';
+import { plural, stopAfter } from '../../src/shared/text.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
 import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
@@ -53,7 +53,7 @@ function action(id, kind, label, more = {}) {
 function need(id, icon, text, more = {}) {
   return { id, icon, text, more: '', title: '', oneLine: false, actions: [], details: null, custom: '', ...more };
 }
-const finishedAt = (end) => (end && end.at ? ` Finished at ${str(end.at)}.` : '');
+const finishedAt = (end) => (end && end.at ? ` Finished at ${str(end.at)}${stopAfter(str(end.at))}` : '');
 const openLogs = (x) => action('open-logs', 'chev', 'Open logs', { minLevel: str(x.logsLevel) });
 
 function question(x) {
@@ -200,7 +200,7 @@ export function runNeeds(input) {
   if (review && list(review.files).length) out.push(sandboxReview(review));
   const network = obj(x.network);
   if (network && !parked) {
-    out.push(need('network', 'live', `Waiting for the network. ${str(network.host)} is unreachable; Worca retries the step by itself until ${str(network.until)}.`));
+    out.push(need('network', 'live', `Waiting for the network. ${str(network.host)} is unreachable; Worca retries the step by itself until ${str(network.until)}${stopAfter(str(network.until))}`));
   }
   const away = obj(x.away);
   if (away && countOf(away.answers) > 0) {

@@ -6,7 +6,7 @@ import { folderApplyRetainFor, folderFacts, unharvestedWorkFor } from '../../../
 import { listPipelines } from '../../../src/core/runs/run-history.mjs';
 import { listWorkspacePipelines, readPipeline } from '../../../src/core/runs/run-lookup.mjs';
 import { runLinkTarget } from '../../../src/core/ask/store.mjs';
-import { releaseCheckoutForArchive, uncommittedCheckoutsOf, withRunLock } from '../../../src/core/checkout.mjs';
+import { cannotTellText, releaseCheckoutForArchive, uncommittedCheckoutsOf, withRunLock } from '../../../src/core/checkout.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { hasGh, prHostsAvailable } from '../../../src/core/git-info.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
@@ -19,13 +19,14 @@ import { SEQUENCE_TICKET_REFUSAL, sequenceOfTicket } from '../../../src/core/run
 import { runModelFor } from '../../../src/core/run-status.mjs';
 import { cancelTicket, getTicket, listTickets } from '../../../src/core/scheduler.mjs';
 import { openTraceFile, sessionsReport } from '../../../src/core/session-trace.mjs';
+import { streamHandle } from '../../../src/core/stream-handle.mjs';
 import { WORKSPACE_KEY_RE, readWorkspace } from '../../../src/core/workspaces.mjs';
 import { SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
-import { BULK_ACTIONS } from '../../../src/shared/run-bulk.mjs';
+import { BULK_ACTIONS, BULK_MAX, LOST_KINDS } from '../../../src/shared/run-bulk.mjs';
+import { capital } from '../../../src/shared/text.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { LIVE_SET } from '../../../src/shared/run-status.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
-import { pipeline } from 'node:stream';
 import { badRequest, parseRunScope, sendError } from '../http.mjs';
 
 /**
@@ -128,9 +129,7 @@ app.get('/api/runs/:id/sessions/:sid/trace', async (req, res) => {
   const fh = await openTraceFile(await runDirForRow(row), req.params.sid);   // a real file of this run, never a planted link
   if (!fh) return res.status(404).json({ error: 'no trace' });
   res.type('application/x-ndjson');
-  // The handle the checks saw. pipeline closes it on every end: done, a read error, or a client that left while the
-  // checks above were awaited (its close already fired, so a res.on('close') registered here would never run).
-  pipeline(fh.createReadStream(), res, () => {});
+  streamHandle(fh, res);   // the handle the checks saw, closed on every end
 });
 
 // ---------------------------------------------------------------------------
@@ -182,22 +181,29 @@ function dropParkedEntries(pipelineId) {
 }
 
 /** Archive and Delete take for good what a run's Folder copy holds and nobody applied, the files of a run without a project
- *  that are only in its own folder, and what nobody committed in its checkout. `told`: the person was asked about just that. A
- *  run that ended after they were asked, or that their page did not know enough about, is left alone. No list knows the last
- *  of them, so only the run's own page asks about it, with `said`. */
+ *  that are only in its own folder, and what nobody committed in its checkout. `told`: which of LOST_KINDS the person was asked
+ *  about for this run, and said yes to. A run that holds another kind of work is left alone: it ended after they were asked, or
+ *  their page did not know enough about it. The refusal names all of that, in `lost` and in words: `said` on the run's own page,
+ *  the reason in a bulk answer. */
 async function refuseUntold(id, told) {
-  const row = told ? null : findPipelineRowById(id);
+  const row = findPipelineRowById(id);
   if (!row || LIVE_SET.has(String(row.status || '').toLowerCase())) return;
-  const refuse = (why, said) => { throw Object.assign(new Error(why), { code: 'UNAPPLIED_CHANGES', said }); };
-  if (folderApplyRetainFor(row)) refuse('it holds changes that were not applied', 'The run holds changes that were not applied to your folder. Archive deletes them for good.');
-  if (unharvestedWorkFor(row)) refuse('its files are only in the run\'s own folder', 'The files of this run are only in its own folder. Archive deletes them for good.');
-  const dirty = (await uncommittedCheckoutsOf(row)).join(', ');
-  if (dirty) refuse(`it has uncommitted changes in ${dirty}; archive it from its own page, which asks about them`, `Changes in ${dirty} were never committed. Archive deletes them for good.`);
+  const untold = new Set();
+  const found = told.includes('uncommitted') ? [] : await uncommittedCheckoutsOf(row, { untold });
+  const [dirty, unsure] = [found.filter((dir) => !untold.has(dir)), [...untold]].map((dirs) => dirs.join(', '));
+  const copy = told.includes('unapplied') ? [] : [
+    folderApplyRetainFor(row) && ['it holds changes that were not applied', 'The run holds changes that were not applied to your folder.'],
+    unharvestedWorkFor(row) && ['its files are only in the run\'s own folder', 'The files of this run are only in its own folder.'],
+  ].filter(Boolean);
+  const sure = [...copy, ...(dirty ? [[`it has uncommitted changes in ${dirty}`, `Changes in ${dirty} were never committed.`]] : [])];
+  const words = [...sure, ...(unsure ? [[cannotTellText(unsure), `${capital(cannotTellText(unsure))}. If not, Archive deletes them for good.`]] : [])];
+  if (words.length) throw Object.assign(new Error(words.map(([why]) => why).join(' and ')), { code: 'UNAPPLIED_CHANGES', lost: [...(copy.length ? ['unapplied'] : []), ...(found.length ? ['uncommitted'] : [])],
+    said: words.map(([, said], i) => (i === sure.length - 1 ? `${said} Archive deletes them for good.` : said)).join(' ') });
 }
 
 /** Archive, Delete or Restore of one run, alone on it: no Check out, Apply to folder or clean-up of the same run works beside
  *  it. `fn(closed)`: `closed` when a Folder run's terminals were closed first. Not re-entrant (withRunLock). */
-function aloneOnRun(id, { removes, told = false }, fn) {
+function aloneOnRun(id, { removes, told = [] }, fn) {
   return withRunLock(id, async () => {
     if (removes) await refuseUntold(id, told);
     // A pending Folder run's terminal opens in its copy (S9); Archive removes the copy, as Discard does: close it first —
@@ -214,12 +220,13 @@ function aloneOnRun(id, { removes, told = false }, fn) {
 }
 
 app.post('/api/runs/bulk', async (req, res) => {
-  const { action, targets = [], groups = [], unapplied = [] } = req.body || {};   // unapplied: the runs refuseUntold may let go
+  const { action, targets = [], groups = [], ...rest } = req.body || {};
   if (!BULK_ACTIONS.includes(action)) return badRequest(res, 'action must be stop, archive, delete or restore');
-  if (!Array.isArray(targets) || !Array.isArray(groups) || targets.length + groups.length > 500) return badRequest(res, 'targets and groups must be arrays (500 at most)');
+  if (!Array.isArray(targets) || !Array.isArray(groups) || targets.length + groups.length > BULK_MAX) return badRequest(res, `targets and groups must be arrays (${BULK_MAX} at most)`);
   if (![...targets, ...groups].every((x) => isObj(x) && (x.members == null || (Array.isArray(x.members) && x.members.every(isObj)))))
     return badRequest(res, 'every target, group and member must be an object');
-  if (!Array.isArray(unapplied) || !unapplied.every((x) => typeof x === 'string')) return badRequest(res, 'unapplied must be an array of run ids');
+  const yes = LOST_KINDS.map((kind) => [kind, rest[kind] ?? []]);   // of each kind, the runs the person was asked about (refuseUntold)
+  for (const [kind, ids] of yes) if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) return badRequest(res, `${kind} must be an array of run ids`);
   const by = actorOf(req);
   const AUDIT = { archive: 'Run archived', restore: 'Run restored', delete: 'Run deleted' };
   // archive / restore / purge return null for an unknown run (→ skipped) and a flag for a no-op
@@ -232,7 +239,7 @@ app.post('/api/runs/bulk', async (req, res) => {
     if (action !== 'restore' && t.pipelineId && !(await untilRunSettled(ctx, t.pipelineId, Math.max(0, waitUntil - Date.now())))) {
       throw new Error(liveInProcess(ctx, t.pipelineId) ? 'it is running' : 'it is still finishing. Try again in a moment');
     }
-    const told = unapplied.includes(t.pipelineId);
+    const told = yes.filter(([, ids]) => ids.includes(t.pipelineId)).map(([kind]) => kind);
     // Before its checkout goes, and again with the archive. In the lock: an Apply that is at work ends first.
     if (action !== 'restore') await withRunLock(t.pipelineId, async () => refuseUntold(t.pipelineId, told));
     // A clean checkout goes with the run (one click); one with uncommitted edits refuses with its folder named.
@@ -292,7 +299,7 @@ app.delete('/api/runs/:id', async (req, res) => {
 
   try {
     const archBy = actorOf(req);
-    const told = req.query.unapplied === '1';
+    const told = LOST_KINDS.filter((kind) => req.query[kind] === '1');
     await withRunLock(id, async () => refuseUntold(id, told));   // an Apply that is at work ends first
     // Outside the run lock (discardCheckout takes it): a clean checkout is released here rather than refused.
     await releaseCheckoutForArchive({ id, stopServices: ctx.stopCheckoutServices, by: archBy });
@@ -319,7 +326,7 @@ app.delete('/api/runs/:id', async (req, res) => {
   } catch (e) {
     if (e && e.code === 'RUNNING') return res.status(409).json({ error: e.message });
     if (e && e.code === 'RETAINED_WORKTREE') return res.status(409).json({ error: e.message });
-    if (e && e.code === 'UNAPPLIED_CHANGES') return res.status(409).json({ error: e.said, code: e.code });
+    if (e && e.code === 'UNAPPLIED_CHANGES') return res.status(409).json({ error: e.said, code: e.code, lost: e.lost });
     if (e && e.code === 'BAD_REQUEST') return badRequest(res, e.message);
     sendError(res, e);
   }
@@ -361,6 +368,7 @@ app.post('/api/runs/:id/restore', async (req, res) => {
     res.json({ ok: true, ...report });
   } catch (e) {
     if (e && e.code === 'RUNNING') return res.status(409).json({ error: e.message });
+    if (e && e.code === 'DELETED') return res.status(404).json({ error: e.message });   // gone for good, as an unknown run is
     if (e && e.code === 'BAD_REQUEST') return badRequest(res, e.message);
     sendError(res, e);
   }

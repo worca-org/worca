@@ -1,14 +1,17 @@
 // test/folder-retain.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync, readdirSync, renameSync, rmSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { sweepRunRoots } from '../src/core/worktree.mjs';
+import { sweepRunRoots, withUncommittedWork } from '../src/core/worktree.mjs';
 import { writeRunManifest, liveRetainMembers } from '../src/core/run-manifest.mjs';
 import { findPipelineRowById, folderApplyRetainFor, listAllPipelines, runDirForRow, runRootSweepLookups } from '../src/core/artifacts.mjs';
 import { archivePipeline, discardRetainedWorktrees, purgePipeline, restorePipeline } from '../src/core/pipeline-delete.mjs';
 import { withRunLock } from '../src/core/checkout.mjs';
+import { cameBackFor, checkoutRecordsFor, retainedWorkFor, unharvestedWorkFor } from '../src/core/runs/run-state.mjs';
+import { releaseFolderCopy } from '../src/core/folder-apply.mjs';
+import { releaseFolderMember } from '../src/core/folder-members.mjs';
 import { claimForArchive } from '../src/core/runs/run-ownership.mjs';
 import { pruneOldRuns } from '../src/core/run-retention.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -18,6 +21,7 @@ import { NO_PROJECT_KEY } from '../src/shared/no-project.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withDiskError, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const dirs = [];
@@ -62,6 +66,24 @@ test('the boot sweep keeps a folder-apply root while its copy exists and reclaim
   assert.deepEqual((await sweepRunRoots({ worcaHome: worcaHome(), ...lookups })).keep, [root]);
   rmSync(copyDir, { recursive: true, force: true });
   assert.deepEqual((await sweepRunRoots({ worcaHome: worcaHome(), ...lookups })).removed, [root]);
+});
+
+test('a file at the run root that the end of the run could not copy out does not go with the root later: the root stays until it is copied', async () => {
+  const rows = [
+    { name: 'the copy of a project run is released', release: (id, dir) => releaseFolderCopy(id, dir).then((r) => r.removed) },
+    { name: 'the last copy of a workspace run is released', release: (id, dir) => releaseFolderMember({ worcaHome: worcaHome(), pipelineId: id, pipelineDir: dir, memberKey: 'site-00000001' }).then((r) => r.runRootRemoved) },
+  ];
+  await checkRows(rows.map(({ name, release }) => ({ name, run: async () => {
+    const { id, dir, key } = await seedPipeline(tmp('stray'), { status: 'done' });
+    const { root, copyDir } = folderRoot(id);
+    await writeRunManifest(root, { pipelineId: id, members: [{ projectKey: key, copyDir }] });
+    const note = join(root, 'oops-notes.md');
+    writeFileSync(note, 'valuable\n');
+    assert.equal(await withUnopenable((n) => n === 'oops-notes.md', () => release(id, dir), { call: 'open' }), false);
+    assert.equal(readFileSync(note, 'utf8'), 'valuable\n');
+    await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+    assert.deepEqual([existsSync(root), readFileSync(join(dir, 'stray', 'oops-notes.md'), 'utf8')], [false, 'valuable\n']);
+  } })));
 });
 
 test('a copy whose changes were never listed is retained too, on a project row and on a workspace row; a read-only scan\'s is not', () => {
@@ -159,12 +181,12 @@ test('files that were out of sight when their run was archived, and came back: t
   const sweep = () => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
   await checkRows([
     ['a Folder run', folderRun, async (_id, work) => join(work, 'x.txt')],
-    ['a run without a project: its files go where they are kept, as at the end of a run', () => noProjectRun('cafe0009'), async (id) => join(await runDirForRow(findPipelineRowById(id)), 'work', 'report.md')],
+    ['a run without a project: its files go where they are kept, as at the end of a run', () => noProjectRun('cafe000a'), async (id) => join(await runDirForRow(findPipelineRowById(id)), 'work', 'report.md')],
   ].map(([name, seed, at]) => ({ name, run: async () => {
     const { id, key, root, work } = await seed();
     const events = () => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((e) => e.text).filter((t) => /copy|changes/.test(t));
     assert.equal((await withRunsAway(() => archivePipeline({ key, id }))).archived, true);
-    assert.deepEqual(events(), [], 'nobody deleted a copy');
+    assert.deepEqual(events(), name === 'a Folder run' ? [`Left in place by the archive: kept the list of its changes: ${work} cannot be found now; if it comes back, restore the run to apply or discard them.`] : [], 'nobody deleted a copy');
     const swept = await sweep();
     assert.deepEqual([swept.keep.includes(root), readdirSync(work).length], [true, 1]);
     assert.ok(swept.warnings.some((w) => w.includes(work) && /restore the run/.test(w)), JSON.stringify(swept.warnings));
@@ -279,6 +301,24 @@ test('POSIX: Archive does not say a copy is deleted when it could not all be', {
       const out = await archivePipeline({ key, id, by: 'ada@example.com' });
       assert.deepEqual([out.warnings.some((w) => w.startsWith('run-root: ')), existsSync(join(shut, 'x.txt')), lines(id)], [true, true, [want]]);
     } finally { chmodSync(shut, 0o700); }
+  } })));
+});
+
+test('a disk that errors for a moment does not say that the only copy of some work is gone', async () => {
+  const { copyDir } = folderRoot('aaaa0009');
+  const { id, work } = await noProjectRun('beef0001');
+  const row = (branch) => ({ project_key: 'site-00000001', branch: JSON.stringify(branch) });
+  await checkRows([
+    ['a folder run\'s copy', copyDir, () => folderApplyRetainFor(row({ workMode: 'folder', copyDir }))],
+    ['a checkout whose commit failed', copyDir, () => retainedWorkFor(row({ worktreeDir: copyDir, commitFailed: { step: 'commit' } }))],
+    ['a checkout of a person\'s', copyDir, () => checkoutRecordsFor(row({ worktreeDir: copyDir, checkout: { at: 'x' } }))],
+    ['a checkout that was out of sight when its run was archived', copyDir, () => cameBackFor({ ...row({ worktreeDir: copyDir, unseenAtArchive: true }), archived_at: 'x' })],
+    ['a checkout with files nobody committed', copyDir, async () => (await withUncommittedWork([copyDir]))[0]],
+    ['what run.json says is kept', copyDir, () => liveRetainMembers({ members: [{ copyDir }] })[0]],
+    ['the files of a run without a project', work, () => unharvestedWorkFor(findPipelineRowById(id))],
+  ].map(([name, dir, kept]) => ({ name, run: async () => {
+    assert.ok(await kept(), 'the disk answers');
+    assert.ok(await withDiskError((p) => p === dir, async () => kept()));
   } })));
 });
 

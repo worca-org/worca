@@ -5,7 +5,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { cmdModels } from '../src/cli/models.mjs';
 import { listGlobalModels, updateProvider } from '../src/core/settings.mjs';

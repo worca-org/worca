@@ -7,7 +7,7 @@
 //   WORCA_ALLOW_LIVE=1 node test/live/run.mjs [--engine claude] [--tier smoke|core|full]
 //        [--only <id,glob*>] [--models cheap|matrix|<id,id>] [--repeat N] [--concurrency N]
 //        [--baseline <checkout>] [--repo <checkout>] [--out <dir>] [--list]
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSandbox } from './lib/sandbox.mjs';

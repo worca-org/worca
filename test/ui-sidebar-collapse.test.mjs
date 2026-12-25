@@ -90,8 +90,8 @@ async function boot({ seed = null, breakStorage = false,
   if (seed) for (const [k, v] of Object.entries(seed)) window.localStorage.setItem(k, v);
   // jsdom's localStorage is a Proxy — a per-instance defineProperty is silently
   // ignored, so private mode has to be simulated on the prototype. Narrowed to
-  // OUR key: app.js reads LAST_PROJECT_KEY (:5342), LAST_WORKSPACE_KEY (:5760)
-  // and LAST_TARGET_KEY (:14028) outside any try/catch, and a blanket throw
+  // OUR key: the boot reads LAST_PROJECT_KEY, LAST_WORKSPACE_KEY
+  // and LAST_TARGET_KEY outside any try/catch, and a blanket throw
   // would fail the boot for unrelated reasons. Patched AFTER the seeding above.
   // Each JSDOM owns its own Storage constructor, so this cannot leak.
   if (breakStorage) {

@@ -6,11 +6,13 @@ import { jsonFetch, refusalText, safeJson } from '../http.mjs';
 import { hasUnappliedCopy, ONLY_COPY_LOST, UNAPPLIED_COPY_LOST } from '../folder-changes.mjs';
 import { dialogOpen } from '../modal-guard.mjs';
 import { isNoProjectRun } from '../run-kind.mjs';
-import { ENDED_SET, LIVE_SET } from '../../../src/shared/run-status.mjs';
+import { ENDED_SET, LIVE_SET, PARKED_SET } from '../../../src/shared/run-status.mjs';
 import { hasOwnBranch, uncommittedPatchName } from '../worktree-notice.mjs';
 import { syncActions } from '../run-status-card.mjs';
 import { HEAD_ACTIONS, MENU_ACTIONS, runModel } from '../../../src/shared/run-model.mjs';
+import { deletedBranches, leftBehindText } from '../../../src/shared/run-bulk.mjs';
 import { notify } from '../feedback.mjs';
+import { fmtResetAt } from '../stats-view.mjs';
 import { engineLabel, usageLimitSwitches } from '../../../src/shared/engine-switch.mjs';
 import { openScheduleSheet } from '../schedule-sheet.mjs';
 import { scheduleHref } from '../scheduled-runs/schedule-links.mjs';
@@ -38,10 +40,13 @@ export async function downloadPatch({ url, branch, btn }) {
   let res = null;
   let blob = null;
   let error = '';
+  let leftOut = '';
   try {
     res = await fetch(url);
-    if (res.ok && res.status !== 204) blob = await res.blob();
-    else if (!res.ok) error = refusalText(res.status, await safeJson(res));
+    if (res.ok && res.status !== 204) {
+      blob = await res.blob();
+      leftOut = decodeURIComponent(res.headers?.get?.('X-Diff-Left-Out') || '');
+    } else if (!res.ok) error = refusalText(res.status, await safeJson(res));
   } catch {
     error = refusalText(0, null, 'GET');
   } finally {
@@ -60,6 +65,7 @@ export async function downloadPatch({ url, branch, btn }) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 1000);   // not 0: Firefox can cancel a download whose URL is revoked at once
+  if (leftOut) notify({ tone: 'warn', title: 'The patch is not whole', detail: leftOut, key: 'wt-diff' });
 }
 
 // Resume a paused pipeline from its history card. POST /api/resume returns the
@@ -116,7 +122,7 @@ export function hdLimitPauseOf(screen, data, record, pause) {
     limitEngine: pause.limitEngine, limitResetAt: pause.limitResetAt };
 }
 
-export const HD_RESUMABLE = new Set(['paused', 'interrupted']);
+export const HD_RESUMABLE = PARKED_SET;
 
 /** Pause reasons that never get a scheduled resume (clarify: caps are live decisions). */
 export const SCHEDULE_REFUSED_PAUSE = new Set(['cost_pipeline', 'cost_total', 'cost_pipeline_policy', 'cost_total_policy']);
@@ -217,10 +223,10 @@ export function hdCanTry(record, st, retained, provisional) {
 
 export function createSavedActions({ host: el, deps }) {
   const {
-    fmtResetAtLocal, confirmModal, latestPipelineRun, histRun, rdModelRun, withPrWatch, memoFor, runAction, upsertRun,
+    confirmModal, latestPipelineRun, histRun, rdModelRun, withPrWatch, memoFor, runAction, upsertRun,
     loadHistoryView, alertRun, showResumePending, seedResumedLog, postResume, resumeAsks, settleFinishedParkedCopy,
     historyRunUrl, hideViewer, renderRunningView, landOnResumedRun, updateNavCounts, paintRunsList, readLastRun,
-    forgetLastRun, dropHistoryRun, paintHistory, paintHdLive, paintHdSavePreset, paintHdBase, paintHdPr,
+    forgetLastRun, dropHistoryRun, historyRowsEdited, paintHistory, paintHdLive, paintHdSavePreset, paintHdBase, paintHdPr,
     paintHdBanners, paintHdPublish, scheduleLimitResume, repaintLimitNotices, pickResumeModel, resumePipelineOnEngine,
     dropArchivedRun, pauseRun, openStopModal, hdCurrentRecord, reloadHistDetail, openReportModal, leaveSavedRun,
   } = deps;
@@ -232,7 +238,7 @@ export function createSavedActions({ host: el, deps }) {
     const totalBlocked = pauseReason === 'cost_total' && !!(budget && budget.blocked);
     btn.disabled = totalBlocked;
     if (totalBlocked) {
-      btn.title = `Total budget reached: blocked until ${fmtResetAtLocal(budget.windowEndMs)} or a higher total limit`;
+      btn.title = `Total budget reached: blocked until ${fmtResetAt(budget.windowEndMs)} or a higher total limit`;
     } else if (pauseReason === 'error' || pauseReason === 'recoverable') {
       // An error pause is never gated — the tooltip carries the cause instead.
       btn.title = pauseReason === 'recoverable'
@@ -432,9 +438,10 @@ export function createSavedActions({ host: el, deps }) {
   }
   /** The run page's one Archive: confirm, DELETE, toast. `btn` is the hidden carrier the ⋯ item clicks; it
    *  holds the gate and the busy label. `rec` is the History row (id, projectKey, projectDir, title); `run` is the
-   *  authoritative status/resumable carrier (the detail state, or the live run), the row when absent. `told`: what the server
-   *  found that goes for good and the first question did not name, in its words. */
-  async function archiveRunFlow({ btn, rec: r, run, screen, onGone, told = '' }) {
+   *  authoritative status/resumable carrier (the detail state, or the live run), the row when absent. `told`: the server
+   *  refused, and the person is asked again. `lost` (LOST_KINDS) is what it found and no question named, `said` its words for
+   *  it, `yes` what the person let go before. */
+  async function archiveRunFlow({ btn, rec: r, run, screen, onGone, told = null }) {
     if (!btn || btn.disabled || !r) return;
     // The dependents read is async and no modal is up yet: hold the button under the house 'busy' flag
     // (hdSetArchiveGate leaves a busy button alone) so a second click cannot run this flow — and its
@@ -442,10 +449,11 @@ export function createSavedActions({ host: el, deps }) {
     btn.dataset.archiveState = 'busy'; btn.disabled = true;
     const st = run || r;
     const row = (deps.historyCache.historyAll || []).find((p) => p && p.id === r.id);
-    const unapplied = !!told || hasUnappliedCopy(row, st);
+    const lost = told ? told.lost : hasUnappliedCopy(row, st) ? ['unapplied'] : [];
+    const yes = [...(told?.yes || []), ...lost];   // the server lets nothing else go
     // An interrupted run that could still resume loses its resume point (Restore never brings it back).
     const parked = String(st.status || '').toLowerCase() === 'interrupted' && st.resumable !== false;
-    const chainNote = (unapplied ? `\n\n${told || (isNoProjectRun(r) ? ONLY_COPY_LOST : UNAPPLIED_COPY_LOST)}` : '')
+    const chainNote = (lost.length ? `\n\n${told ? told.said : (isNoProjectRun(r) ? ONLY_COPY_LOST : UNAPPLIED_COPY_LOST)}` : '')
       + await afterDependentsNote(`pipelineId=${encodeURIComponent(r.id)}`)
       + (parked ? "\n\nIt is interrupted and can't be resumed afterwards." : '');
     delete btn.dataset.archiveState; btn.disabled = false;
@@ -462,7 +470,7 @@ export function createSavedActions({ host: el, deps }) {
         : `${r.title || r.id}\n\nIt moves out of Runs. The local branch, worktree, and run artifacts (logs, results, diff) are removed. The remote branch and any open PR stay untouched.${chainNote}`,
       confirmLabel: 'Archive',
       danger: true,
-      ...(unapplied || parked ? { focus: 'cancel' } : {}),
+      ...(lost.length || parked ? { focus: 'cancel' } : {}),
     });
     if (!ok) return;
     const label = btnLabelEl(btn);
@@ -471,7 +479,7 @@ export function createSavedActions({ host: el, deps }) {
     label.textContent = 'Archiving…';
     try {
       const qs = runScopeQuery(r);
-      await jsonFetch('DELETE', `/api/runs/${encodeURIComponent(r.id)}?${qs}${unapplied ? '&unapplied=1' : ''}`);
+      const { warnings = [] } = await jsonFetch('DELETE', `/api/runs/${encodeURIComponent(r.id)}?${qs}${yes.map((kind) => `&${kind}=1`).join('')}`);
       dropHistoryRun(r);
       deps.toolPanel?.closeScope({ type: 'run', id: r.id });   // its tabs go (the server closed its shells)
       if (deps.historyCache.historyArchived) paintRunsList();
@@ -479,7 +487,7 @@ export function createSavedActions({ host: el, deps }) {
       if (m && m.pipelineId === r.id && (!m.projectKey || m.projectKey === r.projectKey)) forgetLastRun();
       paintHistory();
       onGone();                                     // the archived run is gone: back to the list
-      notify({ tone: 'ok', title: 'Run archived' });
+      notify({ tone: warnings.length ? 'warn' : 'ok', title: 'Run archived', detail: leftBehindText([{ title: r.title || r.id, warnings }]) });
     } catch (err) {
       // Cleared only on failure: the success path leaves the page and the screen
       // (button included) is discarded.
@@ -487,7 +495,8 @@ export function createSavedActions({ host: el, deps }) {
       btn.disabled = false;
       label.textContent = 'Archive';
       // Only while the person is still on this run: a late answer must not take the place of another question.
-      if (err.code === 'UNAPPLIED_CHANGES' && !unapplied && btn.isConnected && !dialogOpen()) return archiveRunFlow({ btn, rec: r, run, screen, onGone, told: err.message });
+      const more = (err.data?.lost || []).filter((kind) => !yes.includes(kind));
+      if (more.length && btn.isConnected && !dialogOpen()) return archiveRunFlow({ btn, rec: r, run, screen, onGone, told: { lost: more, said: err.message, yes } });
       notify({ tone: 'err', title: failedTitle(err, 'Could not archive the run', 'The run may not have been archived'), detail: err.message, key: `archive-${r.id}`,
         action: btn.isConnected ? { label: 'Retry', run: () => btn.isConnected && btn.click() } : null });   // a page that was drawn anew has another button
     }
@@ -588,7 +597,7 @@ export function createSavedActions({ host: el, deps }) {
           // The list row says so at once (Needs you drops it) and its repaint re-reads this page
           // (refreshHdFromRow) — once, whichever lands first, this or the `pipelines-changed` reload.
           const row = (deps.historyCache.historyAll || []).find((p) => p && p.id === rec.id && p.projectKey === rec.projectKey);
-          if (row) { row.status = 'stopped'; paintHistory(); }
+          if (row) { row.status = 'stopped'; historyRowsEdited(); paintHistory(); }
           else reloadHistDetail();
         },
       });
@@ -619,11 +628,13 @@ export function createSavedActions({ host: el, deps }) {
       restoreBtn.addEventListener('click', async () => {
         if (restoreBtn.disabled) return;
         const r = hdCurrentRecord(record);              // never the load-time object
+        const gone = deletedBranches(st.target === 'workspace' ? Object.values(st.branches || {}) : [st.branch])
+          .map((b) => `\n\nThe local branch ${b.name} was at ${b.tip}.`).join('');
         const ok = await confirmModal({
           title: 'Restore this run?',
           message: isNoProjectRun(r)   // no PR, branch or worktree, and the files it made went with the archive
             ? `${r.title || r.id}\n\nIt moves back into Runs with its Q&A, review verdicts and audit timeline. The files it made and its run artifacts (logs, results) were removed by the archive and are not rebuilt.`
-            : `${r.title || r.id}\n\nIt moves back into Runs with its PR link, Q&A, review verdicts and audit timeline. The run artifacts (logs, results, diff), branch and worktree were reclaimed by the archive and are not rebuilt.`,
+            : `${r.title || r.id}\n\nIt moves back into Runs with its PR link, Q&A, review verdicts and audit timeline. The run artifacts (logs, results, diff), branch and worktree were reclaimed by the archive and are not rebuilt.${gone}`,
           confirmLabel: 'Restore',
         });
         if (!ok) return;

@@ -17,6 +17,7 @@ import { paramEditorHook } from '../script-forms.mjs';
 import { renderSaveDialog, openDialog, closeDialog } from './save-dialog.mjs';
 import { withButton, fieldError, clearFieldErrors, cardAlert } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
+import { holdStill } from '../pending-saves.mjs';
 import { PORT_HIT_R, SNAP, ZOOM_MIN, ZOOM_MAX, ZOOM_K, NODE_W, snap, LABEL_H }
   from '../../../src/shared/graph/geometry.mjs';
 import { hitRoute } from '../../../src/shared/graph/route.mjs';
@@ -31,17 +32,13 @@ import { sessionsOf, sessionCandidates, sessionLegal, sessionIdOf, pruneSessions
 import { flagOn } from '../flags.mjs';
 import { SESSION_SUBAGENTS_VERIFIED } from '../../../src/shared/engine-switch.mjs';
 import { pickEffortsOn } from '../../../src/shared/connections.mjs';
+import { DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { columnsValue, nodeModelPatch } from '../models/model-columns.mjs';
 
 export const UNDO_LIMIT = 50;
-/** The ONE reserved workflow id: the server prepends this built-in to
- *  GET /api/workflows and refuses DELETE on it (ui/server.mjs). Exported HERE so
- *  the composer and app.js share one literal (the saved list hides the ×, the
- *  Save dialog prefills a copy name). */
-export const RESERVED_WORKFLOW_ID = 'wf_default';
 /** Every built-in the server lists and refuses to delete: wf_default, wf_lean_build + the Memory defragment
  *  workflow. The Library offers them only as templates (#1127); loaded in place, Save is Save-a-copy. wf_auto never reaches the composer. */
-export const RESERVED_WORKFLOW_IDS = new Set([RESERVED_WORKFLOW_ID, 'wf_lean_build', 'wf_memory_defrag']);
+export const RESERVED_WORKFLOW_IDS = new Set([DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID]);
 export const isReservedWorkflowId = (id) => RESERVED_WORKFLOW_IDS.has(id);
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -1171,13 +1168,12 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     const body = { ...serializeTemplate(tpl), version: 2, name, domain };
     // What THIS request carries: an edit that lands while it is in flight (a chat canvas-edit applies the
     // moment its frame arrives) is not in the saved row, so markSaved must not count it as saved.
-    const sent = snapshot();
+    const [sent, doc0, release] = [snapshot(), token, holdStill(panel)];
     // Save on a LOADED row sends its id; a copy omits it so the server mints
     // wf_${slugify(name)}. `dataset.saveAs` already carries saveMode()'s verdict,
     // so the reserved built-in and every plugin-owned row land here as copies.
     if (!saveAs && tpl.id && !isReservedWorkflowId(tpl.id)) body.id = tpl.id;
     else delete body.id;
-    // withButton never throws: a throw comes back as { ok: false, error }.
     const r = await withButton(dlg.querySelector('.sd-confirm'), async () => {
       const res = await api.saveWorkflow(body);
       if (res && res.ok === false) {
@@ -1188,17 +1184,21 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
           : (res.error || `save failed (${res.status || 'error'})`), res.status);
         return { ok: false };
       }
-      composer.markSaved(res && res.workflow && res.workflow.id, name, domain, sent);
+      // Another document was opened while the answer was out: the saved row's id and name are not its own, or its next
+      // Save would write over that row; a dialog open by now is its own too.
+      const same = token === doc0;
+      if (same) composer.markSaved(res && res.workflow && res.workflow.id, name, domain, sent);
       closeDialog(dlg);
       if (hooks.onSaved) hooks.onSaved(res && res.workflow);
       render();
       notify?.({ tone: 'ok', title: 'Pipeline saved' });
+      if (!same) return { ok: true };
       const then = saveThen;
       saveThen = null;
       if (then && res && res.workflow) then(res.workflow);
       return { ok: true };
     });
-    if (r.ok === false && r.error) refuse(r.error);
+    release(); if (r.ok === false && r.error) refuse(r.error);   // a throw comes back as { ok: false, error }
   }
 
   /** The card a surfaced warning belongs to: its node, or — V19 names only a wire — the wire's target (D15). */

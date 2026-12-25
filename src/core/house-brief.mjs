@@ -12,6 +12,7 @@ import { listMemory, readMemory, memoryRoot, projectScope } from './memory-store
 import { listMemberFiles, readText, isTestPath } from './workspace-map/files.mjs';
 import { proseWords } from '../shared/human-estimate.mjs';
 import { parseJsonOr } from './json-file.mjs';
+import { rewriteJson } from './json-store.mjs';
 
 export const HOUSE_BRIEF_WORD_BUDGET = 2000;
 export const HOUSE_BRIEF_FILE = 'house-brief.json';
@@ -103,12 +104,14 @@ export function componentLine(rel, text) {
   return desc ? flat(`${rel} — ${desc}`) : rel;
 }
 
-// ── Card types: registerXCard('t'), card.type === 't', X_CARD_TYPE(S) = 't' | ['t', …] | new Set(['t', …]) ──
+// ── Card types: registerXCard('t'), card.type === 't', X_CARD_TYPE(S) = 't' | ['t', …] | new Set(['t', …]),
+//    X_CARD_BUILDERS = { t: build, … } ──
 const CARD_RES = [
   /\bregister\w*Card\(\s*['"]([\w-]+)['"]/g,
   /\bcard\.type\s*===?\s*['"]([\w-]+)['"]/g,
   /\b[A-Z_]*CARD_TYPES?\s*=\s*(?:(?:Object\.freeze|new Set)\(\s*)*(\[[^\]]*\]|['"][\w-]+['"])/g,
 ];
+const CARD_TABLE_RE = /\b[A-Z_]*CARD_BUILDERS\s*=\s*(?:Object\.freeze\(\s*)?\{([^{}]*)\}/g;
 export function cardTypeNames(text) {
   const out = new Set();
   for (const re of CARD_RES) {
@@ -117,6 +120,7 @@ export function cardTypeNames(text) {
       else out.add(m[1]);
     }
   }
+  for (const m of String(text || '').matchAll(CARD_TABLE_RE)) for (const row of m[1].matchAll(/(?:^|,)\s*(['"]?)([\w-]+)\1\s*:/gm)) out.add(row[2]);
   return [...out];
 }
 
@@ -300,7 +304,7 @@ export function readHouseBriefPins(projectKey) {
 export function writeHouseBriefPins(projectKey, input) {
   const { pins, error } = normalisePins(input);
   if (error) throw Object.assign(new Error(error), { code: 'EPINS' });
-  writeJsonAtomic(pinsPath(projectKey), { version: 1, pinned: pins });
+  rewriteJson(pinsPath(projectKey), { version: 1, pinned: pins }, { holds: (v) => Array.isArray(v.pinned ?? []), follow: false });
   return pins;
 }
 export function readHouseBrief(projectKey) { return readJson(briefPath(projectKey)); }

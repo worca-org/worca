@@ -1,6 +1,5 @@
-// The board geometry of a deck or a video stage (ui/public/design/kind-view.mjs): pure numbers from the mockup's
-// `_layoutView` and `_tileGeom` (canvas/src/engine.js), the nouns of each kind's units, and the labels a tile grid
-// needs. No DOM.
+// The board geometry of a deck or a video stage (ui/public/design/kind-view.mjs): pure numbers from the
+// mockup's geometry, the nouns of each kind's units, and the labels a tile grid needs. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

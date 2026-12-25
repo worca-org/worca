@@ -83,7 +83,8 @@ test('help, unknown options and flags that exclude each other', async () => {
     let r = await run(['--help'], { dir });
     assert.equal(r.code, 0); assert.match(r.lines[0], /worca container build \[--project <key\|dir>\]\.\.\./);
     for (const [argv, re] of [[['--bogus'], /unknown option --bogus/], [['--status', '--reset'], /exclude each other/],
-      [['--json'], /--json goes with --status/], [['--status', '--project', 'x'], /--project goes with a build/], [['--project'], /--project needs a value/]]) {
+      [['--json'], /--json goes with --status/], [['--status', '--project', 'x'], /--project goes with a build/], [['--project'], /--project needs a value/],
+      [['--project', '--dry-run'], /--project needs a value/], [['--status=yes'], /unknown option --status=yes/], [['stray'], /unknown option stray/]]) {
       r = await run(argv, { dir });
       assert.equal(r.code, 2, argv.join(' ')); assert.match(r.fails[0], re);
     }
@@ -118,6 +119,8 @@ test('--dry-run: the union of every project with a spec, FROM the base in .env; 
     assert.equal(r.calls.length, 0, 'no runtime call');
     const one = await run(['--dry-run', '--project', web], { dir });
     assert.doesNotMatch(one.lines.at(-1), /python|libpq/, '--project builds for the named projects only');
+    const inline = await run(['--dry-run', `--project=${web}`], { dir });
+    assert.deepEqual(inline.lines, one.lines, '--project=<dir> is --project <dir>');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -282,6 +285,21 @@ test('the base follows WORCA_TAG as compose reads it: the shell over .env', asyn
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a damaged .worca-container.json: refused and left as it is, never built as the plain box', async () => {
+  const dir = await containerDir();
+  const file = join(dir, '.worca-container.json');
+  writeFileSync(file, '{"hardened": tru');
+  try {
+    for (const argv of [[], ['--dry-run'], ['--status'], ['--reset']]) {
+      const r = await run(argv, { dir });
+      assert.equal(r.code, 1, argv.join(' '));
+      assert.match(r.fails.join('\n'), /\.worca-container\.json is not valid JSON/);
+      assert.deepEqual(r.lines, []);
+    }
+    assert.equal(readFileSync(file, 'utf8'), '{"hardened": tru');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the hardened box: the specs come from inside the running box; a stopped box says so and builds nothing', async () => {
   resetSpecs();
   const dir = await containerDir();
@@ -366,6 +384,19 @@ test('box specs: a bounded answer, a bad project refuses the whole build, and no
     rt = boxWith(`[${' '.repeat(BOX_SPECS_MAX_BYTES)}]`);
     r = await run(['--yes'], { dir, rt });
     assert.equal(r.code, 1); assert.match(r.fails[0], /more than 1048576 bytes/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a box that crashes over the question says its reason, not the last line of the trace, and no key in it', async () => {
+  const dir = await hardenedDir();
+  try {
+    const rt = boxWith([]);
+    const exec = (cmd, args, o) => (args[0] === 'exec'
+      ? { status: 1, stdout: '', stderr: `node:internal/modules/esm/resolve:873\n  throw new ERR_MODULE_NOT_FOUND(packageName);\n        ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package 'x' (sk-ant-${'a1'.repeat(20)})\n    at packageResolve (node:internal/modules/esm/resolve:873:9) {\n  code: 'ERR_MODULE_NOT_FOUND'\n}\n\nNode.js v24.1.0\n` }
+      : rt.exec(cmd, args, o));
+    const r = await run(['--yes'], { dir, rt: { ...rt, exec } });
+    assert.equal(r.code, 1);
+    assert.match(r.fails[0], /in the hardened box \(Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package 'x' \(sk-\*\*\*\)\)\. Its Worca/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

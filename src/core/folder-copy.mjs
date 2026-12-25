@@ -2,15 +2,15 @@
 // measure it (the size guard), scan the copy's changes and build a git-style patch in JS (npm `diff`).
 // Never runs git. Paths in every file this module writes are `/`-separated on every OS.
 import { createHash } from 'node:crypto';
-import { constants as fsc, realpathSync } from 'node:fs';
-import { readdir, lstat, stat, mkdir, readlink, symlink, open } from 'node:fs/promises';
+import { constants as fsc } from 'node:fs';
+import { readdir, lstat, stat, mkdir, readlink, realpath, symlink, open } from 'node:fs/promises';
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { worcaHome } from './projects.mjs';
-import { pathInside } from './fs-scope.mjs';
+import { pathInside, realOnDisk as real, realOrNullSync, spelledAlike } from './fs-scope.mjs';
 import { samePath } from './project-kind.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
-import { inRealFolder } from './real-folder.mjs';
+import { inRealFolder, notThere } from './real-folder.mjs';
 import { abortError } from './async-util.mjs';
 import { readAtMost, readRegularText } from './regular-file.mjs';
 
@@ -62,8 +62,6 @@ export function sizeLabel(bytes) {
   const n = v < 10 ? String(Number(v.toFixed(1))) : String(Math.round(v));
   return `${n} ${units[i]}`;
 }
-
-const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
 
 // M3: Node has no openat, and O_NOFOLLOW guards only a path's last part: a FOLDER above swapped for a link (by a process an
 // agent left behind) between a containment check and an open resolves the lstat and the open alike through it. Linux — the
@@ -295,7 +293,8 @@ export async function copyHandle(fh, dst, { mode = null, times = null } = {}) {
   } finally { await out.close(); }
 }
 
-/** Rewrite an absolute link target inside one of `fromRoots` to the same place under `toRoot`. */
+/** Rewrite an absolute link target inside `fromRoots`, the paths of one folder, to the same place under `toRoot`: also one that
+ *  spells such a path in another way, or a write through the copy lands in the real folder. No other place is asked of the disk. */
 export function rewriteLinkTarget(target, fromRoots, toRoot) {
   if (typeof target !== 'string' || !isAbsolute(target)) return target;
   for (const from of fromRoots || []) {
@@ -304,7 +303,11 @@ export function rewriteLinkTarget(target, fromRoots, toRoot) {
     const pre = from.endsWith(sep) ? from : from + sep;
     if (target.startsWith(pre)) return join(toRoot, target.slice(pre.length));
   }
-  return target;
+  const own = real(fromRoots[0]); const abs = resolve(target);
+  for (let at = abs; ; at = dirname(at)) {
+    if ([own, ...fromRoots].some((from) => spelledAlike(at, from)) && real(at) === own) return join(toRoot, abs.slice(at.length));
+    if (dirname(at) === at) return target;
+  }
 }
 
 const stopError = () => abortError('The folder copy was aborted', { code: 'ABORT_ERR' });
@@ -457,22 +460,21 @@ async function sniffBinary(path, root) {
  *  manifest key under a link the user keeps, a copy folder the agent swapped for a link after the scan). A folder whose
  *  realpath fails is NOT inside (M3: fails closed — a folder missing for an instant is the gap of a non-atomic swap). */
 function parentInside(abs, rootReal) {
-  let d;
-  try { d = realpathSync(dirname(abs)); } catch { return false; }
-  return pathInside(rootReal, d);
+  return pathInside(rootReal, realOrNullSync(dirname(abs)));
 }
 
 /** A run member's copy root, checked from server-trusted parts: a real folder (never a link) whose realpath is exactly
  *  `<realpath(worca home)>/runs/<pipelineId>/repos/<key>` (case folded on darwin / win32). Every containment check
  *  compares against the copy's realpath, so a copy the agent swapped for a link (it may rename entries in the
- *  group-writable `repos/` under hosted isolation) would make the link's target the root. The realpath, else null. */
+ *  group-writable `repos/` under hosted isolation) would make the link's target the root. The realpath, else null; throws
+ *  when it cannot be told: a copy that is there and cannot be looked at is never "no copy". */
 export async function folderCopyRoot(copyDir, { pipelineId, key, home = safeHome(), platform = process.platform } = {}) {
   if (!copyDir || !pipelineId || !key || !home) return null;
   try {
     if (!(await lstat(copyDir)).isDirectory()) return null;
-    const got = realpathSync(copyDir);
-    return samePath(got, join(realpathSync(home), 'runs', String(pipelineId), 'repos', String(key)), platform) ? got : null;
-  } catch { return null; }
+    const got = await realpath(copyDir);
+    return samePath(got, join(await realpath(home), 'runs', String(pipelineId), 'repos', String(key)), platform) ? got : null;
+  } catch (err) { if (notThere(err)) return null; throw err; }
 }
 
 /** The copy's changes against its manifest: [{ path, change, size, binary?, link? }] sorted by posix path. `realRoot` is

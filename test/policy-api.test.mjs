@@ -14,7 +14,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { readPolicyState } from '../src/core/policy/state.mjs';
-import { POLICY_BRANCH, POLICY_FILE } from '../src/core/policy/sync.mjs';
+import { POLICY_BRANCH } from '../src/core/policy/sync.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
@@ -34,7 +34,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
-after(async () => { if (srv) await new Promise((r) => srv.close(r)); mod?.runs.clear(); rmSync(root, { recursive: true, force: true }); });
+after(async () => { if (srv) await new Promise((r) => srv.close(r)); mod?._testing.ctx.runs.clear(); rmSync(root, { recursive: true, force: true }); });
 
 let gwBare, gw, bl, gwKey, blKey, wsId;
 
@@ -177,6 +177,6 @@ test('run and resume gates: 403 with needsPolicyAck / needsPolicyOverride, 400 r
   assert.notEqual(r.status, 403, await r.clone().text());
   const st = readPolicyState(paused);
   assert.deepEqual(st.overrides, ['pipeline']); assert.equal(st.reason, 'agreed with Mara');
-  for (const e of [...mod.runs.values()]) { try { await e.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const e of [...mod._testing.ctx.runs.values()]) { try { await e.orch?.stop?.(); } catch { /* best-effort */ } }
   rmSync(liveWt, { recursive: true, force: true });
 });

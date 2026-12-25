@@ -20,7 +20,7 @@
 // - `--add-dir <dir>` adds extra workspace directories (repeatable).
 // - `--model <id>` selects the model and `--effort <level>` selects reasoning effort (none|low|medium|high|xhigh|max).
 // - `agy models` lists available `<id>  <Display Label>` models for the signed-in account.
-import { closeSync, fstatSync, readSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, isAbsolute } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -29,7 +29,7 @@ import { CAPABILITY_KEYS, mcpProblems } from './capabilities.mjs';
 import { writeProjectFiles, restoreProjectFiles } from './project-files.mjs';
 import { execCli, cliRefusal, installHint, probeCli } from './exec-cli.mjs';
 import { GEMINI_CLI, agyBinOf, isRetiredGeminiBin, RETIRED_GEMINI_HINT } from './cli-specs.mjs';
-import { composeSpawnEnv, cleanRunEnv, writableRootsInWorcaHome, storeProjectDirs } from './spawn.mjs';
+import { composeSpawnEnv, cleanRunEnv, writableRootsInWorcaHome, storeProjectDirs, ruleDirs } from './spawn.mjs';
 import { classifyEngineError } from '../recoverable-error.mjs';
 import { openRegularFileSync } from '../regular-file.mjs';
 import { parseJsonOr } from '../json-file.mjs';
@@ -213,6 +213,7 @@ export function agyExactPath(body, { cwd = process.cwd(), home = homedir() } = {
  * paths (`read_file(<abs>)`, `write_file(<abs>)`).
  * Folder rules (`Read(/secrets/**)`) become the folder's absolute path, which agy holds for everything inside it.
  * Unenforced: other glob path rules (`Read(.env*)`, `Read(**\/*.pem)`, …), Glob, Grep, WebSearch and anything else.
+ * `cwd` may be a list: the same folder in several spellings, each with its own rules.
  * @returns {{deny:string[], partial:string[], unenforced:string[]}}
  */
 export function geminiRulePlan(permissionRules, { cwd = process.cwd(), home = homedir() } = {}) {
@@ -238,9 +239,9 @@ export function geminiRulePlan(permissionRules, { cwd = process.cwd(), home = ho
     const path = /^(Read|Edit|Write|MultiEdit)\((.+)\)$/.exec(rule);
     if (path && path[2].trim()) {
       const action = path[1] === 'Read' ? 'read_file' : 'write_file';
-      const target = agyExactPath(path[2], { cwd, home });
-      if (target === '*') { add(`${action}(*)`, rule); continue; }
-      if (target) { add(`${action}(${target})`, rule, true); continue; }
+      const targets = [cwd].flat().map((c) => agyExactPath(path[2], { cwd: c, home }));
+      if (targets[0] === '*') { add(`${action}(*)`, rule); continue; }
+      if (targets[0]) { add(targets.map((t) => `${action}(${t})`), rule, true); continue; }
       out.unenforced.push(rule);
       continue;
     }
@@ -839,12 +840,11 @@ export async function runGeminiProcess({
       const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
 
       const say = (text) => emit({ type: 'stderr', stream: 'err', text });
-      const realDir = (d) => { try { return realpathSync(d); } catch { return resolve(d); } };   // an absent or virtual folder keeps its path
-      const ruleCwd = realDir(cwd);
-      const plan = geminiRulePlan(permissionRules, { cwd: ruleCwd });
+      const [ruleCwd, ...respelled] = ruleDirs(cwd);
+      const plan = geminiRulePlan(permissionRules, { cwd: [ruleCwd, ...respelled] });
       const { allow, dropped } = agyAllowRules({
         cwd: ruleCwd,
-        writableDirs: (writableDirs || []).filter((d) => typeof d === 'string' && d).map(realDir),
+        writableDirs: [...respelled, ...(writableDirs || []).filter((d) => typeof d === 'string' && d).flatMap(ruleDirs)],
         commands: allowCommands ?? AGY_DEFAULT_ALLOW_COMMANDS,
         unsandboxed: unsandboxedCommands ?? [],
       });
@@ -856,6 +856,8 @@ export async function runGeminiProcess({
       writeFileSync(settingsFile, `${JSON.stringify(agySettingsDoc(plan.deny, allow), null, 2)}\n`, { mode: 0o600 });
 
       const projectFiles = mcpNames.length ? { '.agents/mcp_config.json': `${JSON.stringify({ mcpServers }, null, 2)}\n` } : {};
+      // The clean-up comes after the write: a refused write leaves the project's own file, which is not worca's to clean up.
+      writeProjectFiles('gemini', cwd, projectFiles, { git: !noGit });
       if (mcpNames.length) {
         defer(() => {
           try { restoreProjectFiles('gemini', cwd, projectFiles, { git: !noGit }); } catch (err) {
@@ -863,7 +865,6 @@ export async function runGeminiProcess({
           }
         });
       }
-      writeProjectFiles('gemini', cwd, projectFiles, { git: !noGit });
 
       // Preserve Linux keyring / XDG env vars under envScrub so `agy` reaches its daemon & OAuth store.
       const agyKeepEnv = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];

@@ -95,9 +95,9 @@ export function createExportUse({ doc, readVersions, modalHidden, guard, syncBut
     const choices = r.ok ? exportUseChoices(r.overview) : null;
     if (choices) {
       st.choices = choices;
-      paintExportUse(els(), choices, { doc });
+      const draw = () => paintExportUse(els(), choices, { doc });
       const g = guard();
-      if (g && !g.touched) g.markClean();   // a filled-in default is no change of the user's
+      if (g) g.fill(draw); else draw();   // a filled-in default is no change of the user's
     }
     // The buttons back, by the dialog's own rules (the marketplace's: targets and busy).
     byId('export-plan-btn').disabled = false;

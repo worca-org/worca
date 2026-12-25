@@ -44,7 +44,7 @@ import { readRegularText, readRegularTextSync } from '../regular-file.mjs';
 import { planPath, reviewPath } from '../runs/run-create.mjs';
 import { writeStepQuestions, writeClarify, appendAuditById } from '../runs/run-record.mjs';
 import { byActor } from '../identity.mjs';
-import { readReview, classifyAskPayload, readAskFile, safeParseJson } from '../protocol.mjs';
+import { readAskFile, safeParseJson } from '../protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from '../ask-forms.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,

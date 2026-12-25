@@ -6,7 +6,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { readPrStatusFor, lookupHostOf, prUnknownFromStore, onRunEnded } from '../src/core/pr-status-read.mjs';
 import { pushBranch, createPr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as store } from '../src/core/pr-status-cache.mjs';

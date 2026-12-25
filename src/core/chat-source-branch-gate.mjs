@@ -13,6 +13,7 @@ import { normalizeProjectPath, getProjectByPath } from './projects.mjs';
 import { projectKey } from './store.mjs';
 import { isValidSourceRef } from './worktree.mjs';
 import { resolveSourceRef } from './git-sync.mjs';
+import { scrubGitText } from './git-text.mjs';
 import { effectiveSyncSettings } from './project-sync.mjs';
 import { DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, fixedBranchMissing, fixedBranchUnchecked, quoteName } from '../shared/chat-source-branch.mjs';
 
@@ -72,7 +73,7 @@ export function fixedSources(targets, branches, deps = {}) {
 
 /**
  * The refusal of fixed entries whose stored branch is gone, or null. `resolveRef(entry)` is the injected
- * resolveSourceRef call ({ ok, remoteOnly } | { ok: false, kind }); a throwing resolve counts as 'stale' (remote unreachable).
+ * resolveSourceRef call ({ ok, remoteOnly } | { ok: false, kind }); a throwing resolve (git gave no answer) is an unchecked branch, as a 'stale' one (remote unreachable) is.
  * A stale single project falls through to the Start pre-check; a stale workspace member is refused (the harness would fall back).
  * @returns {Promise<null | {error: string, code: string, members: string[], branch: string|null}>}
  */
@@ -83,13 +84,13 @@ export async function fixedSourceRefusal(entries, { workspace = false, resolveRe
   // Members are checked side by side (capped), so slow remotes do not add up.
   const answers = await mapWithCap(list, 4, async (entry) => {
     if (!entry.branch) return null;
-    try { return await resolveRef(entry); } catch { return { ok: false, kind: 'stale' }; }
+    try { return await resolveRef(entry); } catch (err) { return { ok: false, kind: 'stale', why: scrubGitText(err.message) }; }
   });
   for (const [i, entry] of list.entries()) {
     if (!entry.branch) { missing.push(entry); continue; }
     const r = answers[i];
     if (r && r.ok) continue;
-    if (r && r.kind === 'stale') { if (workspace) unchecked.push(entry); continue; }
+    if (r && r.kind === 'stale') { if (workspace) unchecked.push({ ...entry, why: r.why }); continue; }
     missing.push(entry);
   }
   if (missing.length) {
@@ -99,7 +100,7 @@ export async function fixedSourceRefusal(entries, { workspace = false, resolveRe
   }
   if (unchecked.length) {
     const first = unchecked[0];
-    return { error: `${quoteName(first.name)}: ${fixedBranchUnchecked(first.branch)}`, code: 'source-branch-fixed-missing', members: unchecked.map((m) => m.key), branch: first.branch };
+    return { error: `${quoteName(first.name)}: ${fixedBranchUnchecked(first.branch, first.why)}`, code: 'source-branch-fixed-missing', members: unchecked.map((m) => m.key), branch: first.branch };
   }
   return null;
 }

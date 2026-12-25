@@ -1,4 +1,4 @@
-// ui/public/thinking-orb.mjs — the dotted sphere on the running Auto-proposal page (app.js). Ask Worca's live turn
+// ui/public/thinking-orb.mjs — the dotted sphere on the running Auto-proposal page (run-page/run-graph.mjs). Ask Worca's live turn
 // uses dot-orb.mjs, as the Workflows chat does.
 // A factory, not a custom element: the caller hands in doc/win (spec §10.1), so
 // the jsdom suites drive it with no globals and no canvas backend. Geometry is

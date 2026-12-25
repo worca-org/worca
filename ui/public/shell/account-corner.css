@@ -70,7 +70,11 @@
 .uw-pct{font:600 var(--fs-body)/1.4 var(--sans);color:var(--ink);font-variant-numeric:tabular-nums;}
 .uw-row[data-tone="warn"] .uw-pct{color:var(--amber-ink-strong);}
 .uw-row[data-tone="over"] .uw-pct{color:var(--red-ink-strong);}
-.uw-reset{justify-self:end;white-space:nowrap;font:400 var(--fs-meta)/1.4 var(--sans);color:var(--ink-2);font-variant-numeric:tabular-nums;}
+/* "resets Mon 10:00 AM" keeps one line, a longer one breaks before the day. "resets Nov 25 10:00 AM" has only the room its row
+   leaves it, and breaks before the time. */
+.uw-reset:not(.is-dated){width:max-content;max-width:10em;}
+.uw-reset{justify-self:end;text-align:right;font:400 var(--fs-meta)/1.4 var(--sans);color:var(--ink-2);font-variant-numeric:tabular-nums;}
+.uw-piece{white-space:nowrap;}
 .mcard{display:flex;flex-direction:column;padding:6px 9px;border-radius:var(--r-sm);}
 .mc-head{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:8px;}
 .mini-ring{width:18px;height:18px;flex:none;transform:rotate(-90deg);}

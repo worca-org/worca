@@ -8,6 +8,7 @@ import { gitOn } from '../git-gate.mjs';
 import { prRepoLink } from './ship-it-group.mjs';
 import { hasWsMembers, histWsMembers, prLive, prStateOf, wsMemberNote, wsPrPending } from './pr-eligible.mjs';
 import { cssEscape } from '../page-util.mjs';
+import { setCtaContent } from '../run-page/pr-button.mjs';
 
 // Paint the post-PR mergeability pill. MERGEABLE -> green, CONFLICTING -> red,
 // UNKNOWN -> amber "checking…" (GitHub computes mergeability asynchronously).
@@ -109,7 +110,7 @@ function hdWsRepoItem(m) {
 }
 
 export function createDetailPr({ deps }) {
-  const { openShipItModal, histPrEligible, paintHdPush, hdRunOf, setCtaContent } = deps;
+  const { openShipItModal, histPrEligible, paintHdPush, hdRunOf } = deps;
 
   // Is the open detail screen THIS run's? (The same key hdSyncPr uses.)
   const hdShowsRun = (record) => !!(deps.histDetailState && deps.histDetailState.screen

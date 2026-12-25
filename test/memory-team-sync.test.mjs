@@ -320,6 +320,8 @@ test('offline: a failed fetch is not retried by every caller within the fetch TT
     const failed = await refreshTeamLayer(keyA, { maxAgeMs: 0 });
     assert.equal(failed.fetched, false, 'explicit: tried, failed, the last snapshot serves');
     assert.ok(failed.error, 'and the caller is told why (the run log, `worca memory team on`)');
+    teamGit.setGit(async (cwd, args, opts) => (args[0] === 'fetch' ? { ok: false, code: 128, stdout: '', stderr: "Warning: Permanently added 'host.test' (ED25519) to the list of known hosts.\ngit@host.test: Permission denied (publickey).\nfatal: Could not read from remote repository.\n" } : teamGit.defaultGit(cwd, args, opts)));
+    assert.equal((await refreshTeamLayer(keyA, { maxAgeMs: 0 })).error, 'git@host.test: Permission denied (publickey).', 'the line that says why, not the one ssh opens with');
     let fetches = 0;
     teamGit.setGit(async (cwd, args, opts) => { if (args[0] === 'fetch') fetches++; return teamGit.defaultGit(cwd, args, opts); });
     await Promise.all([refreshTeamLayer(keyA), refreshTeamLayer(keyA), refreshTeamLayer(keyA)]);

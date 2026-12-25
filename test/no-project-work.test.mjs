@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { harvestWork, WORK_INDEX_MAX } from '../src/core/no-project-work.mjs';
 import { RUN_ROOT_KNOWN_SET, RETAIN_REASONS, scanStrayEntries, writeRunManifest } from '../src/core/run-manifest.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 async function fixture() {
   const base = tmpDir('worca-np-work-');
@@ -59,6 +60,16 @@ test('a FIFO (or socket) in work/ never fails the copy fallback', { skip: proces
   const h = await harvestWork({ workDir, pipelineDir }, { rename: async () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } });
   assert.deepEqual([h.ok, h.files], [true, ['work/charts/headcount.svg', 'work/deck.html']]);
   await rm(base, { recursive: true, force: true });
+});
+
+test('a work/, or a file in it, that cannot be looked at: nothing says that it was moved, and it stays', async () => {
+  const { workDir, pipelineDir } = await fixture();
+  const fail = (p) => patchFs('lstat', (orig) => async (q, ...a) => { if (String(q) === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return orig(q, ...a); });
+  let undo = fail(workDir);
+  try { assert.equal((await harvestWork({ workDir, pipelineDir })).ok, false); } finally { undo(); }
+  undo = fail(join(workDir, 'deck.html'));
+  try { assert.equal((await harvestWork({ workDir, pipelineDir }, { rename: async () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } })).ok, false); } finally { undo(); }
+  assert.ok(existsSync(join(workDir, 'deck.html')));
 });
 
 test('a runs/<id> that is a link is not the run\'s own folder: nothing moves, nothing is indexed (P3-D13)', async () => {

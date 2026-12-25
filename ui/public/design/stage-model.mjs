@@ -17,7 +17,7 @@ export const ON_STAGE = Object.freeze(['starting', 'thinking', 'writing', 'readi
 const HALTED_BUILD = Object.freeze([...END_BUILD_STATUSES, 'paused']);
 
 /**
- * Builder colours, in the order of the mock's crew (engine.js `CREW`), as worca hue tokens. Violet is Labs-only, so
+ * Builder colours, in the order of the mock's crew, as worca hue tokens. Violet is Labs-only, so
  * `--stage-coral` takes its slot; `--stage-lemon` and `--stage-sky` name the mock's two hues worca has no family for
  * (L4.3). Overlay colours come only from here, never from a frame.
  */
@@ -70,7 +70,7 @@ const LEAD_ROOM = 0.35;
 const LEAD_ROOM_MAX = 150;
 // How long scroll messages after a camera move (its ease plus this), a resize or a new build doc are the camera's own;
 // a scroll of at most 2 px is noise.
-const CAMERA_SETTLE_MS = 200;
+export const CAMERA_SETTLE_MS = 200;
 const RESIZE_SETTLE_MS = 600;
 const SCROLL_SLOP = 2;
 // Parked cursors (the mock's `_drawCursorsPage`): more than 4 below spread out; above, once the page is scrolled past

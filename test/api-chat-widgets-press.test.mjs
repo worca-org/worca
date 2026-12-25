@@ -316,10 +316,10 @@ const personChat = () => {
 };
 /** Worca's starts, counted and never run. */
 const countStarts = () => {
-  const start = mod.autoStarter.start;
+  const start = mod._testing.ctx.autoStarter.start;
   const seen = [];
-  mod.autoStarter.start = async (a) => { seen.push(a.cardId); return { started: true }; };
-  return { seen, restore: () => { mod.autoStarter.start = start; } };
+  mod._testing.ctx.autoStarter.start = async (a) => { seen.push(a.cardId); return { started: true }; };
+  return { seen, restore: () => { mod._testing.ctx.autoStarter.start = start; } };
 };
 
 test("D20: a turn sends the widget whole with the button it read before the run's row landed: a press opens that card and starts nothing", async () => {

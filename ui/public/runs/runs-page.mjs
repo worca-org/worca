@@ -7,7 +7,7 @@ import {
   buildRunsModel, isFolded, isMemberOpen, isRowSelected, listLine, paintRings, RECENT_PAGE, renderRunsList, rowMenuPrs, rowTime, setFolded,
 } from '../runs-list.mjs';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems } from '../runs-view-menu.mjs';
-import { barModel, createRunsSelection, labelTargets, pipelineTargets, rangeKeys, rowTarget } from '../runs-selection.mjs';
+import { barModel, createRunsSelection, inParts, labelTargets, pipelineTargets, rangeKeys, rowTarget } from '../runs-selection.mjs';
 import { planBulk, skipText } from '../../../src/shared/run-bulk.mjs';
 import { isMac, keyHint, LIST_FIELD, listKeyAction } from '../list-keys.mjs';
 import { openKeysSheet } from '../keys-sheet.mjs';
@@ -26,6 +26,7 @@ import { RUNS_VIEWS } from '../router.mjs';
 import { createRunsBulk, runsBulkGroupBtn } from './runs-bulk.mjs';
 import { createRunItems } from './run-items.mjs';
 import { cssEscape, holdAnim } from '../page-util.mjs';
+import { jumpTo } from '../shell/jump-to.mjs';
 
 // ── Runs list (#runs-list): live, scheduled and finished runs in one list (runs-list.mjs) ──
 const RUNS_COLLAPSED_KEY = 'worca-cc.runs.collapsed';   // project / date sections the user folded (project:KEY, date:BUCKET)
@@ -56,7 +57,6 @@ function paintRunsProgress(host, model) {
 }
 
 // ── Run labels: the Label filter, the selection bar's Label action ──
-export function sendJson(method, url, body) { return jsonFetch(method, url, body); }
 // ── The list keys (list-keys.mjs): one Tab stop, a moving focus, letter keys on the row or the selection ──
 const RUNS_NAV = LIST_NAV;
 const runsRowLink = (item) => item?.querySelector(':scope > a.runs-row') || null;
@@ -75,7 +75,7 @@ export function createRunsView({ host: el, deps }) {
     dropParkedRuns, persistIdSet, confirmModal, runAction, goRunsList, activeNodes, runDecorFor, personShown,
     prStateOf, hasWsMembers, limitRowNote, isLingering, latestPipelineRun, rdModelRun, glancePrInput, rdHistoryRecord,
     rdFolderChanges, loadIdSet, loadHistoryArchived, pipelineTabRuns, scheduleGroupPagePaint, loadHistoryView,
-    scrollToQuestions, setRdMode, historyPeople, loadAllTagDims, pageEscapeYields, destroyGraphMounts,
+    historyRowsEdited, scrollToQuestions, setRdMode, historyPeople, loadAllTagDims, pageEscapeYields, destroyGraphMounts,
   } = deps;
   const life = new window.AbortController();   // ends with destroy()
 
@@ -104,10 +104,10 @@ export function createRunsView({ host: el, deps }) {
       glancePrInput: (...a) => glancePrInput(...a), rdHistoryRecord: (...a) => rdHistoryRecord(...a), rdFolderChanges: (...a) => rdFolderChanges(...a),
       latestPipelineRun: (...a) => latestPipelineRun(...a), prStateOf: (...a) => prStateOf(...a), hasWsMembers: (...a) => hasWsMembers(...a),
       get runsUi() { return runsUi; }, get historyCache() { return deps.historyCache; }, get runs() { return deps.runs; },
-      get schedulesView() { return deps.schedulesView; }, get BASE_PR_FINAL() { return deps.BASE_PR_FINAL; },
+      get schedulesView() { return deps.schedulesView; }, get BASE_PR_FINAL() { return deps.BASE_PR_FINAL; }, get viewer() { return deps.viewer; },
     },
   });
-  const { memoFor, runsGroupFor, runsLiveItem, storedPrOf, histOf, runsGroupItem, runsGroupItems, histRun, runsHistItem, runsSchedItem } = runItems;
+  const { memoFor, runsGroupFor, runsLiveItem, storedPrOf, histOf, runsGroupItem, runsGroupItems, histRun, runsHistItems, runsSchedItem } = runItems;
   // view: the View menu's {show, groupBy, person}, per browser (runs-view-menu.mjs).
   // reveal: a section to scroll to once the list is on screen ("Show in Runs").
   // skipRestore: bare #runs shows the list, not the remembered run, until another route (goRunsList).
@@ -143,7 +143,7 @@ export function createRunsView({ host: el, deps }) {
     const histSource = archivedView ? (deps.historyCache.historyArchived || []) : (deps.historyCache.historyAll || []);
     const model = buildRunsModel({
       live: pipelineTabRuns().map(runsLiveItem),
-      history: histSource.filter(Boolean).map(runsHistItem),
+      history: runsHistItems(histSource),
       scheduled: deps.schedulesView.upcoming(deps.SCHEDULED_GROUP_WINDOW_MS).map(runsSchedItem),
       groups: runsGroupItems(),
       person: deps.viewer.shared ? runsUi.view.person : '',
@@ -208,9 +208,9 @@ export function createRunsView({ host: el, deps }) {
     // Only once the section is actually shown: `inRunsView()` reads the hash, which already says
     // #runs before its hashchange routes, and a WS frame painting in that gap must not use it up.
     if (runsUi.reveal && RUNS_VIEWS.has(router.currentShownView)) {
-      const g = host.querySelector(`.runs-sec[data-section="${cssEscape(runsUi.reveal)}"]`);
+      const section = `.runs-sec[data-section="${cssEscape(runsUi.reveal)}"]`;
       runsUi.reveal = '';
-      if (g && typeof g.scrollIntoView === 'function') g.scrollIntoView({ block: 'start' });
+      jumpTo(() => host.querySelector(section), { behavior: 'auto' });
     }
     paintLanded(host, runsUi);   // Add to group: the moved row keeps its brief fill across repaints (list-dom.mjs)
   }
@@ -287,6 +287,7 @@ export function createRunsView({ host: el, deps }) {
   function applyLabelsLocally(list) {
     const by = new Map(list.map((x) => [x.id, x.labels]));
     for (const p of [...(deps.historyCache.historyAll || []), ...(deps.historyCache.historyArchived || [])]) if (p && by.has(p.id)) p.labels = by.get(p.id);
+    historyRowsEdited();
     for (const r of deps.runs.values()) if (r.pipelineId && by.has(r.pipelineId)) r.labels = by.get(r.pipelineId);
     scheduleRunsPaint();
   }
@@ -328,11 +329,19 @@ export function createRunsView({ host: el, deps }) {
     openLabelPicker({ doc: document, anchor, used, mode: 'up', title: 'Tag selected runs',
       states: labelStates(targets.map((t) => t.labels)),
       onToggle: async (label, on) => {
+        let tagged = 0;
         try {
-          const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: targets.map((t) => t.pipelineId), [on ? 'add' : 'remove']: [label] });
-          for (const t of targets) t.labels = applyLabelChange(t.labels, on ? { add: [label] } : { remove: [label] });
-          applyLabelsLocally(out.runs);
-        } catch (err) { notify(actionError('tag the selected runs', err, { lost: 'The selected runs may not have been tagged' })); }
+          for (const part of inParts(targets)) {
+            const out = await jsonFetch('POST', '/api/runs/bulk/labels', { pipelineIds: part.map((t) => t.pipelineId), [on ? 'add' : 'remove']: [label] });
+            for (const t of part) t.labels = applyLabelChange(t.labels, on ? { add: [label] } : { remove: [label] });
+            applyLabelsLocally(out.runs);
+            tagged += part.length;
+          }
+        } catch (err) {
+          const left = targets.length - tagged;
+          const which = !tagged ? 'the selected runs' : left === 1 ? 'the other selected run' : `the other ${left} selected runs`;
+          notify(actionError(`tag ${which}`, err, { lost: `T${which.slice(1)} may not have been tagged`, next: tagged ? 'Look at the list, then try again.' : '' }));
+        }
       } });
   }
 
@@ -733,7 +742,7 @@ export function createRunsView({ host: el, deps }) {
 
   return {
     runBulkAction, openAddToGroup, runItems, memoFor, runsGroupFor, runsLiveItem, storedPrOf, histOf, runsGroupItems,
-    histRun, runsHistItem, runsUi, paintRunsList, scheduleRunsPaint, setRunsView, applyLabelsLocally,
+    histRun, runsHistItems, runsUi, paintRunsList, scheduleRunsPaint, setRunsView, applyLabelsLocally,
     runsListOwnsEscape, openGroupMoreMenu, openRunsForProject, openRunsSelected, runsLayout, holdRunsAnim,
     measureRunsLayout, syncRunsPane, focusRunsRow, releaseRunsList, runsSlide, wire, load: loadHistoryView,
     paint: paintRunsList, show: syncRunsPane, destroy: () => life.abort(),

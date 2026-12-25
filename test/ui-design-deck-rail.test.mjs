@@ -1,5 +1,5 @@
 // The finished deck's slide rail (ui/public/design/deck-rail.mjs, through kind-chrome.mjs and
-// test/helpers/design-kind-chrome.mjs): the mockup's rail (`canvas/src/engine.js` `_railRect`, `_renderDeck`) as one
+// test/helpers/design-kind-chrome.mjs): the mockup's rail as one
 // sandboxed thumbnail frame of the build doc at one column, with the numbered buttons in the parent (L7.6). It appears
 // only while the frame holds the run doc and nothing is live (M9, L7.22, L7.30), `goto` takes the run doc's own order
 // (L7.8, Review Focus 1), and there is none below a 560 px stage (L7.24).

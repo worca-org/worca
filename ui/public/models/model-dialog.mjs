@@ -99,22 +99,24 @@ async function copyModelEnvValue(btn) {
 // value (fetched raw), and back. User-edited inputs are never clobbered in
 // either direction. dataset.original tracks what "untouched" means so the
 // write-only PATCH semantics keep working: a revealed raw value echoed on
-// save just rewrites the same value.
-async function toggleModelEnvReveal(btn) {
+// save just rewrites the same value. `fill`: the close guard's, for a swap is no change of the person's.
+async function toggleModelEnvReveal(btn, fill) {
   const editor = btn.closest('.mv-editor');
   // A copy reveals its source's values (data-copy-from): the rows it shows are the source's masks.
   const id = editor && (editor.dataset.id || editor.dataset.copyFrom);
   if (!id) return;
   const rows = editor.querySelectorAll('.mv-env-row[data-key]');
   if (btn.dataset.on) {
-    for (const row of rows) {
-      const v = row.querySelector('.mv-env-val');
-      if (v && v.dataset.masked !== undefined && v.value === v.dataset.original) {
-        v.value = v.dataset.masked;
-        v.dataset.original = v.dataset.masked;
-        delete v.dataset.masked;
+    fill(() => {
+      for (const row of rows) {
+        const v = row.querySelector('.mv-env-val');
+        if (v && v.dataset.masked !== undefined && v.value === v.dataset.original) {
+          v.value = v.dataset.masked;
+          v.dataset.original = v.dataset.masked;
+          delete v.dataset.masked;
+        }
       }
-    }
+    });
     delete btn.dataset.on;
     btn.textContent = 'Show values';
     return;
@@ -123,15 +125,17 @@ async function toggleModelEnvReveal(btn) {
     const { ok, status, data } = await jsonResult('GET', `/api/models/${encodeURIComponent(id)}/env-value`);
     if (!status) throw new Error(refusalText(status, data, 'GET'));   // no answer; a refusal leaves the masks as they are
     if (!ok || !data.env) return;
-    for (const row of rows) {
-      const v = row.querySelector('.mv-env-val');
-      const key = row.dataset.key;
-      if (!v || !(key in data.env)) continue;
-      if (v.value !== v.dataset.original) continue; // user edited — keep their text
-      v.dataset.masked = v.dataset.original;
-      v.value = data.env[key];
-      v.dataset.original = data.env[key];
-    }
+    fill(() => {
+      for (const row of rows) {
+        const v = row.querySelector('.mv-env-val');
+        const key = row.dataset.key;
+        if (!v || !(key in data.env)) continue;
+        if (v.value !== v.dataset.original) continue; // user edited — keep their text
+        v.dataset.masked = v.dataset.original;
+        v.value = data.env[key];
+        v.dataset.original = data.env[key];
+      }
+    });
     btn.dataset.on = '1';
     btn.textContent = 'Hide values';
   } catch (e) {
@@ -496,7 +500,7 @@ export function createModelDialog({ host: el, deps }) {
       const editorEl = t.closest('.mv-editor');
       if (row) { row.remove(); paintEditorSave(editorEl); }
     } else if (c.contains('mv-env-copy')) copyModelEnvValue(t);
-    else if (c.contains('mv-env-reveal')) toggleModelEnvReveal(t);
+    else if (c.contains('mv-env-reveal')) toggleModelEnvReveal(t, modelEditorGuard.fill);
     else if (c.contains('mv-save')) saveModelEditorFlow();
     else if (c.contains('mvx-export')) void exportPluginFlow();
   }

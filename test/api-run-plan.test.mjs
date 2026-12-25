@@ -37,7 +37,7 @@ const started = [];
 before(async () => {
   mod = await import('../ui/server.mjs');
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   dir = gitDir('api-run-plan');
   dirs.push(dir);
   branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();

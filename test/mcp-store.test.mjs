@@ -286,7 +286,7 @@ test('a file that exists but cannot be read aborts the write instead of being re
   chmodSync(file('secrets'), 0);
   try {
     assert.deepEqual(plain((await readMcpStore()).secrets), {}); // a read never throws
-    await assert.rejects(withMcpLock((tx) => tx.write('secrets')), { code: 'EACCES' });
+    await assert.rejects(withMcpLock((tx) => tx.write('secrets')), { code: 'EACCES', status: 409, message: 'MCP registry file mcp/secrets.json cannot be read (EACCES)' });
   } finally { chmodSync(file('secrets'), 0o600); }
   assert.equal(disk('secrets').sets.general['manual:pg'].password.value, 'keep');
 });

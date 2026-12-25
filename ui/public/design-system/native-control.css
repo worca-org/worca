@@ -65,7 +65,11 @@ input[type="radio"]:focus-visible{outline:2px solid var(--ink);outline-offset:2p
 
 @media (prefers-contrast:more),(forced-colors:active){
   input[type="checkbox"],input[type="radio"]{border-color:CanvasText;}
-  input[type="checkbox"]:checked,input[type="radio"]:checked{background-color:Highlight;border-color:Highlight;}
+}
+/* Forced colours leave no fill of ours. With more contrast alone the ink fill stays: `Highlight` is the pale colour of selected text there. */
+@media (forced-colors:active){
+  input[type="checkbox"]:checked,input[type="checkbox"]:indeterminate,input[type="radio"]:checked{background-color:Highlight;border-color:Highlight;}
+  input[type="checkbox"]:disabled:checked,input[type="checkbox"]:disabled:indeterminate,input[type="radio"]:disabled:checked{background-color:GrayText;border-color:GrayText;}
 }
 
 

@@ -10,7 +10,7 @@ import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 
 const { call, settled, openWs, waitFor, mod } = await bootDesignChat(after);
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
-afterEach(() => mod.designBuilds.settled());   // a mock round an event turn started ends inside its test
+afterEach(() => mod._testing.ctx.designBuilds.settled());   // a mock round an event turn started ends inside its test
 async function asked() {
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'Q' })).body;
   await call('POST', `/api/ask/threads/${d.threadId}/messages`, { text: 'MOCK_DESIGN_ASK please', ...MODEL, design: { designId: d.design.id, pins: [] } });
@@ -68,7 +68,7 @@ test('with Design switched off both design cards answer 404 and no event turn st
   const r = (await call('POST', '/api/design', { kind: 'web', title: 'Off' })).body;
   await call('POST', `/api/ask/threads/${r.threadId}/messages`, { text: 'Build it', ...MODEL, design: { designId: r.design.id, pins: [] } });
   const round = (await settled(r.threadId)).messages.flatMap((m) => m.blocks || []).find((b) => b.card?.type === 'design-round');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
   const prevFlags = process.env.WORCA_FLAGS;
   process.env.WORCA_FLAGS = '-design';
   let off;
@@ -120,11 +120,11 @@ test('a questions card of the non-active design answered while a reply runs: the
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(r.body.turn, { deferred: true });
     assert.equal(getThread(d.threadId).activeDesignId, other.id, 'no switch under the running reply');
-    queued = mod.askDeferred.get(d.threadId)?.shift();
+    queued = mod._testing.ctx.askDeferred.get(d.threadId)?.shift();
     assert.equal(typeof queued, 'function', 'the event turn is queued');
   } finally {
     if (mod._testing.askJobs.get(d.threadId) === job) mod._testing.askJobs.delete(d.threadId);
-    if (!mod.askDeferred.get(d.threadId)?.length) mod.askDeferred.delete(d.threadId);
+    if (!mod._testing.ctx.askDeferred.get(d.threadId)?.length) mod._testing.ctx.askDeferred.delete(d.threadId);
   }
   const started = await queued();   // the drain: the reply ended
   assert.equal(started.ok, true, JSON.stringify(started));

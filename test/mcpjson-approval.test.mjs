@@ -13,7 +13,10 @@ import {
   unapprovedAgyMcpStatus, agyUserMcpStatus,
 } from '../src/core/mcpjson-approval.mjs';
 import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 // Antigravity approvals are kept in worca's own store (WORCA_HOME), never in the repository.
 useTempHome(after);
@@ -202,6 +205,35 @@ test('Antigravity mcp_config.json that is empty or whitespace-only defines no se
   }
 });
 
+test('an Antigravity approval holds for the folder, however its path was typed then and now, also one that an older Worca wrote down', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-agymcp-typed-');
+  const home = tmpDir('worca-agymcp-typed-home-');
+  for (const name of ['Shop', 'Shop 2']) {
+    await mkdir(join(disk, name, '.agents'), { recursive: true });
+    await writeFile(join(disk, name, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { db: { command: 'pg-mcp' } } }));
+  }
+  const blocked = async (at, name = 'Shop') => (await unapprovedAgyMcpStatus(join(at, name), join(at, name), { homeDir: home })).blocked;
+  for (const { how, path } of typed) for (const [then, now] of [[path, disk], [disk, path]]) {
+    await withEnv({ WORCA_HOME: tmpDir('worca-agymcp-typed-worca-') }, async () => {
+      assert.equal(await blocked(now), true, how);
+      await approveCommittedMcp(join(then, 'Shop'), ['db']);
+      assert.deepEqual([await blocked(then), await blocked(now), await blocked(now, 'Shop 2')], [false, false, true], how);
+      const file = join(worcaHome(), 'agy-mcp-approvals.json');
+      const [pins] = Object.values(JSON.parse(await readFile(file, 'utf8')).projects);
+      await writeFile(file, JSON.stringify({ projects: { [join(then, 'Shop')]: pins } }));
+      assert.equal(await blocked(then), false, `${how}: under the key of an older Worca`);
+      // An older Worca kept one approval per way the path was typed: each counts, until the next one takes their place.
+      const older = Object.fromEntries(Object.keys(pins).map((name) => [name, 'sha256:of-an-older-entry']));
+      for (const [a, b] of [[pins, older], [older, pins]]) {
+        await writeFile(file, JSON.stringify({ projects: { [join(then, 'Shop')]: a, [join(now, 'Shop')]: b } }));
+        assert.equal(await blocked(path), false, `${how}: approved under one of the two keys that this path has`);
+      }
+      await approveCommittedMcp(join(path, 'Shop'), ['db']);
+      assert.equal((await readFile(file, 'utf8')).includes('older-entry'), false, how);
+    });
+  }
+});
+
 test('Antigravity approval is pinned to the entry: a .mcp.json approval or enableAllProjectMcpServers never counts, a changed entry needs approving again', async () => {
   const p = await project({ servers: { shared: { command: 'safe-server' } }, local: { enabledMcpjsonServers: ['shared'] } });
   await mkdir(join(p.dir, '.claude'), { recursive: true });
@@ -256,4 +288,24 @@ test('Antigravity approval works while git tracks .claude/settings.local.json; a
   await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'a' } } }));
   assert.equal((await committedMcpStatus(dir, { homeDir: home })).canApprove, false);
   await assert.rejects(approveCommittedMcp(dir, ['a']), { code: 'LOCAL_TRACKED' });
+});
+
+test('approve: a store of Antigravity approvals that cannot be read refuses, and neither file is written', async () => {
+  const p = await project({ servers: { a: { command: 'a' } } });
+  await mkdir(join(p.dir, '.agents'), { recursive: true });
+  await writeFile(join(p.dir, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { a: { command: 'a' } } }));
+  const store = join(process.env.WORCA_HOME, '.worca-cc', 'agy-mcp-approvals.json');
+  const others = JSON.stringify({ projects: { '/elsewhere': { x: 'f' } } });
+  for (const text of [others.slice(0, -1), '{"projects":["/elsewhere"]}']) {
+    await writeFile(store, text);
+    await assert.rejects(approveCommittedMcp(p.dir, ['a']), { code: 'JSON_UNREADABLE' });
+    assert.equal(await readFile(store, 'utf8'), text);
+    assert.deepEqual(await readdir(join(p.dir, '.claude')), [], 'no settings.local.json');
+  }
+  await writeFile(store, others);
+  await approveCommittedMcp(p.dir, ['a']);
+  const after = JSON.parse(await readFile(store, 'utf8')).projects;
+  assert.deepEqual(after['/elsewhere'], { x: 'f' });
+  assert.equal(Object.keys(after).length, 2);
+  assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['a'] });
 });

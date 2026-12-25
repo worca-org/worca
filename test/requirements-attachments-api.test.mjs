@@ -177,7 +177,7 @@ test('flag off: an upload is answered 404 by the gate, unparsed; boot: reads lef
   mkdirSync(old, { recursive: true });
   const t = (Date.now() - 2 * 3600_000) / 1000;
   utimesSync(old, t, t);
-  const summary = await mod.bootMaintenance({ log: () => {} });
+  const summary = await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance({ log: () => {} });
   assert.ok(summary.recoveredAttachmentReads >= 1);
   assert.equal(store.getAttachment(left.id).error.code, 'INTERRUPTED');
   assert.equal(existsSync(old), false);

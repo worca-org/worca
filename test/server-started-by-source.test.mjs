@@ -37,7 +37,7 @@ before(async () => {
   process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ readPipeline } = await import('../src/core/artifacts.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -78,7 +78,7 @@ test('invokeStartRun: no source stays NULL; a ticket keeps the source stored wit
   const dir = gitDir('src-invoke');
   const body = { projectDir: dir, prompt: 'x', mock: true, humanInLoop: false };
   const go = async (b, internal, opts) => {
-    const out = await mod.invokeStartRun(b, internal, opts);
+    const out = await mod._testing.ctx.invokeStartRun(b, internal, opts);
     assert.equal(out.status, 200, JSON.stringify(out.body));
     const entry = await untilRecorded(out.body.runId);
     const source = await sourceOf(dir, entry);

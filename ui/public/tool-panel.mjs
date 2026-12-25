@@ -14,7 +14,7 @@ export const SHEET_QUERY = '(max-width: 879px)';
 const NO_VIEW = Object.freeze({ project: null, side: null });
 
 /**
- * `registry`: createToolRegistry(); `model`: createTabModel(); `getPageContext()`: app.js toolPageContext;
+ * `registry`: createToolRegistry(); `model`: createTabModel(); `getPageContext()`: chat/page-context.mjs toolPageContext;
  * `refreshSessions()`: the terminal's server list (the first open loads it, D14); `suggest(view)`: the + page's Suggested
  * rows `[{ label, detail?, icon?, open() }]` (app.js toolSuggestions: running services, recent addresses, the repo);
  * `mirror`: createTabMirror() (tool-mirror.mjs): the assistant's tabs join when their chat or project comes into view.

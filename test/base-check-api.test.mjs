@@ -5,6 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
+import { readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
@@ -15,6 +16,7 @@ import { insertRunTags, readRunTags } from '../src/core/run-tags-store.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -70,7 +72,7 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAndSettle(mod.runs);
+  await stopAndSettle(mod._testing.ctx.runs);
   if (srv) await new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); });
   closeDbForTests();
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -123,6 +125,30 @@ test('POST update-branch: clean -> merge commit (two parents), pushed without --
   assert.equal(r.status, 409); assert.equal(r.json.code, 'UP_TO_DATE');
 });
 
+test('another git at work in the checkout: 409 GIT_BUSY with the lock and the way out, nothing changed, and the same call works after it', async () => {
+  const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
+  const run = await seedRun(w);
+  const tip = g(w.a, 'rev-parse', 'feat');
+  const said = (r, lock) => assert.deepEqual([r.status, r.json.code, r.json.error],
+    [409, 'GIT_BUSY', `Another git is at work there: it holds ${lock}. Try again when it is done. If no git is running, delete that file.`]);
+  let lock;
+  // Check out: the other git comes between the two calls that make the worktree.
+  await gitCalls(async () => said(await post('checkout', run.id, { projectKey: run.key }), lock), { before: (args) => {
+    if (args[0] !== 'read-tree' || lock) return;
+    const [name] = readdirSync(join(w.a, '.git', 'worktrees'));
+    lock = join(realpathSync(w.a), '.git', 'worktrees', name, 'index.lock');
+    writeFileSync(lock, '');
+  } });
+  const r = await post('checkout', run.id, { projectKey: run.key });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  lock = join(g(r.json.members[0].worktreeDir, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+  writeFileSync(lock, '');
+  said(await post('update-branch', run.id, { projectKey: run.key }), lock);
+  assert.equal(g(w.a, 'rev-parse', 'feat'), tip);
+  rmSync(lock);
+  assert.equal((await post('update-branch', run.id, { projectKey: run.key })).status, 200);
+});
+
 test('workspace: update-branch without member is 400 MEMBER_REQUIRED; with member it merges only that repo', async () => {
   const [ka, kb] = wsKeys; const [wa, wb] = wsWorlds;
   const q = { workspaceId: 'wks-bcapi-00000001' };
@@ -144,7 +170,7 @@ test('workspace: update-branch without member is 400 MEMBER_REQUIRED; with membe
 
 test('D18: a member marked by a live resolve run refuses update/resolve with 409 RESOLVING', async () => {
   // Deterministic: a fake live entry instead of racing a mock run's end.
-  mod.runs.set('R-live', { settled: false, kind: 'test' });
+  mod._testing.ctx.runs.set('R-live', { settled: false, kind: 'test' });
   updateBranchRecords(conflict.id, [conflict.key], (br) => { br.baseResolve = { via: 'pipeline', runId: 'R-live', at: 'x', files: ['f.txt'], fileCount: 1 }; });
   try {
     for (const path of ['update-branch', 'resolve-pipeline']) {
@@ -155,7 +181,7 @@ test('D18: a member marked by a live resolve run refuses update/resolve with 409
     assert.equal(r.status, 200);
     assert.equal(brOf(conflict.id).baseResolve.runId, 'R-live');
   } finally {
-    mod.runs.delete('R-live');
+    mod._testing.ctx.runs.delete('R-live');
     updateBranchRecords(conflict.id, [conflict.key], (br) => { delete br.baseResolve; });
   }
 });
@@ -195,7 +221,7 @@ test('a checkout deleted by hand blocks neither Update branch nor Resolve; a wor
   const conflicting = await seed('f.txt');
   r = await post('resolve-pipeline', conflicting.id, { projectKey: conflicting.key });
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  await stopAndSettle(mod.runs, (e) => e === mod.runs.get(r.json.runId));
+  await stopAndSettle(mod._testing.ctx.runs, (e) => e === mod._testing.ctx.runs.get(r.json.runId));
 
   for (const [verb, theirs, code] of [['update-branch', 'g.txt', 'IN_USE'], ['resolve-pipeline', 'f.txt', 'BRANCH_CHECKED_OUT']]) {
     const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, theirs, 'u\n');
@@ -203,6 +229,7 @@ test('a checkout deleted by hand blocks neither Update branch nor Resolve; a wor
     const run = await seedRun(w);
     r = await post(verb, run.id, { projectKey: run.key });
     assert.deepEqual([r.status, r.json.code], [409, code], verb);
+    assert.ok(r.json.error.includes(`${own.dir}, a folder that cannot be found now`) && !/Discard|is not on/.test(r.json.error), r.json.error);
     own.assertKept(verb);
   }
 });
@@ -312,7 +339,7 @@ test('resolve-pipeline: a start refusal removes the mark it wrote', async () => 
 test('simultaneous resolve-pipeline requests start exactly one run', async () => {
   const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
   const s = await seedRun(wc);
-  const beforeIds = new Set(mod.runs.keys());
+  const beforeIds = new Set(mod._testing.ctx.runs.keys());
 
   const replies = await Promise.all([
     post('resolve-pipeline', s.id, { projectKey: s.key }),
@@ -323,11 +350,11 @@ test('simultaneous resolve-pipeline requests start exactly one run', async () =>
   const loser = replies.find((r) => r.status === 409);
   const winner = replies.find((r) => r.status === 200);
   assert.equal(loser.json.code, 'RESOLVING');
-  const added = [...mod.runs.entries()].filter(([runId]) => !beforeIds.has(runId));
+  const added = [...mod._testing.ctx.runs.entries()].filter(([runId]) => !beforeIds.has(runId));
   assert.equal(added.length, 1);
   assert.equal(added[0][0], winner.json.runId);
   assert.equal(brOf(s.id).baseResolve.runId, winner.json.runId);
-  await stopAndSettle(mod.runs, (e) => e === added[0][1]);
+  await stopAndSettle(mod._testing.ctx.runs, (e) => e === added[0][1]);
   updateBranchRecords(s.id, [s.key], (br) => { delete br.baseResolve; });
 });
 
@@ -340,7 +367,7 @@ test('POST resolve-pipeline starts a mock run on the existing branch and marks t
   const br = brOf(conflict.id);
   assert.equal(br.baseResolve.via, 'pipeline'); assert.equal(br.baseResolve.runId, runId);
   assert.deepEqual(br.baseResolve.files, ['f.txt']);
-  const entry = mod.runs.get(runId);
+  const entry = mod._testing.ctx.runs.get(runId);
   assert.ok(entry, 'the live entry exists');
   assert.equal(entry.orch.opts.branch.feature, 'feat');
   assert.deepEqual(entry.orch.opts.branch.resolves, { runId: conflict.id, member: conflict.key });
@@ -368,7 +395,7 @@ test('POST resolve-pipeline starts a mock run on the existing branch and marks t
   assert.equal(own.mergeIn.ref, 'origin/dev');
   assert.match(String(own.mergeIn.at), /^[0-9a-f]{40}$/);
   assert.deepEqual(readRunTags(entry.orch.state.id), ['client:acme'], 'the resolve run carries the original run\'s tags');
-  await stopAndSettle(mod.runs, (e) => e === entry);
+  await stopAndSettle(mod._testing.ctx.runs, (e) => e === entry);
   // Stopped, the resolve run's post-run step copied its check onto the original: still conflicting, mark kept.
   const after = brOf(conflict.id);
   assert.equal(after.baseCheck.status, 'conflicts');
@@ -384,7 +411,7 @@ test('POST /api/run with body.mergeIn records no mergeIn', async () => {
       sourceBranch: 'dev', featureBranch: 'feat', syncBeforeStart: false, mergeIn: { ref: 'origin/dev' } }) });
   const j = await r.json();
   assert.equal(r.status, 200, JSON.stringify(j));
-  const entry = mod.runs.get(j.runId);
+  const entry = mod._testing.ctx.runs.get(j.runId);
   assert.ok(entry, 'the live entry exists');
   assert.equal(entry.orch.opts.branch.mergeIn, undefined, 'the HTTP body never sets it');
   const ownBranch = () => { const id = entry.orch.state.id; const row = id && findPipelineRowById(id); return row?.branch ? JSON.parse(row.branch) : null; };
@@ -392,7 +419,7 @@ test('POST /api/run with body.mergeIn records no mergeIn', async () => {
   const own = ownBranch();
   assert.equal(own.reusedExisting, true);
   assert.equal(own.mergeIn, undefined);
-  await stopAndSettle(mod.runs, (e) => e === entry);
+  await stopAndSettle(mod._testing.ctx.runs, (e) => e === entry);
 });
 
 test('Watch PR\'s in-process start (invokeStartRun) carries mergeIn onto the run\'s branch record', async () => {
@@ -400,14 +427,14 @@ test('Watch PR\'s in-process start (invokeStartRun) carries mergeIn onto the run
   const r = await mod._testing.prWatcherDeps.startRun({ projectDir: w.a, prompt: 'merge origin/dev', mock: true, humanInLoop: false,
     workflowId: 'wf_pr_fix', sourceBranch: 'dev', featureBranch: 'feat', syncBeforeStart: false }, { startedBy: 'pr-watch', mergeIn: { ref: 'origin/dev' } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const entry = mod.runs.get(r.body.runId);
+  const entry = mod._testing.ctx.runs.get(r.body.runId);
   assert.ok(entry, 'the live entry exists');
   const ownBranch = () => { const id = entry.orch.state.id; const row = id && findPipelineRowById(id); return row?.branch ? JSON.parse(row.branch) : null; };
   for (let i = 0; i < 200 && !ownBranch()?.worktreeDir; i++) await new Promise((res) => setTimeout(res, 50));
   const own = ownBranch();
   assert.equal(own.mergeIn.ref, 'origin/dev');
   assert.equal(own.mergeIn.at, g(w.a, 'rev-parse', 'origin/dev'));
-  await stopAndSettle(mod.runs, (e) => e === entry);
+  await stopAndSettle(mod._testing.ctx.runs, (e) => e === entry);
 });
 
 test('Watch PR merge-first without an agent: a clean base becomes a merge commit on the exact head; conflicts do not', async () => {

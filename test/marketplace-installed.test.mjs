@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createInstalledTab } from '../ui/public/marketplace/installed.mjs';
+import { openTypedForm } from './helpers/popups.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
@@ -47,7 +48,6 @@ function world({ plugins = CANVAS, orphans = [], policy = null, catalog = [], ch
     openMenu: (o) => { log.menus.push(o); return { el: null, close() {} }; },
     navigate: (hash) => log.acts.push(['navigate', hash]),
     confirmModal: async () => true,
-    gitOn: () => true,
     invalidateAgentCaches: () => log.acts.push(['invalidateAgentCaches']),
     openSetupChecklist: () => log.acts.push(['openSetupChecklist']),
   };
@@ -357,6 +357,24 @@ test('a later Remove or Purge wins: a slower earlier Remove never replaces its d
   release(DETAIL({ chatChannels: [{ id: 'slack' }] }));
   await b;
   assert.equal(doc.getElementById('mk-dialog').dataset.kind, 'purge', 'a Purge asked for later wins too');
+});
+
+test('Remove read while the person typed in a form opened since: the form stays, no dialog opens over it', async () => {
+  let release;
+  const { doc, provided } = world({ api: {
+    'GET /api/plugins/slack-chat': () => new Promise((r) => { release = () => r(DETAIL({ chatChannels: [{ id: 'slack' }] })); }),
+    'GET /api/plugins/slack-chat/references': ok({ references: [] }),
+  } });
+  const late = provided.openRemove('slack-chat');
+  const form = openTypedForm(doc);
+  release();
+  await late;
+  assert.equal(dialogShown(doc), false);
+  form.close();
+  const again = provided.openRemove('slack-chat');
+  release();
+  await again;
+  assert.equal(dialogShown(doc), true);
 });
 
 test('a 409 holds the dialog until the re-read lands; the Blocked view keeps focus inside; a dialog that took over keeps its own view', async () => {

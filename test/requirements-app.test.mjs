@@ -1,52 +1,23 @@
 // test/requirements-app.test.mjs — app.js wiring of the Requirements page: flag gate, routing, frame relay.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { JSDOM } from 'jsdom';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { dirname, join } from 'node:path';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-const trackDom = useDomRelease(afterEach);
-// boot() points globalThis.fetch at the test window's fake; put Node's own back after each test.
-const realFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
-afterEach(() => {
-  if (realFetch) Object.defineProperty(globalThis, 'fetch', realFetch);
-  else delete globalThis.fetch;
-});
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'public');
-const html = readIndexHtml();
-const tick = () => new Promise((r) => setTimeout(r, 0));
-const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
+const app = useSharedApp({ before, beforeEach, after });
+const settle = () => app.settle(5);
 const hidden = (doc, view) => doc.querySelector(`[data-view="${view}"]`).classList.contains('hidden');
 
-/** `answer(url, opts)`: a test's own answer to a request, or null for the empty one. */
+/** The app after a hello that carries these flags. `answer(url, opts)`: a test's own answer to a request, or null for
+ *  the empty one. */
 async function boot(flags, answer = () => null) {
-  const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  let ws = null;
-  window.WebSocket = class { constructor() { this.readyState = 1; this._l = {}; ws = this; }
-    send() {} close() {} addEventListener(t, fn) { (this._l[t] ||= []).push(fn); } };
-  const urls = [];
-  window.fetch = (u, opts = {}) => {
-    urls.push(String(u));
-    const body = answer(String(u), opts) || (String(u).includes('/api/requirements') ? { features: [] } : { config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: [], pipelines: 0, workspaces: 0 });
-    return Promise.resolve({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(join(root, 'app.js')).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  ws._l.open?.forEach((fn) => fn());
-  const recv = (obj) => ws._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
-  recv({ type: 'hello', bootId: 'b', runs: [], flags });
+  await app.fresh({ fetchHandler: (u, opts) => {
+    const body = answer(u, opts) || (u.includes('/api/requirements') ? { features: [] } : null);
+    return body && Promise.resolve({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+  } });
+  app.recv({ type: 'hello', bootId: 'b', runs: [], flags });
   await settle();
-  const reqCalls = () => urls.filter((u) => u.includes('/api/requirements')).length;
-  return { window, doc: window.document, recv, reqCalls };
+  const reqCalls = () => app.calls.filter((c) => c.url.includes('/api/requirements')).length;
+  return { window: app.window, doc: app.document, recv: app.recv, reqCalls };
 }
 
 test('flag off: a deep link to the Requirements page lands on Chat', async () => {
@@ -95,14 +66,10 @@ test('turning the flag off while the page is open leaves it for Chat', async () 
 
 test('a brief frame reaches the view with its key: the brief page of that scope repaints, another scope does not', async () => {
   const { window, recv } = await boot({ requirements: true });
-  const urls = [];
-  const was = window.fetch;
-  window.fetch = (u, o) => { urls.push(String(u)); return was(u, o); };
-  globalThis.fetch = window.fetch;
   window.location.hash = `requirements/brief/workspace/${encodeURIComponent('ws:1')}`;
   await settle();
   const page = '/api/requirements/brief/workspace/ws%3A1';
-  const n = () => urls.filter((u) => u === page).length;
+  const n = () => app.calls.filter((c) => c.url === page).length;
   const open = n();
   assert.ok(open > 0, 'the brief page fetched its scope');
   recv({ type: 'requirements-changed', brief: 'workspace:other' });

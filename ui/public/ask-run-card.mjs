@@ -1,5 +1,5 @@
 // ui/public/ask-run-card.mjs — one run snapshot's shape and words for the chat. Two producers feed the same shape:
-// app.js askRunSnapshot(r) (live, from the run model) and snapshotFromState(state) here (REST rowToState). Pure, no
+// chat/run-snapshots.mjs askRunSnapshot(r) (live, from the run model) and snapshotFromState(state) here (REST rowToState). Pure, no
 // fetch, no timers. runPill mirrors runs/step-model.mjs statusPill/activeCopy so a pill and the Running list never disagree on a
 // family (one wording deviation: the question state reads "Waiting for your answer", the request's own name for it).
 // The large progress card that lived here went with chat flow C18: a run in the chat is one line

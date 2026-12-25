@@ -2,7 +2,6 @@
 // tests, in front of the fake corporate proxy (test/helpers/fake-upstream-proxy.mjs). No Docker.
 import net from 'node:net';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { readSidecarConfig, startEgressSidecar } from '../../src/egress/main.mjs';
 import { callSidecar } from '../../src/core/egress-sidecar-client.mjs';
 import { tmpDir } from './tmp.mjs';

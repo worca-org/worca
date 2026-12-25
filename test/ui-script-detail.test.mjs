@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
-  createScriptsController, collectScriptDraft, scriptPayload, blankScriptMeta, SCRIPT_TEMPLATES, SHELL_COMMAND_TEMPLATE,
+  createScriptsController, collectScriptDraft, SCRIPT_TEMPLATES, SHELL_COMMAND_TEMPLATE,
 } from '../ui/public/scripts-view.mjs';
 import { iconSvgOf } from '../src/shared/graph/script-icons.mjs';
 import { SCRIPT_EXAMPLES } from '../src/shared/graph/script-templates.mjs';

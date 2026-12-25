@@ -169,7 +169,7 @@ async function exportVault({ out, err, confirm }) {
   if (r.outcome === 'refused') {
     const text = r.reason === 'unresolved'
       ? `these saved secrets cannot be read from the vault: ${(r.unresolved ?? []).join(', ')}; clear them in Settings, then run export again`
-      : EXPORT_REFUSALS[r.reason] ?? VAULT_MESSAGES[r.reason] ?? 'the vault cannot be exported';
+      : r.message ?? EXPORT_REFUSALS[r.reason] ?? VAULT_MESSAGES[r.reason] ?? 'the vault cannot be exported';
     err(`worca: cannot export: ${text}`);
     return 1;
   }

@@ -10,6 +10,7 @@ import { rollupChanges } from '../folder-members.mjs';
 import { readRegularText, readRegularTextSync } from '../regular-file.mjs';
 import { RETAIN_REASONS, RUN_MANIFEST_FILE } from '../run-manifest.mjs';
 import { branchExists, diffShortstat, commitsAhead } from '../git-info.mjs';
+import { mayBeThere, notThere } from '../real-folder.mjs';
 import { getDb } from '../db.mjs';
 import { changedFileCount } from '../workspace-prs.mjs';
 import { runReviewStats } from '../../shared/review/quality.mjs';
@@ -202,7 +203,7 @@ export async function settleLandedMergeBack(mb, repoDir, feature, source) {
   if (!mb || mb.merged || !repoDir || !feature || !source) return mb;
   const members = await Promise.all(mb.members.map(async (m) => {
     if (m.merged !== false || m.branch !== feature) return m;
-    const landed = !(await branchExists(repoDir, feature)) || (await commitsAhead(repoDir, source, feature)) === 0;
+    const landed = (await branchExists(repoDir, feature)) === false || (await commitsAhead(repoDir, source, feature)) === 0;
     return landed ? { ...m, merged: true, kind: null, reason: null, landed: true } : m;
   }));
   return { merged: members.every((m) => m.merged === true), members };
@@ -240,7 +241,7 @@ export function retainedWorkFor(row) {
   for (const [projectKey_, br] of branchRecordsOf(row)) {
     const failure = br?.commitFailed;
     const worktreeDir = br?.worktreeDir;
-    if (!failure || !worktreeDir || !existsSync(worktreeDir)) continue;
+    if (!failure || !worktreeDir || !mayBeThere(worktreeDir)) continue;
     members.push({
       projectKey: projectKey_ || null,
       worktreeDir,
@@ -262,7 +263,7 @@ export function retainedWorkFor(row) {
  * go of it. A copy removed by hand self-clears; a read-only workspace scan leaves no work on its copies (teardownFolderMember).
  */
 export function folderApplyRetainFor(row) {
-  const members = openCopiesOf(row).filter(([, br]) => existsSync(br.copyDir)).map(([pk, br]) => ({ projectKey: pk || null, copyDir: br.copyDir }));
+  const members = openCopiesOf(row).filter(([, br]) => mayBeThere(br.copyDir)).map(([pk, br]) => ({ projectKey: pk || null, copyDir: br.copyDir }));
   return members.length ? { reason: 'folder-apply', members } : null;
 }
 /** [[memberKey, record]] of the Folder copies whose changes nobody applied or discarded, wherever they are now. */
@@ -280,12 +281,14 @@ const NOT_WORK_RE = /^(\.git|\.claude|\.cursor|\.agents|\.DS_Store|\._.*)$/;
 
 /** The files of a run without a project while they are in its own folder and nowhere else, as a retain record: the end of the
  *  run moves them to where they are kept, and a run that stopped before that, or could not copy them, left them there. Read
- *  from the folder itself; run.json, which an agent can write, only says that they were moved. */
+ *  from the folder itself; run.json, which an agent can write, only says that they were moved. So does `workSettled` on the
+ *  run's record: what stands there later was written by a program that an agent left running. */
 export function unharvestedWorkFor(row) {
   if (!row || !(isNoProjectKey(row.project_key) || workModeOfRow(row) === 'none') || LIVE_SET.has(String(row.status || '').toLowerCase())) return null;
+  if (branchRecordsOf(row).some(([, br]) => br?.workSettled)) return null;
   const root = join(worcaHome(), 'runs', String(row.id));
   const work = join(root, WORK_DIR_NAME);
-  try { if (!lstatSync(work).isDirectory()) return null; } catch { return null; }
+  try { if (!lstatSync(work).isDirectory()) return null; } catch (err) { if (notThere(err)) return null; }
   try { if (parseJsonOr(readRegularTextSync(join(root, RUN_MANIFEST_FILE), { maxBytes: 4 * 1024 * 1024 }), null)?.workHarvested) return null; } catch { /* not known to be moved */ }
   try { if (readdirSync(work).every((name) => NOT_WORK_RE.test(name))) return null; } catch { /* something is there */ }
   return { reason: RETAIN_REASONS.WORK_COPY_FAILED, members: [{ projectKey: row.project_key || null, copyDir: work }] };
@@ -311,7 +314,7 @@ export function cameBackFor(row) {
   const members = (checkoutRecordsFor(row)?.members || []).filter((m) => !m.external);
   if (members.length) return say({ reason: RETAIN_REASONS.CHECKOUT, members }, 'restore the run, then discard its checkout');
   const unseen = new Map(branchRecordsOf(row).filter(([, br]) => br?.unseenAtArchive));
-  const trees = [...unseen].filter(([, br]) => br.worktreeDir && !br.worktreeRemoved && existsSync(br.worktreeDir)).map(([pk, br]) => ({ projectKey: pk || null, worktreeDir: br.worktreeDir }));
+  const trees = [...unseen].filter(([, br]) => br.worktreeDir && !br.worktreeRemoved && mayBeThere(br.worktreeDir)).map(([pk, br]) => ({ projectKey: pk || null, worktreeDir: br.worktreeDir }));
   if (trees.length) return say({ reason: 'uncommitted', members: trees }, 'restore the run, then copy what you need out of there before you archive it again');
   const copies = folderApplyRetainFor(row);
   const files = copies || unharvestedWorkFor(row);
@@ -374,7 +377,7 @@ export function checkoutRecordsFor(row) {
     const c = br?.checkout;
     // A linked folder (checkout.external) lives at checkout.dir; br.worktreeDir is the run's own path.
     const dir = c?.external ? c.dir : br?.worktreeDir;
-    if (!c || !dir || !existsSync(dir)) continue;
+    if (!c || !dir || !mayBeThere(dir)) continue;
     members.push({ projectKey: pk || null, worktreeDir: dir, branch: br.feature || null,
       at: c.at || null, policy: c.policy || 'on-demand', setup: c.setup || { status: 'none' }, ...(c.external ? { external: true } : {}) });
   }

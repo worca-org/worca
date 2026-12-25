@@ -4,11 +4,12 @@
 // Decisions · Logs. The Runs tab is a rail of members and a facts footer. Pure DOM; app.js owns the data (runs-list.mjs groupRow) and binds every dep. Classes
 // use `gpage-`: group-picker.mjs owns `gp-`.
 import { fmtUsd } from './graph/run-decor.mjs';
+import { clockTime, dueTime } from '../../src/shared/format.mjs';
 import { groupKindWord, paintCrumbs } from './run-page-head.mjs';
 import { h as el } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
-import { prChip } from './runs-list.mjs';
+import { prChip, timeMs, whenLabel } from './runs-list.mjs';
 import { paintStatusDot } from './status-dot.mjs';
 import { buildGroupCard, paintGroupCard } from './group-card.mjs';
 import { paintRunsLine } from './runs-line.mjs';
@@ -146,7 +147,6 @@ const RAIL = Object.freeze({
   canceled: { state: 'waiting', dot: 'grey-ring', word: 'Canceled' },
 });
 const LIVE_STATE = new Set(['starting', 'working', 'needs-you', 'paused']);
-const clock = (ms) => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
 
 /** One Runs-tab row (built fresh, then kept or replaced by keepUnchanged: it carries no listener). */
 function memberRow(doc, row, mb, ctx, isCurrent) {
@@ -220,7 +220,8 @@ function paintPrFact(root, doc, row, prs, f) {
  * facts?: { sourceBranch?, pr?: { open, mode }, prBase?, checks?, watch? }, now? }.
  * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), plainQuestion?(slot) (true
  * while the just-mounted slot draws a plain run's form, so the card draws no Answer), answerLabel?(), mountDecisions(host,
- * row), logsHref(member), labelChip(doc, label), paintHead?(acts, slot, head), at?(iso)→'HH:MM', when?(iso)→'Sat 21:04' }.
+ * row), logsHref(member), labelChip(doc, label), paintHead?(acts, slot, head), at?(iso) (a time to come), when?(iso)
+ * (one that is over); else the reader's clock: '21:04', 'Sat 21:04' for a start or a reset, 'Sat, 21:04' for what is over) }.
  * paintHead paints groupHead's head (Create PR, View PR ▾, the stop answers) into the card's action row.
  */
 export function paintGroupPage(root, view, deps) {
@@ -228,8 +229,10 @@ export function paintGroupPage(root, view, deps) {
   const { row } = view;
   const m = row.model;
   const now = view.now ?? Date.now();
-  const at = deps.at || ((iso) => clock(Date.parse(iso)));
-  const when = deps.when || at;
+  // A start keeps its day when it has passed and the run still waits; a reset does not; what is over has its date.
+  const at = deps.at || ((iso) => clockTime(iso, { now }));
+  const due = deps.at || ((iso) => dueTime(iso, now));
+  const when = deps.when || ((iso) => whenLabel(iso, now));
   root.__onTab = deps.onTab;
   root.__onAction = deps.onAction;
   root.__onMore = deps.onMore || null;
@@ -256,15 +259,16 @@ export function paintGroupPage(root, view, deps) {
   if (sword.textContent !== word) sword.textContent = word;
   const settled = m.state === 'ready' || m.state === 'in-review' || m.state === 'merged';
   const started = (row.members || []).map((mb) => mb.startedAt).find(Boolean);
-  const ended = [...(row.members || [])].reverse().map((mb) => (mb.run && (mb.run.endedAt || mb.run.finishedAt)) || null).find(Boolean);
-  const stamp = settled && (ended || started) ? `finished ${when(ended || started)}` : started ? `started ${when(started)}` : '';
+  // Finished when the last of its runs was, by the time their own rows say; unknown for one of them, the line says the start.
+  const ends = (row.members || []).filter((mb) => mb.pipelineId).map((mb) => timeMs(mb.endedAt, now));
+  const stamp = settled && ends.length && ends.every(Number.isFinite) ? `finished ${when(Math.max(...ends))}` : started ? `started ${when(started)}` : '';
   const restText = [view.project, stamp].filter(Boolean).map((t) => ` · ${t}`).join('');
   if (srest.textContent !== restText) srest.textContent = restText;
   stateLine.dataset.state = m.state;
   // The card.
   const cur = (row.members || []).find((mb) => mb.model === m.current) || null;
   const planningStop = !!row.stop && (row.members || []).some((mb) => mb.plans && mb.position === row.stop.position);
-  const ctx = { now, clock: groupClock, at, facts: view.facts || {} };
+  const ctx = { now, clock: groupClock, at, due, when, facts: view.facts || {} };
   const gc = groupCard(row, ctx);
   const question = root.querySelector('.gpage-question');
   deps.mountQuestion(question, cur);
@@ -302,9 +306,8 @@ export function paintGroupPage(root, view, deps) {
   for (const p of root.querySelectorAll('.gpage-panel')) p.hidden = p.dataset.tab !== tab;
   // The Runs tab: a frame that changes nothing keeps the nodes (a focused row, the scroll anchor).
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...members];
-  const mctx = { now, clock: groupClock, at };
   const curOf = row.stop && !isGrowStop(row.stop) ? members.find((mb) => !mb.plans && mb.position === row.stop.position) || cur : cur;
-  keepUnchanged(root.querySelector('.gruns'), items.map((mb) => memberRow(doc, row, mb, mctx, !!curOf && mb === curOf && !settled)));
+  keepUnchanged(root.querySelector('.gruns'), items.map((mb) => memberRow(doc, row, mb, ctx, !!curOf && mb === curOf && !settled)));
   // The facts footer.
   const f = view.facts || {};
   setFact(root, 'project', view.project || '');

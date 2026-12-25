@@ -1,13 +1,14 @@
 // ui/public/runs/runs-bulk.mjs — what a person does with the ticked rows of the Runs list: the bar, archiving, labels, and putting
 // runs in a group.
 import { icon } from '../icons.mjs';
-import { actionError, failedTitle } from '../action-errors.mjs';
+import { actionError, failedTitle, UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { jsonFetch, jsonResult, refusalText } from '../http.mjs';
 import { hasUnappliedCopy } from '../folder-changes.mjs';
+import { dialogOpen } from '../modal-guard.mjs';
 import { isNoProjectRun } from '../run-kind.mjs';
 import { setFolded } from '../runs-list.mjs';
-import { barModel, bulkBody, labelTargets, planBody, pipelineTargets, rowTarget } from '../runs-selection.mjs';
-import { bulkConfirm, planBulk } from '../../../src/shared/run-bulk.mjs';
+import { barModel, bulkBody, bulkParts, heldBody, labelTargets, planBody, pipelineTargets, rowTarget } from '../runs-selection.mjs';
+import { bulkConfirm, heldConfirm, leftAloneText, leftBehindText, planBulk } from '../../../src/shared/run-bulk.mjs';
 import { collapsedSectionOf, landOn, paintBulkBar } from '../list-dom.mjs';
 import { openGroupPicker } from '../group-picker.mjs';
 import { openGroupDialog } from '../group-dialog.mjs';
@@ -18,8 +19,25 @@ import { flagOn } from '../flags.mjs';
 import { openMenu } from '../workflows/menu.mjs';
 import { cssEscape } from '../page-util.mjs';
 
-function postBulk(body) { return jsonFetch('POST', '/api/runs/bulk', body); }
+const ANSWERS = ['done', 'cancelled', 'skipped'];
+const byId = (list) => [...new Map(list.map((t) => [t.id, t])).values()];
+/** Sends `body`, in parts where it is long: { done, cancelled, skipped, failed }, the answers of all parts together. The first part
+ *  that gets no good answer ends it, with its error in `failed`: what came before is done all the same. Never throws. */
+async function postBulk(body) {
+  const out = { done: [], cancelled: [], skipped: [], failed: null };
+  for (const part of bulkParts(body)) {
+    try {
+      const got = await jsonFetch('POST', '/api/runs/bulk', part);
+      if (!Array.isArray(got.done)) throw new Error(UNREACHABLE_DETAIL);   // an answer that broke off
+      for (const k of ANSWERS) out[k].push(...got[k]);
+    } catch (err) { out.failed = err; break; }
+  }
+  // A run that is ticked, and in a ticked group too, can be in two parts. It counts once, and as skipped only when neither took it.
+  const went = new Set([...out.done, ...out.cancelled].map((t) => t.id));
+  return { ...out, done: byId(out.done), cancelled: byId(out.cancelled), skipped: byId(out.skipped.filter((t) => !went.has(t.id))) };
+}
 const runsWord = (n) => `${n} run${n === 1 ? '' : 's'}`;
+const REMOVES = new Set(['archive', 'delete']);
 const BULK_DONE = Object.freeze({ stop: 'Stopped', archive: 'Archived', delete: 'Deleted', restore: 'Restored' });
 // Add to group (the shared picker, group-add.mjs, decisions 5 and 6): the picker, New group's dialog, the toast with Undo
 // and the focus on the moved run.
@@ -80,37 +98,57 @@ export function createRunsBulk({ host: el, deps }) {
     const plan = planBulk(action, targets.map(withUnapplied));
     const ask = bulkConfirm(action, plan);
     if (ask && !(await confirmModal(ask))) return;
-    const removes = action === 'archive' || action === 'delete';
-    try {
-      const out = await postBulk(removes ? planBody(plan) : bulkBody(action, targets));
-      deps.runsUi.sel.clear();
-      deps.runsUi.selecting = false;
-      const n = out.done.length + out.cancelled.length;
-      const left = [...new Map([...(removes ? plan.skip : []), ...out.skipped].map((s) => [s.id, s])).values()];   // the server was not sent the plan's
-      const skipped = left.length ? `Skipped ${left.length}: ${left.map((s) => `${s.title} (${s.reason})`).join(', ')}.` : '';
-      const warned = out.done.flatMap((d) => (d.warnings || []).map((w) => `${d.title}: ${w}.`)).join(' ');
-      const verb = BULK_DONE[action];
-      // Its toast offers Undo (restore), for TOAST_AUTO_MS.
-      const undo = action === 'archive' && out.done.length ? { label: 'Undo', run: () => postBulk({ action: 'restore', targets: out.done.map((d) => ({ pipelineId: d.id })), groups: [] })
-        .then(() => reloadRunsHistory())
-        // The archive did happen: the Undo names its own next step.
-        .catch((e) => notify(actionError('undo the archive', e, { next: 'The runs stay archived; restore them from Show = Archived.',
-          lost: 'The archive may not have been undone', lostNext: 'Once the connection is back, look for the runs in the list and under Show = Archived.' }))) } : null;
-      notify({ tone: n && !warned ? 'ok' : 'warn', title: `${verb} ${runsWord(n)}`, detail: [skipped, warned].filter(Boolean).join(' '), action: undo });
-      // The archived / deleted runs' parked live cards leave at once, ahead of the server's pipelines-changed frame.
-      if (removes && out.done.length) {
-        const gone = new Set(out.done.map((d) => d.id));
-        dropParkedRuns((e) => gone.has(e.pipelineId));
-        for (const id of gone) deps.toolPanel?.closeScope({ type: 'run', id });
-        // A bare #runs must not reopen a removed run, and the Runs page leaves a removed run it shows.
-        forgetRemovedRuns(gone);
-        if (deps.histDetailState && gone.has(deps.histDetailState.id)) goRunsList();
-      }
-      reloadRunsHistory();
-    } catch (e) {
-      notify(actionError(`${action} the selected runs`, e, { lost: `The selected runs may not have been ${BULK_DONE[action].toLowerCase()}` }));
+    const removes = REMOVES.has(action);
+    const body = removes ? planBody(plan) : bulkBody(action, targets);
+    const out = await postBulk(body);
+    afterBulk(removes, out);
+    const held = removes && !out.failed ? out.skipped.filter((t) => t.lost?.length) : [];
+    // A late answer must not take the place of another question: the toast then says what was left.
+    if (held.length && !dialogOpen() && await confirmModal(heldConfirm(action, held, out.done.length + out.cancelled.length))) {
+      const more = await postBulk(heldBody(body, held));
+      afterBulk(removes, more);
+      out.skipped = out.skipped.filter((t) => !held.includes(t));
+      for (const k of ANSWERS) out[k].push(...more[k]);
+      out.failed = more.failed;
     }
+    if (!out.failed) { deps.runsUi.sel.clear(); deps.runsUi.selecting = false; paintRunsList(); }   // else what was not done stays ticked for another try
+    sayBulk(action, plan, out);
+  }
+  /** The page after an answer. */
+  function afterBulk(removes, { done, failed }) {
+    // The archived / deleted runs' parked live cards leave at once, ahead of the server's pipelines-changed frame.
+    if (removes && done.length) {
+      const gone = new Set(done.map((d) => d.id));
+      dropParkedRuns((e) => gone.has(e.pipelineId));
+      for (const id of gone) deps.toolPanel?.closeScope({ type: 'run', id });
+      // A bare #runs must not reopen a removed run, and the Runs page leaves a removed run it shows.
+      forgetRemovedRuns(gone);
+      if (deps.histDetailState && gone.has(deps.histDetailState.id)) goRunsList();
+    }
+    if (!failed || done.length) reloadRunsHistory();
     paintRunsList();
+  }
+  /** The toast over a bulk action: what it did, what was skipped and why, and what a broken connection left open. */
+  function sayBulk(action, plan, out) {
+    const verb = BULK_DONE[action];
+    const n = out.done.length + out.cancelled.length;
+    const failure = (which, next = '') => actionError(`${action} ${which}`, out.failed, { next, lost: `${which[0].toUpperCase()}${which.slice(1)} may not have been ${verb.toLowerCase()}` });
+    if (out.failed && !n && !out.skipped.length) { notify(failure('the selected runs')); return; }
+    const answered = new Set([...out.done, ...out.cancelled, ...out.skipped].map((t) => t.id));
+    const rest = [...plan.apply, ...plan.cancel].filter((t) => !answered.has(t.id)).length;
+    const open = out.failed ? failure(`the other ${rest === 1 ? 'run' : runsWord(rest)}`, 'Look at the list, then try again.') : null;
+    const left = byId([...(REMOVES.has(action) ? plan.skip : []), ...out.skipped]);   // the server was not sent the plan's
+    const skipped = left.length ? leftAloneText(left) : '';
+    const warned = leftBehindText(out.done);
+    // Its toast offers Undo (restore), for TOAST_AUTO_MS.
+    const undo = action === 'archive' && out.done.length ? { label: 'Undo', run: async () => {
+      const back = await postBulk({ action: 'restore', targets: out.done.map((d) => ({ pipelineId: d.id })), groups: [] });
+      if (!back.failed || back.done.length) reloadRunsHistory();
+      // The archive did happen: the Undo names its own next step.
+      if (back.failed) notify(actionError(back.done.length ? `restore ${runsWord(out.done.length - back.done.length)}` : 'undo the archive', back.failed, { next: 'The runs stay archived; restore them from Show = Archived.',
+        lost: 'The archive may not have been undone', lostNext: 'Once the connection is back, look for the runs in the list and under Show = Archived.' }));
+    } } : null;
+    notify({ tone: n && !warned && !open ? 'ok' : 'warn', title: `${verb} ${runsWord(n)}`, detail: [open && `${open.title}. ${open.detail}`, skipped, warned].filter(Boolean).join(' '), action: undo });
   }
   /** `items`: [{ pipelineId, title }]; `rowKey`: the first item's row (Undo's focus); `anchor` the opener (re-queried). */
   function openAddToGroup(anchor, items, rowKey) {

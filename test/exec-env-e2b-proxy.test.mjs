@@ -9,6 +9,8 @@ import { e2bConnection, e2bProxy } from '../src/core/exec-env/e2b-config.mjs';
 
 const PROXY = 'http://127.0.0.1:3128';
 const CLOUD = { E2B_API_KEY: 'e2b_1234567890abcdef', HTTPS_PROXY: PROXY };
+let sdk = null;
+try { sdk = await import('e2b'); } catch { /* optional dependency */ }
 
 test('e2bProxy: the env proxy for E2B Cloud, as worca\'s own fetch() picks it', () => {
   assert.equal(e2bProxy({}), null);
@@ -43,9 +45,6 @@ test('e2bProxy: NO_PROXY means what it means for worca\'s own calls: a bare name
   assert.equal(e2bProxy({ ...http80, NO_PROXY: 'sb.example.com:3002' }), null, 'the port of the URL');
   assert.equal(e2bProxy({ ...http80, NO_PROXY: 'example.com:443' }), PROXY);
 });
-
-let sdk = null;
-try { sdk = await import('e2b'); } catch { /* optional dependency */ }
 
 test('the e2b SDK goes through the env proxy with the connection\'s options', { skip: sdk ? false : 'the optional e2b package is not installed' }, async () => {
   const seen = [];

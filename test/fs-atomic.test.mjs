@@ -220,7 +220,7 @@ test('an engine\'s config, the memory ledger and a team note are never written t
 const WRITERS = {
   'actions/registry': 3, 'agent-groups': 1, 'agent-store': 5, 'chat/chat-context': 1, 'design/versions': 1,
   'engines/project-files': 1, 'exec-env/box-image': 1, 'exec-env/harness-exec': 0, 'exec-env/remote-env': 1,
-  'metrics/prs': 1, 'night/harness-night': 1, 'run-code-graph': 1, 'run-engine-gate': 0, 'run-folder-members': 0,
+  'json-store': 1, 'metrics/prs': 1, 'night/harness-night': 1, 'run-code-graph': 1, 'run-engine-gate': 0, 'run-folder-members': 0,
   'run-git-setup': 0, 'run-harness': 2, 'run-manifest': 3, 'run-memory': 1, 'run-merge-bases': 0, 'run-teardown': 1,
   'run-text': 0, 'terminal/manager': 1, 'ui-instance': 1, 'ui-update': 1, 'workflow-tests/try-profile': 0,
   'workspace-map/graph': 2, 'workspace-scan-run': 1, workspaces: 2, 'worktree': 0,
@@ -229,7 +229,7 @@ test('the modules that share a folder with an agent write through this helper, a
   const src = fileURLToPath(new URL('../src/core/', import.meta.url));
   for (const [name, least] of Object.entries(WRITERS)) {
     const code = readFileSync(join(src, `${name}.mjs`), 'utf8').replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
-    const calls = code.match(/\b(?:writeFileAtomic|writeFileAtomicSync|writeJsonAtomic|copyRegularFile|atomicTmpName)\(/g) ?? [];
+    const calls = code.match(/\b(?:writeFileAtomic|writeFileAtomicSync|writeJsonAtomic|rewriteJson|copyRegularFile|atomicTmpName)\(/g) ?? [];
     assert.ok(calls.length >= least, `${name}: ${calls.length} write(s) through the helper, ${least} expected`);
     // A temp name built by hand holds a random part; a fixed one, a pid or a clock can be guessed.
     for (const made of code.match(/\$\{[^`]*\.(?:tmp|part)\b[^`]*`|\+\s*['"]\.(?:tmp|part)['"]/g) ?? []) {

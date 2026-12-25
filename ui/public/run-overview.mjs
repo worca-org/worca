@@ -270,7 +270,7 @@ function needControl(doc, a, { need, h, row, primary }) {
     caret.setAttribute('aria-label', a.menuLabel);
     if (a.disabled) caret.disabled = true;
     caret.append(icon(doc, 'chevron-down', 16));
-    // The head's way (app.js onHeadMenu): fixed in <body>, a pick runs the item's action on the main half.
+    // The head's way (run-page/shared-head.mjs onHeadMenu): fixed in <body>, a pick runs the item's action on the main half.
     caret.addEventListener('click', () => {
       if (caret.disabled) return;
       openMenu({ doc, anchor: caret, align: 'end', label: a.menuLabel,

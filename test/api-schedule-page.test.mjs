@@ -133,11 +133,11 @@ test('GET /api/schedules: schedules carry lastRun; chains are unchanged; stopped
   assert.equal(rows.get(ran.id).kind, 'recurring');
   // `chains` is exactly what the scheduler's chain read gives.
   assert.ok(r.body.chains.length >= 1);
-  assert.equal(JSON.stringify(r.body.chains), JSON.stringify(S.runChains({ isLive: mod.liveProbe, keepDone: true })));
+  assert.equal(JSON.stringify(r.body.chains), JSON.stringify(S.runChains({ isLive: mod._testing.ctx.liveProbe, keepDone: true })));
   assert.equal(r.body.chains.some((c) => c.id === stopped.chainId), false);
   assert.deepEqual(r.body.stoppedChains.map((c) => c.id), [stopped.chainId]);
   assert.deepEqual(r.body.stoppedChains[0].members.map((m) => [m.ticketId, m.ticketStatus]), [[null, null], [stopped.t2.id, 'missed'], [stopped.t3.id, 'missed']]);
-  assert.equal(JSON.stringify(r.body.stoppedChains), JSON.stringify(S.runChains({ isLive: mod.liveProbe, stoppedOnly: true })));
+  assert.equal(JSON.stringify(r.body.stoppedChains), JSON.stringify(S.runChains({ isLive: mod._testing.ctx.liveProbe, stoppedOnly: true })));
 });
 
 // ── Task 2: a plain chain that stopped, its two bulk actions, resolving one notice ──
@@ -276,7 +276,7 @@ test('start-anyway re-arms the members after N, resolves their notices and answe
   const { startChainAnyway } = await import('../src/core/schedule-chains.mjs');
   const a = await stoppedChain('pl-arm');
   const seen = [];
-  const out = await startChainAnyway(a.chainId, { by: 'ada', isLive: mod.liveProbe, runNow: async (id) => {
+  const out = await startChainAnyway(a.chainId, { by: 'ada', isLive: mod._testing.ctx.liveProbe, runNow: async (id) => {
     seen.push([id, status(a.t2.id), status(a.t3.id), notice(a.n3.id).resolved_at !== null]);
     return { status: 200, body: { runId: id, status: 'fired' } };
   } });

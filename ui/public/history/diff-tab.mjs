@@ -3,6 +3,7 @@ import { jsonResult, refusalText } from '../http.mjs';
 import { button, svg } from '../dom.mjs';
 import { buildOpenFileButton, editorOpenFor, firstChangedLine } from '../diff-open-editor.mjs';
 import { patchIndex, sectionKey, splitPatchSections } from '../../../src/shared/diff-view.mjs';
+import { stamp } from '../../../src/shared/format.mjs';
 import { diffFileRows, diffSectionMeta, diffTotals, fileCountsNode, renderDiffGrid, renderFileBody, renderPaneHead } from '../diff-pane.mjs';
 import { buildFileTree, firstFile, renderFileTree } from '../file-tree.mjs';
 import { commentWhen, groupCommentThreads } from '../comment-thread.mjs';
@@ -27,13 +28,6 @@ function hdCommentIndex(list) {
 }
 
 const hdUnresolved = (list) => (list || []).filter((c) => !c.resolved && !c.parentId).length;   // threads, not rows
-
-function hdCmtStamp(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const s = d.toISOString();
-  return `${s.slice(0, 10)} ${s.slice(11, 16)}`;
-}
 
 // The live row for one anchor inside the CURRENT window, or null. diff-pane.mjs stamps
 // data-old AND data-new on every row, using '' where that side has no number, so
@@ -165,7 +159,7 @@ export function createDiffTab({ deps }) {
     const when = doc.createElement('time');
     when.className = 'hd-cmt-time';
     when.dateTime = comment.createdAt || '';
-    when.title = hdCmtStamp(comment.createdAt);
+    when.title = stamp(comment.createdAt);
     when.textContent = commentWhen(comment.createdAt);
     head.append(who, when);
     if (!reply && comment.resolved) {

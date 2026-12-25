@@ -116,6 +116,13 @@ test('create: one `docker run` with the hardening, the run tags as labels, the w
   assert.ok(lines.some((l) => /2g memory, 1 CPUs, 512 processes, no mounts/.test(l)), lines.join('\n'));
 });
 
+test('create: a refused `docker run` says what Docker refused, not that it had to pull the image first', async () => {
+  const stderr = "Unable to find image 'acme/box:1' locally\ndocker: Error response from daemon: pull access denied for acme/box.\n\nRun 'docker run --help' for more information\n";
+  const r = stubRunner((args) => (args[0] === 'run' ? { code: 125, stderr } : { code: 0, stdout: 'sha256:1\n' }));
+  await assert.rejects(dockerClient(r, { resources: {} }).create({ environment: 'acme/box:1', tags: { worcaRunId: 'r1' }, timeoutMs: 60_000, onLog: () => {} }),
+    { message: 'docker run failed: docker: Error response from daemon: pull access denied for acme/box.', stderr });
+});
+
 test('create builds the default image on first use from the shipped files, with progress lines, once', async () => {
   const fake = createFakeDocker({ root: tmp(), missingImages: true });
   const client = dockerClient(fake.runner, { resources: {} });

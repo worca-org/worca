@@ -5,6 +5,7 @@ import { jsonFetch } from '../http.mjs';
 import { pushLabel, pushTip } from '../run-head.mjs';
 import { notify } from '../feedback.mjs';
 import { gitOn } from '../git-gate.mjs';
+import { setCtaContent } from '../run-page/pr-button.mjs';
 
 // ── Workspace PRs: one PR per AFFECTED member repo ───────────────────────────
 // A workspace history row carries `members` ([{ memberKey, name, projectDir, branch,
@@ -38,8 +39,11 @@ export function wsMemberNote(m) {
     const st = m.changes && m.changes.state;
     return st === 'applied' ? 'Applied' : st === 'discarded' ? 'Discarded' : 'On a copy';
   }
-  if (!m.affected) return 'No changes, skipped';
+  // null: git gave no answer, so nothing is known of the branch, nor of its changes when the run's own count is not kept.
+  const unknown = m.survived === null;
+  if (!m.affected && !(unknown && !m.diffFrozen)) return 'No changes, skipped';
   if (!m.branch || !m.sourceBranch) return 'No branch recorded';
+  if (unknown) return 'Branch status unknown: git did not answer';
   if (!m.survived) return 'Branch no longer exists';
   return 'No PR yet';
 }
@@ -62,7 +66,7 @@ export function postPushSource(record) {
 
 export function createPrEligible({ deps }) {
   const {
-    state, setCtaContent, rdRepaintOpenGlance, paintHdGlance, paintHdSavePreset, paintHdAfter, paintHdPr,
+    state, rdRepaintOpenGlance, paintHdGlance, paintHdSavePreset, paintHdAfter, paintHdPr,
     paintHdPublish, paintHdHeaderMeta, paintHdBase,
   } = deps;
 

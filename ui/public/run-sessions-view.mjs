@@ -12,6 +12,7 @@ import { copyButton } from './copy-button.mjs';
 import { KEYED_KINDS } from '../../src/shared/graph/constants.mjs';
 import { ledgerRows, sessionHistoryShown } from '../../src/shared/run-steps.mjs';
 import { h as el } from './dom.mjs';
+import { clockTime } from '../../src/shared/format.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
 export { sessionRowLine };
@@ -43,12 +44,6 @@ function historyWords(h) {
 /** A summary status that is not a close: the session was still working when its last record was written. */
 const WORKING = new Set(['busy', 'idle', 'cold', 'paused']);
 
-/** `10:46`: a local 24-hour clock ('' when unreadable). */
-function hhmm(iso) {
-  if (typeof iso !== 'string' || !iso) return '';            // new Date(null) is 1970, not "unknown"
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
-}
 /** `$0.65` / `—`: unknown is a dash, never $0.00. */
 const usdOr = (v, known = true) => (known && finite(v) ? fmtUsd(v) : '—');
 /** Two figures that differ only past the cent print with four decimals, so a failed check never reads "$0.65 vs $0.65". */
@@ -200,7 +195,7 @@ export function renderSessionCard(session, { doc, labelOf = (id) => id, engineCo
       const known = engineCost && r.costSource !== 'none' && (finite(r.memberUsd) || finite(r.hostOverheadUsd));
       const cost = known ? (finite(r.memberUsd) ? r.memberUsd : 0) + (finite(r.hostOverheadUsd) ? r.hostOverheadUsd : 0) : null;
       const verdict = r.verdict ? (finite(r.issues) && r.issues > 0 ? `${r.verdict} · ${plural(r.issues, 'issue')}` : r.verdict) : '—';
-      const cells = [turnNo(r.turnId), name(r.nodeId), r.attempt ?? '—', hhmm(r.startedAt) || '—', finite(r.durationMs) ? fmtDur(r.durationMs) : '—',
+      const cells = [turnNo(r.turnId), name(r.nodeId), r.attempt ?? '—', clockTime(r.startedAt) || '—', finite(r.durationMs) ? fmtDur(r.durationMs) : '—',
         t ? `${tok(t.in)} / ${tok(t.out)} / ${tok((t.cr || 0) + (t.cw || 0))}` : '—', usdOr(cost), r.costSource || '—', verdict];
       const row = el(doc, 'tr');
       cells.forEach((v, i) => {
@@ -285,7 +280,7 @@ export function renderSessionCard(session, { doc, labelOf = (id) => id, engineCo
   if (hist.length) {
     const ul = el(doc, 'ul', 'rs-history');
     for (const h of hist) {
-      const when = hhmm(h.ts);
+      const when = clockTime(h.ts);
       ul.appendChild(el(doc, 'li', null, `${when ? `${when} · ` : ''}${historyWords(h)}`));
     }
     card.appendChild(ul);

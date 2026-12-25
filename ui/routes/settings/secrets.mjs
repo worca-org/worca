@@ -11,8 +11,9 @@ import { worcaHome } from '../../../src/core/projects.mjs';
 import { vaultUnavailableHere } from '../../../src/core/secrets/place.mjs';
 import { noteLastStatus } from '../../../src/core/secrets/last-status.mjs';
 import { migrateSecretsIfEnabled, vaultInUse } from '../../../src/core/secrets/flag.mjs';
-import { secretVaultSettingOn, setSecretVaultEnabled } from '../../../src/core/settings.mjs';
+import { secretVaultSettingOn, setSecretVaultEnabled, settingsToChange } from '../../../src/core/settings.mjs';
 import { KEPT_IN_FILES_TEXT, totalOf } from '../../../src/shared/secret-vault-view.mjs';
+import { sendError } from '../http.mjs';
 
 let cachePromise = null;
 let failedCheck = null;   // { state, code } of the last migration whose preflight or key read-back failed
@@ -126,6 +127,7 @@ export function register(app, ctx) {
   app.post('/api/secrets/enable', async (req, res) => {
     try {
       if (refuseAction(ctx, req, res, { confirm: true })) return undefined;
+      settingsToChange();   // a file that cannot be read stops this here, with its reason
       const { checkOsStore } = await import('../../../src/core/secrets/status.mjs');
       const check = await checkOsStore();
       if (!check.ok) {
@@ -149,7 +151,8 @@ export function register(app, ctx) {
         return res.status(409).json({ error: turnedOn ? `The vault is on for new keys. ${why}` : why, code: 'MOVE_' + String(r.state).toUpperCase(), status: await statusNow(ctx) });
       }
       return res.json({ ok: true, moved, left: r.left, status: await statusNow(ctx) });
-    } catch {
+    } catch (err) {
+      if (err?.code === 'JSON_UNREADABLE') return sendError(res, err);
       return res.status(500).json({ error: 'The keys could not be moved. They keep working from their files.' });
     }
   });

@@ -101,7 +101,7 @@ function agentErrorStatus(code) {
   // understood and refused on content — the same 422 POST /api/answer uses for a
   // gate-3 failure (ask-forms spec §5, §11).
   if (code === 'ASK_FORM') return 422;
-  if (code === 'BUILTIN' || code === 'DUPLICATE' || code === 'REFERENCED') return 409;
+  if (code === 'BUILTIN' || code === 'DUPLICATE' || code === 'REFERENCED' || code === 'JSON_UNREADABLE') return 409;
   return 500;
 }
 

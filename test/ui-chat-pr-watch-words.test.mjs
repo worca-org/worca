@@ -33,6 +33,7 @@ test('fixOutcomeText: pushed, gave up after the last run, the PR ended, failed',
   assert.equal(fixOutcomeText(null), null);
   assert.equal(prWatchReasonText('fix-interrupted'), 'the fix run was interrupted');
   assert.equal(prWatchReasonText('cap'), 'gave up after 3 fix runs');
+  assert.equal(prWatchReasonText('checkout-foreign_holder'), 'the branch is checked out in a folder that is not a run\'s local copy');
 });
 
 test('a watch waiting on a busy checkout or branch says what holds it; a plain or stopped watch is not waiting', () => {

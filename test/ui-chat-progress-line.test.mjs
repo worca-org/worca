@@ -95,7 +95,7 @@ test('in the real app: the registered builder draws the line; a run this tab sta
     const modal = ctx.window.document.getElementById('stop-modal');
     assert.equal(modal.classList.contains('hidden'), true);
     stop.click();
-    assert.equal(modal.classList.contains('hidden'), false, 'Stop opens the run page\'s own warning (app.js chatRunControls)');
+    assert.equal(modal.classList.contains('hidden'), false, 'Stop opens the run page\'s own warning (chat/run-controls.mjs chatRunControls)');
     assert.equal(modal.querySelector('.stop-ident-title').textContent, title);
     modal.querySelector('.stop-cancel').click();
   };
@@ -103,7 +103,7 @@ test('in the real app: the registered builder draws the line; a run this tab sta
     { name: 'the registered builder: a progress block is one line, no large card', run: async () => {
       const ctx = await bootChat();
       const build = chatCardBuilder(PROGRESS_CARD_TYPE);
-      assert.equal(typeof build, 'function', 'app.js registered the run line');
+      assert.equal(typeof build, 'function', 'the Chat page registered the run line');
       const doc = ctx.window.document;
       const built = build(TRACKED, { doc, win: ctx.window, fetch: (...a) => ctx.window.fetch(...a), openRun: () => {}, announce: () => {} });
       doc.body.append(built.el);

@@ -88,6 +88,18 @@ test('PUT rejects a bad pin list with 400 and keeps the stored pins', async () =
   assert.deepEqual((await call('GET', `/api/projects/${key}/house-brief`)).body.pinned, ['Never add a second check row.']);
 });
 
+test('PUT over a pins file that cannot be read: 409 with the reason, and the file is left alone', async () => {
+  const file = join(projectStorePath(key), 'house-brief-pins.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  const r = await call('PUT', `/api/projects/${key}/house-brief/pinned`, { pinned: ['Another rule.'] });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'JSON_UNREADABLE');
+  assert.match(r.body.error, /house-brief-pins\.json is not valid JSON/);
+  assert.equal(readFileSync(file, 'utf8'), good.slice(0, -4));
+  writeFileSync(file, good);
+});
+
 test('POST refresh rebuilds now', async () => {
   const r = await call('POST', `/api/projects/${key}/house-brief/refresh`);
   assert.equal(r.status, 200);

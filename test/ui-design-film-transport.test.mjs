@@ -310,7 +310,7 @@ test('beyond the plan: destroy takes the bar, the transport and the inputs; a de
 test('beyond the plan, the mockup match (p8t1): the bar and its blocks draw their lines inside, so nothing in them shifts', () => {
   const rules = cssRules(readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8'));
   const body = (sel) => rules.filter((r) => r.sel === sel).map((r) => r.body).join(';');
-  // engine.js _renderTimeline paints the bar's top line and a block's 3 px crew bar inside the box, and its rings centred
+  // The bar's top line and a block's 3 px crew bar are painted inside the box, and its rings centred
   // on the edge: a border would push the ticks, lane, playhead and name chip down (chip at block + 6, not + 9).
   for (const sel of ['.dz-film-timeline', '.dz-tl-block', '.dz-tl-block.is-planned', '.dz-tl-block.is-writing', '.dz-tl-block.is-done']) {
     assert.doesNotMatch(body(sel), /(^|;)\s*border(-top)?\s*:/, sel);

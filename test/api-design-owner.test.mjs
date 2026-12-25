@@ -120,8 +120,8 @@ before(async () => {
 
   D = await adaDesign(TITLE);
   assert.equal(D.createdBy, ADA, 'made through the route as Ada, so its maker is Ada, not local');
-  ({ buildId: B } = await mod.designBuilds.start({ designId: D.id, brief: 'MOCK_SECTIONS=1', by: ADA }));
-  await mod.designBuilds.settled();
+  ({ buildId: B } = await mod._testing.ctx.designBuilds.start({ designId: D.id, brief: 'MOCK_SECTIONS=1', by: ADA }));
+  await mod._testing.ctx.designBuilds.settled();
   assert.equal(getBuild(B).status, 'done');
   A = listAgents(B)[0].id;
   D = getDesign(D.id);
@@ -131,7 +131,7 @@ before(async () => {
 });
 after(async () => {
   for (const c of clients) c.ws.terminate();
-  if (mod?.designBuilds) { mod.designBuilds.pauseAll(); await mod.designBuilds.settled(); }
+  if (mod?._testing.ctx.designBuilds) { mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled(); }
   if (srv) {
     srv.closeAllConnections?.();
     await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500).unref())]);
@@ -152,8 +152,8 @@ function connect({ headers = {} } = {}) {
 const quiet = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Ends a build that hangs on the mock: a drain-style pause, then Stop on the paused row (L2.34). */
 async function endHung(buildId) {
-  mod.designBuilds.pauseAll(); await mod.designBuilds.settled();
-  await mod.designBuilds.stopBuild(buildId); await mod.designBuilds.settled();
+  mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.stopBuild(buildId); await mod._testing.ctx.designBuilds.settled();
 }
 
 /** Fake sockets on the server's own set: Ada, Bob, one with no viewer (a local install) and a paired extension. */
@@ -196,7 +196,7 @@ test('another person gets 404 on all of them, and nothing changed', async () => 
   assert.equal(getDesign(D.id).title, TITLE);
   assert.deepEqual(getDesign(D.id), design, 'the design row is untouched');
   assert.deepEqual(getBuild(B), build, 'the build row is untouched');
-  assert.deepEqual(mod.designBuilds.live().filter((x) => x.designId === D.id), [], 'nothing was started');
+  assert.deepEqual(mod._testing.ctx.designBuilds.live().filter((x) => x.designId === D.id), [], 'nothing was started');
 });
 
 test('the owner reaches them; an ownerless old design stays visible', async () => {
@@ -291,8 +291,8 @@ test('an extension socket sees no design frame', () => {
 
 test('a real restore: the owner gets design-restored, another person does not', async () => {
   const t = await adaDesign('Throwaway to restore');
-  await mod.designBuilds.start({ designId: t.id, brief: 'MOCK_SECTIONS=1', by: ADA });
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.start({ designId: t.id, brief: 'MOCK_SECTIONS=1', by: ADA });
+  await mod._testing.ctx.designBuilds.settled();
   assert.equal(getDesign(t.id).version, 1);
   const s = fakeSockets();
   try {
@@ -319,7 +319,7 @@ test('preview: only the owner mints a token', async () => {
 test('hello and subscribe follow the viewer', async () => {
   let buildId = null;
   try {
-    ({ buildId } = await mod.designBuilds.start({ designId: D.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: ADA }));
+    ({ buildId } = await mod._testing.ctx.designBuilds.start({ designId: D.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: ADA }));
     const bob = connect({ headers: as(BOB) });
     const ada = connect({ headers: as(ADA) });
     await waitUntil(() => bob.msgs.some((m) => m.type === 'hello') && ada.msgs.some((m) => m.type === 'hello'));

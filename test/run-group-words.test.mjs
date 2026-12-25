@@ -2,6 +2,7 @@
 // (src/shared/run-group-words.mjs), pinned for every board-4 state through test/fixtures/group-card-states.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
 import { groupModel } from '../src/shared/run-model.mjs';
 import { groupCard, groupHeadline, groupReviewReason, groupClock, groupTime, runsWord, countWord, runsLineLabels, runsLineOf, stageLineOf, memberLine } from '../src/shared/run-group-words.mjs';
 import { RUN_STATE_ROWS } from './helpers/run-states.mjs';
@@ -92,6 +93,16 @@ test('a group of plain runs whose stopped member carries reviewStop reads as the
   assert.equal(groupHeadline(hist('chain', [histRun('done'), histRun('stopped')])).headline, 'Run 2 was stopped');
 });
 
+test('a time that brings its own full stop ends the sentence', () => {
+  const pm = () => '06:00 p.m.';
+  const help = (key, more = {}) => { const s = S(key); return groupCard({ ...s.row, ...more }, { now: s.now, facts: s.facts, at: pm }).help; };
+  assert.equal(help('one-stopped'), 'Stopped at 06:00 p.m. No run is queued after it.');
+  assert.equal(help('paused'), 'The usage limit was reached. It resets at 06:00 p.m.');
+  const stop = { position: 1, title: 'R1', reason: 'stopped', waiting: 1, alsoSkips: [] };
+  const row = hist('sequence', [histRun('stopped', { stoppedAt: NOW }), histRun('')], { stop });
+  assert.deepEqual([pm, () => '18:00'].map((at) => groupCard(row, { now: NOW, at }).help), ['Stopped at 06:00 p.m.', 'Stopped at 18:00.']);
+});
+
 test('one run waiting reads "waits for your call", several read "wait"', () => {
   const one = S('stopped');
   const row = { ...one.row, stop: { ...one.row.stop, waiting: 1, alsoSkips: [] }, members: one.row.members.slice(0, 4) };
@@ -101,8 +112,21 @@ test('one run waiting reads "waits for your call", several read "wait"', () => {
 
 test('board 4: paused, ready, in review, merged', () => {
   const p = card('paused');
-  assert.deepEqual([p.headline, p.help], ['Paused at run 3', 'The usage limit was reached. Run 3 goes on by itself at 13:40.']);
-  assert.deepEqual(act(p), { title: 'Goes on at 13:40', help: '', verbs: ['resume'], labels: { resume: 'Resume now' } });
+  // Nothing resumes a run by itself unless a resume is planned for it.
+  assert.deepEqual([p.headline, p.help], ['Paused at run 3', 'The usage limit was reached. It resets at 13:40.']);
+  const paused = { title: 'Paused', help: '', verbs: ['resume'], labels: { resume: 'Resume now' } };
+  assert.deepEqual(act(p), paused);
+  const { row, facts } = S('paused');
+  const resumes = (resumesAt, now = NOW) => groupCard({ ...row, members: row.members.map((m) => (m.position === 3 ? { ...m, resumesAt } : m)) }, { now, facts, at });
+  const planned = resumes(new Date(NOW + 105 * 60e3).toISOString());
+  assert.equal(planned.help, 'The usage limit was reached. Run 3 resumes automatically at 13:45.');
+  assert.deepEqual(act(planned), { ...paused, title: 'Resumes at 13:45' });
+  // A resume that is due, and has not come, is no promise.
+  assert.equal(resumes(new Date(NOW - 60e3).toISOString()).help, 'The usage limit was reached. It resets at 13:40.');
+  // The limit has reset and the run is still paused.
+  const over = groupCard(row, { now: NOW + 100 * 60e3, facts, at, when: (iso) => `Thu, ${at(iso)}` });
+  assert.equal(over.help, 'The usage limit was reached. It reset at Thu, 13:40.');
+  assert.deepEqual(act(over), paused);
   const r = card('ready');
   assert.deepEqual([r.headline, r.sub, r.line.tone], ['Ready to ship', '5 runs done', 'done']);
   assert.deepEqual(act(r), { title: 'No pull request yet', help: 'The work of all five runs is on the branch of run 5.', verbs: ['ship'], labels: { ship: 'Create PR' } });
@@ -286,13 +310,13 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
     { position: 2, title: 'R2', ticketId: 't2', run: { ticket: { status: 'scheduled', after: { index: 1 } } } }] }, { now: NOW });
   const w = groupCard(wait, { now: NOW });
   assert.deepEqual(act(w), { title: 'Waiting to start', help: 'starts after run 1', verbs: ['start-now', 'cancel'], labels: { 'start-now': 'Start now', cancel: 'Cancel' } });
-  // A start time is told in the page's own clock; without one the words keep the shared 24-hour time.
+  // A start time is told in the clock the caller hands in; without one the words keep the clock the row was built with.
   const runAt = '2026-10-18T13:45:00Z';
   const timed = groupRow({ id: 'g', groupKind: 'chain', title: 'T', cost: null, members: [{ position: 1, title: 'R1', ticketId: 't1', run: { ticket: { status: 'scheduled', runAt } } }] }, { now: NOW });
   const said = groupCard(timed, { now: NOW, at: () => '1:45 PM' });
   assert.deepEqual([said.sub, said.action.help], ['starts 1:45 PM', 'starts 1:45 PM']);
-  assert.match(groupCard(timed, { now: NOW }).sub, /^starts \d\d:\d\d$/);
-  assert.match(groupHeadline(timed).sub, /^starts \d\d:\d\d$/);
+  assert.equal(groupCard(timed, { now: NOW }).sub, `starts ${clockTime(runAt, { now: NOW })}`);
+  assert.equal(groupHeadline(timed).sub, `starts ${clockTime(runAt, { now: NOW })}`);
   const held = groupRow({ id: 'g', groupKind: 'chain', title: 'T', cost: null, members: [{ position: 1, title: 'R1', ticketId: 't1', run: { ticket: { status: 'scheduled', runAt, held: true } } }] }, { now: NOW });
   assert.equal(groupCard(held, { now: NOW, at: () => '1:45 PM' }).sub, '', 'a held ticket starts at no time');
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);

@@ -195,9 +195,14 @@ export function createExportModal({ deps }) {
   async function exportLoadTargets() {
     const select = document.getElementById('export-marketplace');
     const skippedEl = document.getElementById('export-marketplace-skipped');
+    const fill = (targets, o) => {                           // the marketplace a fresh list starts on is no pick of the person's
+      let n = 0;
+      exportGuard.fill(() => { n = fillMarketplaceSelect(select, targets, { doc: document, ...o }); });
+      return n;
+    };
     if (exportModalState.targets === null) {
       exportSyncMarketplaceButtons(0);                       // nothing to send to until the list is in
-      fillMarketplaceSelect(select, [], { doc: document, emptyText: 'Loading marketplaces…' });   // never the previous open's list
+      fill([], { emptyText: 'Loading marketplaces…' });      // never the previous open's list
       renderMarketplaceSkipped(skippedEl, [], { doc: document });
       if (!exportModalState.targetsLoad) exportModalState.targetsLoad = exportFetchTargets();
       const load = exportModalState.targetsLoad;
@@ -206,7 +211,7 @@ export function createExportModal({ deps }) {
       exportModalState.targetsLoad = null;
       if (!exportIsMarketplace()) return;                    // switched away while reading: nothing to show
       if (loaded.error !== undefined) {
-        fillMarketplaceSelect(select, [], { doc: document, emptyText: 'Marketplaces could not be loaded' });
+        fill([], { emptyText: 'Marketplaces could not be loaded' });
         renderMarketplaceSkipped(skippedEl, [], { doc: document });
         exportSyncMarketplaceButtons(0);
         exportSay(marketplaceLoadError(loaded.error), true);
@@ -215,7 +220,7 @@ export function createExportModal({ deps }) {
       exportModalState.targets = loaded.targets;
       exportModalState.skipped = loaded.skipped;
     }
-    const n = fillMarketplaceSelect(select, exportModalState.targets, { doc: document, keep: select.value });
+    const n = fill(exportModalState.targets, { keep: select.value });
     renderMarketplaceSkipped(skippedEl, n === 0 ? exportModalState.skipped : [], { doc: document });
     exportSyncMarketplaceButtons(n);
   }

@@ -9,17 +9,24 @@
 //
 // Nobody in particular ('local', no signed-in person) keeps the shared WORCA_AGENT_USER.
 // More people than users: the rest share by a stable hash, with one warning — still
-// better than one uid for everyone, and the operator can raise the pool.
-import { existsSync, readFileSync } from 'node:fs';
+// better than one uid for everyone, and the operator can raise the pool. The same sharing while agent-pool.json
+// cannot be read: who has which user is not known then, so nobody is given one as their own.
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { agentIdentity, claimExtrasDir, claimForAgent } from './agent-user.mjs';
 import { currentOwner } from './billing.mjs';
-import { writeFileAtomicSync } from './fs-atomic.mjs';
+import { writeJsonAtomic } from './fs-atomic.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { worcaHome } from './projects.mjs';
+import { isObj } from '../shared/is.mjs';
 
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
-let warnedFull = false;
+const warned = new Set();
+function warnOnce(text) {
+  if (warned.has(text)) return;
+  warned.add(text);
+  console.warn(`[worca] agent pool: ${text}`);
+}
 
 /** {users, homes, runGids?} when a pool is configured, else null. `runGids` maps a pool user to
  *  its own group (WORCA_AGENT_RUN_GIDS "user:gid,…", docker/entrypoint.sh), which a run's folders
@@ -46,15 +53,14 @@ export function assignPoolUser(person, users, assignments = {}) {
   const taken = new Set(Object.values(assignments));
   const free = users.find((u) => !taken.has(u));
   if (free) return { user: free, assignments: { ...assignments, [person]: free }, shared: false };
-  const i = createHash('sha256').update(person).digest().readUInt32BE(0) % users.length;
-  return { user: users[i], assignments, shared: true };
+  return { user: sharedPoolUser(person, users), assignments, shared: true };
 }
+
+const sharedPoolUser = (person, users) => users[createHash('sha256').update(person).digest().readUInt32BE(0) % users.length];
 
 function stateFile() { return join(worcaHome(), 'agent-pool.json'); }
 
-function readAssignments(file) {
-  try { return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')).people || {}) : {}; } catch { return {}; }
-}
+const POOL_FILE = { holds: (v) => isObj(v.people ?? {}) };
 
 /**
  * The agent identity for work `person` owns: their pool user (and its HOME), or the shared
@@ -68,16 +74,15 @@ export function agentIdentityFor(person, env = process.env, { file = null } = {}
   const who = typeof person === 'string' ? person.trim().toLowerCase() : '';
   if (!pool || !who || who === 'local' || !who.includes('@')) return base;
   const f = file || stateFile();
-  const before = readAssignments(f);
-  const r = assignPoolUser(who, pool.users, before);
+  let before = null;
+  try { before = readJsonToChange(f, POOL_FILE).people ?? {}; }
+  catch (err) { warnOnce(`${err.message}. Until then people can share an agent user, and their agents can read each other's processes.`); }
+  const r = before ? assignPoolUser(who, pool.users, before) : { user: sharedPoolUser(who, pool.users), assignments: before, shared: true };
   if (r.assignments !== before) {
-    try { writeFileAtomicSync(f, JSON.stringify({ people: r.assignments }, null, 2), { mode: 0o600 }); }
+    try { writeJsonAtomic(f, { people: r.assignments }, { mode: 0o600 }); }
     catch (err) { console.warn(`[worca] agent pool: could not save the assignment for ${who}: ${err.message}`); }
   }
-  if (r.shared && !warnedFull) {
-    warnedFull = true;
-    console.warn(`[worca] agent pool: all ${pool.users.length} agent users are assigned; more people now share one. Their agents can read each other's processes.`);
-  }
+  if (before && r.shared) warnOnce(`all ${pool.users.length} agent users are assigned; more people now share one. Their agents can read each other's processes.`);
   // dedicated: this person's user is theirs alone (not the shared fallback, not hash-shared)
   const runGid = pool.runGids?.[r.user];
   return { user: r.user, home: join(pool.homes, r.user), gid: base.gid, dedicated: !r.shared, ...(runGid ? { runGid } : {}) };

@@ -1,5 +1,5 @@
 // ui/public/ask-page-chips.mjs — Ask worca beside the page: what the page on screen gives the chat. Pure.
-// pageChips: the composer's chips for a page context (app.js getPageContext), each naming the context keys it stands
+// pageChips: the composer's chips for a page context (chat/page-context.mjs getPageContext), each naming the context keys it stands
 // for; withoutChips: the context minus the chips the person left out; pageScopeOf: the project or workspace the page is
 // ABOUT (a new dock chat starts there). Ids, keys and enum slugs in, display names from the caller (`names`).
 import { whereOf } from '../../src/shared/ask-where.mjs';

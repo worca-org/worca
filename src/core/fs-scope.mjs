@@ -10,8 +10,9 @@
 // is never accepted, whatever the configuration falls back to.
 // Pure besides fs reads; the server decides when the limit applies (ui/server.mjs).
 
+import { realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
 export const FS_OUTSIDE_ALLOWED = 'FS_OUTSIDE_ALLOWED';
 
@@ -31,6 +32,49 @@ export function outsideAllowedError(path) {
 export async function realOrNull(p) {
   try { return await realpath(p); } catch { return null; }
 }
+
+/** realOrNull without waiting. Never node's plain `realpathSync`: that one keeps the letter case and the accents of `p` as they
+ *  were typed, which open the same folder on macOS and Windows, while `realpath`, git and a process's own cwd have them as they
+ *  stand on the disk. So a path that somebody typed is compared only when both sides come from here (or from realOrNull). */
+export function realOrNullSync(p) {
+  try { return realpathSync.native(p); } catch { return null; }
+}
+
+/** The real path of `p`, spelled as on the disk, also where `p` is not there yet: that of its nearest folder that is, with the
+ *  rest as given. A link that leads nowhere counts as not there, so this alone never says that an agent's path is inside. */
+export const realOnDisk = (p) => nearestReal(p, realOrNullSync);
+
+function nearestReal(p, realOf) {
+  const abs = resolve(p);
+  for (let at = abs; ; at = dirname(at)) {
+    const real = realOf(at);
+    if (real) return at === abs ? real : join(real, abs.slice(at.length));
+    if (dirname(at) === at) return abs;
+  }
+}
+
+/** The ways another program can have written down the folder `p`: as given, as it stands on the disk, and as git and others
+ *  that compose accents have it. For finding `p` in what they wrote. */
+export const spellingsOf = (p) => allSpellings(p, realOnDisk(p));
+const allSpellings = (p, real) => [...new Set([resolve(p), real, asGitWrites(real)])];
+
+/** Whether only letter case and accents tell the two paths apart, as text: the disk is not asked, and may hold them as two. To ask
+ *  it (realOnDisk) only about a path that can be the one looked for: any other can be on a disk that does not answer. */
+export const spelledAlike = (a, b) => asGitWrites(a).toLowerCase() === asGitWrites(b).toLowerCase();
+
+/** realOnDisk(p) when only letter case and accents tell it from `p`, or null when a link is on the way. For a path that was
+ *  written down with its links resolved: one that is there now came later, and an agent can put it there to have the path
+ *  taken for one in another folder. Node's plain `realpathSync` keeps what was typed, so it changes `p` only at a link: one
+ *  from `runs` to `Runs`, where a disk tells the two apart, looks like another spelling. */
+export function respelledOnDisk(p) {
+  const real = realOnDisk(p);
+  const plain = (at) => { try { return realpathSync(at); } catch { return null; } };
+  return spelledAlike(resolve(p), real) && nearestReal(p, plain) === resolve(p) ? real : null;
+}
+
+/** spellingsOf(p), or only `p` as given when a link is on the way (respelledOnDisk): for what an agent can put a link in place of.
+ *  Made of that one answer: asked again, the disk could name the folder of a link that was put there in between. */
+export const ownSpellingsOf = (p) => { const real = respelledOnDisk(p); return real ? allSpellings(p, real) : [resolve(p)]; };
 
 /** True when `p` is `root` or lies below it. Both must be absolute and normalized. */
 export function isWithin(p, root) {

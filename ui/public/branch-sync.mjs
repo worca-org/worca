@@ -58,10 +58,15 @@ const nCommits = (k, adj, shallow) => `${count(k, shallow)} ${adj} commit${k ===
 
 /** One row of the New pipeline Branches table: what the run will get, in words, for one project
  *  or many (design v3). `origin` = "Use branches from Origin · latest" (sync before run).
- *  → { icon, tone, text, note, retry, blocked }. icon ∈ ok|behind|dirty|diverged|offline|blocked|local|none. */
-export function runOutcomeModel(sync, { origin = true, base = '' } = {}) {
+ *  `notFound`: the branch list does not hold the base; `member`: the row is one project of a workspace.
+ *  → { icon, tone, text, note, retry, blocked }. icon ∈ ok|behind|dirty|diverged|offline|blocked|local|warn|none. */
+export function runOutcomeModel(sync, { origin = true, base = '', notFound = false, member = false } = {}) {
   const o = { icon: 'ok', tone: 'ok', text: 'Up to date', note: '', retry: false, blocked: false };
   if (sync === undefined) return { ...o, icon: 'none', tone: 'muted', text: 'Checking…' };
+  // The list does not hold the base, and the status read knows no such branch. A tag or a commit is in no list either, and a run
+  // can start from one.
+  if (notFound && (!sync || !sync.remote || sync.state === 'missing' || sync.state === 'unknown')) return { ...o, icon: 'warn', tone: 'amber', text: `There is no branch ${base} here`,
+    note: `Pick another one, unless this is a tag or a commit.${member ? ' Without it, this project starts from its default branch.' : ''}` };
   if (!sync || !sync.remote) return { ...o, icon: 'local', tone: 'muted', text: 'No remote · uses your local copy' };
   const b = sync.base || base;
   const dirty = !!(sync.dirty && sync.checkedOutHere);

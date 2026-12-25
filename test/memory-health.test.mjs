@@ -5,7 +5,7 @@ import { rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   memoryHealth, memoryScopeReport, GLOBAL_SCOPE, projectScope, scopeDir,
-  writeMemory, bumpScopeState, readScopeState, renderDefragBrief, DEFRAG_BRIEF_HEADING,
+  writeMemory, bumpScopeState, renderDefragBrief, DEFRAG_BRIEF_HEADING,
 } from '../src/core/memory-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';

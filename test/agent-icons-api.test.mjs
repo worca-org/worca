@@ -223,13 +223,19 @@ test('removal never touches an agent that uses the icon; usedBy counts those age
   await fetch(`${base}/api/agents/iconUser`, { method: 'DELETE' });
 });
 
-test('a corrupt index.json reads as an empty gallery, and the next add repairs it', async () => {
+test('a corrupt index.json reads as an empty gallery; an add is refused with the reason and leaves the file, and works once it is moved away', async () => {
   const dir = join(homeDir, '.worca-cc', 'agent-icons');
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'index.json'), '{ not json');
+  const file = join(dir, 'index.json');
+  await writeFile(file, '{ not json');
   const r = await fetch(`${base}/api/agent-icons`);
   assert.equal(r.status, 200);
   assert.deepEqual((await r.json()).icons, []);
+  const refused = await add({ name: 'After', markup: ring(2) });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /index\.json is not valid JSON.*correct the file, or move it away/);
+  assert.equal(await readFile(file, 'utf8'), '{ not json');
+  await rm(file);
   assert.equal((await add({ name: 'After', markup: ring(2) })).status, 201);
   assert.equal((await list()).length, 1);
 });

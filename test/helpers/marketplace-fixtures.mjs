@@ -23,7 +23,7 @@ export const ROWS = [{ name: 'github-source', version: '0.2.0', marketplace: 'of
 
 /** deps for createMarketplacePage / mountMarketplace: api answers by "METHOD url" (a function returns the whole result). */
 export function fakeDeps(routes = {}) {
-  const calls = []; const msgs = []; const navs = []; const seen = [];
+  const calls = []; const msgs = []; const navs = [];
   const answers = { 'GET /api/plugins': { plugins: ROWS, orphans: [] }, 'GET /api/marketplaces': { marketplaces: [OFF, EXAMPLE] },
     'GET /api/chat/status': { channels: [] }, 'POST /api/marketplaces/refresh': { ok: true, marketplaces: [OFF, EXAMPLE] } };
   const api = async (method, url, body) => {
@@ -31,12 +31,9 @@ export function fakeDeps(routes = {}) {
     const r = routes[`${method} ${url}`];
     return typeof r === 'function' ? r(body) : { ok: true, status: 200, data: r ?? answers[`${method} ${url}`] ?? {} };
   };
-  const fallbacks = {
-    openInstallConsent: (e) => { seen.push(['consent', e.name, e.marketplace, e.sha]); },
-  };
-  const deps = { api, notify: () => {}, confirmModal: async () => false, openMenu: () => null, gitOn: () => true,
-    navigate: (h) => navs.push(h), setMsg: (t, k) => msgs.push([t, k ?? null]), loadPolicy: async () => ({ requirements: [] }), fallbacks };
-  return { deps, calls, msgs, navs, seen };
+  const deps = { api, notify: () => {}, confirmModal: async () => false, openMenu: () => null,
+    navigate: (h) => navs.push(h), setMsg: (t, k) => msgs.push([t, k ?? null]), loadPolicy: async () => ({ requirements: [] }) };
+  return { deps, calls, msgs, navs };
 }
 
 /** A page on a bare document (#plugins-msg + #mk-root) at `url`; `mount` = mountMarketplace to test the registration

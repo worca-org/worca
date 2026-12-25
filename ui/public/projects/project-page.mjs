@@ -321,7 +321,7 @@ export function createProjectPage({ host: el, deps }) {
     const p = projectByKey(key);
     if (!p) return;
     if (state.runTarget !== 'project') setRunTarget('project');
-    renderProjectOptions(p.name);
+    renderProjectOptions(p.name, { anew: true });
     location.hash = 'new';
   }
   async function removeProjectFromPage(key) {

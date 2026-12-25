@@ -5,10 +5,11 @@
 // authority on what an icon may be: it decodes the upload itself and runs the shared validators.
 // Removing an icon never edits an agent sidecar: an agent that uses it keeps drawing it.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAgentRegistry, vetIconImage } from './agent-registry.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { readJsonFileSync } from './json-file.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { worcaHome } from './projects.mjs';
 import {
   ICON_ID_RE, canonicalIconContent, checkIconFile, checkIconName, checkPastedMarkup, imageDataUrl,
@@ -23,15 +24,11 @@ const refusal = (r) => err(r.message, r.code);
 
 const indexFile = () => join(worcaHome(), 'agent-icons', 'index.json');
 
+const entriesIn = ({ icons }) => (Array.isArray(icons) ? icons.filter((e) => e && typeof e === 'object') : []);
 /** The stored entries as written (any shape), or [] for a missing / unreadable / malformed file. */
-function readEntries() {
-  try {
-    const parsed = JSON.parse(readFileSync(indexFile(), 'utf8'));
-    return Array.isArray(parsed?.icons) ? parsed.icons.filter((e) => e && typeof e === 'object') : [];
-  } catch {
-    return [];
-  }
-}
+const readEntries = () => entriesIn(readJsonFileSync(indexFile(), {}, { accept: 'record' }));
+/** The same for a change: throws while the file is there and cannot be read (json-store.mjs). */
+const entriesToChange = () => entriesIn(readJsonToChange(indexFile(), { holds: (v) => Array.isArray(v.icons ?? []) }));
 
 const writeEntries = (icons) => writeJsonAtomic(indexFile(), { version: 1, icons });
 
@@ -99,7 +96,8 @@ export function addIcon({ name, markup, file, addedBy } = {}) {
     const candidate = { ...content, name: named.name };
     const hash = hashOf(candidate);
 
-    const existing = readEntries().find((e) => isUsable(e) && e.hash === hash);
+    const entries = entriesToChange();
+    const existing = entries.find((e) => isUsable(e) && e.hash === hash);
     if (existing) return { entry: existing, duplicate: true, source: 'custom' };
     const shared = content.kind === 'glyph' ? sharedGlyph(content.svg) : null;
     if (shared) return { entry: shared.icon, duplicate: true, source: shared.source };
@@ -109,7 +107,7 @@ export function addIcon({ name, markup, file, addedBy } = {}) {
       ...(content.kind === 'glyph' ? { svg: content.svg } : { dataUrl: content.dataUrl }),
       addedBy: typeof addedBy === 'string' && addedBy ? addedBy : 'local', addedAt: new Date().toISOString(),
     };
-    writeEntries([...readEntries(), entry]);
+    writeEntries([...entries, entry]);
     return { entry, duplicate: false, source: 'custom' };
   });
 }
@@ -120,7 +118,7 @@ export function removeIcon(id) {
     if (typeof id === 'string' && (id.startsWith('agent:') || id.startsWith('gen:'))) {
       throw err('Built-in and general icons cannot be removed.', 'ICON_BUILTIN');
     }
-    const entries = readEntries();
+    const entries = entriesToChange();
     const kept = typeof id === 'string' && ICON_ID_RE.test(id) ? entries.filter((e) => e.id !== id) : entries;
     if (kept.length === entries.length) throw err('That icon is already gone.', 'NOT_FOUND');
     writeEntries(kept);

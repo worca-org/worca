@@ -60,9 +60,9 @@ test('config list prints the three keys (tab-separated) and the window line once
       assert.match(r.stdout, /costLimitResetPeriod\tmonthly/);
     } },
     { name: 'config list shows the window line once a total limit is set', run: async () => {
-      await runCli(['config', 'set', 'totalCostLimitUsd', '100']);
+      await runCli(['config', 'set', 'totalCostLimitUsd', '1500']);
       const r = await runCli(['config']);
-      assert.match(r.stdout, /window\t\$0\.00 of \$100/);
+      assert.match(r.stdout, /window\t\$0\.00 of \$1,500\.00 spent/);
       assert.match(r.stdout, /resets .* \(in /);
       await runCli(['config', 'unset', 'totalCostLimitUsd']);
     } },

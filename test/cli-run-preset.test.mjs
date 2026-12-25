@@ -47,7 +47,7 @@ test("worca run --preset 'Quick fix' --prompt x posts the same body as New run a
   const { lines, opts } = io(srv.base);
   assert.equal(await cmdRun(['--preset', 'quick FIX', '--prompt', 'x'], opts), 0);
   assert.equal(srv.posts.length, 1);
-  // The keys a preset contributes to New run's body after a pick (ui/public/app.js). That this normalizes to
+  // The keys a preset contributes to New run's body after a pick (ui/public/new-run/start-run.mjs). That this normalizes to
   // the hand-made body is slice 1's proof in test/api-run-presets.test.mjs "fromPreset".
   assert.deepEqual(srv.posts[0], { ...QUICK.setup, projectDir: DIR, prompt: 'x', presetId: QUICK.id });
   assert.deepEqual(srv.posts[0], presetRunBody(QUICK, { projectDir: DIR, prompt: 'x' }));

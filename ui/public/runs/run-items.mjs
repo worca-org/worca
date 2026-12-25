@@ -5,12 +5,14 @@ import { isFolderRun, isNoProjectRun, NO_PROJECT_KEY, projectKind, workModeOf } 
 import { changesCounts } from '../folder-changes.mjs';
 import { ledgerRows } from '../../../src/shared/run-steps.mjs';
 import { openQuestion } from '../../../src/shared/run-status.mjs';
-import { memberCostUsd, memberPrsOf, runItemRow } from '../runs-list.mjs';
+import { memberCostUsd, runItemRow } from '../runs-list.mjs';
+import { memberPrsOf } from './run-prs.mjs';
 import { runCostKnown } from '../../../src/shared/engine-switch.mjs';
 import { baseRowNote } from '../base-check.mjs';
 import { scheduleHref } from '../scheduled-runs/schedule-links.mjs';
 import { flagOn } from '../flags.mjs';
 import { gitOn } from '../git-gate.mjs';
+import { resumeTicketOf } from '../limit-notice.mjs';
 import { projectName } from '../page-util.mjs';
 import { isGraphRun, isTerminalStatus, RD_TERMINAL } from './step-model.mjs';
 
@@ -177,11 +179,14 @@ export function createRunItems({ deps }) {
     return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: withPrBase(runPrFor(null, m.prUrl ? { url: m.prUrl } : null), m), ...facts };
   }
 
+  /** The schedules, once read: never a wait for them. */
+  const loadedTickets = () => (deps.schedulesView.isLoaded() ? deps.schedulesView.tickets() : []);
+
   /** The first member, in order, whose project the client already knows: its History row, its live run's `projectDir`, or
    *  its ticket's. The arguments for runsGroupFor, or null. Reads loaded state only. */
   function groupProjectAnchor({ members = [] } = {}) {
     const rows = Array.isArray(deps.historyCache.historyAll) ? deps.historyCache.historyAll : [];
-    const tickets = deps.schedulesView.isLoaded() ? deps.schedulesView.tickets() : [];
+    const tickets = loadedTickets();
     for (const c of members) {
       if (!c) continue;
       const pid = c.pipelineId || '';
@@ -225,9 +230,11 @@ export function createRunItems({ deps }) {
         projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
         stacks: m.stacks,                         // one ship flow: a chain run started from the previous run's branch
         ticketId: m.ticketId || null, runId: r ? r.runId : '', kind: r ? 'live' : m.pipelineId ? 'hist' : 'sched', run,
+        resumesAt: m.pipelineId ? resumeTicketOf(loadedTickets(), m.pipelineId)?.runAt || null : null,   // a planned resume, else it waits for a person
         roundOf: m.pipelineId ? runsRoundOf(r, h) : null,   // null for an origin: a member's own rounds fold under it
         memo: memoFor(m.pipelineId || m.ticketId || `${id}:${i}`),
         startedAt: (r && r.startedAt) || (h && h.startedAt) || null,       // the group's dispatch time
+        endedAt: (h && h.mtime) || null,                                   // the time its own row says; read once the group is settled
         // The member's own cost (a chain's total sums these): max(live, History, the group's stored byPipeline):
         // a finished run in the live map at 0 never wins.
         cost: memberCostUsd(r && r.totalCostUsd, h && h.totalCostUsd, cost && cost.byPipeline ? cost.byPipeline[m.pipelineId] : undefined) };
@@ -307,6 +314,19 @@ export function createRunItems({ deps }) {
       cost: runCostKnown(p.runEngine, p.runEngines) !== 'none' ? (p.totalCostUsd ?? null) : null,
     };
   }
+  // The items of a list of History rows. A run's frames come many a second and most change no row, so the items are kept until
+  // the list is another array (history-cache.mjs historyRowsEdited) or a fact they read beside the rows changes.
+  const keptItems = new WeakMap();   // the rows' array -> { facts, limited, items }
+  function runsHistItems(rows) {
+    const facts = [state.projects, state.runGroups, state.ghAvailable, state.adoAvailable, deps.viewer.shared, gitOn(), flagOn('runLabels')];
+    const kept = keptItems.get(rows);
+    if (kept && kept.facts.every((f, i) => f === facts[i]) && kept.limited.every(([p, note]) => limitRowNote(p) === note)) return kept.items;
+    const items = rows.filter(Boolean).map(runsHistItem);
+    // A usage limit's note reads the resume ticket too, which can change by itself.
+    const limited = rows.filter((p) => p && p.pauseReason === 'usage_limit').map((p) => [p, limitRowNote(p)]);
+    keptItems.set(rows, { facts, limited, items });
+    return items;
+  }
   /** An after-ticket's predecessor inside a /api/run-groups group, worded "Complete Design Language Rollout · run 3". */
   function afterInGroup(a) {
     for (const g of state.runGroups || []) {
@@ -335,7 +355,7 @@ export function createRunItems({ deps }) {
   }
 
   return {
-    memoFor, runsGroupFor, runsLiveItem, storedPrOf, histOf, runsGroupItem, runsGroupItems, histRun, runsHistItem,
+    memoFor, runsGroupFor, runsLiveItem, storedPrOf, histOf, runsGroupItem, runsGroupItems, histRun, runsHistItems,
     runsSchedItem, wire,
     get histItemBuilds() { return histItemBuilds; },
   };

@@ -118,7 +118,7 @@ export function createPublishDialog({ deps }) {
       statusEl.hidden = true;
       el.append(head, wrap, statusEl);
       list.appendChild(el);
-      return { m, pick, wrap, sel, statusEl, done: false };
+      return { m, el, pick, wrap, sel, statusEl, done: false };
     });
     const picked = () => rows.filter((r) => r.pick.checked && !r.done);
     const okLabel = () => {
@@ -165,7 +165,7 @@ export function createPublishDialog({ deps }) {
         try {
           const dd = await jsonFetch('POST', `/api/runs/${encodeURIComponent(record.id)}/publish`, body);
           r.done = true;
-          r.pick.checked = false;
+          guard.fill(() => { r.pick.checked = false; r.el.dataset.dirtyIgnore = ''; });   // sent: nothing of this row is left to lose
           r.statusEl.textContent = dd.upToDate ? `Already up to date on ${dd.remote}.` : `Pushed to ${dd.remote}/${dd.branch}.`;
         } catch (e) {
           failed += 1;
@@ -183,7 +183,6 @@ export function createPublishDialog({ deps }) {
       cardAlert(card, lost ? { title: 'It may not have been published', detail: `${count} may not have been pushed. Retry once the connection is back.` }
         : { title: 'Not published', detail: `${count} could not be pushed. Fix the cause and retry.` });
       okLabel();
-      guard.markClean();                                    // the rows left are the retry, not unsaved edits
     };
     okBtn.addEventListener('click', onOk);
     q('.publish-cancel').addEventListener('click', onCancel);
@@ -195,7 +194,7 @@ export function createPublishDialog({ deps }) {
         if (closed || !remotes.length) return;   // without remotes the POST omits pushRemote (server default)
         // Push changes goes back to the remote the branch is on; a first publish takes the Ship-it default.
         const chosen = r.m.remote && remotes.some((x) => x.name === r.m.remote) ? r.m.remote : (d.defaults || {}).pushRemote;
-        fillRemoteSelect(r.sel, remotes, chosen);
+        guard.fill(() => fillRemoteSelect(r.sel, remotes, chosen));
         r.wrap.hidden = false;
       });
     }

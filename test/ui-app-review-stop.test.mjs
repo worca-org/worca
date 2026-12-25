@@ -2,6 +2,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
+import { endsAt, endsNow } from './helpers/reader-clock.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
@@ -24,6 +25,7 @@ const detailOf = (state) => ({
 
 
 const stopRow = (doc, screen) => doc.querySelector(`${screen} .rd-sheet .rov-lead > .rov-need`);
+const assertNow = (row, lead) => { const said = row.querySelector('.rov-need-text').textContent; assert.ok(endsNow(lead).includes(said), said); };
 const hello = (ctx, runId, id) => ctx.dispatch({ type: 'hello', runs: [{ runId, pipelineId: id, title: 'Fix it', projectDir: '/tmp/proj',
   status: 'running', kind: 'run', startedAt: DETAIL_ROW.startedAt }] });
 
@@ -43,10 +45,12 @@ test('the run page says who ended a stopped run: the reviewer with its reason, a
       await app.settle(6);
       const row = stopRow(app.document, '#run-detail');
       assert.equal(row.dataset.need, 'stopped');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by the reviewer: The base check failed\. Finished at \d\d:\d\d\.$/);
+      assertNow(row, 'Stopped by the reviewer: The base check failed. Finished at');
     } },
     { name: 'saved: the detail state\'s reviewStop gives the same text', run: async () => {
-      const detail = detailOf({ status: 'stopped', reviewStop: { reason: 'The base check failed.', nodeId: 'n_review' } });
+      const endedAt = '2026-08-17T21:10:00.000Z';
+      const detail = detailOf({ status: 'stopped', reviewStop: { reason: 'The base check failed.', nodeId: 'n_review' },
+        steps: [{ key: 'review', nodeId: 'n_review', status: 'done', endedAt }] });
       await app.fresh({ fetchHandler: (u) => {
         if (u.endsWith('/api/history/pr')) return ok({ ok: true });
         if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
@@ -58,7 +62,7 @@ test('the run page says who ended a stopped run: the reviewer with its reason, a
       app.go(`history/${KEY}/${DETAIL_ROW.id}`);
       await app.settle(8);
       const row = stopRow(app.document, '#hist-detail');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by the reviewer: The base check failed\./);
+      assert.equal(row.querySelector('.rov-need-text').textContent, endsAt('Stopped by the reviewer: The base check failed. Finished at', endedAt));
     } },
     { name: 'a user stop without reviewStop still reads "Stopped by you."', run: async () => {
       await app.fresh();
@@ -68,7 +72,7 @@ test('the run page says who ended a stopped run: the reviewer with its reason, a
       app.dispatch({ type: 'state', runId: 'r-rs3', id: PERSON_ID, status: 'stopped', lastAction: { kind: 'stop', by: 'me@example.com' } });
       app.dispatch({ type: 'done', runId: 'r-rs3', status: 'stopped' });
       await app.settle(6);
-      assert.match(stopRow(app.document, '#run-detail').querySelector('.rov-need-text').textContent, /^Stopped by you\. Finished at \d\d:\d\d\.$/);
+      assertNow(stopRow(app.document, '#run-detail'), 'Stopped by you. Finished at');
     } },
   ]);
 });

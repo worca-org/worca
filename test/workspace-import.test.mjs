@@ -6,7 +6,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, realpathSync, statSync, readdirSync, rmSync, existsSync, chmodSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, delimiter } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -221,6 +221,46 @@ test('importCandidates: a folder or file that cannot be read says so, also when 
   } finally {
     for (const [p] of modes) chmodSync(p, 0o755);   // or the after() cleanup cannot remove them
   }
+});
+
+test('git that gives no answer is said to give none: a good repository is never called something else, by the import or by the scan launch check', { skip: process.platform === 'win32' && 'a sh script stands in for git' }, async (t) => {
+  const root = tmp('no-answer');
+  const [good, held, ended] = ['good', 'held', 'ended'].map((n) => repo(join(root, n)));
+  const headless = repo(join(root, 'headless'));   // git answers where it is, then not which commit
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = tmp('no-answer-bin');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$PWD $*" in
+  *"/held "*) : > "${join(bin, 'waits')}"; exec sleep 60;;
+  *"/ended "*|*"/headless "*HEAD) kill -9 $$;;
+esac
+exec "${realGit}" "$@"
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  t.after(() => { process.env.PATH = path; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pastTheLimit = async (work) => {   // once git hangs, the time limit passes
+    let done = false;
+    const settled = work.finally(() => { done = true; });
+    while (!done) {
+      if (existsSync(join(bin, 'waits'))) { rmSync(join(bin, 'waits')); t.mock.timers.tick(15_000); }
+      await new Promise((r) => { setImmediate(r); });
+    }
+    return settled;
+  };
+  const slow = 'ould not be checked: git did not answer within 15 seconds. Try again';
+  const none = 'ould not be checked: git gave no answer. Try again';
+  const projects = [{ key: 'elsewhere-00000001', name: 'Held', path: held }];
+  const all = [good, held, ended, headless];
+  assert.deepEqual((await pastTheLimit(importCandidates(all, { projects }))).candidates.map((c) => [c.path, c.status, c.problem]),
+    [[good, 'new', null], [held, 'problem', `C${slow}`], [ended, 'problem', `C${none}`], [headless, 'problem', `C${none}`]]);
+  // One of them in a folder of repositories: the others are still offered.
+  const umb = repo(join(root, 'umbrella'));
+  for (const n of ['ended', 'fine']) repo(join(umb, 'services', n));
+  assert.deepEqual((await importCandidates([join(umb, 'services')])).candidates.map((c) => [basename(c.path), c.status, c.problem]),
+    [['ended', 'problem', `C${none}`], ['fine', 'new', null]]);
+  assert.deepEqual(await pastTheLimit(scanMemberProblems(all)), [`${held} c${slow}`, `${ended} c${none}`, `${headless} c${none}`]);
 });
 
 test('importCandidates: a registered repository is reused, also through its worktree; a registered folder that cannot be a member is a problem', async () => {

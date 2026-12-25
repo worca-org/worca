@@ -152,4 +152,6 @@ test('fixedSourceRefusal: missing, no name, stale (project vs workspace), remote
   const unchecked = await fixedSourceRefusal([e('api', 'x'), e('web', 'y')], { workspace: true, resolveRef: answer({ api: ok, web: { ok: false, kind: 'stale' } }) });
   assert.deepEqual(unchecked.members, ['web']);
   assert.match(unchecked.error, /could not be reached/);
+  const silent = await fixedSourceRefusal([e('web', 'y')], { workspace: true, resolveRef: answer({ web: new Error('git gave no answer in /repos/web: it was ended') }) });
+  assert.match(silent.error, /could not be checked: git gave no answer in \/repos\/web: it was ended\. Start the run again\.$/);
 });

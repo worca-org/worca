@@ -11,7 +11,9 @@
 const SECRET_WORDS = 'pass(?:word)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth|account[_-]?key|signature';
 const KEY = `[\\w.-]{0,120}(?:${SECRET_WORDS})[\\w.-]{0,120}`;
 /** Well-known credential shapes (GitHub, GitLab, Slack, Stripe, Google, OpenAI / Anthropic, npm, and the providers
- *  below): the prefix a masked token keeps, and its bounded tail. TOKEN_SHAPES has one capture group per prefix. */
+ *  below): the prefix a masked token keeps, and its bounded tail. TOKEN_SHAPES has one capture group per prefix.
+ *  `sk-` also takes a CSS class of that length (`sk-loading-spinner-container-fullscreen`), and stays that wide: a gateway's
+ *  key must start with `sk-` too, is chosen by a person and is often made of plain words, so the two look the same. */
 const TOKEN_TABLE = [
   ['gh[pousr]_', '[A-Za-z0-9]{20,255}'], ['github_pat_', '[A-Za-z0-9_]{20,255}'], ['glpat-', '[A-Za-z0-9_-]{20,255}'],
   ['xox[abeposr]-', '[A-Za-z0-9-]{10,255}'], ['(?:sk|rk)_(?:live|test)_', '[A-Za-z0-9]{10,255}'], ['AIza', '[A-Za-z0-9_-]{35,255}'],
@@ -298,16 +300,20 @@ export function redactSecrets(text) {
     });
 }
 
+/** The login of an npm registry (`//registry/:_authToken=…`, `:_auth=`, `:_password=`), which has no shape of its own; not a
+ *  variable, nor a value that holds a mask already. In quotes only as npm writes it, with both: code goes on after one. */
+const NPM_LOGIN = /(\/\/[^\s"'`]{1,256}\/:_(?:authToken|auth|password)=(?:"(?=[\w/=.~-][\w+/=.~-]{0,4095}"))?)(?!\$|[^\s"'`]{0,4096}\*{3})[^\s"'`]{1,4096}/g;
+
 /** The shapes redactCredentialShapes masks, each with what stands in its place, in the order they run: AWS first, as in
  *  redactSecrets, so a token glued after a key id (`AKIA…ghp_…`) is masked in the same pass. */
 export const CREDENTIAL_PASSES = Object.freeze([
-  [AWS_KEY, '$1***'], [TOKEN, tokenMark], [JWT, 'eyJ***'], [USERINFO, '$1***@'], [USER_TOKEN, '$1***@'], [NATS_USER, '$1***@'],
+  [AWS_KEY, '$1***'], [TOKEN, tokenMark], [JWT, 'eyJ***'], [USERINFO, '$1***@'], [USER_TOKEN, '$1***@'], [NATS_USER, '$1***@'], [NPM_LOGIN, '$1***'],
 ]);
 
 /** Only the context-free credential shapes of redactSecrets, with the same `***` mark: known token shapes
  *  (`npm_***`, `ghp_***`, `sk-ant-***`), AWS key ids, JWTs and the login of a URL (`postgres://***@db`, a token as
- *  the user, a nats:// user). No key=value, query, auth-scheme or PEM rule: chat, ticket and CI-log text keeps its prose
- *  and code. Idempotent and linear like redactSecrets; non-strings are returned unchanged. */
+ *  the user, a nats:// user), and an npm registry's login (`//registry/:_authToken=***`). No other key=value, query,
+ *  auth-scheme or PEM rule: chat, ticket and CI-log text keeps its prose and code. Idempotent and linear like redactSecrets; non-strings are returned unchanged. */
 export function redactCredentialShapes(text) {
   if (typeof text !== 'string' || !text) return text;
   return CREDENTIAL_PASSES.reduce((s, [re, rep]) => s.replace(re, rep), text);
@@ -315,10 +321,10 @@ export function redactCredentialShapes(text) {
 
 /** The tag src/core/ask/mark-tags.mjs may put behind a mask, to tell one hidden value from another: `ghp_***#1f3a9c20`. */
 export const MARK_TAG = '#[0-9a-f]{8}';
-/** Every mask redactCredentialShapes writes: `ghp_***` (each token prefix), `AKIA***`, `eyJ***` and a URL's `://***@`, with
- *  or without a tag. A bare `***` is none of them, so text that uses stars for itself holds no mask. For a writer that takes
+/** Every mask redactCredentialShapes writes: `ghp_***` (each token prefix), `AKIA***`, `eyJ***`, a URL's `://***@` and npm's
+ *  `/:_auth=***`, with or without a tag. A bare `***` is none of them, so text that uses stars for itself holds no mask. For a writer that takes
  *  back text a redactor showed (src/core/ask/mask-guard.mjs). A /g constant: use it with match, or copy it before .test or .exec. */
-export const CREDENTIAL_MASK_RE = new RegExp(`(?:${TOKEN_TABLE.map(([prefix]) => prefix).join('|')}|AKIA|ASIA|eyJ)\\*{3}(?:${MARK_TAG})?|:\\/\\/\\*{3}(?:${MARK_TAG})?@`, 'g');
+export const CREDENTIAL_MASK_RE = new RegExp(`(?:${TOKEN_TABLE.map(([prefix]) => prefix).join('|')}|AKIA|ASIA|eyJ)\\*{3}(?:${MARK_TAG})?|:\\/\\/\\*{3}(?:${MARK_TAG})?@|\\/:_(?:authToken|auth|password)="?\\*{3}(?:${MARK_TAG})?`, 'g');
 
 /** redactSecrets for a file's lines, one line at a time — and every line INSIDE a multi-line PEM
  *  block (after a line that opens it — `-----BEGIN X-----` alone, as the value of `key: ` / `KEY="`,

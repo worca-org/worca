@@ -12,16 +12,18 @@ import {
 import { openArtifactPicker, readInputFile } from './artifact-picker.mjs';
 import { escapeHtml } from './code-editor.mjs';
 import { button } from './dom.mjs';
+import { caseIdFrom, createCaseRename } from './scripts/case-rename.mjs';
 import { icon } from './icons.mjs';
+import { pendingSaves } from './pending-saves.mjs';
 import { makeSwitch } from './switch.mjs';
 import {
-  CASE_ID_RE, EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME, evaluateExpect,
+  EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME, evaluateExpect,
 } from '../../src/shared/graph/script-cases.mjs';
 
 export const SCRATCH_LABEL = 'Scratch folder';
 /** The three verdicts a case may expect (spec §3.2). `stopped` and `timeout` are
  *  outcomes, not expectations — `Use result` leaves the row alone for them. */
-export { EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME };
+export { caseIdFrom, EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME };
 
 const metaOf = (data) => ((data && data.meta) ? data.meta : (data || {}));
 const isUserLayer = (meta) => meta.origin === 'user';
@@ -485,20 +487,6 @@ export function collectCase(root, data, { id, name }) {
 
 // ---- the controller --------------------------------------------------------
 
-/** A case id slugged from its name and made unique. Always CASE_ID_RE: lowercase,
- *  non-alphanumerics collapsed to `-`, a leading letter forced, 64 characters. */
-export function caseIdFrom(name, taken = []) {
-  const held = new Set(taken);
-  let base = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  if (!base) base = 'case';
-  if (!/^[a-z]/.test(base)) base = `c-${base}`;
-  base = base.slice(0, 60).replace(/-+$/, '') || 'case';
-  for (let i = 1; ; i += 1) {
-    const id = i === 1 ? base : `${base}-${i}`;
-    if (!held.has(id) && CASE_ID_RE.test(id)) return id;
-  }
-}
-
 /**
  * Drives one mounted `renderBench` tree: Run / Stop / Run all over the bench
  * routes, the `scriptbench-*` frames filtered by benchId, the case list and the
@@ -522,7 +510,8 @@ export function createBenchController({
     // `lastSeq` drops a frame the socket delivers twice (live + the subscribe replay).
     pending: false, early: [], lastSeq: 0,
     // A selected case whose Setup was edited runs AD HOC (what is on screen), not the stored case.
-    caseEdited: false, filling: false,
+    // `hand` counts what the person did here: picked a case, typed, filled a port, used a result.
+    caseEdited: false, filling: false, hand: 0,
     index: caseListFor(data), selected: null, lastResult: null,
   };
   // Case writes queue behind each other (writeCases): the WHOLE list goes out on
@@ -806,6 +795,7 @@ export function createBenchController({
     const current = collectCase(root, data, { id: 'x', name: 'x' }).expect;
     const verdict = EXPECT_VERDICTS.includes(result.status) ? result.status : (current && current.verdict) || '';
     if (!verdict) return;
+    st.hand += 1;
     const declared = new Set(declaredOutputs(root, data).map((p) => p.id));
     fillExpect({
       verdict,
@@ -819,6 +809,12 @@ export function createBenchController({
     for (const row of root.querySelectorAll('.bench-case-row')) {
       if (on && row.dataset.caseId === st.selected) row.dataset.edited = 'true'; else delete row.dataset.edited;
     }
+  }
+
+  /** The person changed the Setup. */
+  function edited() {
+    st.hand += 1;
+    if (st.selected) markEdited(true);
   }
 
   function selectCase(caseId) {
@@ -851,7 +847,7 @@ export function createBenchController({
   function repaintCases(dots = new Map()) {
     st.index = caseListFor(data);
     const fresh = caseRows(doc, data, new Map([[meta.key, dots]]));
-    q('.bench-case-list').replaceWith(fresh);
+    rename.moveTo(fresh, () => q('.bench-case-list').replaceWith(fresh));
     q('.bench-run-all').disabled = st.running || st.index.cases.length === 0;
   }
 
@@ -863,8 +859,10 @@ export function createBenchController({
    *  SERIAL and each one REBASES: `mutate` is applied to the list only once the
    *  previous write has landed. Applying it earlier sent a list read before that
    *  write — a rename fired while Save as case was in flight dropped the new case.
-   *  `mutate` may answer null to write nothing. */
+   *  `mutate` may answer null to write nothing. `select` moves the selection, which fills the Setup, and a deleted case
+   *  empties it, unless the person picked a case or typed here since the click: what they see then stays as it is. */
   function writeCases(mutate, { select = null, dots = null } = {}) {
+    const { hand } = st;
     const write = async () => {
       if (st.dead) return false;
       const cases = mutate(writableNow());
@@ -877,7 +875,10 @@ export function createBenchController({
       data[st.index.writableIndex] = Array.isArray(r.data.cases) ? r.data.cases : cases;
       if (st.dead) return false;
       repaintCases(dots || currentDots());
-      const want = select === null ? (st.selected || '') : select;
+      const touched = st.hand !== hand;
+      const deleted = st.selected && !st.index.cases.some((c) => c.id === st.selected);
+      if (deleted && touched) st.selected = null;   // what was typed since stays, as no case
+      const want = deleted ? '' : select === null || touched ? (st.selected || '') : select;
       if (want === (st.selected || '')) reselect(want); else selectCase(want);
       say('');
       return true;
@@ -885,6 +886,14 @@ export function createBenchController({
     const next = writeChain.then(write, write);
     writeChain = next.then(() => {}, () => {});
     return next;
+  }
+
+  const caseSaves = pendingSaves();
+  /** A picked case fills the Setup. One that is being written waits for that: the list still holds it as it was. */
+  async function pickCase(id) {
+    const pick = st.hand += 1;
+    if (caseSaves.has(id)) await caseSaves.settled(id);
+    if (!st.dead && st.hand === pick && st.index.cases.some((c) => c.id === id)) selectCase(id);
   }
 
   const writableNow = () => (Array.isArray(data[st.index.writableIndex]) ? data[st.index.writableIndex] : []);
@@ -902,7 +911,7 @@ export function createBenchController({
     await writeCases((list) => (list.some((c) => c.id === id) ? null : [...list, kase]), { select: id });
   }
 
-  /** Update replaces the selected case, so the cap never blocks it. Its dot is
+  /** Update replaces the selected case, so the cap never blocks it; one deleted by a write ahead of it stays deleted. Its dot is
    *  reset: the stored case is no longer the one that produced that result. */
   async function updateCase() {
     if (unsaved) return;
@@ -912,16 +921,21 @@ export function createBenchController({
     const name = typedName() || kase.name;
     if (!name) { say('Name the case first.', 'err'); return; }
     const built = collectCase(root, data, { id, name });
+    const { hand } = st;
     const dots = currentDots();
     dots.set(id, 'none');
-    if (await writeCases((list) => list.map((c) => (c.id === id ? built : c)), { select: id, dots })) {
-      markEdited(false); onCaseState(meta.key, id, 'none');
+    if (await caseSaves.save(id, () => writeCases((list) => (list.some((c) => c.id === id) ? list.map((c) => (c.id === id ? { ...built, name: name === kase.name ? c.name : name } : c)) : null), { select: id, dots }))) {
+      if (st.hand === hand) markEdited(false);
+      onCaseState(meta.key, id, 'none');
     }
   }
 
   async function renameCase(id, name) {
     if (!name) { say('Name the case first.', 'err'); return; }
-    await writeCases((list) => list.map((c) => (c.id === id ? { ...c, name: name.slice(0, MAX_CASE_NAME) } : c)));
+    let was;   // its name right before this write: a Rename or an Update ahead of it may have changed it
+    const renamed = { name: name.slice(0, MAX_CASE_NAME) };
+    if (!await caseSaves.save(id, () => writeCases((list) => list.map((c) => { if (c.id !== id) return c; was = c.name; return { ...c, ...renamed }; })))) return;
+    if (st.selected === id && typedName() === was) q('[data-field="bench:caseName"]').value = renamed.name;   // or Update would give it its old name back
   }
 
   async function deleteCase(id) {
@@ -934,7 +948,7 @@ export function createBenchController({
     if (!okToGo || st.dead) return;
     const dots = currentDots();
     dots.delete(id);
-    if (await writeCases((list) => list.filter((c) => c.id !== id), { select: st.selected === id ? '' : st.selected, dots })) {
+    if (await writeCases((list) => list.filter((c) => c.id !== id), { dots })) {
       // W15: the list card's dot counts the cases that ran THIS session. A case that
       // is gone must stop colouring it — otherwise deleting the one that failed
       // leaves the card red for a case nobody can run any more.
@@ -942,32 +956,7 @@ export function createBenchController({
     }
   }
 
-  /** Inline rename: Enter commits, Escape cancels, blur commits. No prompt. */
-  function beginRename(row) {
-    if (row.querySelector('.bench-case-rename-input')) return;
-    const id = row.dataset.caseId;
-    const label = row.querySelector('.bench-case-name');
-    const box = doc.createElement('input');
-    box.type = 'text'; box.className = 'input bench-case-rename-input';
-    box.value = label.textContent; box.maxLength = MAX_CASE_NAME;
-    box.setAttribute('aria-label', 'Case name');
-    let settled = false;
-    const finish = (commit) => {
-      if (settled) return;
-      settled = true;
-      const value = box.value.trim();
-      box.replaceWith(label);
-      if (commit) void renameCase(id, value);
-    };
-    box.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
-      else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
-    });
-    box.addEventListener('blur', () => finish(true));
-    label.replaceWith(box);
-    if (typeof box.focus === 'function') box.focus();
-    if (typeof box.select === 'function') box.select();
-  }
+  const rename = createCaseRename({ doc, commit: (id, name) => { void renameCase(id, name); } });
 
   /** A picked file or artifact lands as TEXT in the port and ticks its box (W9). */
   function fillPort(port, { text, label }) {
@@ -978,7 +967,7 @@ export function createBenchController({
     if (bound) bound.checked = true;
     const name = port.querySelector('.bench-src-label');
     if (name) name.textContent = label;
-    if (st.selected) markEdited(true);
+    edited();
     say('');
   }
 
@@ -1010,7 +999,7 @@ export function createBenchController({
     if (hit('bench-stop')) { stopBench(); return; }
     if (hit('bench-save-case')) { void saveCase(); return; }
     if (hit('bench-case-update')) { void updateCase(); return; }
-    if (hit('bench-add-case')) { clearCase(); return; }
+    if (hit('bench-add-case')) { st.hand += 1; clearCase(); return; }
     if (hit('bench-expect-from-result')) { useResult(); return; }
     // The Setup column's port editor is the BENCH's, not the sidecar's: keep these
     // clicks off the page controller, whose own handler would edit `data.meta`.
@@ -1018,14 +1007,14 @@ export function createBenchController({
     if (pedit && pedit.closest('.bench-setup')) {
       e.stopPropagation();
       syncPorts({ edit: pedit.dataset.portAdd ? { add: pedit.dataset.portAdd } : { remove: pedit.dataset.portRemove } });
-      if (st.selected) markEdited(true);
+      edited();
       return;
     }
     const row = hit('bench-case-row');
     if (row) {
-      if (hit('bench-case-rename')) { beginRename(row); return; }
+      if (hit('bench-case-rename')) { rename.begin(row); return; }
       if (hit('bench-case-delete')) { void deleteCase(row.dataset.caseId); return; }
-      if (hit('bench-case')) { selectCase(row.dataset.caseId); return; }
+      if (hit('bench-case')) { void pickCase(row.dataset.caseId); return; }
       return;
     }
     const src = t.closest ? t.closest('[data-in-src]') : null;
@@ -1117,7 +1106,9 @@ export function createBenchController({
    *  on Run sends what is on screen (see run()). fillFromCase's own synthetic
    *  events are not the user's. */
   function onSetupEdit(e) {
-    if (st.filling || !st.selected || st.caseEdited) return;
+    if (st.filling || e.target.closest?.('.bench-case-list')) return;   // a name typed in its row is no part of the Setup
+    st.hand += 1;
+    if (!st.selected || st.caseEdited) return;
     if (e.target.closest && e.target.closest('.bench-setup')) markEdited(true);
   }
 

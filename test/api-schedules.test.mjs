@@ -6,12 +6,13 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { execFileSync } from 'node:child_process';
 import { rm } from 'node:fs/promises';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { LIVE } from '../src/shared/run-status.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { waitFor } from './helpers/wait.mjs';
@@ -60,7 +61,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
-  ({ runs, schedulerTick } = mod);
+  ({ _testing: { ctx: { runs, schedulerTick } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -390,6 +391,19 @@ test('a chain of two mock runs: B starts after A finishes, on A\'s feature branc
   assert.notEqual(tb.runAt, '9999-12-31T00:00:00.000Z', 'run_at became the gate time');
 });
 
+test('a chained run waits for a git that gives no answer about the branch, and fails only when git says that it is gone', { skip: process.platform === 'win32' && 'a named pipe holds git up' }, async () => {
+  seedPipelineRow({ id: 'r0000002', title: 'Before', status: 'done', projectKey: projectKey(dir), startedAt: new Date().toISOString(), branch: { source: 'main', feature: 'gone-since' } });
+  const t = await (await post('/api/run', { projectDir: dir, prompt: 'D', mock: true, after: { kind: 'pipeline', id: 'r0000002' }, sourceFromPrevious: true })).json();
+  const item = async () => (await get(`/api/schedules/${t.runId}`)).item;
+  const pipe = join(dir, '.git', 'packed-refs');
+  rmSync(pipe, { force: true });
+  execFileSync('mkfifo', [pipe]);
+  try { assert.deepEqual((await schedulerTick()).retried, [t.runId]); } finally { rmSync(pipe, { force: true }); }
+  assert.equal((await item()).status, 'scheduled');
+  assert.deepEqual((await schedulerTick({ now: Date.now() + 10 * 60_000 })).failed, [t.runId]);
+  assert.match((await item()).failReason, /^branch gone-since no longer exists/);
+});
+
 test('Run now on an after-ticket needs the predecessor\'s branch: refused when it never started and when it runs without a feature branch yet', async () => {
   await checkRows([
     { name: 'Run now on an after-ticket that starts from its predecessor\'s branch needs that branch to exist', run: async () => {
@@ -423,6 +437,7 @@ test('after-candidates, after/:id, dependents and the enriched ticket list', asy
   seedPipelineRow({ id: 'c0000002', title: 'Interrupted', status: 'interrupted', projectKey: projectKey(dir), startedAt: '2026-09-20T10:01:00.000Z' });
   getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?').run(JSON.stringify({ version: 2 }), 'c0000002');
   seedPipelineRow({ id: 'c0000003', title: 'Swept', status: 'interrupted', projectKey: projectKey(dir), startedAt: '2026-09-20T10:02:00.000Z' });
+  for (const [i, status] of LIVE.entries()) seedPipelineRow({ id: `c000001${i}`, title: status, status, projectKey: projectKey(dir), startedAt: '2026-09-20T09:00:00.000Z' });
   // A MISSED ticket is never offered: resolveAfterRef refuses it under either policy.
   const m = await (await post('/api/run', { projectDir: dir, prompt: 'M', title: 'M', mock: true, scheduledFor: inFuture(3600_000) })).json();
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(m.runId);
@@ -432,6 +447,8 @@ test('after-candidates, after/:id, dependents and the enriched ticket list', asy
   assert.equal(cands.tickets.some((t) => t.id === m.runId), false, 'a missed ticket is not a candidate');
   assert.deepEqual(cands.runs.find((r) => r.pipelineId === 'c0000001'), { pipelineId: 'c0000001', runId: null, title: 'Parked', status: 'paused' });
   assert.deepEqual(cands.runs.find((r) => r.pipelineId === 'c0000002'), { pipelineId: 'c0000002', runId: null, title: 'Interrupted', status: 'interrupted' });
+  assert.deepEqual(LIVE.filter((status) => !cands.runs.some((r) => r.title === status)), [], 'a run on its way or working is one, in every state');
+  getDb().prepare("DELETE FROM pipelines WHERE id LIKE 'c000001%'").run();
   assert.equal(cands.runs.some((r) => r.pipelineId === 'c0000003'), false, 'an interrupted run that can never resume is not a candidate');
   const parkedRef = await get('/api/schedules/after/c0000002');
   assert.deepEqual([parkedRef.status, parkedRef.resumable], ['interrupted', true]);

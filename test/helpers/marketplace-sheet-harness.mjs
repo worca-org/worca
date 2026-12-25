@@ -35,7 +35,7 @@ export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus 
   let clock = 0;
   const waits = [];
   const deps = {
-    api, gitOn: () => true,
+    api,
     notify: (t) => notified.push(t),
     navigate: (hash) => navigated.push(hash),
     invalidateAgentCaches: () => calls.push(['invalidate']),

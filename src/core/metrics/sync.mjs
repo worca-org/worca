@@ -1,18 +1,18 @@
 // src/core/metrics/sync.mjs
 // Team metrics write side + discovery (team-metrics-design.md §4.5–§4.8).
 import { EventEmitter } from 'node:events';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm, copyFile, stat } from 'node:fs/promises';
 import { join, dirname, basename, resolve, sep } from 'node:path';
 import { readGitPointer } from '../git-pointer.mjs';
-import { asGitWrites } from '../fs-scope.mjs';
+import { asGitWrites, realOnDisk } from '../fs-scope.mjs';
 import { randomBytes } from 'node:crypto';
 import { worcaHome, listProjects } from '../projects.mjs';
 import { projectKey, canonicalProjectRoot } from '../store.mjs';
 import { listRemotes, parseRemoteUrl } from '../git-info.mjs';
 import { gitAvailable, gitMissingMessage, onGitChange } from '../git-available.mjs';
 import {
-  runTeamGit, fetchTeamBranch, ensureBranchWorktree, removeWorktreeDir, withQueuedLock, pushHint, samePath, createDiscovery,
+  runTeamGit, fetchTeamBranch, showTeamFile, ensureBranchWorktree, removeWorktreeDir, withQueuedLock, pushHint, samePath, createDiscovery,
   DISCOVERY_TTL_MS, DISCOVERY_RETRY_MS, MISSING_REMOTE_REF,
 } from '../team-branch.mjs';
 import { teamOverHttps, projectSlugHttps } from '../git-free/team-repo.mjs';
@@ -20,6 +20,7 @@ import { repoOfSlug, lsRemoteHttps, readBranchFile, createOrphanBranch, commitFi
 import { readTeamMetricsPrefs, writeTeamMetricsPrefs } from '../config.mjs';
 import { readWorkspace, listWorkspaces, isGitRepo, primeGitRepoFacts } from '../workspaces.mjs';
 import { writeRunLedger, readRunLedger, sweepRunLedger } from './ledger.mjs';
+import { gitReasonLine, moreStderr } from '../../shared/error-text.mjs';
 import { matchesWorkspace } from '../../shared/team-metrics/workspace-match.mjs';
 import { isAzureHost } from '../../shared/azure-remote.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../../shared/team-metrics/slug.mjs';
@@ -71,9 +72,6 @@ export function readableBranchDir(slug, projectDir) {
 function metricsError(code, message, extra = {}) {
   return Object.assign(new Error(message), { code, ...extra });
 }
-const firstLine = (s) => String(s || '').trim().split('\n').find(Boolean) || '';
-/** P6: an HTTPS error is one line, already the message: its stderr only when it says more (the dialog prints both). */
-const moreStderr = (stderr) => (String(stderr || '').trim() === firstLine(stderr) ? {} : { stderr });
 
 // ---- identity -----------------------------------------------------------------
 /** One slug segment → the slug alphabet. Percent-escapes are decoded first ("My%20Repo" → "my-repo"). */
@@ -217,11 +215,6 @@ export async function commitToTeamBranch({ dir, projectDir, branch, apply, verif
 }
 
 // ---- discovery (§4.6) ---------------------------------------------------------------
-async function readRemoteConfig(dir) {
-  const r = await runTeamGit(dir, ['show', `${REMOTE_REF}:${METRICS_DIR}/config.json`], { timeoutMs: 10_000 });
-  return r.ok ? parseRemoteConfig(r.stdout) : null;
-}
-
 /** The branch's config.json text → the checked config object, or null (missing, not JSON, not an object). */
 export function parseRemoteConfig(text) {
   if (text == null) return null;
@@ -276,7 +269,7 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
   if (!ls.ok) {
     // Offline ≠ disabled: keep the previous verdict. checkedAt is NOT advanced, so the next
     // trigger (flush, page open, hourly tick) retries instead of waiting an hour.
-    return write({ hasOrigin: true, remote: 'origin', slug, lastDiscoveryError: firstLine(ls.stderr), lastDiscoveryAt: iso(now) });
+    return write({ hasOrigin: true, remote: 'origin', slug, lastDiscoveryError: gitReasonLine(ls.stderr), lastDiscoveryAt: iso(now) });
   }
   const sha = ls.stdout.trim().split(/\s+/)[0] || null;
   if (!sha) {
@@ -291,7 +284,8 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
   let config = prev.config ?? null;
   let headSha = prev.headSha ?? null;
   if (sha !== prev.headSha || !prev.configKnown) {
-    const f = https ? await readBranchFile(slug, sha, `${METRICS_DIR}/config.json`, { timeoutMs: fetchTimeoutMs }) : await fetchMetricsBranch(projectDir, { timeoutMs: fetchTimeoutMs });
+    let f = https ? await readBranchFile(slug, sha, `${METRICS_DIR}/config.json`, { timeoutMs: fetchTimeoutMs }) : await fetchMetricsBranch(projectDir, { timeoutMs: fetchTimeoutMs });
+    if (f.ok && !https) f = await showTeamFile(projectDir, `${REMOTE_REF}:${METRICS_DIR}/config.json`);
     if (!f.ok) {
       // Decision 32: the branch exists but its config.json could not be read. Keep the old
       // headSha + checkedAt (the next trigger refetches, so a stale config is never pinned) and
@@ -301,12 +295,12 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
       const next = write({
         enabled: true, hasOrigin: true, remote: 'origin', slug, originDisplay, disabledAt: null,
         configKnown: !!prev.configKnown,
-        lastDiscoveryError: firstLine(f.stderr), lastDiscoveryAt: iso(now),
+        lastDiscoveryError: gitReasonLine(f.stderr), lastDiscoveryAt: iso(now),
       });
       if (!prev.enabled) emit(slug, 'discovered');
       return next;
     }
-    config = https ? parseRemoteConfig(f.text) : await readRemoteConfig(projectDir);
+    config = parseRemoteConfig(f.text);
     headSha = sha;
   }
   const next = write({
@@ -455,7 +449,7 @@ export async function orphanCommit(projectDir, files, message, attribution) {
     }
     const must = async (args) => {
       const r = await runTeamGit(stage, args, { env });
-      if (!r.ok) throw metricsError('COMMIT_FAILED', firstLine(r.stderr), { stderr: r.stderr });
+      if (!r.ok) throw metricsError('COMMIT_FAILED', gitReasonLine(r.stderr), { stderr: r.stderr });
       return r.stdout.trim();
     };
     // -f: $GIT_DIR/info/exclude and the user's global excludes apply to this index too.
@@ -527,7 +521,7 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
   const https = teamOverHttps(projectDir);
   const result = await withSlugLock(slug, async () => {
     const ls = https ? await lsRemoteHttps(slug, METRICS_BRANCH) : await runTeamGit(projectDir, ['ls-remote', '--heads', 'origin', `refs/heads/${METRICS_BRANCH}`], { timeoutMs: 20_000 });
-    if (!ls.ok) throw metricsError('REMOTE_UNREACHABLE', firstLine(ls.stderr), https ? moreStderr(ls.stderr) : { stderr: ls.stderr });
+    if (!ls.ok) throw metricsError('REMOTE_UNREACHABLE', gitReasonLine(ls.stderr), https ? moreStderr(ls.stderr) : { stderr: ls.stderr });
     if (ls.stdout.trim()) {
       if (change && mode === 'delegate') return https ? rewriteDelegationHttps(slug, config) : rewriteDelegation(slug, projectDir, config, attr);
       if (!https) await ensureWorktree(slug, projectDir);
@@ -540,7 +534,7 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
       });
       if (made.ok) return { action: 'created' };
       if (made.exists) return { action: 'joined' };   // a teammate won the race
-      throw metricsError('PUSH_REJECTED', firstLine(made.stderr), { ...moreStderr(made.stderr), hint: pushHint(made.stderr, PROTECTION_HINT) });
+      throw metricsError('PUSH_REJECTED', gitReasonLine(made.stderr), { ...moreStderr(made.stderr), hint: pushHint(made.stderr, PROTECTION_HINT) });
     }
     const commit = await orphanCommit(projectDir, {
       'README.md': README_TEXT,
@@ -549,7 +543,7 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
     const push = await runTeamGit(projectDir, ['push', '--no-verify', 'origin', `${commit}:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
     if (!push.ok) {
       if (isNonFastForward(push.stderr)) { await ensureWorktree(slug, projectDir); return { action: 'joined' }; } // a teammate won the race
-      throw metricsError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
+      throw metricsError('PUSH_REJECTED', gitReasonLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
     }
     await ensureWorktree(slug, projectDir);
     return { action: 'created' };
@@ -564,9 +558,9 @@ async function rewriteDelegation(slug, projectDir, config, attr = 'git-user') {
   const dir = await ensureWorktree(slug, projectDir);
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
     const f = await fetchMetricsBranch(dir);
-    if (!f.ok) throw metricsError('FETCH_FAILED', firstLine(f.stderr), { stderr: f.stderr });
+    if (!f.ok) throw metricsError('FETCH_FAILED', gitReasonLine(f.stderr), { stderr: f.stderr });
     const reset = await runTeamGit(dir, ['reset', '--hard', REMOTE_REF]);
-    if (!reset.ok) throw metricsError('WORKTREE_FAILED', firstLine(reset.stderr), { stderr: reset.stderr });
+    if (!reset.ok) throw metricsError('WORKTREE_FAILED', gitReasonLine(reset.stderr), { stderr: reset.stderr });
     const cur = await readFile(join(dir, METRICS_DIR, 'config.json'), 'utf8').then(JSON.parse).catch(() => ({}));
     if (!cur.delegateTo) throw metricsError('DELEGATE_INVALID', 'this project records locally; its branch is not a delegation marker');
     if (sameMetricsSlug(cur.delegateTo, config.delegateTo)) return { action: 'changed' }; // already points there: nothing to commit
@@ -575,10 +569,10 @@ async function rewriteDelegation(slug, projectDir, config, attr = 'git-user') {
     // Same policy as enableTeamMetrics: the marker commit follows the DELEGATE's attribution,
     // which enableTeamMetrics already validated and passes in as `attr`.
     const c = await runTeamGit(dir, [...(await identityArgs(projectDir, attr)), 'commit', '-q', '--no-verify', '-m', `metrics: delegate to ${config.delegateTo}`]);
-    if (!c.ok) throw metricsError('COMMIT_FAILED', firstLine(c.stderr), { stderr: c.stderr });
+    if (!c.ok) throw metricsError('COMMIT_FAILED', gitReasonLine(c.stderr), { stderr: c.stderr });
     const push = await runTeamGit(dir, ['push', '--no-verify', 'origin', `HEAD:refs/heads/${METRICS_BRANCH}`], { timeoutMs: 120_000 });
     if (push.ok) return { action: 'changed' };
-    if (!isNonFastForward(push.stderr)) throw metricsError('PUSH_REJECTED', firstLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
+    if (!isNonFastForward(push.stderr)) throw metricsError('PUSH_REJECTED', gitReasonLine(push.stderr), { stderr: push.stderr, hint: pushHint(push.stderr, PROTECTION_HINT) });
   }
   throw metricsError('PUSH_RETRIES_EXHAUSTED', 'the worca-metrics branch kept moving; try again');
 }
@@ -590,10 +584,10 @@ async function rewriteDelegationHttps(slug, config) {
     const head = ls.ok ? ls.stdout.split('\t')[0].trim() : '';
     if (!head) {
       const stderr = ls.ok ? `couldn't find remote ref refs/heads/${METRICS_BRANCH}` : ls.stderr;
-      throw metricsError('FETCH_FAILED', firstLine(stderr), moreStderr(stderr));
+      throw metricsError('FETCH_FAILED', gitReasonLine(stderr), moreStderr(stderr));
     }
     const f = await readBranchFile(slug, head, `${METRICS_DIR}/config.json`);
-    if (!f.ok) throw metricsError('FETCH_FAILED', firstLine(f.stderr), moreStderr(f.stderr));
+    if (!f.ok) throw metricsError('FETCH_FAILED', gitReasonLine(f.stderr), moreStderr(f.stderr));
     let cur = {};
     try { cur = JSON.parse(f.text ?? '') || {}; } catch { cur = {}; }
     if (!cur.delegateTo) throw metricsError('DELEGATE_INVALID', 'this project records locally; its branch is not a delegation marker');
@@ -601,7 +595,7 @@ async function rewriteDelegationHttps(slug, config) {
     const body = JSON.stringify({ ...cur, enabledAt: config.enabledAt, enabledBy: config.enabledBy, delegateTo: config.delegateTo }, null, 2) + '\n';
     const r = await commitFiles(slug, METRICS_BRANCH, { parent: head, files: { [`${METRICS_DIR}/config.json`]: body }, message: `metrics: delegate to ${config.delegateTo}` });
     if (r.ok) return { action: 'changed' };
-    if (!r.conflict) throw metricsError('PUSH_REJECTED', firstLine(r.stderr), { ...moreStderr(r.stderr), hint: pushHint(r.stderr, PROTECTION_HINT) });
+    if (!r.conflict) throw metricsError('PUSH_REJECTED', gitReasonLine(r.stderr), { ...moreStderr(r.stderr), hint: pushHint(r.stderr, PROTECTION_HINT) });
   }
   throw metricsError('PUSH_RETRIES_EXHAUSTED', 'the worca-metrics branch kept moving; try again');
 }
@@ -856,7 +850,7 @@ export async function ensureSnapshot(slug, projectDir = null) {
   const dir = snapshotPath(slug);
   if (existsSync(dir)) return dir;
   const r = await refreshSnapshot(slug, projectDir);
-  if (!r.ok) throw metricsError('FETCH_FAILED', firstLine(r.stderr) || 'fetch failed', moreStderr(r.stderr));
+  if (!r.ok) throw metricsError('FETCH_FAILED', gitReasonLine(r.stderr) || 'fetch failed', moreStderr(r.stderr));
   return dir;
 }
 
@@ -932,7 +926,7 @@ export async function pruneMetricsWorktreesFor(projectPath) {
   const reposDir = join(metricsRoot(), 'repos');
   if (!existsSync(reposDir)) return [];
   const common = await runTeamGit(projectPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  const want = common.ok ? safeReal(common.stdout.trim()) : safeReal(join(projectPath, '.git'));
+  const want = realOnDisk(common.ok ? common.stdout.trim() : join(projectPath, '.git'));
   const removed = [];
   for (const name of await readdir(reposDir)) {
     const dir = join(reposDir, name);
@@ -940,7 +934,7 @@ export async function pruneMetricsWorktreesFor(projectPath) {
     try { pointer = readGitPointer(join(dir, '.git')); } catch { /* no worktree of ours */ }
     const worktreeGitDir = pointer ? resolve(dir, pointer) : null;
     // <common>/worktrees/<name> → <common>
-    if (!worktreeGitDir || asGitWrites(safeReal(dirname(dirname(worktreeGitDir)))) !== asGitWrites(want)) continue;
+    if (!worktreeGitDir || asGitWrites(realOnDisk(dirname(dirname(worktreeGitDir)))) !== asGitWrites(want)) continue;
     // try/catch per entry: withSlugLock -> outboxDir -> slugDirName throws BAD_REQUEST for any
     // metrics/repos/ entry whose name is not a valid slug, and one stray directory must not abort
     // the prune for every other worktree of this repository.
@@ -968,19 +962,6 @@ export async function pruneMetricsWorktreesFor(projectPath) {
     }
   }
   return removed;
-}
-/** realpath of the longest existing prefix + the missing tail. git writes `gitdir:` realpath'd
- *  (/private/var/… on macOS), so a deleted clone under /var/… must still compare equal. */
-function safeReal(p) {
-  let cur = resolve(p);
-  const tail = [];
-  for (;;) {
-    try { return join(realpathSync.native(cur), ...tail); } catch { /* walk up */ }
-    const up = dirname(cur);
-    if (up === cur) return resolve(p);
-    tail.unshift(basename(cur));
-    cur = up;
-  }
 }
 
 // ---- scan, route, status, background, test seam (§5.9) ------------------------

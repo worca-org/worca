@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   worktreeNoticeModel, retainedCommands, memberLabel, recoveryPatchKind, uncommittedPatchName,
-  applyConfirmMessage, applyOutcome, NOTICE_TITLES, worktreeRowState, checkoutRowValue, TRY_IT_ROW, hasOwnBranch,
+  applyConfirmMessage, applyOutcome, worktreeRowState, checkoutRowValue, TRY_IT_ROW, hasOwnBranch,
 } from '../ui/public/worktree-notice.mjs';
 
 const RETAINED = { reason: 'commit_failed', members: [{ projectKey: 'app-0cea65fb', worktreeDir: '/tmp/wt', branch: 'worca-cc/x',

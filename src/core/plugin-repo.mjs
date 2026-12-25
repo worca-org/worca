@@ -14,7 +14,7 @@ import { mkdirSync, existsSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { pluginsRoot, pluginVersionDir, readPluginsLock } from './plugins-lock.mjs';
+import { pluginsLockToChange, pluginsRoot, pluginVersionDir } from './plugins-lock.mjs';
 import { normalizeManifest, findEscapingSymlinks } from './plugin-manifest.mjs';
 import { githubOnlyEnv } from './host-credentials.mjs';
 import { withAzureToken, readAzureCredentials } from './azure-credentials.mjs';
@@ -410,7 +410,7 @@ export function finishPreview({ entry, pinnedSha, candidateSha, candidateVersion
  * Read-only; performing the update is Task 5's updatePlugin.
  */
 export async function fetchCandidate(name, { exec = defaultExec, fullDiff = false } = {}) {
-  const entry = readPluginsLock()[name];
+  const entry = pluginsLockToChange()[name];
   if (!entry || !entry.repo) throw new Error(`plugin "${name}" is not installed from a repo`);
   if (!gitAvailable()) return (await httpsRepo()).fetchCandidateHttps(name, { fullDiff });
   const cache = await ensureCache(entry.repo, exec);
@@ -445,7 +445,7 @@ export async function fetchCandidate(name, { exec = defaultExec, fullDiff = fals
  * @returns {Promise<{versionDir:string, warnings:string[]}>}
  */
 export async function exportVersion(name, sha, { exec = defaultExec, repoUrl, subdir } = {}) {
-  const entry = readPluginsLock()[name] || {};
+  const entry = pluginsLockToChange()[name] || {};
   const repo = repoUrl ?? entry.repo;
   const sub = subdir ?? entry.subdir ?? '';
   if (!repo) throw new Error(`plugin "${name}": no repo known (pass { repoUrl } on first install)`);

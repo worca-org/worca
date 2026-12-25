@@ -3,7 +3,6 @@
 // fetch, and the deps the sections reach (runs, files, out files, Stop, Actions, the setting). Part 2: ui-tool-overview-app-more.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { NO_PREVIEW } from '../ui/public/artifacts/stage.mjs';
 import { PK, TID, until, PDF_TEXT, realOverview, boot, runsOverview } from './helpers/tool-overview-boot.mjs';
 

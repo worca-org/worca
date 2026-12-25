@@ -103,6 +103,15 @@ export async function createPrWithDraftRetry(create, args, onDraftFallback = nul
   return { ...retry, fellBack: true };
 }
 
+/** How many commits a run's branch adds, 0 when the branch is gone. Throws when they cannot be counted, which is not "no work". */
+export async function runCommits({ projectDir, source, feature }, { branchExists, commitsAhead }) {
+  const there = await branchExists(projectDir, feature);
+  if (there === false) return 0;
+  const n = there === null ? null : await commitsAhead(projectDir, source, feature);
+  if (n === null) throw new Error(`the commits on ${feature} could not be counted`);
+  return n;
+}
+
 /**
  * A workspace run's PRs: one per member whose branch has commits (a member the planner left untouched gets none), each
  * on its own base, Watch PR on each (enabled by `actor`), then the PRs cross-linked. Only the issue's own repository's PR
@@ -114,8 +123,10 @@ export async function openWorkspaceRunPrs(pipelineId, state, { draft = true, act
   const prs = []; let changed = 0;
   for (const m of deps.prStateMembers(state)) {
     if (m.workMode === 'folder' || !m.projectDir || !m.feature || !m.source) continue;
-    if (!(await deps.branchExists(m.projectDir, m.feature)) || !((await deps.commitsAhead(m.projectDir, m.source, m.feature)) > 0)) continue;
+    const work = await runCommits(m, deps).catch((err) => err);
+    if (work === 0) continue;
     changed++;
+    if (work instanceof Error) { prs.push({ name: m.name, repo: null, url: null, error: work.message }); continue; }
     const target = deps.prTargetFor(state, m.memberKey);
     if (target.error) { prs.push({ name: m.name, repo: null, url: null, error: target.error }); continue; }
     const out = await createPrWithDraftRetry(deps.createRunPr, { id: pipelineId, state, target, base: m.source, memberKey: m.memberKey, draft, actor },

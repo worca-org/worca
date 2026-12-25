@@ -75,8 +75,8 @@ test('POST creates a thread; the list shows it with runLinks count, inFlight:fal
       const t = store.createThread();
       const entry = { id: 'uuid-TRACK', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'running', startedAt: new Date().toISOString(), events: [], pendingQuestion: null, pipelineId: 'aaaa1111' };
       const paused = { ...entry, id: 'uuid-PAUSED', pipelineId: 'bbbb2222', status: 'paused' };
-      mod.runs.set(entry.id, entry);
-      mod.runs.set(paused.id, paused);
+      mod._testing.ctx.runs.set(entry.id, entry);
+      mod._testing.ctx.runs.set(paused.id, paused);
       const follower = (runId, detached = false) => ({ runId, detached, detach() {} });
       const rowFor = async () => (await (await fetch(`${base}/api/ask/threads`)).json()).threads.find((x) => x.id === t.id);
       try {
@@ -108,8 +108,8 @@ test('POST creates a thread; the list shows it with runLinks count, inFlight:fal
         assert.equal(row.tracking, false, 'a settled entry no longer counts even while its follower lingers');
       } finally {
         mod._testing.askFollowers.delete(t.id);
-        mod.runs.delete(entry.id);
-        mod.runs.delete(paused.id);
+        mod._testing.ctx.runs.delete(entry.id);
+        mod._testing.ctx.runs.delete(paused.id);
       }
     } },
   ]);
@@ -757,7 +757,7 @@ test('bootMaintenance sweeps streaming messages and reports the ask summary', as
   const asst = store.appendMessage(thread.id, { role: 'assistant', text: 'partial', status: 'streaming' });
   const cloneCard = (id) => ({ role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'cloning', card: { type: 'clone' } }] });
   const oldClone = store.appendMessage(thread.id, cloneCard('card_0c0c0c01'));
-  const boot = mod.bootMaintenance();
+  const boot = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   assert.equal(store.getMessage(asst.id).status, 'error', 'swept before the boot\'s first await (review cycle 1, issue 4)');
   assert.equal(store.getMessage(oldClone.id).blocks[0].state, 'failed', 'an old clone card too');
   // A turn or a clone that starts while the boot's later sweeps await keeps its row and card.
@@ -831,7 +831,7 @@ test('#948 s2: archive is blocked while the chat follows a live run; a cursor al
   const { thread } = await (await post('/api/ask/threads', { title: 'follow-s2' })).json();
   const entry = { id: 'uuid-FOLLOW-S2', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, pipelineId: 'dddd4444' };
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(entry.id, entry);
   mod._testing.askFollowers.set(thread.id, new Set([{ runId: entry.id, detached: false, detach() {} }]));
   try {
     const r = await patch(`/api/ask/threads/${thread.id}`, { archived: true });
@@ -841,7 +841,7 @@ test('#948 s2: archive is blocked while the chat follows a live run; a cursor al
     assert.equal(j.error, "Can't archive while this chat is following a run that is still going. Wait for the run to finish.");
   } finally {
     mod._testing.askFollowers.delete(thread.id);
-    mod.runs.delete(entry.id);
+    mod._testing.ctx.runs.delete(entry.id);
   }
   const first = await (await fetch(`${base}/api/ask/threads?show=all&limit=1`)).json();
   assert.equal(typeof first.cursor, 'string');
@@ -898,7 +898,7 @@ test('#948 s2: PATCH archived / pinned validation, the paged list shapes, Show =
       await post('/api/ask/threads', { title: 'needs-s2 idle' });
       const entry = { id: 'uuid-NEEDS-S2', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'running',
         startedAt: new Date().toISOString(), events: [], pendingQuestion: { kind: 'clarify' }, pipelineId: 'eeee5555' };
-      mod.runs.set(entry.id, entry);
+      mod._testing.ctx.runs.set(entry.id, entry);
       mod._testing.askFollowers.set(waiting.id, new Set([{ runId: entry.id, detached: false, detach() {} }]));
       try {
         const j = await (await fetch(`${base}/api/ask/threads?show=needs`)).json();
@@ -907,7 +907,7 @@ test('#948 s2: PATCH archived / pinned validation, the paged list shapes, Show =
         assert.equal(j.total, 1);
       } finally {
         mod._testing.askFollowers.delete(waiting.id);
-        mod.runs.delete(entry.id);
+        mod._testing.ctx.runs.delete(entry.id);
       }
     } },
     { name: 'a message posted to an archived chat unarchives it', run: async () => {

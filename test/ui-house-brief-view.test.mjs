@@ -2,6 +2,7 @@
 // 'Refresh now' as secondary; corners only --r-xs/--r-sm; pins PUT; refresh POSTs; empty and error states.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
 import { JSDOM } from 'jsdom';
 import { mountHouseBrief } from '../ui/public/house-brief-view.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -44,7 +45,9 @@ test('built state: summary, sources with read time, brief, pins', async () => {
   const { host } = harness();
   await settle();
   assert.match(host.querySelector('.hb-summary').textContent, /^9 of 2,000 words · built .+ · 214 index lines trimmed$/);
-  assert.match(host.querySelector('.hb-source').textContent, /^Memory50 files · read .+/);
+  const source = host.querySelector('.hb-source').textContent;
+  assert.match(source, /^Memory50 files · read .+/);
+  assert.ok(source.endsWith(`, ${clockTime(VIEW.sources[0].readAt)}`), source);
   assert.equal(host.querySelector('.hb-text').hidden, false);
   assert.equal(host.querySelector('.hb-pin-text').textContent, 'Keep 4px corners.');
 });

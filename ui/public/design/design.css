@@ -257,7 +257,7 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-slotline{position:absolute;left:0;width:100%;height:calc(1px * var(--k));background:var(--stage-slotline);}
 .dz-wire{position:absolute;box-sizing:border-box;background:var(--stage-wire);border:calc(1.2px * var(--k)) solid var(--stage-blue);--mc:var(--stage-blue);}
 .dz-wire.is-main{border-width:calc(2px * var(--k));}
-/* A deck's or a video's board (engine.js _renderTiles): each tile's edge, dashed until it starts, and its "N job" chip
+/* A deck's or a video's board: each tile's edge, dashed until it starts, and its "N job" chip
    lifted inside the tile's bottom left. A video's HUD, tip and popover sit above its 128px timeline. A fitted run doc
    is ringed and rounded */
 .dz-tile-edge{position:absolute;box-sizing:border-box;border:1px solid var(--stage-tile-line);border-radius:var(--r-md);pointer-events:none;}
@@ -269,7 +269,7 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-wrap.is-film .dz-pop{bottom:194px;max-height:calc(100% - 216px);}
 .frame-box.is-fitted{border-radius:var(--r-md);box-shadow:0 0 0 1px var(--stage-tile-line);}
 .frame-box.is-fitted .dz-frame{border-radius:var(--r-md);}
-/* A finished deck's rail (engine.js _renderDeck): one frame of thumbnails that takes no pointer events, the parent's
+/* A finished deck's rail: one frame of thumbnails that takes no pointer events, the parent's
    numbered buttons over it; the slide in view is ringed blue, a failed one red. Its focus ring is the stage's white */
 .dz-rail{position:absolute;left:0;top:0;bottom:0;width:148px;overflow-y:auto;scrollbar-width:thin;background:var(--stage-rail);border-right:1px solid var(--stage-edge);}
 .dz-rail-scroll{position:relative;}
@@ -282,7 +282,7 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-rail-tile:focus-visible{outline:2px solid var(--stage-handle);outline-offset:2px;}
 .dz-rail-num{position:absolute;right:calc(100% + 7px);top:50%;transform:translateY(-50%);color:color-mix(in srgb,var(--stage-handle) 50%,transparent);font:500 11px/1 var(--sans);}
 .dz-rail-tile[aria-current="true"] .dz-rail-num{color:var(--stage-handle);}
-/* A video's timeline (engine.js _renderTimeline): one block per scene from the plan's durations, dashed with a plus
+/* A video's timeline: one block per scene from the plan's durations, dashed with a plus
    until it starts, tinted with its crew while it builds. Over the run doc it is a slider with a playhead, and the
    transport sits above it at the left */
 .dz-film-timeline{position:absolute;left:0;right:0;bottom:0;height:128px;color-scheme:dark;background:var(--stage-rail);box-shadow:inset 0 1px 0 var(--stage-edge);touch-action:none;}

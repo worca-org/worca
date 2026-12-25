@@ -7,6 +7,7 @@ import { mountDirs, mountMemory, baselineKey, validateMemoryScope, MEMORY_SCOPES
 import { MEMORY_DEFRAG_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 import { writeMemory, GLOBAL_SCOPE, projectScope, hashText, listMemoryDir } from '../src/core/memory-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
 
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 32768, maxFilesPerScope: 50, hookMaxChars: 160 };
 const NOW = '2026-09-09T10:00:00.000Z';
@@ -551,6 +552,14 @@ test('syncBack: a mount scope folder swapped for a link is skipped like a missin
   assert.deepEqual(warns, ['memory: mount dir project is missing; skipped this sync (nothing deleted)']);
 });
 
+test('syncBack: a mount scope folder that cannot be opened is skipped, and the warning does not call it missing', async () => {
+  const { root, m, warns, sync } = await fixture();
+  const r = await withUnopenable((n) => n === 'project', () => sync());
+  assert.deepEqual([r.deleted, r.baseline['project/conv.md']], [[], m.baseline['project/conv.md']]);
+  assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'nothing deleted');
+  assert.deepEqual(warns, ['memory: mount dir project could not be read (EMFILE); skipped this sync (nothing deleted)']);
+});
+
 const C7 = (key) => `memory: ${key} is already in the store and was not mounted by this run; the run's version wins (the store's version is kept in .history)`;
 
 test('C7: a changed file whose name the store holds while the baseline vouches for no store hash: the run wins, reported modified, warned by name, the store\'s text in the snapshot', async () => {
@@ -784,10 +793,11 @@ import { tmpDir } from './helpers/tmp.mjs';
 /** Run `fn` with `fs.promises[name]` replaced by `wrap(real)`: the modules' named imports of node:fs/promises follow the
  *  CommonJS object after syncBuiltinESMExports. Put back in every case. */
 async function withFsHook(name, wrap, fn) {
-  const real = fs.promises[name];
-  fs.promises[name] = wrap(real);
+  const mod = name.endsWith('Sync') ? fs : fs.promises;
+  const real = mod[name];
+  mod[name] = wrap(real);
   syncBuiltinESMExports();
-  try { return await fn(); } finally { fs.promises[name] = real; syncBuiltinESMExports(); }
+  try { return await fn(); } finally { mod[name] = real; syncBuiltinESMExports(); }
 }
 const noLinks = process.platform === 'win32';                                // a symlink needs a privilege there
 const noModes = process.platform === 'win32' || process.getuid?.() === 0;    // root and Windows ignore a folder's mode
@@ -839,7 +849,38 @@ test('syncBack: a writable copy the server cannot look into is skipped like a mi
   assert.deepEqual([r.added, r.modified, r.deleted, r.rejected], [[], [], [], []]);
   assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'nothing deleted');
   assert.deepEqual(r.baseline, m.baseline);
-  assert.deepEqual(warns, [missingDir('global'), missingDir('project')]);
+  assert.deepEqual(warns, ['global', 'project'].map((rel) => `memory: mount dir ${rel} could not be read (EACCES); skipped this sync (nothing deleted)`));
+});
+
+test('syncBack: a note that is there but cannot be read is no deletion: the store keeps it, and the next sync that can read it takes the edit', async () => {
+  const note = (mount) => join(mount, 'project', 'conv.md');
+  const aside = (mount) => join(mount, '..', 'conv-aside.md');
+  await checkRows([
+    { name: 'no read permission', skip: noModes, hide: (m) => chmod(note(m), 0o000), back: (m) => chmod(note(m), 0o644) },
+    { name: 'its folder cannot be listed', skip: noModes, hide: (m) => chmod(join(m, 'project'), 0o300), back: (m) => chmod(join(m, 'project'), 0o755) },
+    { name: 'a folder at its name', hide: async (m) => { await rename(note(m), aside(m)); await mkdir(note(m)); },
+      back: async (m) => { await rm(note(m), { recursive: true }); await rename(aside(m), note(m)); } },
+    { name: 'a link at its name', skip: noLinks, hide: async (m) => { await rename(note(m), aside(m)); await symlink(aside(m), note(m)); },
+      back: async (m) => { await rm(note(m)); await rename(aside(m), note(m)); } },
+  ].filter((r) => !r.skip).map(({ name, hide, back }) => ({ name, run: async () => {
+    const { root, mount, m, warns, sync } = await fixture();
+    const SCOPE = projectScope('beta-2222bbbb');
+    await writeFile(note(mount), (await readFile(note(mount), 'utf8')).replace(/C1\n$/, 'C2\n'));
+    await writeFile(join(mount, 'project', 'new.md'), 'N1\n');
+    let r;
+    await hide(mount);
+    try { r = await sync(); } finally { await back(mount); }
+    assert.deepEqual([r.modified, r.deleted], [[], []]);
+    assert.match((await readMemory(root, SCOPE, 'conv')).body, /C1/, 'the store keeps the note');
+    assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md'], 'and the baseline still names it');
+    // Linux opens a folder to list it: one it cannot list is skipped before its notes are looked at.
+    assert.equal(warns.filter((w) => /project.*(counts? as deleted|nothing deleted)/.test(w)).length, 1, `said once in the run's log: ${warns}`);
+    const again = await sync({ baseline: r.baseline });
+    assert.deepEqual([refs(again.modified), again.deleted], [['project/conv'], []]);
+    assert.match((await readMemory(root, SCOPE, 'conv')).body, /C2/);
+    await rm(note(mount));
+    assert.deepEqual(refs((await sync({ baseline: again.baseline })).deleted), ['project/conv'], 'a note that is gone is a deletion as ever');
+  } })));
 });
 
 test('syncBack C8: a note swapped for a link or a FIFO after the listing is never read through (a FIFO with a writer never holds the sync); a note rewritten after the listing waits for the next sync', async () => {
@@ -941,6 +982,22 @@ test('syncBack C8: a scope folder swapped for a link mid-sync — just before it
       assert.deepEqual(await treeOf(victim), before);
       assert.deepEqual(warns, [swappedDir('project')]);
     } },
+    { name: 'just before it is looked at again for a note that could not be read', run: async () => {
+      if (noModes) return;
+      const { root, mount, m, warns, sync } = await fixture();
+      const victim = await tmp('worca-mem-victim-');
+      await chmod(join(mount, 'project', 'conv.md'), 0o000);
+      let listings = 0;
+      const r = await withFsHook('readdir', (real) => async function (p, ...a) {
+        if (resolvesTo(p, join(mount, 'project')) && ++listings === 2) await swap(mount, 'project', victim);
+        return real.call(this, p, ...a);
+      }, () => sync());
+      assert.equal(listings, 2, 'precondition: the folder was listed again');
+      assert.deepEqual(r.deleted, []);
+      assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'the note stays in the store');
+      assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md']);
+      assert.deepEqual(warns.filter((w) => /counts as deleted/.test(w)), ['memory: project changed while it was listed; no note in it counts as deleted this time']);
+    } },
     { name: 'right after the store took a note (the write-back the review of cycle 2 probed)', run: async () => {
       const { root, mount, warns, sync } = await fixture();
       const victim = await tmp('worca-mem-victim-');
@@ -973,20 +1030,22 @@ test('syncBack C8: a scope folder swapped for a link mid-sync — just before it
       await writeFile(join(victim, 'planted.md'), 'Another folder\'s note.\n');
       const dir = join(mount, 'project');
       const away = join(await tmp('worca-mem-away-'), 'project');
-      // Sync fs calls: the hooks below wrap fs.promises only, so the swaps never re-enter them.
-      const toLink = async () => { fs.renameSync(dir, away); fs.symlinkSync(victim, dir); };
-      const toReal = async () => { fs.unlinkSync(dir); fs.renameSync(away, dir); };
+      // None of these calls is one that the hooks below wrap, so the swaps never re-enter them.
+      const toLink = () => { fs.renameSync(dir, away); fs.symlinkSync(victim, dir); };
+      const toReal = () => { fs.unlinkSync(dir); fs.renameSync(away, dir); };
       let linked = false;
+      let checked = 0;
       const r = await withFsHook('readdir', (realDir) => async function (p, ...a) {
-        if (!linked && resolvesTo(p, dir)) { linked = true; await toLink(); }
+        if (!linked && resolvesTo(p, dir)) { linked = true; toLink(); }
         return realDir.call(this, p, ...a);
-      }, () => withFsHook('lstat', (realLstat) => async function (p, ...a) {
+      }, () => withFsHook('lstatSync', (realLstat) => function (p, ...a) {
         if (!linked || String(p) !== dir) return realLstat.call(this, p, ...a);
-        await toReal();                                                    // the chain check sees the real folder
-        try { return await realLstat.call(this, p, ...a); } finally { await toLink(); }
+        checked += 1;
+        toReal();                                                          // the chain check sees the real folder
+        try { return realLstat.call(this, p, ...a); } finally { toLink(); }
       }, () => sync()));
-      if (linked) await toReal();
-      assert.ok(linked, 'precondition: the listing ran');
+      if (linked) toReal();
+      assert.ok(linked && checked, 'precondition: the listing ran, and the chain was checked after it');
       assert.deepEqual([r.added, r.modified, r.deleted, r.rejected], [[], [], [], []], 'nothing imported or deleted');
       assert.equal(await readMemory(root, projectScope('beta-2222bbbb'), 'planted'), null);
       assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md']);

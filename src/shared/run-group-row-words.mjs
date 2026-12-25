@@ -83,9 +83,10 @@ const questionText = (cur) => {
 
 /**
  * The group row's second line: `lead` (500, ink) says where the group is, `rest` follows in --ink-2.
- * `time`: the row's rowTime word. `at(iso)`: a clock word ("18:00").
+ * `time`: the row's rowTime word. `at(iso)`: a clock word ("18:00"), for a limit's reset, or the planned resume after it, that
+ * is still to come at `now`.
  */
-export function groupRowLine(row, { time = '', at = () => '' } = {}) {
+export function groupRowLine(row, { time = '', at = () => '', now = Date.now() } = {}) {
   const m = row.model;
   if (row.archived) return { lead: 'Archived', rest: compact([time]) };
   const runs = buildMembersOf(row);
@@ -131,8 +132,8 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
     case 'failed': case 'stopped': return { lead: headline, rest: compact([waits, time]) };
     case 'paused': {
       const r = cur.run || {};
-      const resets = r.pauseReason === 'usage_limit' && r.limitResetAt ? at(r.limitResetAt) : '';
-      if (r.pauseReason === 'usage_limit') return { lead: headline, rest: [resets ? `usage limit, goes on at ${resets}` : 'usage limit'] };
+      const toCome = (word, iso) => { const t = new Date(iso).getTime() > now ? at(iso) : ''; return t && `, ${word} ${t}`; };
+      if (r.pauseReason === 'usage_limit') return { lead: headline, rest: [`usage limit${toCome('resumes', cur.resumesAt) || toCome('resets', r.limitResetAt)}`] };
       return { lead: headline, rest: compact([pauseRest(r.pauseReason)]) };
     }
     case 'starting': case 'waiting': return { lead: headline, rest: compact([sub]) };

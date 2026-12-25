@@ -3,12 +3,13 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, chmodSync, symlinkSync, readlinkSync, rmSync, utimesSync, renameSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { copyFolder, checkFolderSize, folderCopyLimits, sizeLabel, scanChanges, buildChangesPatch,
-  writeChangesFiles, readChangesFile, readFolderManifest, folderCopyRoot, openRegular, _testing } from '../src/core/folder-copy.mjs';
+  writeChangesFiles, readChangesFile, readFolderManifest, folderCopyRoot, rewriteLinkTarget, openRegular, _testing } from '../src/core/folder-copy.mjs';
 import { folderFiles } from '../src/core/project-kind.mjs';
 import { withFlipper } from './helpers/folder-flipper.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -327,6 +328,60 @@ test('POSIX: folderCopyRoot answers the copy\'s realpath only for a real folder 
   // a file at the copy's path
   mkdirSync(join(home, 'runs', 'ffff6666', 'repos'), { recursive: true }); writeFileSync(copyOf('ffff6666'), 'x\n');
   assert.equal(await folderCopyRoot(copyOf('ffff6666'), opts('ffff6666')), null, 'a file');
+});
+
+test('folderCopyRoot throws while the real place of the copy, or of the Worca home, cannot be told: that is not "no copy"', async () => {
+  const home = tmp('home');
+  const copy = join(home, 'runs', 'aaaa1111', 'repos', 'proj-1234abcd');
+  mkdirSync(copy, { recursive: true });
+  for (const sick of [copy, home]) {
+    const restore = patchFs('realpath', (real) => async (p, ...a) => {
+      if (p === sick) throw Object.assign(new Error(`EIO: i/o error, realpath '${p}'`), { code: 'EIO', syscall: 'realpath' });
+      return real(p, ...a);
+    });
+    try { await assert.rejects(folderCopyRoot(copy, { pipelineId: 'aaaa1111', key: 'proj-1234abcd', home }), { code: 'EIO' }, sick); } finally { restore(); }
+  }
+});
+
+test('a Worca home or a folder typed in another spelling: the home is still left out of the copy, and the copy is still the run\'s own', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-fcopy-typed-');
+  const home = (top) => join(top, 'Data', '.worca-cc');
+  mkdirSync(home(disk), { recursive: true });
+  writeFileSync(join(disk, 'a.txt'), 'a\n'); writeFileSync(join(disk, 'Data', 'b.txt'), 'b\n'); writeFileSync(join(home(disk), 'worca-cc.db'), 'db');
+  const copy = (top) => join(home(top), 'runs', 'aaaa1111', 'repos', 'proj-1234abcd');
+  mkdirSync(copy(disk), { recursive: true });
+  for (const { how, path } of typed) {
+    for (const [folder, at] of [[disk, path], [path, disk]]) {
+      const dest = join(tmp('dst'), 'copy');
+      const { manifest } = await copyFolder(folder, dest, { home: join(at, 'Data') });
+      assert.deepEqual(Object.keys(manifest.files), ['a.txt'], `${how}: nothing of the folder that holds the home's data`);
+      assert.equal((await checkFolderSize(home(folder), { home: home(at) }))?.code, 'FOLDER_IS_WORCA_HOME', how);
+      assert.equal(await folderCopyRoot(copy(folder), { pipelineId: 'aaaa1111', key: 'proj-1234abcd', home: home(at) }), copy(disk), how);
+      assert.equal(await folderCopyRoot(copy(folder), { pipelineId: 'bbbb2222', key: 'proj-1234abcd', home: home(at) }), null, `${how}: another run's id`);
+    }
+  }
+});
+
+test('an absolute link to a place in the folder leads into the copy, however the folder and the link are spelled; one that leads out stays', { skip: !posix }, async (t) => {
+  const { disk, typed } = respelledTmpDir('worca-fcopy-links-');
+  const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+  const away = tmp('away'); const by = tmp('by');
+  symlinkSync(disk, join(by, 'folder')); symlinkSync(dirname(disk), join(by, 'above'));
+  mkdirSync(join(disk, 'data'));
+  // The ways to say where the folder is, and, for a folder given through a link, the ways to say that link.
+  const real = [disk, ...typed.map((w) => w.path)]; const above = real.map((p) => join(by, 'above', basename(p)));
+  const ways = [...real.map((folder) => [folder, real]), ...above.map((folder) => [folder, [...real, ...above]]), [join(by, 'folder'), [...real, join(by, 'folder')]]];
+  for (const [folder, says] of ways) for (const said of says) {
+    symlinkSync(join(said, 'data'), join(disk, 'cur')); symlinkSync(away, join(disk, 'out'));
+    const dest = join(tmp('dst'), 'copy');
+    await copyFolder(folder, dest, { home: tmp('home') });
+    assert.deepEqual(['cur', 'out'].map((n) => readlinkSync(join(dest, n))), [join(dest, 'data'), away], `the folder as ${folder}, the link as ${said}`);
+    for (const n of ['cur', 'out']) rmSync(join(disk, n));
+    // The way back: what an agent linked to in its copy.
+    assert.equal(rewriteLinkTarget(join(said, 'new', 'x'), [folder], away), join(away, 'new', 'x'), 'a place that is not there yet');
+    assert.equal(rewriteLinkTarget(`${said} 2${sep}x`, [folder], away), `${said} 2${sep}x`, 'the folder beside it');
+  }
+  assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => p.startsWith(away)), [], 'where a link leads out is not asked of the disk: it can be on one that does not answer');
 });
 
 // Hosted isolation: a process the agent left behind can swap a FILE for a link between its lstat and its read. Runs

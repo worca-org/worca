@@ -49,11 +49,11 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
   seq = await import('../src/core/run-sequences.mjs');
-  sequences = mod.runSequences;
+  sequences = mod._testing.ctx.runSequences;
   scheduler = await import('../src/core/scheduler.mjs');
   gate = await import('../src/core/chat-source-branch-gate.mjs');
   ({ writeProjectSettings } = await import('../src/core/settings-cascade.mjs'));
@@ -206,7 +206,7 @@ test('when member 1\'s run is known, ask_run_links has a row with origin sequenc
   assert.equal(runLink.cardId, null);
   const pid = await until(() => memberRows(id)[0].pipeline_id);
   assert.equal(runLink.pipelineId, pid);
-  const followers = [...(mod.askFollowers.get(link.askThreadId) || [])];
+  const followers = [...(mod._testing.ctx.askFollowers.get(link.askThreadId) || [])];
   assert.equal(followers.filter((f) => f.runId === ticket1 && !f.detached).length, 1, 'one follower on member 1');
   // Trap: one card links one ticket. Only member 1 is linked; member 2 has not started.
   assert.deepEqual(store.listRunLinks(link.askThreadId).map((l) => l.runId), [ticket1]);
@@ -604,7 +604,7 @@ test("the link is best-effort (Δ4): a deleted chat and a run already linked nev
     assert.doesNotThrow(() => sequences.sequenceRunKnown(a.entry, 'de1e7ed1'));
     assert.equal(memberRows(a.s.id)[0].pipeline_id, 'de1e7ed1');
     assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM ask_run_links WHERE run_id = ?').get(a.entry.id).n, 0);
-    assert.equal(mod.askFollowers.get(gone.askThreadId), undefined, 'no follower for a deleted chat');
+    assert.equal(mod._testing.ctx.askFollowers.get(gone.askThreadId), undefined, 'no follower for a deleted chat');
   } finally { a.done(); }
   // The same run linked twice (linkRun is a plain INSERT on (thread_id, run_id)): the second link throws inside, is
   // ignored, and one follower follows it.
@@ -615,7 +615,7 @@ test("the link is best-effort (Δ4): a deleted chat and a run already linked nev
     assert.doesNotThrow(() => sequences.sequenceRunKnown(b.entry, 'a1a1a1a1'));
     assert.equal(memberRows(b.s.id)[0].pipeline_id, 'a1a1a1a1');
     assert.equal(store.listRunLinks(kept.askThreadId).length, 1);
-    const followers = [...(mod.askFollowers.get(kept.askThreadId) || [])].filter((f) => f.runId === b.entry.id && !f.detached);
+    const followers = [...(mod._testing.ctx.askFollowers.get(kept.askThreadId) || [])].filter((f) => f.runId === b.entry.id && !f.detached);
     assert.equal(followers.length, 1);
     b.entry.orch.emit('done', { status: 'stopped' });
   } finally { b.done(); }

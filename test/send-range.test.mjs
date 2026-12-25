@@ -1,13 +1,15 @@
 // test/send-range.test.mjs
 // The one sender of an open file by byte range (src/core/stream-handle.mjs sendRange), which the artifact, answer file,
 // design preview and design sound routes share: what each Range gets, which headers go out with it, and that the file
-// handle is closed on every path (a handle garbage collection closes ends the server).
+// handle is closed on every path (a handle garbage collection closes ends the server). And sendStream under it.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import { open } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
+import { createReadStream, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import express from 'express';
 import { appServer } from './helpers/app-server.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -16,10 +18,10 @@ import { waitFor } from './helpers/wait.mjs';
 const BYTES = Buffer.from('0123456789');
 const NAMED = { 'Content-Type': 'text/plain', 'X-Name': 'ten.txt' };
 const handles = [];
-let srv, port;
+let srv, port, dir;
 
 before(async () => {
-  const dir = tmpDir('worca-send-range-');
+  dir = tmpDir('worca-send-range-');
   writeFileSync(join(dir, 'ten'), BYTES);
   writeFileSync(join(dir, 'none'), '');
   const app = express();
@@ -86,4 +88,17 @@ test('sendRange closes the file on every path, and one with no body to send once
   await hit('/ten', { range: 'bytes=99-' });
   await waitFor(() => handles.every(({ fh }) => fh.fd === -1), { timeout: 5000 });
   assert.deepEqual(handles.map(({ seen }) => seen), Array(3).fill({ closes: 1, reads: 0 }));
+});
+
+test('sendStream: a file sent into a response that is gone is closed, and one that then fails to open ends nothing', async () => {
+  const { sendStream } = await import('../src/core/stream-handle.mjs');
+  const res = new PassThrough();
+  res.destroy();
+  await once(res, 'close');
+  for (const name of ['ten', 'not-there']) {
+    const stream = createReadStream(join(dir, name));
+    sendStream(stream, res);
+    await waitFor(() => stream.closed, { timeout: 5000 });
+    assert.equal(stream.fd, null, name);
+  }
 });

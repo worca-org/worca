@@ -12,7 +12,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { outsOf } from './helpers/orchestrator-runners.mjs';
+import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -106,19 +106,10 @@ test('§7: a run names each node model that came from a slot, and where the slot
 // No silent fallbacks (#990 slice 2): a dropped pick is named once in state.warnings, the log and the audit at start;
 // the manifest keeps `wanted` and the resume point the lines, so a resume shows the same warnings without a second log line.
 function pausingRunners(getOrch, seen) {
-  const done = (ctx, verdict) => ({ outputs: outsOf(ctx), verdict, summary: '' });
   return {
-    clarifier: async (ctx) => done(ctx, null),
-    verifier: async (ctx) => done(ctx, { issues: [], summary: '' }),
-    producer: async (ctx) => {
-      if (seen.paused) return done(ctx, null);
-      seen.paused = true;
-      queueMicrotask(() => getOrch().pause());
-      return new Promise((_r, rej) => {
-        const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-        if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-      });
-    },
+    clarifier: okClarifier,
+    verifier: async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' }),
+    producer: pausingOnce(getOrch, seen, { session: false }),
   };
 }
 const PLAN_DROP = 'Plan: claude-opus-5-5 is not on OpenAI Codex, runs gpt-5.6-sol';   // Worca's Deep thinking default for Codex (#1450)

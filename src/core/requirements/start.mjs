@@ -5,6 +5,7 @@
 // a dependency.
 import { randomUUID } from 'node:crypto';
 import { tx } from '../db.mjs';
+import { AUTO_WORKFLOW_ID, capabilitiesOf } from '../graph/builtin-workflows.mjs';
 import { RequirementsError } from './spec.mjs';
 import {
   requireFeature, listTurns, listStarts, latestStart, createStart, appendTurn, linkPipeline, startByRunId, startByPipelineId, listAttachments,
@@ -19,7 +20,6 @@ import { NOTE_MAX } from './note-check.mjs';
 import { DRAIN_ACTIVE_STATUSES } from '../drain.mjs';
 
 export const REASON_MAX = 500;
-export const DEFAULT_WORKFLOW_ID = 'wf_auto';
 const WORKFLOW_ID = /^wf_[a-z0-9_-]+$/i;
 /** The text of the 409 a second start gets while the feature's run is live (the run setup overlay shows the same words). */
 export const RUN_IN_PROGRESS_MESSAGE = 'This feature already has a run in progress.';
@@ -54,7 +54,7 @@ function overlayOf(overlay, workflowId) {
   if (typeof overlay !== 'object' || Array.isArray(overlay) || Object.keys(overlay).some((k) => !OVERLAY_KEYS.includes(k))) {
     throw new RequirementsError('BAD_REQUEST', `overlay must be an object with only ${OVERLAY_KEYS.join(' and ')}`);
   }
-  if (workflowId === DEFAULT_WORKFLOW_ID) throw new RequirementsError('BAD_REQUEST', 'pick a workflow to set agents for this run');
+  if (capabilitiesOf(workflowId).decidesTopology) throw new RequirementsError('BAD_REQUEST', 'pick a workflow to set agents for this run');
   return Object.keys(overlay).length ? overlay : null;
 }
 
@@ -135,7 +135,7 @@ export async function startFeature(seq, { reason, workflowId, sourceBranch, repo
       if (!why) throw new RequirementsError('NOT_READY', 'This feature is not Ready. Give a reason to start it anyway.', { failing });
       if (why.length > REASON_MAX) throw new RequirementsError('BAD_REQUEST', `the reason must be at most ${REASON_MAX} characters`);
     }
-    let wf = DEFAULT_WORKFLOW_ID;
+    let wf = AUTO_WORKFLOW_ID;
     if (workflowId !== undefined && workflowId !== null && workflowId !== '') {
       if (typeof workflowId !== 'string' || !WORKFLOW_ID.test(workflowId)) throw new RequirementsError('BAD_REQUEST', 'workflowId is not a workflow id');
       wf = workflowId;

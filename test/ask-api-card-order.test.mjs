@@ -14,11 +14,12 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { makeOrigin, cloneAs } from './helpers/metrics-git.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { PROPOSAL_KINDS } from '../src/core/ask/proposal-kinds.mjs';
-import { CARD_TYPES } from '../src/shared/chat-card-types.mjs';
+import { CARD_TYPES, PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
+import { MOMENT_CARD_TYPES, NOT_MOMENT_CARD_TYPES } from '../ui/public/chat/moments.mjs';
 
 useTempHome(after);
 
-let home; let osHome; let mod; let store; let askCardRoute;
+let home; let osHome; let mod; let store; let askCardRoute; let kinds;
 const saved = {};
 const KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
 
@@ -31,6 +32,7 @@ before(async () => {
   mod = await import('../ui/server.mjs');
   store = await import('../src/core/ask/store.mjs');
   ({ askCardRoute } = await import('../ui/routes/chat/thread-cards.mjs'));
+  kinds = await import('../ui/server/card-kinds.mjs');
 });
 
 const settled = async () => {
@@ -168,7 +170,7 @@ test('a team branch the host refuses: the card keeps the hint and git\'s words, 
     assert.match(cardOf().result.hint, type === 'metrics' ? /branch protection/ : /push rights/);
     assert.match(cardOf().result.stderr, /Protected branch update failed/);
     assert.ok(!JSON.stringify(cardOf()).includes('q0pw') && !JSON.stringify(cardOf()).includes(TOKEN), `${type}: ${cardOf().result.stderr.slice(0, 300)}`);
-    assert.ok(cardOf().result.stderr.length <= 2000, 'the card keeps the head of what git said');
+    assert.ok(cardOf().result.stderr.length <= 2000, 'the card keeps the first line and the end of what git said');
     await settled();
   }
 });
@@ -179,9 +181,12 @@ const NO_EVENT = ['canvas-edit', 'workflow-build', 'agent-draft', 'script-draft'
   'req-change', 'sequence-stop', 'scope-switch', 'design-round', 'design-questions', 'design-sound', 'run-question'];
 
 test('every card type of the chat has the words for its event, or is known to have none', async () => {
-  const { cardEventTexts, startCardEventTurn } = mod;
+  const { cardEventTexts } = kinds;
+  const { _testing: { ctx: { startCardEventTurn } } } = mod;
   const worded = [...CARD_TYPES].filter((type) => !NO_EVENT.includes(type));
-  assert.deepEqual(worded.sort(), [...new Set(PROPOSAL_KINDS.map((k) => k.type))].sort(), 'the settings cards, all of them');
+  assert.deepEqual(worded.sort(), [...PROPOSAL_CARD_TYPES].sort(), 'the settings cards, all of them');
+  assert.deepEqual([...new Set(PROPOSAL_KINDS.map((k) => k.type))].sort(), worded, 'each with a tool that proposes it');
+  assert.deepEqual(worded.filter((type) => !kinds.cardStepsOf(type)), ['clone'], 'each with the steps of its Apply; a clone goes on after the press');
   assert.deepEqual(worded.filter((type) => !Object.hasOwn(CARDS, type)), [], 'a new kind is pressed in every row above');
   for (const type of worded) {
     const [prompt, notice] = cardEventTexts(type);
@@ -192,8 +197,17 @@ test('every card type of the chat has the words for its event, or is known to ha
   // Worded as another kind, the chat would be told of a change nobody made.
   for (const type of [...NO_EVENT, 'toString', undefined]) {
     assert.throws(() => cardEventTexts(type), /has no chat event/, String(type));
+    assert.equal(kinds.cardStepsOf(type) === null, type !== 'run-stop', String(type));
     await assert.rejects(() => startCardEventTurn('askt_gone0000', { id: 'card_1', state: 'applied', card: { type } }), /has no chat event/);
   }
+});
+
+test('every kind of card says whether a chat platform may answer it; one that says nothing is refused there', () => {
+  // Every type the app declares: test/chat-moments.test.mjs keeps these two lists complete.
+  const types = [...MOMENT_CARD_TYPES, ...NOT_MOMENT_CARD_TYPES];
+  assert.deepEqual(types.filter((type) => !kinds.chatAppMayAnswer(type)).sort(), ['actions', 'design-gate', 'design-sound', 'script-approval']);
+  assert.equal(kinds.chatAppMayAnswer(undefined), true, 'a run card has no type');
+  for (const type of ['a-new-kind', 'toString', '__proto__']) assert.equal(kinds.chatAppMayAnswer(type), false, type);
 });
 
 test('a chat platform cannot answer a script or an Actions card; the other cards it can', async () => {
@@ -213,7 +227,7 @@ test('a change that lands tells the open pages, and the live runs of a new Away 
   const scripts = await import('../src/core/script-store.mjs');
   const { scriptApprovalCard } = await import('../src/core/ask/script-approval.mjs');
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
-  const { server, runs } = mod;
+  const { server, _testing: { ctx: { runs } } } = mod;
   await settings.setAskWeb({ enabled: true, allowedDomains: ['a.dev'], search: null });
   const META = { metaVersion: 2, displayName: 'Frames', description: 'Says ok.', runtime: 'node', inputs: [], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'frames-{cycle}.md' }] };
   await scripts.createScript({ meta: { key: 'framesOne', ...META }, source: 'export default async function () { return { summary: "one" }; }\n', by: 'ui' });

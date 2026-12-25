@@ -12,7 +12,7 @@
 import { flagOn } from './flags.mjs';
 import { teamCapPauseWords, POLICY_PAUSE_REASONS } from './team-policy-view.mjs';
 import { rowsToCsv } from '../../src/shared/csv.mjs';
-import { fmtUsd, fmtUsd4, fmtDuration } from '../../src/shared/format.mjs';
+import { fmtUsd, fmtUsd4, fmtDuration, clockTime } from '../../src/shared/format.mjs';
 import { h, svg as s } from './dom.mjs';
 
 
@@ -50,10 +50,10 @@ const ICONS = {
   prs: 'M6 8.6v6.8M18 15.4V11a4 4 0 0 0-4-4h-2M6 3.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2ZM6 15.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2ZM18 15.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z',
 };
 
+/** When a budget's week or month ends: "Sun Nov 1, 00:00", on the reader's clock. */
 export function fmtResetAt(ms) {
   const d = new Date(ms);
-  const p = (x) => String(x).padStart(2, '0');
-  return `${WD[d.getDay()]} ${MO[d.getMonth()]} ${d.getDate()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${WD[d.getDay()]} ${MO[d.getMonth()]} ${d.getDate()}, ${clockTime(ms)}`;
 }
 
 function fmtIn(ms) {

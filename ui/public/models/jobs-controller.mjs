@@ -9,6 +9,7 @@ import { openModelPicker } from './model-picker.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 import { flagOn, onFlagChange } from '../flags.mjs';
 import { reportStatus } from '../page-util.mjs';
+import { markFound } from '../shell/jump-to.mjs';
 
 // ---- Models › Jobs: which model does which job. jobs-model.mjs builds the view model from the last
 // reads and the draft, jobs-view.mjs draws it into #jobs-root, model-picker.mjs is every pick's menu. One draft holds
@@ -45,7 +46,7 @@ function restoreJobsFocus(root, f) {
 }
 
 export function createJobsController({ host: el, deps }) {
-  const { syncRunEngine, addEngineLocks, currentModelsTab, markFound, testModelRow, setDefaultRunEngine } = deps;
+  const { syncRunEngine, addEngineLocks, currentModelsTab, testModelRow, setDefaultRunEngine } = deps;
 
   // The number of the newest Jobs tab read (loadJobs): an older read writes no settings and draws nothing.
   let jobsLoadSeq = 0;
@@ -158,7 +159,7 @@ export function createJobsController({ host: el, deps }) {
     const part = Object.hasOwn(deps.JOBS_PART_OF, rest) ? deps.JOBS_PART_OF[rest] : '';
     const block = part ? document.getElementById(`jobs-${part}`) : null;
     if (!block || !el.jobsRoot?.contains(block)) return;
-    markFound(block, [...block.querySelectorAll('button')].find((b) => !b.disabled) || null);
+    markFound(() => document.getElementById(block.id), { field: (b) => [...b.querySelectorAll('button')].find((x) => !x.disabled) });
     const id = block.id;
     clearTimeout(jobsFoundTimers.get(id));
     jobsFoundTimers.set(id, setTimeout(() => {

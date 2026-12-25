@@ -5,8 +5,8 @@
 // approves it in the Worca UI against a matching 6-digit code — and (b) with its own token, reach an allowlist of
 // routes. The store keeps sha256(token) only (0600); a token is bound to the origin it was issued to.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { LOCAL_HOSTNAMES, hostnameOf } from './remote-access.mjs';
 
 export const EXTENSION_WS_PROTOCOL = 'worca-ext';
@@ -120,27 +120,27 @@ const safeEq = (a, b) => {
 const sha = (t) => createHash('sha256').update(String(t)).digest();
 const publicEntry = (e) => ({ id: e.id, origin: e.origin, name: e.name, browser: e.browser, createdAt: e.createdAt, lastUsedAt: e.lastUsedAt || null });
 const publicPending = (p) => ({ requestId: p.requestId, code: p.code, name: p.name, browser: p.browser, origin: p.origin, expiresAt: p.expiresAt });
+const HOLDS = { holds: (j) => Array.isArray(j.paired ?? []) };
 const validEntry = (e) => !!(e && typeof e.id === 'string' && extensionOrigin(e.origin) === e.origin && HASH_RE.test(String(e.tokenSha256 || '')));
 
 /**
  * @param {{file: () => string, now?: () => number}} o  `file` is resolved per use (never worcaHome() at import).
  */
 export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
-  let state = null;
+  let paired = null;           // what `known` answers from: read once, then what the last change wrote
   const pending = new Map();   // requestId -> request (memory only: a restart drops every unanswered request)
   const rate = new Map();      // origin -> request timestamps in the window
 
-  function load() {
-    if (state) return state;
-    try {
-      const j = JSON.parse(readFileSync(file(), 'utf8'));
-      state = { paired: Array.isArray(j && j.paired) ? j.paired.filter(validEntry) : [] };
-    } catch {
-      state = { paired: [] };
-    }
-    return state;
+  // Throws for a file that cannot be read. A change starts from this, not from `paired`: what a person corrected in the
+  // file counts without a restart.
+  const stored = () => (readJsonToChange(file(), HOLDS).paired ?? []).filter(validEntry);
+  /** Nobody while a file that was not read before cannot be read. */
+  const known = () => { try { return paired ??= stored(); } catch { return []; } };
+  /** On disk first, then kept: a write that fails has changed nothing. */
+  function save(entries) {
+    writeJsonAtomic(file(), { version: 1, paired: entries }, { mode: 0o600 });
+    paired = entries;
   }
-  const save = () => writeJsonAtomic(file(), { version: 1, paired: load().paired }, { mode: 0o600 });
 
   function sweep() {
     const t = now();
@@ -208,7 +208,7 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
     if (p.state !== 'pending') return { ok: false, status: 409, code: 'extension-pair-answered', error: `this pairing request is already ${p.state}` };
     if (verdict !== 'approve') { p.state = 'denied'; return { ok: true, state: 'denied', replaced: [] }; }
     const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
-    const s = load();
+    const before = stored();
     const entry = {
       id: `ext_${randomBytes(6).toString('hex')}`,
       origin: p.origin, name: p.name, browser: p.browser,
@@ -216,12 +216,11 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
       createdAt: new Date(now()).toISOString(),
       lastUsedAt: null,
     };
-    const prev = s.paired;
     // Re-pairing rotates the token. The ids it replaces go back to the server, which closes their open sockets
     // (4003) exactly as revoke does, so a socket opened with the old token stops receiving ask-* frames (review m3).
-    const replaced = s.paired.filter((e) => e.origin === p.origin).map((e) => e.id);
-    s.paired = [...s.paired.filter((e) => e.origin !== p.origin), entry];
-    try { save(); } catch (err) { s.paired = prev; throw err; }
+    // `known` as well: an entry whose file was moved away since still counts until here.
+    const replaced = [...new Set([...before, ...known()].filter((e) => e.origin === p.origin).map((e) => e.id))];
+    save([...before.filter((e) => e.origin !== p.origin), entry]);
     p.state = 'approved';
     p.token = token;
     p.id = entry.id;
@@ -233,13 +232,16 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
     const t = now();
     if (e.lastUsedAt && t - Date.parse(e.lastUsedAt) < TOUCH_EVERY_MS) return;
     e.lastUsedAt = new Date(t).toISOString();
-    try { save(); } catch { /* attribution only: never fail a request on it */ }
+    try {
+      const before = stored();   // a file moved away to be corrected names nobody: a stamp must not make that count
+      if (before.some((x) => x.id === e.id)) save(before.map((x) => (x.id === e.id ? { ...x, lastUsedAt: e.lastUsedAt } : x)));
+    } catch { /* attribution only: never fail a request on it */ }
   }
 
   function verify(origin, token) {
     if (!origin || typeof token !== 'string' || !token.startsWith(TOKEN_PREFIX) || token.length > 128) return null;
     const h = sha(token);
-    for (const e of load().paired) {
+    for (const e of known()) {
       if (e.origin !== origin) continue;
       const stored = Buffer.from(e.tokenSha256, 'hex');
       if (stored.length === h.length && timingSafeEqual(stored, h)) { touch(e); return publicEntry(e); }
@@ -248,16 +250,15 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
   }
 
   function revoke(id) {
-    const s = load();
-    const hit = s.paired.find((e) => e.id === id);
+    const before = stored();
+    const hit = [...before, ...known()].find((e) => e.id === id);   // one whose file was moved away since still counts until here
     if (!hit) return null;
-    s.paired = s.paired.filter((e) => e.id !== id);
-    save();
+    save(before.filter((e) => e.id !== id));
     return publicEntry(hit);
   }
 
   return {
     request, poll, resolve, verify, revoke, pendingPublic,
-    list: () => ({ paired: load().paired.map(publicEntry), pending: pendingPublic() }),
+    list: () => ({ paired: known().map(publicEntry), pending: pendingPublic() }),
   };
 }

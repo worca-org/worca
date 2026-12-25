@@ -7,12 +7,14 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { detailOn, openDetail, settle as hSettle, ROW as H_ROW, DETAIL as H_DETAIL } from './helpers/history-detail-boot.mjs';
+import { clockTime } from '../src/shared/format.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const PROJECT = '/tmp/proj-limit-reset';
 
-const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const hhmm = (ms) => clockTime(ms, { now: Date.now() });   // on this computer's own clock, 12 or 24 hours
 const MIN = 60_000;
 const DETAIL_TEXT = 'Claude hit its session limit';
 
@@ -210,9 +212,31 @@ test('keyboard: a later repaint (the schedules-changed frame after the request) 
 
 test('B′: a reset more than the margin past reads "It reset at" with no button', async () => {
   const ctx = await boot({ level: 'simple' });
-  const page = await pausedCard(ctx, { limitResetAt: iso(Date.now() - 10 * MIN) });
-  assert.match(copyOf(page).textContent, /It reset at/);
+  const reset = Date.now() - 40 * 24 * 60 * MIN;
+  const page = await pausedCard(ctx, { limitResetAt: iso(reset) });
+  assert.ok(copyOf(page).textContent.includes(`It reset at ${whenLabel(reset)}`), copyOf(page).textContent);
+  assert.match(whenLabel(reset), /^[A-Z][a-z]{2} \d/, 'its date');
   assert.equal(page.querySelector(`${NOTICE} .limit-resume`), null);
+});
+
+test('run rows: a limit that has just reset is not said to reset', async () => {
+  const ctx = await boot({ level: 'simple' });
+  await pausedCard(ctx, { limitResetAt: iso(Date.now() - 2 * MIN) });   // the resume waits some minutes more
+  ctx.go('runs');
+  await ctx.settle(8);
+  const sub = ctx.doc.querySelector('a.runs-row .runs-row-sub').textContent;
+  assert.match(sub, /[Ll]imit/);
+  assert.doesNotMatch(sub, /resets/);
+});
+
+test('C2: a resume that was missed days ago says which day', async () => {
+  const at = Date.now() - 9 * 24 * 60 * MIN;
+  const ctx = await boot({ level: 'simple' });
+  const page = await pausedCard(ctx, { limitResetAt: iso(at - 5 * MIN) });
+  ctx.server.tickets = [ticket({ runAt: iso(at), status: 'missed' })];
+  ctx.recv({ type: 'schedules-changed' });
+  await ctx.settle(10);
+  assert.match(copyOf(page).textContent, new RegExp(`The scheduled resume at ${whenLabel(at)} was missed\\.`));
 });
 
 test('D: a firing ticket reads "resuming…"', async () => {
@@ -322,6 +346,18 @@ test('run rows: the group row reads "resets HH:MM", and "resumes HH:MM" once a t
   ctx.recv({ type: 'schedules-changed' });
   await ctx.settle(10);
   assert.match(sub(), new RegExp(`· resumes ${hhmm(at)}$`));
+});
+
+test('a limit that resets on another day: the notice, its button and the row in the list name the day', async () => {
+  const ctx = await boot({ level: 'simple' });
+  const reset = Date.now() + 3 * 24 * 60 * MIN;
+  const page = await pausedCard(ctx, { limitResetAt: iso(reset) });
+  assert.equal(copyOf(page).querySelector('time').textContent, hhmm(reset));
+  assert.notEqual(hhmm(reset), clockTime(reset));
+  assert.equal(page.querySelector(`${NOTICE} .limit-resume`).textContent, `Resume at ${hhmm(reset + 5 * MIN)}`);
+  ctx.go('runs');
+  await ctx.settle(8);
+  assert.ok(ctx.doc.querySelector('a.runs-row .runs-row-sub').textContent.endsWith(`· resets ${hhmm(reset)}`));
 });
 
 test('settings: #budgetLimitResume paints from GET, Save posts resumeAfterUsageLimit, visible at simple', async () => {

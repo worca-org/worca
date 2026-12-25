@@ -272,8 +272,11 @@ test('a git listing outside the picked folder is refused before anything is extr
 test('the fetchGit seam: its arguments; a failure becomes a 400 and leaves nothing behind', async () => {
   let args;
   await rejects(stageImport({ kind: 'git', url: 'https://example.com/acme/skills.git', ref: 'main' }, {
-    fetchGit: async (a) => { args = a; throw Object.assign(new Error('Command failed'), { stderr: 'fatal: unable to access\nfatal: could not resolve host\n' }); },
-  }), 400, /^git: could not fetch main from https:\/\/example.com\/acme\/skills.git: fatal: could not resolve host$/);
+    fetchGit: async (a) => { args = a; throw Object.assign(new Error('Command failed'), { stderr: 'error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output\n' }); },
+  }), 400, /^git: could not fetch main from https:\/\/example.com\/acme\/skills.git: error: RPC failed; curl 56 Recv failure: Connection reset by peer$/);
+  await rejects(stageImport({ kind: 'git', url: 'git@example.com:acme/skills.git' }, {
+    fetchGit: async () => { throw Object.assign(new Error('Command failed'), { stderr: 'git@example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n' }); },
+  }), 400, /^git: could not fetch the default branch from git@example\.com:acme\/skills\.git: git@example\.com: Permission denied \(publickey\)\.$/);
   assert.deepEqual(Object.keys(args), ['url', 'ref', 'subdir', 'dest', 'scratch']);
   assert.deepEqual([args.ref, args.subdir, args.scratch], ['main', null, `${args.dest}.git`]);
   assert.deepEqual(stages(), []);

@@ -3,14 +3,16 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { memoryRoot, projectScope, writeMemory } from '../src/core/memory-store.mjs';
 import { projectStorePath } from '../src/core/store.mjs';
 import { proseWords } from '../src/shared/human-estimate.mjs';
 import {
-  ensureHouseBrief, renderHouseBrief, isKnownBugMemory, endpointLines, tokenLines, planLine, claudeMdLines,
+  collectHouseBriefSources, ensureHouseBrief, renderHouseBrief, isKnownBugMemory, endpointLines, tokenLines, planLine, claudeMdLines,
   componentLine, cardTypeNames, workflowLines, normalisePins, writeHouseBriefPins, HOUSE_BRIEF_WORD_BUDGET, HOUSE_BRIEF_FILE,
 } from '../src/core/house-brief.mjs';
+import { PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -139,7 +141,14 @@ test('extractors: components, card types, workflows', () => {
   assert.deepEqual(cardTypeNames("export const CARD_TYPES = new Set([\n  'metrics', 'policy',\n  // a composer card's line\n  'canvas-edit',\n]);"),
     ['metrics', 'policy', 'canvas-edit'], 'a Set of types counts like a list');
   assert.deepEqual(cardTypeNames("const A_CARD_TYPES = Object.freeze(['x-one']);\nconst B_CARD_TYPE = 'x-two';"), ['x-one', 'x-two']);
+  assert.deepEqual(cardTypeNames("export const X_CARD_BUILDERS = Object.freeze({\n  one: buildOne,\n  'two-b': (b) => build(b),\n});\nconst other = { three: 3 };"), ['one', 'two-b'],
+    'a table from type to builder counts by its keys');
   assert.deepEqual(workflowLines('wf.mjs', "deepFreeze({ id: 'wf_default', name: 'Default', nodes: [] })"), ['wf_default — Default (wf.mjs)']);
+});
+
+test('the brief of this repository names every settings card the chat can propose', async () => {
+  const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: fileURLToPath(new URL('..', import.meta.url)) });
+  assert.deepEqual([...PROPOSAL_CARD_TYPES].filter((type) => !lines['card-types'].some((l) => l.startsWith(`${type} (`))), []);
 });
 
 test('pins: blank dropped, duplicates collapsed, limits rejected', () => {

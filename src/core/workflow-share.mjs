@@ -21,7 +21,7 @@
 import { listModels } from './config.mjs';
 import { runsOn, pickEffortsOn } from '../shared/connections.mjs';
 import { MODEL_ENGINE_NAMES, engineLabel } from '../shared/engine-switch.mjs';
-import { EFFORTS, ALL_EFFORTS, subagentModelIssue } from './model-env.mjs';
+import { ALL_EFFORTS, subagentModelIssue } from './model-env.mjs';
 import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from './agent-registry.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { registryPortsFn } from './graph/registry-ports.mjs';

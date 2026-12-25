@@ -75,7 +75,7 @@ after(async () => {
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
   ]);
-  mod?.runs?.clear();
+  mod?._testing.ctx.runs?.clear();
   _resetForTests();
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;

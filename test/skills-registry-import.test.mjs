@@ -3,11 +3,12 @@
 // discard; stale stages; the ~/.claude/skills listing; stage → commit.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync, utimesSync, chmodSync, lstatSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync, readlinkSync, rmSync, utimesSync, chmodSync, lstatSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { RESPELLED, respelledTmpDir } from './helpers/tmp.mjs';
 import { copyFixture, writeSkill, skillMd, POSIX } from './helpers/skills-registry-fixtures.mjs';
 import { stageImport, discardStage, listHomeSkills, STAGE_TTL_MS } from '../src/core/skills-registry/import.mjs';
 import { commitImport, readSkillLibrary, stagesDir, SkillLibraryError } from '../src/core/skills-registry/library.mjs';
@@ -45,6 +46,18 @@ test('a folder: staged under tmp/skills/<16 hex>, origin recorded, inspected, co
   assert.equal(e.hash, s.inspection.hash);
   assert.deepEqual(Object.keys(readSkillLibrary().skills), ['beta-scripts']);
   assert.deepEqual(stages(), []);
+});
+
+test('a folder typed in another spelling: an absolute link to its own file is staged as a link in the stage', { skip: !POSIX || RESPELLED.skip }, async () => {
+  const { disk, typed } = respelledTmpDir('worca-skills-import-typed-');
+  const d = writeSkill(join(disk, 'my-skill'), { 'SKILL.md': skillMd('my-skill'), 'docs/ref.md': 'ref' });
+  for (const { how, path } of typed) for (const [link, asked] of [[disk, path], [path, disk]]) {
+    rmSync(join(d, 'ref.md'), { force: true });
+    symlinkSync(join(link, 'my-skill', 'docs', 'ref.md'), join(d, 'ref.md'));
+    const s = await stageImport({ kind: 'dir', path: join(asked, 'my-skill') });
+    assert.deepEqual([s.inspection.problems, readlinkSync(join(s.dir, 'ref.md'))], [[], join('docs', 'ref.md')], how);
+    discardStage(s.stage);
+  }
 });
 
 test('the proposed name: the SKILL.md frontmatter name (folder renamed), else the folder name made valid', async () => {

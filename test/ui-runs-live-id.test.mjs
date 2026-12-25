@@ -4,8 +4,10 @@ import { EventEmitter } from 'node:events';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 
-import { app, runs, _testing } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base;
 const tmpDirs = [];

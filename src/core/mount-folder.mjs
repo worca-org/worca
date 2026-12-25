@@ -63,6 +63,7 @@ function levelsBelowTrusted(dir) {
 /**
  * The checkout `dir` as an open folder, reached from the folder above every run without following a link, so what a caller
  * does through it stays in it whatever an agent puts at its path meanwhile. null: missing, or a link stands on the way.
+ * Throws when it is there and cannot be opened, or that cannot be told: a caller that removes it next would lose what is in it.
  * @returns {Promise<import('./real-folder.mjs').Folder|null>}
  */
 export async function openCheckout(dir) { return openFrom(resolve(dir), levelsBelowTrusted(dir)); }
@@ -178,12 +179,15 @@ function isInjectedRecord(e) {
     && !!parts[2] && parts[2] !== '.' && parts[2] !== '..';
 }
 
+/** Whether a folder can have this name at all: what cannot is never one that is only out of reach for now. */
+export const isFolderName = (s) => !/^\.{0,2}$|[\\/\0]/.test(s) && Buffer.byteLength(s) <= 255;
+
 /** The mount records of a run.json, their paths in `/` form. An agent can write that file, so a record of anything Worca does
  *  not put there is dropped. */
 export function injectedRecordsOf(manifest) {
   const all = manifest?.injectedPaths;
   if (!all || typeof all !== 'object') return {};
   const posix = (e) => (typeof e?.path === 'string' ? { ...e, path: toPosixRel(e.path) } : e);
-  return Object.fromEntries(Object.entries(all).filter(([scope, list]) => Array.isArray(list) && !/^\.{0,2}$|[\\/]/.test(scope))
+  return Object.fromEntries(Object.entries(all).filter(([scope, list]) => Array.isArray(list) && isFolderName(scope))
     .map(([scope, list]) => [scope, list.map(posix).filter(isInjectedRecord)]));
 }

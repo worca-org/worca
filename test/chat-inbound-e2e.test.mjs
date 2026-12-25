@@ -49,7 +49,7 @@ before(async () => {
   await writePluginConfig(NAME, SCHEMA, { botToken: 'sekret', allowedChatIds: '42' });
 
   const server = await import('../ui/server.mjs');
-  ({ runs, app } = server);
+  ({ app, _testing: { ctx: { runs } } } = server);
   ({ channelHost, chatActions, enqueueChatWork } = server._testing);
   channelHost.start();
   srv = app.listen(0, '127.0.0.1');

@@ -15,6 +15,7 @@ import { createLevelController, levelMenuHtml, LEVEL_SHORT, LEVEL_INFO, UI_LEVEL
 import { freeDailyRow } from '../ui/public/openrouter-free-view.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { endsAt, readerWrites } from './helpers/reader-clock.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -114,7 +115,7 @@ test('renderSpendCard: Spent/Saved without a limit, Limit/Spent with one, Detail
       assert.equal(card.querySelector('.mini-ring .arc').getAttribute('stroke-dasharray'), ringDash(1, MINI_R));
       const go = card.querySelector('.mc-btn');
       assert.deepEqual([go.textContent, go.dataset.nav, go.dataset.hash, go.classList.contains('btn-primary')], ['Raise limit', 'settings', 'settings/runs/budget', true]);
-      assert.equal(card.querySelector('.mc-note').textContent, 'New runs are blocked until Sun Nov 1, 00:00.');
+      assert.equal(card.querySelector('.mc-note').textContent, endsAt('New runs are blocked until Sun Nov 1,', end));
     } },
     { name: 'figures are painted as text', run: () => {
       const card = renderSpendCard(NO_LIMIT, { doc, fmt: { usd: () => '<b>x</b>', usd4: () => '' } });
@@ -122,6 +123,13 @@ test('renderSpendCard: Spent/Saved without a limit, Limit/Spent with one, Detail
       assert.equal(card.querySelector('.mc-rows dd').textContent, '<b>x</b>');
     } },
   ]);
+});
+
+test('renderSpendCard: a reset time that brings its own full stop ends its sentence', (t) => {
+  readerWrites(t, '12:00 a.m.');
+  const card = renderSpendCard({ ...LIMIT, windowEndMs: new Date(2026, 10, 1).getTime(), blocked: true }, { doc });
+  assert.equal(card.querySelector('.mc-note').textContent, 'New runs are blocked until Sun Nov 1, 12:00 a.m.');
+  assert.ok(card.title.includes('resets Sun Nov 1, 12:00 a.m. Claude Code'), card.title);
 });
 
 test('free-request row: "Free requests today  37 / 50", amber when low, red when out, opens Providers', async () => {

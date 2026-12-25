@@ -4,6 +4,7 @@ import { failedTitle } from '../action-errors.mjs';
 import { icon } from '../icons.mjs';
 import { rerunNotes, rerunPrefill } from '../run-rerun.mjs';
 import { notify } from '../feedback.mjs';
+import { typedSince } from '../modal-guard.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 import { presetMenuGroups, renderBrokenCard, resetItem, saveDialogError } from '../run-presets-picker.mjs';
 import { renderPresetsList } from '../run-presets-view.mjs';
@@ -11,14 +12,11 @@ import { presetSavedNote, presetSetupSummary, workflowNamesFrom } from '../run-p
 import { setupFromBody } from '../../../src/shared/run-presets.mjs';
 import { formatTag } from '../../../src/shared/run-tags.mjs';
 import { splitByDimensions } from '../../../src/shared/tag-dimensions.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
 import { fileToBase64, mcpApi, option } from '../page-util.mjs';
-
-/** Select `value` in `select`, adding the option first when the list does not hold it. */
-export function setSelectValueAdding(select, value) {
-  if (![...select.options].some((o) => o.value === value)) select.appendChild(option(value, value));
-  select.value = value;
-}
+import { pendingSaves } from '../pending-saves.mjs';
+import { EXTRAS_MAX_BYTES } from '../new-run/task-files.mjs';
 
 // ---- Rerun (docs/runs.md) --------------------------------------------------
 // ⋯ › Rerun on an ended run opens the New run form filled from it; nothing is created until the form is started.
@@ -38,7 +36,7 @@ const presetChangeError = (r) => notify({ tone: 'err', title: failedTitle(r.stat
 export function createPresets({ host: el, deps }) {
   const {
     state, router, loadWorkflowsInto, loadGuardrailsInto, renderWorkflowConfig, paintHiddenSettings, setRunEngine,
-    applyBudgetToNewView, selectedProjectPath, setFormMsg, paintRunTagDimsWarn, runPrFields, refreshBranches,
+    applyBudgetToNewView, selectedProjectPath, setFormMsg, paintRunTagDimsWarn, runPrFields, wantBranches,
     renderMcpRuns, onProjectChanged, setRunTarget, ensureWorkspaceOptions, openNewPipeline, paintSameAsSource,
     listWorkflowsApi, withWorkspaces, promptModal, selectedProjectName, buildRunBody, onLevelChange, confirmModal,
     loadProjects,
@@ -76,7 +74,9 @@ export function createPresets({ host: el, deps }) {
    * A target change (project, Project/Workspace) in preset mode: once the new target's config load has repainted
    * the pickers, put the preset's workflow, engine and guardrails back, then check the preset for this target.
    */
+  let targetByHand = false;   // the person changed the target since the last preset was picked (a hand-off changes it too, but not by way of here)
   async function reapplyPresetAfter(cfgLoad) {
+    targetByHand = true;
     const p = activeSetup();
     if (!p && state.rerun) {   // no recorded setup: nothing to put back, only the target is checked again
       const r = state.rerun;
@@ -91,7 +91,7 @@ export function createPresets({ host: el, deps }) {
       if (activeSetup() !== p) return;
       state.engineTouched = true;   // the target change reset it; the late project defaults must not swap the engine
       setRunEngine(p.setup.engine || 'claude');
-      await loadWorkflowsInto(p.setup.workflowId || 'wf_default');
+      await loadWorkflowsInto(p.setup.workflowId || DEFAULT_WORKFLOW_ID);
       await loadGuardrailsInto(p.setup.guardrailsId || 'permissive');
       await renderWorkflowConfig(state.workflowId);
     } finally {
@@ -186,7 +186,7 @@ export function createPresets({ host: el, deps }) {
     }
     if (item.item === 'node') return !s.overlay?.nodes?.[item.ref];
     if (item.item === 'loop') return !s.overlay?.wires?.[item.ref];
-    if (item.item === 'workflow') return (s.workflowId || 'wf_default') !== item.ref;
+    if (item.item === 'workflow') return (s.workflowId || DEFAULT_WORKFLOW_ID) !== item.ref;
     if (item.item === 'engine') return state.engine !== item.ref;
     return false;
   }
@@ -205,7 +205,7 @@ export function createPresets({ host: el, deps }) {
     const held = activeSetup();
     if (!held) return;
     const next = resetItem(held.setup, item, {
-      projectWorkflowId: state.config.activeWorkflowId || 'wf_default',
+      projectWorkflowId: state.config.activeWorkflowId || DEFAULT_WORKFLOW_ID,
       defaultEngine: state.runDefaults?.engine?.value || 'claude',
     });
     held.setup = next;
@@ -225,6 +225,7 @@ export function createPresets({ host: el, deps }) {
   }
 
   /** Post the pick-time check for the form's target; a modified preset keeps only the items it has not replaced. */
+  let checkFailed = '';   // what the form's message says since a check failed
   async function runPresetCheck() {
     const p = checkedHold();
     if (!p) return;
@@ -239,9 +240,12 @@ export function createPresets({ host: el, deps }) {
     const r = await mcpApi('POST', isRerun ? `/api/pipelines/${encodeURIComponent(p.runId)}/rerun/check` : `/api/presets/${encodeURIComponent(p.id)}/check`, target, { asks: true });
     if (checkedHold() !== p) return;   // another pick (or No preset) since
     if (!r.ok || !Array.isArray(r.data?.broken)) {
-      setFormMsg(`Could not check the ${p === state.rerun ? 'earlier run' : 'preset'}: ${(r.data && r.data.error) || `HTTP ${r.status}`}`, 'err');
+      checkFailed = `Could not check the ${p === state.rerun ? 'earlier run' : 'preset'}: ${(r.data && r.data.error) || `HTTP ${r.status}`}`;
+      setFormMsg(checkFailed, 'err');
       return;
     }
+    if (checkFailed && el.formMsg?.textContent === checkFailed) setFormMsg('');   // it could be checked now; another message stays
+    checkFailed = '';
     // The server checks the STORED preset; the form's replacements count too (the start check reads the body).
     p.broken = p.modified ? r.data.broken.filter((b) => !presetItemReplaced(b)) : r.data.broken;
     paintPresetBroken();
@@ -273,49 +277,48 @@ export function createPresets({ host: el, deps }) {
 
   /**
    * The part of a setup that is the form's own fields: engine, workflow, guardrails, Sets opt-outs, mock, Away mark, sync,
-   * source branches, tags and PR choice, then the Agents rows. The target must already be applied. It makes no check: the
-   * caller (a preset pick, or a rerun) owns that.
+   * tags and PR choice, then the Agents rows. The target and its source branches must already be applied. It makes no check:
+   * the caller (a preset pick, or a rerun) owns that.
    */
   async function applySetupToForm(s) {
     // onProjectChanged reset engineTouched and started loadRunDefaults un-awaited; touching it here
     // stops that late answer from swapping in the project's default engine.
     state.engineTouched = true;
     setRunEngine(s.engine || 'claude');
-    await loadWorkflowsInto(s.workflowId || 'wf_default');
+    await loadWorkflowsInto(s.workflowId || DEFAULT_WORKFLOW_ID);
     await loadGuardrailsInto(s.guardrailsId || 'permissive');   // keeps a missing set in preset mode
     state.mcpOptOut = [...(s.mcpOptOut || [])];
     renderMcpRuns();
     el.mock.checked = !!s.mock;
     if (el.nightMode) el.nightMode.checked = !!s.nightMode;
     state.sync.autoSync = typeof s.syncBeforeStart === 'boolean' ? s.syncBeforeStart : null;
-    if (state.runTarget === 'workspace') {
-      // the per-member selects are rebuilt asynchronously on the change above (as applyAskPrefill waits for them)
-      const byKey = s.sourceBranchByKey || {};
-      for (const sel of el.wsSourceBranches ? el.wsSourceBranches.querySelectorAll('select.ws-src-select') : []) {
-        const want = byKey[sel.dataset.projectKey];
-        if (!want) continue;
-        for (let i = 0; i < 20 && sel.options.length <= 1; i++) await new Promise((r) => setTimeout(r, 25));
-        setSelectValueAdding(sel, want);
-      }
-    } else if (s.sourceBranch && el.sourceBranch) {
-      await refreshBranches(selectedProjectPath());
-      setSelectValueAdding(el.sourceBranch, s.sourceBranch);
-    }
     if (Array.isArray(s.tags)) applyRunTagsFromPreset(s.tags);
     runPrFields().apply(s.pr);
     applyPresetSwitches();
     await renderWorkflowConfig(state.workflowId);
   }
 
+  let presetPick = 0;   // a preset that waits, for its own save or for the list of projects, gives way to whatever is picked after it
   async function applyPreset(id) {
+    const pick = ++presetPick;
+    const workspaceThen = state.selectedWorkspaceId;
+    targetByHand = false;
+    if (saves.has(id)) await saves.settled(id);
+    if (!state.projectsLoaded) {   // its project is picked from the list, and a later list would pick the last one used
+      try { await deps.bootProjects; } catch { /* not loaded: the list as it is */ }
+    }
+    if (pick !== presetPick) return;
     const p = state.presets.find((x) => x.id === id);
     if (!p) { leavePresetMode(); return; }
+    // The person chose another target while this waited: a preset pinned to its own must not take the form back there.
+    if (p.scope.kind !== 'global' && (targetByHand || (workspaceThen && state.selectedWorkspaceId !== workspaceThen))) return;
     state.preset = { id: p.id, name: p.name, scope: p.scope, setup: structuredClone(p.setup), modified: false, applying: true, broken: [] };
     // A preset picked on a rerun form replaces the earlier run's picks; the link (runId) stays, and "No preset" must not bring them back.
     if (state.rerun) Object.assign(state.rerun, { setup: {}, unrecorded: true, broken: [], modified: false });
     if (el.presetSelect) el.presetSelect.value = p.id;
     paintPresetChip();
     const s = state.preset.setup;
+    if (p.scope.kind !== 'global') wantBranches();   // its own target: what the form was filled in with before ends here
     try {
       if (p.scope.kind === 'workspace') {
         // Await its config load: that tail repaints the pickers with the OLD ids and would land after ours.
@@ -325,12 +328,15 @@ export function createPresets({ host: el, deps }) {
           el.workspaceSelect.value = p.scope.ref;
           el.workspaceSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
         }
+        wantBranches({ byKey: s.sourceBranchByKey });
       } else if (p.scope.kind === 'project') {
         setRunTarget('project');
         // /api/projects rows carry `key` (src/core/projects.mjs); applyAskPrefill looks up by path, a preset stores the key.
         const idx = state.projects.findIndex((x) => x && x.key === p.scope.ref);
         if (idx >= 0) el.projectSelect.selectedIndex = idx + 1;   // +1: past the placeholder option
-        await onProjectChanged();
+        const configLoad = onProjectChanged();
+        wantBranches({ branch: s.sourceBranch });
+        await configLoad;
       }
       await applySetupToForm(s);
     } finally {
@@ -362,7 +368,7 @@ export function createPresets({ host: el, deps }) {
     const wanted = (r.data.extras || []).filter((e) => e.available);
     const blobs = await Promise.all(wanted.map((e) => fetchRerunFile(pipelineId, e.name)));
     const files = [];
-    let room = deps.EXTRAS_MAX_BYTES;
+    let room = EXTRAS_MAX_BYTES;
     for (const [i, e] of wanted.entries()) {
       const blob = blobs[i];
       if (!blob || blob.size > room) { files.push({ name: e.name }); continue; }
@@ -370,7 +376,9 @@ export function createPresets({ host: el, deps }) {
       files.push({ name: e.name, dataBase64: await fileToBase64(blob) });
     }
     if (tok !== rerunSeq || location.hash !== hash) return;   // superseded, or the person went elsewhere meanwhile
-    if (state.preset) leavePresetMode();   // a preset applied earlier must not leak its presetId into this run
+    // A preset applied earlier, or one that still waits, must not leak its presetId into this run.
+    presetPick += 1;
+    if (state.preset) leavePresetMode();
     openNewPipeline(rerunPrefill({ ...r.data, runId: pipelineId, label }, files));
   }
 
@@ -420,6 +428,7 @@ export function createPresets({ host: el, deps }) {
   }
 
   function leavePresetMode() {
+    presetPick += 1;   // one that still waits is off too
     state.preset = null;
     runPrFields().apply(null);
     if (el.presetSelect) el.presetSelect.value = '';
@@ -479,8 +488,14 @@ export function createPresets({ host: el, deps }) {
       if (error) continue;
       const scopeBody = scope === 'project' ? { kind: 'project', projectDir: draft.projectDir }
         : scope === 'workspace' ? { kind: 'workspace', workspaceId: draft.workspaceId } : { kind: 'global' };
+      const typed = typedSince(document);
       const r = await mcpApi('POST', '/api/presets', { name, scope: scopeBody, setup: presetSetupFromForm(draft, scopeBody.kind), basis: presetBasis(draft) });
-      if (!r.ok) { error = r.status === 409 ? 'A preset with this name already exists' : (r.data && r.data.error) || `HTTP ${r.status}`; continue; }
+      if (!r.ok) {
+        error = r.status === 409 ? 'A preset with this name already exists' : (r.data && r.data.error) || `HTTP ${r.status}`;
+        if (!typed()) continue;
+        notify({ tone: 'err', title: failedTitle(r.status, 'Could not save the preset', 'The preset may not have been saved'), detail: error });
+        return;   // another dialog is open by now: asking again would replace what is typed there
+      }
       state.presets = [...state.presets, r.data.preset];
       paintPresetMenu();
       await applyPreset(r.data.preset.id);
@@ -488,21 +503,32 @@ export function createPresets({ host: el, deps }) {
     }
   }
 
+  const saves = pendingSaves();
+  /** One PUT of a preset; the list holds its answer at once, so what is opened next starts from it. */
+  const putPreset = (id, body) => saves.save(id, async () => {
+    const r = await mcpApi('PUT', `/api/presets/${encodeURIComponent(id)}`, body);
+    if (r.ok && r.data?.preset) state.presets = state.presets.map((x) => (x.id === id ? { ...x, ...r.data.preset } : x));
+    return r;
+  });
+  /** The preset as last saved: a row painted before that save still holds the old one. */
+  const latest = async (p) => { await saves.settled(p.id); return state.presets.find((x) => x.id === p.id) || p; };
+
   /** Update preset: PUT the form's setup over the applied preset and leave it clean. */
   async function updateAppliedPreset() {
     const p = state.preset;
     if (!p) return;
     const draft = buildRunBody();
-    const r = await mcpApi('PUT', `/api/presets/${encodeURIComponent(p.id)}`, { setup: presetSetupFromForm(draft, p.scope.kind), basis: presetBasis(draft) });
-    if (!r.ok) { setFormMsg(`${failedTitle(r.status, 'Could not update the preset', 'The preset may not have been updated')}: ${(r.data && r.data.error) || `HTTP ${r.status}`}`, 'err'); return; }
-    state.presets = state.presets.map((x) => (x.id === p.id ? r.data.preset : x));
-    if (state.preset === p) { p.setup = structuredClone(r.data.preset.setup); p.modified = false; }
+    p.modified = false;   // a change from here on is not in this request, and marks it again
+    const r = await putPreset(p.id, { setup: presetSetupFromForm(draft, p.scope.kind), basis: presetBasis(draft) });
+    if (!r.ok) { p.modified = true; setFormMsg(`${failedTitle(r.status, 'Could not update the preset', 'The preset may not have been updated')}: ${(r.data && r.data.error) || `HTTP ${r.status}`}`, 'err'); return; }
+    if (state.preset === p && !p.modified) p.setup = structuredClone(r.data.preset.setup);
     paintPresetChip();
     await runPresetCheck();
   }
   /** New run's ⋯ (Rename, Delete): the Settings tab's own actions, then the menu repainted; focus back on the row. */
   async function presetMenuAct(act, p) {
     const r = await act(p);
+    if (r === undefined) return;
     if (r && !r.ok) presetChangeError(r);
     if (r && r.ok) await loadPresets();
     // The closing modal releases focus only at the next frame (Chromium): move it after that, back onto the Preset button.
@@ -510,11 +536,14 @@ export function createPresets({ host: el, deps }) {
     el.presetBtn?.focus();
   }
 
-  /** Rename (Settings › Presets and New run's Preset menu): the prompt, then PUT. The response, or null on cancel. */
-  async function renamePreset(p) {
+  /** Rename (Settings › Presets and New run's Preset menu): the prompt, then PUT. The response, null on cancel, undefined when it never showed. */
+  async function renamePreset(row) {
+    const typed = typedSince(document);
+    const p = await latest(row);
+    if (typed()) return undefined;   // another dialog holds text by now: this one stays away
     const v = await promptModal({ title: 'Rename preset', fields: [{ id: 'name', label: 'Name', value: p.name, required: true }] });
     if (!v) return null;
-    const r = await mcpApi('PUT', `/api/presets/${encodeURIComponent(p.id)}`, { name: v.name });
+    const r = await putPreset(p.id, { name: v.name });
     if (r.ok && state.preset && state.preset.id === p.id) { state.preset.name = r.data?.preset?.name || v.name.trim(); paintPresetChip(); }
     return r;
   }
@@ -541,7 +570,10 @@ export function createPresets({ host: el, deps }) {
       onUse: (p) => void usePresetOnNewRun(p.id),
       onRename: async (p) => { const r = await renamePreset(p); if (r) await after(r); },
       onDuplicate: async (p) => after(await mcpApi('POST', `/api/presets/${encodeURIComponent(p.id)}/duplicate`, {})),
-      onEditScope: async (p) => {
+      onEditScope: async (row) => {
+        const typed = typedSince(document);
+        const p = await latest(row);
+        if (typed()) return;
         const options = [{ value: 'global', text: 'Any project' },
           ...(state.projects || []).filter((x) => x && x.key).map((x) => ({ value: `project:${x.key}`, text: `Only ${x.name}`, group: 'Project' })),
           ...(state.workspaces || []).filter((w) => w && w.id).map((w) => ({ value: `workspace:${w.id}`, text: `Only workspace ${w.name}`, group: 'Workspace' }))];
@@ -551,7 +583,7 @@ export function createPresets({ host: el, deps }) {
         const [kind, ref] = v.scope === 'global' ? ['global', ''] : [v.scope.slice(0, v.scope.indexOf(':')), v.scope.slice(v.scope.indexOf(':') + 1)];
         const proj = kind === 'project' ? state.projects.find((x) => x && x.key === ref) : null;
         const scope = kind === 'project' ? { kind, projectDir: proj ? proj.path : '' } : kind === 'workspace' ? { kind, workspaceId: ref } : { kind: 'global' };
-        await after(await mcpApi('PUT', `/api/presets/${encodeURIComponent(p.id)}`, { scope }));
+        await after(await putPreset(p.id, { scope }));
       },
       onDelete: async (p) => { const r = await deletePreset(p); if (r) await after(r); },
     }));

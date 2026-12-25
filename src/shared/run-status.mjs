@@ -19,6 +19,10 @@ export const TERMINAL_SET = Object.freeze(new Set(TERMINAL));
 export const PARKED = Object.freeze(['paused', 'interrupted']);
 export const PARKED_SET = Object.freeze(new Set(PARKED));
 
+/** One of the lists above as the inside of an SQL `status IN (…)`, so that no query carries a copy of its own. For these
+ *  fixed words only: a value from outside is bound, never written into the text. */
+export const sqlStatuses = (list) => list.map((s) => `'${s}'`).join(', ');
+
 /**
  * The question a run still asks, or null. An ended status is final (#1659): the server refuses an answer to a run that is
  * done, stopped or in error, so a question left on one is not read. Every view asks this, never `run.pendingQuestion`.

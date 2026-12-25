@@ -33,6 +33,7 @@ import { CHANGED_NOTHING_CLAUSE } from '../shared/run-sequence-words.mjs';
 import { LIVE } from '../shared/run-status.mjs';
 import { addNotification, resolveNotifications } from './notifications.mjs';
 import { usageLimitSwitches, engineList } from '../shared/engine-switch.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
 import { readyEnginesCached } from './engines/ready-cache.mjs';
 import { readRunTags } from './run-tags-store.mjs';
 import { parseJsonOr } from './json-file.mjs';
@@ -42,9 +43,7 @@ import {
 import { proseHead } from './ask/redact.mjs';
 import { TICKET_AFTER_POLICIES, checkIfMissed, normGrace, normMaxFailures } from './schedule-fields.mjs';
 
-export {
-  AFTER_POLICIES, TICKET_AFTER_POLICIES, checkAfterPolicy, checkGraceMin, checkIfMissed, checkMaxFailures, checkRunAt,
-} from './schedule-fields.mjs';
+export { AFTER_POLICIES, TICKET_AFTER_POLICIES, checkAfterPolicy, checkGraceMin, checkIfMissed, checkMaxFailures, checkRunAt } from './schedule-fields.mjs';
 
 export const TICKET_STATUSES = ['scheduled', 'firing', 'fired', 'canceled', 'skipped', 'missed', 'failed'];
 /** An after-ticket's run_at until its gate opens: an older build's dueTickets never sees it (spec D11). */
@@ -94,7 +93,7 @@ export function summarizeRequest(req) {
   const src = r.source && typeof r.source === 'object' ? r.source : null;
   return {
     target: r.workspaceId ? 'workspace' : 'project',
-    workflowId: r.workflowId || 'wf_default',
+    workflowId: r.workflowId || DEFAULT_WORKFLOW_ID,
     guardrailsId: r.guardrailsId || null,
     prompt: text.length > 280 ? `${proseHead(text, 280)}…` : text,
     source: src ? { type: src.type || null, plugin: src.plugin || null, sourceId: src.sourceId || null, taskId: src.taskId || null, title: src.title || null, url: src.url || null } : null,

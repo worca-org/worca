@@ -14,7 +14,7 @@ if (!HOME || !PORT || process.env.WORCA_MOCK !== '1') throw new Error('worca-hos
 writeFileSync(join(HOME, '.gitconfig'), '[user]\n\tname = Alex Rivera\n\temail = alex@acme.test\n[init]\n\tdefaultBranch = main\n');
 const projectDir = createSampleProject(join(HOME, 'code', 'acme-pulse'));
 
-const { server, runs } = await import(new URL('../../../../ui/server.mjs', import.meta.url).href);
+const { server, _testing: { ctx: { runs } } } = await import(new URL('../../../../ui/server.mjs', import.meta.url).href);
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
 const url = `http://127.0.0.1:${PORT}`;
 const api = async (path, body, method = body === undefined ? 'GET' : 'POST') => {

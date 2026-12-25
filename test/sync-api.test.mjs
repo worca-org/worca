@@ -5,12 +5,12 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, writeFile, stat } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after, 'worca-cc-sync-api-');
 const saved = {};
@@ -22,7 +22,8 @@ before(async () => {
   root = tmpDir('sync-api-');
   process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
   await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = dev\n');
-  ({ app, runSyncOpts } = await import('../ui/server.mjs'));
+  ({ app } = await import('../ui/server.mjs'));
+  ({ runSyncOpts } = await import('../src/core/sync-before-run.mjs'));
   ({ addProject } = await import('../src/core/projects.mjs'));
   ({ createWorkspace } = await import('../src/core/workspaces.mjs'));
   ({ _testing: gitSync } = await import('../src/core/git-sync.mjs'));
@@ -113,6 +114,17 @@ test('GET /api/sync reads status with no network; POST ff moves dev; an unregist
     assert.equal(typeof b.settings.beforeRun, 'boolean');
   }
   assert.equal((await J('POST', '/api/sync', { projectDir: w.a, base: 'plus+branch' })).status, 400, 'a write still refuses it');
+});
+
+test('POST /api/sync finds a registered project by its path in another spelling, and no project for the folder it is in', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('sync-api-typed-');
+  const w = await world({ register: false });
+  renameSync(w.a, join(disk, 'a'));
+  await addProject({ name: 'typed', path: join(disk, 'a') });
+  for (const { how, path } of typed) {
+    const statusOf = async (projectDir) => (await J('POST', '/api/sync', { projectDir, mode: 'fetch' })).status;
+    assert.deepEqual([await statusOf(join(path, 'a')), await statusOf(path)], [200, 404], how);
+  }
 });
 
 test('POST /api/sync never takes a remote or URL from the request', async () => {

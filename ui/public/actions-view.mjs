@@ -858,10 +858,10 @@ export function historyActionBadges(p, running) {
 
 /**
  * Discard (Worca's own checkout) or Unlink (a linked folder): the Actions tab's confirm copy and DELETE,
- * shared with the summary card's Simple checkout row (app.js) so both say and do exactly the same. A Discard whose
- * snapshot fails asks again before forcing. Resolves the last `api` answer, or null when the person cancelled.
+ * shared with the summary card's row (history/retained-work.mjs). A Discard whose snapshot fails asks again before forcing;
+ * on a no `refused` runs: some of several can be gone. Resolves the last `api` answer, or null when the person cancelled.
  */
-export async function releaseCheckout({ api, url, members, external = false, dir = '', confirm }) {
+export async function releaseCheckout({ api, url, members, external = false, dir = '', confirm, refused }) {
   if (external) {
     if (!(await confirm({ title: 'Stop using this folder?', message: ['Running services stop first. ', { strong: dir || 'the folder' }, ' stays exactly as it is.'], confirmLabel: 'Unlink' }))) return null;
     return api('DELETE', url, { members });
@@ -869,7 +869,7 @@ export async function releaseCheckout({ api, url, members, external = false, dir
   if (!(await confirm({ title: 'Discard the checkout?', message: 'Running services stop first. Uncommitted changes are saved as a patch.', danger: true, confirmLabel: 'Discard' }))) return null;
   let r = await api('DELETE', url, { members });
   if (!r.ok && r.data?.code === 'SNAPSHOT_FAILED') {
-    if (!(await confirm({ title: 'Saving the uncommitted changes failed', message: 'Discard anyway? Uncommitted changes in the checkout will be lost.', danger: true, confirmLabel: 'Discard anyway' }))) return null;
+    if (!(await confirm({ title: 'Saving the uncommitted changes failed', message: r.data.error || 'Discard anyway? Uncommitted changes in the checkout will be lost.', danger: true, confirmLabel: 'Discard anyway' }))) { await refused?.(); return null; }
     r = await api('DELETE', url, { members, force: true });
   }
   return r;
@@ -980,7 +980,7 @@ export function createActionsController({ runId, scopeQuery, api, ws, host, doc,
       if (r && (await after(r))?.ok) st.notice = released(true, r);
     }, { showNow: false }),
     onDiscard: async (members) => busyWhile(memberKeys('discard', members), async (show) => {
-      const r = await releaseCheckout({ api: (...a) => { show(); return api(...a); }, url: `${base}/checkout${q}`, members, confirm });
+      const r = await releaseCheckout({ api: (...a) => { show(); return api(...a); }, url: `${base}/checkout${q}`, members, confirm, refused: () => refresh() });
       if (r && (await after(r))?.ok) st.notice = released(false, r);
     }, { showNow: false }),
     // Download patch: a read-only patch of the checkout's uncommitted changes. The page fetches and saves it.

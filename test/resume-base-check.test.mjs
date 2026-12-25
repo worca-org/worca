@@ -5,8 +5,8 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rm, writeFile, utimes } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, rm, writeFile, utimes } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -16,16 +16,18 @@ const saved = {};
 for (const k of ['HOME', 'USERPROFILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']) saved[k] = process.env[k];
 process.env.HOME = home; process.env.USERPROFILE = home;
 
-let srv, base, root, runs, addProject, gitSync, seedPipeline, readCostCapOverride, getDb;
+let srv, base, root, runs, addProject, gitSync, seedPipeline, seedWorkspacePipeline, createWorkspace, projectKey, readCostCapOverride, getDb;
 before(async () => {
   root = tmpDir('resume-base-');
   process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
   await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = dev\n');
   let app;
-  ({ app, runs } = await import('../ui/server.mjs'));
+  ({ app, _testing: { ctx: { runs } } } = await import('../ui/server.mjs'));
   ({ addProject } = await import('../src/core/projects.mjs'));
   ({ _testing: gitSync } = await import('../src/core/git-sync.mjs'));
-  ({ seedPipeline } = await import('./helpers/db-seed.mjs'));
+  ({ seedPipeline, seedWorkspacePipeline } = await import('./helpers/db-seed.mjs'));
+  ({ createWorkspace } = await import('../src/core/workspaces.mjs'));
+  ({ projectKey } = await import('../src/core/store.mjs'));
   ({ readCostCapOverride } = await import('../src/core/cost-budget.mjs'));
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(app);
@@ -113,6 +115,29 @@ test('base-missing: a source that resolves nowhere; a tag source is never "missi
   const r2 = await resume({ pipelineId: t.id, baseCheck: true });
   assert.notEqual(r2.status, 409);
   runs.clear();
+});
+
+test('a workspace: a git that gives no answer about one member neither calls its branch missing nor hides that another member\'s moved', { skip: process.platform === 'win32' && 'a shell script stands in for git' }, async (t) => {
+  const [w, held] = [await world(), await world()];
+  const start = w.sha('dev');
+  const ws = await createWorkspace({ name: 'Two', projectPaths: [w.a, held.a] });
+  const members = ws.projectPaths.map((dir) => ({ projectKey: projectKey(dir), projectDir: dir, projectName: dir.split('/').at(-1) }));
+  const { id } = await seedWorkspacePipeline(w.a, ws.id, { status: 'paused', projects: members, projectKeys: members.map((m) => m.projectKey), resumePoint: { version: 2, kind: 'boundary' }, branches: {
+    [members[0].projectKey]: { source: 'dev', feature: 'worca/two', baseSha: start, sync: { remote: 'origin', remoteSha: start } },
+    [members[1].projectKey]: { source: 'gone-branch', feature: 'worca/two', baseSha: start },
+  } }, members);
+  await w.push(1);
+  const bin = tmpDir('resume-base-bin-');
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  await writeFile(join(bin, 'git'), `#!/bin/sh\nfor w in "$@"; do [ "$w" = 'gone-branch^{commit}' ] && kill -9 $$; done\nexec '${real}' "$@"\n`);
+  await chmod(join(bin, 'git'), 0o755);
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; runs.clear(); });
+  const movedOrGone = async () => { const j = await (await resume({ pipelineId: id, baseCheck: true })).json(); return j.members?.map((m) => [m.projectKey, m.exists]) ?? j; };
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  assert.deepEqual(await movedOrGone(), [[members[0].projectKey, true]]);
+  process.env.PATH = path;
+  assert.deepEqual(await movedOrGone(), [[members[0].projectKey, true], [members[1].projectKey, false]], 'git says itself that the branch is gone');
 });
 
 test('measured from the recorded remote tip: 2 behind at start + 1 new upstream = movedBy 1', async () => {

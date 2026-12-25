@@ -29,7 +29,7 @@ before(async () => {
   delete process.env.WORCA_BROKER_URL;
   closeDbForTests();
   mod = await import('../ui/server.mjs');
-  wake = { ...mod.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
+  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
   seqs = await import('../src/core/run-sequences.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -41,7 +41,7 @@ after(async () => {
   await idle();
   dispose?.();
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -100,7 +100,7 @@ function ran(s, position, status, { live = false } = {}) {
   orch.stop = (by = null) => { orch.state.lastAction = { kind: 'stop', by, at: new Date().toISOString() }; orch.state.status = 'stopped'; };
   const entry = { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: `run ${position}`, status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, projectDir: DIR };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   linkRun(s.thread.id, { runId, cardId: null, pipelineId: pid, status: 'running', phase: null, origin: 'sequence' });
   mod._testing.attachAskFollower(orch, { threadId: s.thread.id, runId, cardId: null });
   return { pid, runId, orch, entry };
@@ -165,7 +165,7 @@ test('a member the person stopped: the event stopped wakes nothing (Δ4: POST /a
   assert.deepEqual(await wake.wakeSequenceStop({ type: 'stopped', id: s.id, position: 1, reason: 'stopped', threadId: s.thread.id, cardId: null }),
     { skipped: 'person' });
   // After a restart no live entry is left and the stored state keeps no stop's lastAction: a person (D7).
-  mod.runs.delete(m1.runId);
+  mod._testing.ctx.runs.delete(m1.runId);
   assert.deepEqual(await wake.wakeSequenceStop({ type: 'stopped', id: s.id, position: 1, reason: 'stopped', threadId: s.thread.id, cardId: null }),
     { skipped: 'person' });
   await settle();
@@ -282,7 +282,7 @@ test('Δ1: memberTitle and waiting come from the view\'s stop when it is the eve
 test('bootMaintenance starts the listeners: after it, one stopped event wakes once', async () => {
   await idle();
   dispose();
-  await mod.bootMaintenance({ log: () => {} });
+  await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance({ log: () => {} });
   const s = sequence({ titles: ['Roles', 'Invites'] });
   ran(s, 1, 'error');
   let started = 0;

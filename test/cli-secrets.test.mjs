@@ -1,5 +1,5 @@
 // test/cli-secrets.test.mjs — `worca secrets status|reset` and the doctor line, spawned with the file-backed OS-store
-// fake (WORCA_TEST_OS_STORE under the runner marker) and a 300 ms store time limit.
+// fake (WORCA_TEST_OS_STORE under the runner marker); a run whose store hangs gets a 300 ms store time limit.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { VAULT_NAME_PREFIX } from '../src/core/secrets/files.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault, vaultFile } from '../src/core/secrets/vault.mjs';
-import { dropItem, fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
+import { HUNG_STORE, dropItem, fileFakeOsStore, hungBudget, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
 import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT } from '../src/cli/secrets.mjs';
@@ -39,7 +39,6 @@ function sandbox() {
   const env = {
     ...process.env, HOME: worca, USERPROFILE: worca, WORCA_HOME: worca,
     NODE_TEST_CONTEXT: 'child-v8', WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state,
-    WORCA_TEST_STORE_TIMEOUT_MS: '300',
   };
   delete env.WORCA_FLAGS;
   delete env.WORCA_HOST_PID;   // an agent host sets it; only the D17 cases do here
@@ -104,9 +103,9 @@ test('a lost item: Vault: unreadable with the missing-key message, exit 0, no st
 test('a never-answering store prints locked and exits on its own within 5 s; once it answers, ready', async () => {
   const sb = sandbox();
   writeFakeState(sb.state, { state: 'never-answers' });
-  const r = await run(sb, ['secrets', 'status']);
+  const r = await run(sb, ['secrets', 'status'], HUNG_STORE);
   assert.equal(r.code, 0, r.stderr);
-  assert.ok(r.ms < 5000, `took ${r.ms} ms`);
+  assert.ok(r.ms < hungBudget(5000), `took ${r.ms} ms`);
   assert.match(r.stdout, /^Secrets backend: test store \(locked\)$/m);
   assert.match(r.stdout, /^Vault: not checked$/m);
   assert.ok(readFakeCalls(sb.state).some((c) => c.op === 'getKey'));
@@ -307,9 +306,9 @@ test('proxy and container prime the vault while it is in use; proxy status reads
 test('proxy status under a never-answering store exits 0 within the store time limit plus a margin', async () => {
   const sb = await proxySandbox();
   writeFakeState(sb.state, { state: 'never-answers', items: { [sb.item.account]: peekKey(sb.state, sb.item) } });
-  const r = await run(sb, ['proxy', 'status']);
+  const r = await run(sb, ['proxy', 'status'], HUNG_STORE);
   assert.equal(r.code, 0, r.stderr);
-  assert.ok(r.ms < 300 + 3000, `took ${r.ms} ms`);
+  assert.ok(r.ms < hungBudget(300 + 3000), `took ${r.ms} ms`);
   assert.match(r.stdout, /Login: none saved \(The saved login cannot be read: /);
   assert.ok(!(r.stdout + r.stderr).includes('worca:vault:'));
 });
@@ -442,7 +441,7 @@ test('export with nothing vaulted: asks to keep keys in files, turns the vault o
   assert.match(r.output, /The secret vault is now off: keys are saved in the config files\./);
   const hung = sandbox();
   writeFakeState(hung.state, { state: 'never-answers' });
-  const h = await runInTerminal(['secrets', 'export'], { env: hung.env });
+  const h = await runInTerminal(['secrets', 'export'], { env: { ...hung.env, ...HUNG_STORE } });
   assert.equal(h.code, 0, h.output);
   assert.match(h.output, /The OS key item could not be removed \([a-z-]+\)\. It opens nothing\./);
   assert.match(h.output, /The secret vault is now off/);

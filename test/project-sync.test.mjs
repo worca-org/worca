@@ -65,6 +65,17 @@ async function waitFor(pred, ms = 3000) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+test('a git that gives no answer about the remote: the state is unknown, never "no remote"', async () => {
+  const { a } = await world();
+  gitSyncTesting.setRunner((args, opts) => (args.includes('get-url')
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSyncTesting.defaultRun(args, opts)));
+  const b = await projectSyncBlock({ dir: a, projectKey: projectKey(a) });
+  assert.deepEqual([b.base, b.remote, b.state], ['dev', 'origin', 'unknown']);
+  gitSyncTesting.reset();
+  g(a, 'remote', 'remove', 'origin');
+  assert.equal((await projectSyncBlock({ dir: a, projectKey: projectKey(a) })).remote, null);
+});
+
 const ageFetchHead = async (dir, ms) => {
   const t = (Date.now() - ms) / 1000;
   await utimes(join(dir, '.git', 'FETCH_HEAD'), t, t);

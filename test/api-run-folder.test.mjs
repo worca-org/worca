@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { setHumanInLoop } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { gitState, _testing as gitTesting } from '../src/core/git-available.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -29,7 +28,7 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   T = mod._testing;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

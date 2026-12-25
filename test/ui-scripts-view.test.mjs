@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import {
-  scriptRoute, parseScriptsParam, originLabel, portLineOf, buildScriptCard,
+  scriptRoute, parseScriptsParam, buildScriptCard,
   renderScriptsList, createScriptsController, newScriptRoute,
 } from '../ui/public/scripts-view.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
@@ -231,6 +232,379 @@ test('the controller: Delete asks first then removes; a cancelled Delete deletes
       ctl.destroy();
     } },
   ]);
+});
+
+test('the controller: a Delete, Duplicate or Save answered after the person opened another script, or left the page, moves them nowhere', async () => {
+  const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
+  await checkRows([
+    ['remove', '.script-delete', ok({ ok: true })],
+    ['duplicate', '.script-duplicate', ok({ meta: { key: 'copy' } })],
+    ['writeCases', '.script-save', ok({ cases: [] })],   // a new script's Save writes its test cases, then opens its page
+  ].flatMap((row) => [true, false].map((leaves) => [...row, leaves])).map(([call, press, answer, leaves]) => ({ name: `${call}${leaves ? ', left' : ''}`, run: async () => {
+    const [late, release] = held(answer);
+    const { host, nav, ctl } = mountCtl({}, { [call]: late });
+    if (call === 'writeCases') await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node', inputs: [], outputs: [] }, source: 'export default async function run() {}\n', cases: [{ id: 'k', name: 'k', expect: {} }] });
+    else await ctl.route('runTests');
+    const button = host.querySelector(press);
+    assert.ok(button, 'the script page offers it');
+    button.click();
+    await settle();
+    if (leaves) ctl.destroy(); else await ctl.route('tidy');
+    release();
+    await settle();
+    assert.deepEqual(nav, []);
+    if (!leaves) ctl.destroy();
+  } })));
+});
+
+test('the controller: while another script loads, Save, Delete and Duplicate act on the script that still shows', async () => {
+  const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
+  const nodeScript = (key) => ok({ meta: { ...SCRIPTS[1], key, displayName: key }, source: `// ${key}\n`, cases: [], userCases: [] });
+  const typeIn = (host, name, value) => {
+    const field = host.querySelector(`[data-field="${name}"]`);
+    field.value = value;
+    field.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+  };
+  const writes = (api) => api.calls.filter(([call]) => ['create', 'update', 'remove', 'duplicate'].includes(call));
+  /** A page whose read of `other` waits for release(). */
+  const page = (over = {}, apiOver = {}) => {
+    const [late, release] = held(nodeScript('other'));
+    return { ...mountCtl(over, { read: async (key) => (key === 'other' ? late() : nodeScript(key)), ...apiOver }), release };
+  };
+  await checkRows([
+    { name: 'Save', run: async () => {
+      const { host, ctl, api, release } = page();
+      await ctl.route('runTests');
+      typeIn(host, 'meta:description', 'typed here');
+      const opening = ctl.route('other');
+      host.querySelector('.script-save').click();
+      await settle();
+      const [[call, key, draft], ...more] = writes(api);
+      assert.deepEqual([call, key, draft.source, draft.meta.description, more.length], ['update', 'runTests', '// runTests\n', 'typed here', 0]);
+      release();
+      await opening;
+      assert.equal(host.querySelector('[data-field="script:source"]').value, '// other\n', 'and the other script opens');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(writes(api).slice(1).map((c) => [c[1], c[2].source]), [['other', '// other\n']]);
+      ctl.destroy();
+    } },
+    { name: 'the script gone back to before the list came', run: async () => {
+      const [list, showList] = held(ok({ scripts: SCRIPTS }));
+      const { host, ctl, api } = page({}, { list });
+      await ctl.route('runTests');
+      const leaving = ctl.route('');
+      const back = ctl.route('runTests');
+      typeIn(host, 'meta:description', 'typed here');
+      showList();
+      await Promise.all([leaving, back]);
+      await settle();
+      assert.equal(host.querySelector('[data-field="meta:description"]').value, 'typed here');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(writes(api).map((c) => c[2].meta.description), ['typed here']);
+      ctl.destroy();
+    } },
+    ...[['Delete', '.script-delete', 'remove'], ['Duplicate', '.script-duplicate', 'duplicate']].map(([name, press, call]) => ({ name, run: async () => {
+      const { host, nav, ctl, api, release } = page();
+      await ctl.route('runTests');
+      const opening = ctl.route('other');
+      host.querySelector(press).click();
+      await settle();
+      assert.deepEqual(writes(api).map((c) => c.slice(0, 2)), [[call, 'runTests']]);
+      assert.deepEqual(nav, [], 'the script on its way is where the person goes');
+      release();
+      await opening;
+      ctl.destroy();
+    } })),
+    { name: 'Delete on a card of the list', run: async () => {
+      const { host, asked, ctl, api, release } = page();
+      await ctl.route('');
+      const opening = ctl.route('other');
+      host.querySelector('.script-card[data-script-key="runTests"] .script-delete').click();
+      await settle();
+      assert.match(asked[0].message, /Run tests/);
+      assert.deepEqual(writes(api), [['remove', 'runTests']]);
+      release();
+      await opening;
+      await settle();
+      assert.equal(host.querySelector('[data-field="script:source"]').value, '// other\n');
+      ctl.destroy();
+    } },
+    { name: 'the runtime picker of the script that still shows', run: async () => {
+      const { host, nav, ctl, release } = page();
+      await ctl.route('runTests');
+      host.querySelector('.wz-step-pill[data-step="1"]').click();
+      const opening = ctl.route('other');
+      host.querySelector('.wz-continue').click();
+      assert.deepEqual(nav, [], 'Continue starts no new script');
+      assert.ok(host.querySelector('.script-save'), 'it goes back to the script');
+      release();
+      await opening;
+      ctl.destroy();
+    } },
+    { name: 'Save of a new script', run: async () => {
+      const { host, nav, ctl, api, release } = page();
+      await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node' }, source: '// fresh\n' });
+      const opening = ctl.route('other');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(writes(api).map(([call, draft]) => [call, draft.meta.key, draft.source]), [['create', 'fresh', '// fresh\n']]);
+      assert.deepEqual(nav, []);
+      release();
+      await opening;
+      ctl.destroy();
+    } },
+    { name: 'Save of a new script answered after the other script came: its test cases are written all the same', run: async () => {
+      const [late, answerSave] = held(ok({ meta: { key: 'fresh' } }));
+      const cases = [{ id: 'k', name: 'k', expect: {} }];
+      const { host, nav, ctl, api, release } = page({}, { create: late });
+      await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node' }, source: '// fresh\n', cases });
+      host.querySelector('.script-save').click();
+      release();
+      await ctl.route('other');
+      answerSave();
+      await settle();
+      assert.deepEqual(api.calls.filter((c) => c[0] === 'writeCases'), [['writeCases', 'fresh', cases]]);
+      assert.deepEqual(nav, []);
+      ctl.destroy();
+    } },
+    { name: 'a second Save of a new script, before its own page is read', run: async () => {
+      const { host, nav, ctl, api, release } = page();
+      await ctl.openDraft({ meta: { key: 'other', displayName: 'Other', runtime: 'node' }, source: '// typed\n' });
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(nav, ['scripts/other']);
+      const opening = ctl.route('other');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(writes(api).map((c) => c[0]), ['create', 'update'], 'the script made a moment ago, not a second one');
+      assert.equal(writes(api)[1][1], 'other');
+      release();
+      await opening;
+      ctl.destroy();
+    } },
+    { name: 'a second Save of a new script is not undone by its page, read before it', run: async () => {
+      let disk = null;
+      const reads = [];
+      const store = async (...asked) => { disk = asked.at(-1); return ok({ meta: disk.meta }); };
+      const read = () => { const { meta, source } = disk; return new Promise((r) => { reads.push(() => r(ok({ meta: { ...meta, origin: 'user' }, source, cases: [], userCases: [] }))); }); };
+      const { host, ctl } = mountCtl({}, { create: store, update: store, read });
+      await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node' }, source: '// typed\n' });
+      host.querySelector('.script-save').click();
+      await settle();
+      void ctl.route('fresh');
+      typeIn(host, 'meta:description', 'second save');
+      host.querySelector('.script-save').click();
+      await settle();
+      ctl.onChanged();
+      typeIn(host, 'meta:displayName', 'Typed after');
+      for (const answer of reads) answer();
+      await settle();
+      const shown = (name) => host.querySelector(`[data-field="${name}"]`).value;
+      assert.deepEqual([shown('meta:description'), shown('meta:displayName'), shown('script:source')], ['second save', 'Typed after', '// typed\n']);
+      assert.equal(ctl.isDirty(), true, 'what is typed since is not saved yet');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual([disk.meta.displayName, disk.meta.description, ctl.isDirty()], ['Typed after', 'second save', false]);
+      ctl.destroy();
+    } },
+    { name: 'the runtime picker, while the test cases of a new script are written', run: async () => {
+      const [late, release] = held(ok({ cases: [] }));
+      const { host, nav, ctl } = mountCtl({}, { writeCases: late });
+      await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node' }, source: '// typed\n', cases: [{ id: 'k', name: 'k', expect: {} }] });
+      host.querySelector('.script-save').click();
+      await settle();
+      typeIn(host, 'meta:description', 'typed since');
+      host.querySelector('.wz-step-pill[data-step="1"]').click();
+      await ctl.route(nav.at(-1).slice('scripts/'.length));
+      host.querySelector('.wz-continue').click();
+      await ctl.route(nav.at(-1).slice('scripts/'.length));
+      assert.equal(host.querySelector('[data-field="meta:description"]').value, 'typed since');
+      release();
+      ctl.destroy();
+    } },
+    { name: 'text typed in a new script before its page is read: the test bench is there too', run: async () => {
+      const [late, readIt] = held(() => ok({ ...nodeScript('fresh').data, source: '// typed\n' }));
+      const { host, ctl } = mountCtl({}, { projects: async () => ok({ projects: [{ key: 'p', name: 'P' }] }), create: async (d) => ok({ meta: d.meta }), read: late });
+      await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node' }, source: '// typed\n' });
+      await settle();
+      host.querySelector('.script-save').click();
+      await settle();
+      const route = ctl.route('fresh');
+      typeIn(host, 'meta:description', 'typed since');
+      readIt();
+      await route;
+      await settle();
+      assert.equal(host.querySelector('[data-field="meta:description"]').value, 'typed since');
+      assert.equal(host.querySelector('.script-test-mount').children.length, 1);
+      ctl.destroy();
+    } },
+    { name: 'a script left and opened again while one of its cases is written', run: async () => {
+      let cases = ['one', 'two'].map((id) => ({ id, name: id, inputs: {}, params: {}, expect: null }));
+      const gates = [];
+      const { host, ctl } = mountCtl({}, { read: async (key) => ok(structuredClone({ ...nodeScript(key).data, cases, userCases: [] })),
+        writeCases: async (_key, list) => { await new Promise((r) => { gates.push(r); }); cases = structuredClone(list); return ok({ cases: list }); } });
+      const rename = async (id, name) => {
+        host.querySelector(`.bench-case-row[data-case-id="${id}"] .bench-case-rename`).click();
+        const box = host.querySelector('.bench-case-rename-input');
+        box.value = name;
+        box.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await settle();
+      };
+      await ctl.route('runTests');
+      await settle();
+      await rename('one', 'New one');
+      await ctl.route('');
+      const again = ctl.route('runTests');
+      await settle();
+      gates.shift()();
+      await again;
+      await settle();
+      await rename('two', 'New two');
+      gates.shift()();
+      await settle();
+      assert.deepEqual(cases.map((c) => c.name), ['New one', 'New two']);
+      ctl.destroy();
+    } },
+    { name: 'a new script given another key after its Save', run: async () => {
+      const { host, ctl, api } = page();
+      await ctl.openDraft({ meta: { key: 'fresh', displayName: 'Fresh', runtime: 'node' }, source: '// typed\n' });
+      host.querySelector('.script-save').click();
+      await settle();
+      typeIn(host, 'meta:key', 'second');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(writes(api).map(([call, draft]) => [call, draft.meta.key]), [['create', 'fresh'], ['create', 'second']]);
+      ctl.destroy();
+    } },
+    { name: 'Back to a script deleted while another one loaded', run: async () => {
+      const { host, msgEl, ctl, release } = page({}, { remove: async () => { gone = true; return ok({ ok: true }); },
+        read: async (key) => (key === 'other' ? new Promise(() => {}) : gone ? { ok: false, status: 404, data: {} } : nodeScript(key)) });
+      let gone = false;
+      await ctl.route('runTests');
+      void ctl.route('other');
+      host.querySelector('.script-delete').click();
+      await settle();
+      await ctl.route('runTests');
+      assert.match(msgEl.textContent, /not found/);
+      assert.equal(host.querySelector('.script-save'), null);
+      release();
+      ctl.destroy();
+    } },
+    ...[['the list and back', async ({ ctl }) => { await ctl.route(''); return { ctl, again: ctl.route('runTests') }; }],
+      ['the page left and entered anew', async ({ ctl, over }) => { ctl.destroy(); const next = mountCtl({}, over); return { ...next, again: next.ctl.route('runTests') }; }],
+    ].map(([name, leave]) => ({ name: `a script opened again during its own Save: ${name}`, run: async () => {
+      let disk = nodeScript('runTests').data;
+      const [late, answerSave] = held((key, draft) => { disk = { ...disk, meta: { ...disk.meta, ...draft.meta }, source: draft.source }; return ok({ warnings: [] }); });
+      const over = { read: async () => ok(structuredClone(disk)), update: late };
+      const first = mountCtl({}, over);
+      await first.ctl.route('runTests');
+      typeIn(first.host, 'meta:description', 'saved text');
+      first.host.querySelector('.script-save').click();
+      await settle();
+      const { ctl, host = first.host, again } = await leave({ ctl: first.ctl, over });
+      await settle();
+      answerSave();
+      await again;
+      await settle();
+      assert.equal(host.querySelector('[data-field="meta:description"]').value, 'saved text');
+      assert.equal(ctl.isDirty(), false);
+      ctl.destroy();
+    } })),
+    { name: 'text typed after its own Save', run: async () => {
+      const [late, answerSave] = held(ok({ warnings: [] }));
+      const { host, ctl, release } = page({}, { update: late });
+      await ctl.route('runTests');
+      typeIn(host, 'meta:description', 'saved text');
+      host.querySelector('.script-save').click();
+      await settle();
+      typeIn(host, 'meta:description', 'typed since');
+      answerSave();
+      await settle();
+      assert.equal(host.querySelector('[data-field="meta:description"]').value, 'typed since');
+      assert.equal(ctl.isDirty(), true);
+      release();
+      ctl.destroy();
+    } },
+    { name: 'Save, while the Save of the script before is still out', run: async () => {
+      const [late, answerFirst] = held(ok({ warnings: [] }));
+      const sent = [];
+      const { host, ctl, release } = page({}, { update: async (key) => { sent.push(key); return key === 'runTests' ? late() : ok({ warnings: [] }); } });
+      await ctl.route('runTests');
+      host.querySelector('.script-save').click();
+      host.querySelector('.script-save').click();
+      release();
+      await ctl.route('other');
+      host.querySelector('.script-save').click();
+      await settle();
+      assert.deepEqual(sent, ['runTests', 'other'], 'each once');
+      answerFirst();
+      await settle();
+      ctl.destroy();
+    } },
+    ...[[ok({ warnings: [] }), 'ok', /^Saved/, /runTests/], [{ ok: false, status: 500, data: { error: 'disk full' } }, 'err', /runTests.*was not saved/, /disk full/]]
+      .map(([answer, tone, title, rest]) => ({ name: `Save answered (${tone}) after the other script came`, run: async () => {
+        const toasts = [];
+        const [late, answerSave] = held(answer);
+        const { host, ctl, release } = page({ notify: (t) => toasts.push(t) }, { update: late });
+        await ctl.route('runTests');
+        typeIn(host, 'meta:description', 'typed here');
+        host.querySelector('.script-save').click();
+        release();
+        await ctl.route('other');
+        answerSave();
+        await settle();
+        assert.equal(toasts.length, 1);
+        assert.equal(toasts[0].tone, tone);
+        const said = `${toasts[0].title} ${toasts[0].detail || ''}`;
+        assert.match(said, title);
+        assert.match(said, rest);
+        assert.equal(host.querySelector('[data-field="script:source"]').value, '// other\n');
+        assert.equal(ctl.isDirty(), false);
+        ctl.destroy();
+      } })),
+    { name: 'Load example, agreed to after the other script came', run: async () => {
+      const [agree, answer] = held(true);
+      const { host, ctl, release } = page({ confirm: agree });
+      await ctl.route('runTests');
+      typeIn(host, 'meta:description', 'typed here');
+      host.querySelector('.wz-example').click();
+      await settle();
+      release();
+      await ctl.route('other');
+      answer();
+      await settle();
+      assert.equal(host.querySelector('[data-field="script:source"]').value, '// other\n');
+      ctl.destroy();
+    } },
+  ]);
+});
+
+test('the controller: a Delete answered while its own script still shows, painted anew meanwhile, leaves for the list', async () => {
+  const [late, release] = held(ok({ ok: true }));
+  const { host, nav, ctl } = mountCtl({}, { remove: late });
+  await ctl.route('runTests');
+  host.querySelector('.script-delete').click();
+  await tick(); await tick();
+  host.querySelector('.wz-step-pill[data-step="1"]').click();   // the runtime picker takes the page's place
+  await tick();
+  assert.equal(host.querySelector('.script-delete'), null);
+  release();
+  await tick(); await tick(); await tick();
+  assert.deepEqual(nav, ['scripts']);
+});
+
+test('the controller: once destroyed, a route or a draft still on its way paints nothing', async () => {
+  const [runtimes, release] = held(ok(RUNTIMES));
+  const { host, ctl } = mountCtl({}, { runtimes });
+  const opening = ctl.openDraft({ meta: { key: 'late', displayName: 'Late', runtime: 'node' }, source: '' });
+  ctl.destroy();
+  host.textContent = 'the next page';
+  release();
+  await opening;
+  await ctl.route('');
+  assert.equal(host.textContent, 'the next page');
 });
 
 test('the controller: a failed list says why and paints an empty pane', async () => {

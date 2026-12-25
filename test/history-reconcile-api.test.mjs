@@ -3,12 +3,14 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { app, runs } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { writeStoreMeta } from '../src/core/artifacts.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome;
 const KEY = 'beta-00000002';

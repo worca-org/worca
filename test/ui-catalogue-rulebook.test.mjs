@@ -184,6 +184,7 @@ test('dialogs: footer actions are 32px .btn, cards keep the shared 24px padding'
   assert.match(rules('.save-dialog .sd-body').join(';'), /(?:^|;)padding:24px;/);
   assert.doesNotMatch(CSS, /#confirm-ok\.danger\{/);
   assert.match(rules('.confirm-message').join(';'), /font-size:var\(--fs-body\)/);
+  assert.match(rules('.confirm-message').join(';'), /overflow-wrap:anywhere/, 'a long path in it does not run out of the dialog');
   assert.doesNotMatch(rules('.confirm-field .input').join(';'), /padding/);
 });
 

@@ -12,7 +12,6 @@
 // such as "Authorization: Bearer …". A URL with a secret in its query, path or login keeps only its origin and path,
 // with urlSecret set. The transport is one of a fixed list (TRANSPORTS); any other text becomes "unsupported", so a
 // file cannot put words into it. Free text (description, instructions, trust …) is never read.
-import { realpathSync } from 'node:fs';
 import { stat as fsStat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -22,6 +21,7 @@ import { SECRET_NAME_RE, QUERY_SECRET_RE, hasTokenShape } from '../mcp-secrets.m
 import { looksLikeSecret } from '../policy/registry.mjs';
 import { detectDeployment } from '../deployment.mjs';
 import { readRegularText } from '../regular-file.mjs';
+import { spellingsOf } from '../fs-scope.mjs';
 
 export const DISCOVER_TOOLS = Object.freeze({
   'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor', vscode: 'VS Code', codex: 'Codex', gemini: 'Antigravity (AGY)',
@@ -274,15 +274,13 @@ async function readSource(src, fs) {
 }
 
 /** ~/.claude.json: the user-scope map, and each pinned project's local-scope map (projects[<abs path>]). The
- *  project row is looked up by the resolved path, then by its real path: the same rule as run-context.mjs's private
+ *  project row is looked up by every spelling of its path: the same rule as run-context.mjs's private
  *  claudeJsonProject, which the run path uses on its own already-parsed document. */
 function claudeJsonGroups(doc, projects) {
   const out = [{ scope: 'user', map: isObj(doc) ? doc.mcpServers : undefined }];
   const rows = isObj(doc) && isObj(doc.projects) ? doc.projects : {};
-  const real = (p) => { try { return realpathSync(p); } catch { return null; } };
   for (const p of projects) {
-    const keys = [resolve(p.path), real(p.path)].filter(Boolean);
-    const key = keys.find((k) => Object.hasOwn(rows, k));
+    const key = spellingsOf(p.path).find((k) => Object.hasOwn(rows, k));
     const row = key ? rows[key] : null;
     if (isObj(row) && row.mcpServers !== undefined) out.push({ scope: 'local', project: p.key, map: row.mcpServers });
   }

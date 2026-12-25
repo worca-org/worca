@@ -448,3 +448,12 @@ export function renderSkillSheetBody(doc, ctx, x, got) {
   body.appendChild(file);
   return body;
 }
+
+/** The controls a repaint hands the focus back to, and the name it finds each one by. */
+export const FOCUSABLE_KEYED = '[data-field], [data-toggle], [data-skill-toggle], [data-skill-md], [data-test], [data-cx-search], [data-cx-chip], [data-cx-source], #cx-set-find, [data-focus-key]';
+export function keyOf(el) {
+  const d = el.dataset;
+  return d.field ? `f|${d.server}|${d.field}` : d.toggle ? `t|${d.toggle}` : d.skillToggle ? `s|${d.skillToggle}` : d.skillMd ? `m|${d.skillMd}`
+    : d.test ? `b|${d.test}` : d.cxSearch != null ? `q|${d.cxSearch}` : d.cxChip ? `c|${d.cxChip}` : d.cxSource != null ? 'o|' : el.id === 'cx-set-find' ? 'rq'
+      : d.focusKey ? `k|${d.focusKey}` : null;
+}

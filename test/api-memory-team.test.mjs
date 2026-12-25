@@ -374,14 +374,14 @@ test('1b refusals: 400 for a bad body, 502 when a share cannot fetch first, 409 
   const stale = await call('POST', `${base}/resolve`, { name: 'lint', action: 'share', hash: lint.hash, teamHash: lint.team.hash });
   assert.deepEqual([stale.status, stale.json.code, stale.json.names], [409, 'STALE', ['lint']]);
   // B23, like every memory write: while a defragment run is live on the scope, the routes that rewrite notes wait for it.
-  mod.runs.set('fake-defrag', { id: 'fake-defrag', orch: { memoryScope: 'project', pause: () => ({}) }, projectDir: seedp.path, kind: 'run', status: 'running', events: [], pendingQuestion: null });
+  mod._testing.ctx.runs.set('fake-defrag', { id: 'fake-defrag', orch: { memoryScope: 'project', pause: () => ({}) }, projectDir: seedp.path, kind: 'run', status: 'running', events: [], pendingQuestion: null });
   try {
     for (const [p, body] of [[`${base}/seed`, { decisions: [{ name: 'lint', action: 'skip', hash: lint.hash, teamHash: lint.team.hash }] }],
       [`${base}/resolve`, { name: 'lint', action: 'take-team', hash: lint.hash, teamHash: lint.team.hash }], [`${base}/seed/undo`]]) {
       const locked = await call('POST', p, body);
       assert.deepEqual([locked.status, locked.json.runId], [409, 'fake-defrag'], p);
     }
-  } finally { mod.runs.delete('fake-defrag'); }
+  } finally { mod._testing.ctx.runs.delete('fake-defrag'); }
   // Every route that pushes notes off the machine or rewrites them answers only pages served by this Worca (E8).
   // Also the seed preview (it fetches and follows: m7) and, opted in, a History restore (it pushes to the team: m2).
   const guarded = [['POST', `${base}/sync`], ['DELETE', `${base}/notes/nope`], ['GET', `${base}/seed`], ['POST', `${base}/seed`], ['POST', `${base}/resolve`],

@@ -2,19 +2,20 @@
 // The command without a subcommand: `worca "<task>"`, `--prompt`, `--file`, `--install`. It parses the run's flags,
 // refuses what cannot start before anything exists, and runs the pipeline in this terminal or writes a schedule.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { selectExecEnv } from '../core/exec-env/index.mjs';
 import { gitState } from '../core/git-available.mjs';
 import { isMockEnv } from '../core/model-env.mjs';
-import { effectiveWorkMode, workModeForStart } from '../core/project-kind.mjs';
+import { workModeForStart } from '../core/project-kind.mjs';
+import { isDir } from '../core/project-registry.mjs';
 import { enclosingRepoOf, getProjectByPath, nestedInRepoMessage } from '../core/projects.mjs';
 import { resolveRunEngine, resolveRunExecEnv } from '../core/settings-cascade.mjs';
 import { isNoProjectWorkDir, projectKey } from '../core/store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { normaliseTags } from '../shared/run-tags.mjs';
+import { AUTO_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 import { HELP, SUBCOMMANDS } from './commands.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
 import { SCHEDULE_VALUE_FLAGS, wantsSchedule, readScheduleFlags, createFromFlags, waitAndRun, resolveAfterId, assertExtrasReadable } from './schedule.mjs';
@@ -218,15 +219,15 @@ function runInstall(targetDir, passthrough) {
   });
 }
 
-/** P1 (CONTRACT §2, U3, L4, A-m5, R6): a headless run's work mode, decided as the server decides it. A registered
- *  project whose effective mode is Folder and whose folder is gone, or a folder over the copy limits, fails here.
+/** P1 (CONTRACT §2, U3, L4, A-m5, R6): a headless run's work mode, decided as the server decides it. A folder
+ *  that is not there, or one over the copy limits, fails here: no git and no copy can start in it, now or on a resume.
  *  `projectKey` only for a non-git mode (S52, S68). folder-copy.mjs (npm `diff`) loads lazily: a node_modules without
  *  it must not break `--version` or preflightDeps' message. */
 async function cliWorkMode(projectDir, fail) {
   const gitOn = (await gitState()).available;
   const row = getProjectByPath(projectDir);
   const workMode = workModeForStart({ projectDir }, { getProjectByPath: () => row, gitAvailable: gitOn });
-  if (row && !existsSync(projectDir) && effectiveWorkMode(row.vcs, gitOn) === 'folder') fail(`The folder is missing: ${projectDir}`);
+  if (!isDir(projectDir)) fail(`The folder is missing: ${projectDir}`);
   // #693: never a git run in a folder inside a repository it is not the top of (it would `git init` there).
   if (workMode === 'git') {
     const enc = enclosingRepoOf(projectDir, { gitOn });
@@ -429,8 +430,8 @@ export async function bareRun(argv, { out, c, fail }) {
   // Validate --workflow before spawning anything: an unknown or archived template
   // must fail with one line, not a stack trace half-way through a run.
   // `--workflow auto` is the Auto entry (spec D15); `--no-human` means nothing elsewhere.
-  if (flags.workflow === 'auto') flags.workflow = 'wf_auto';
-  if (flags.humanInLoop === false && flags.workflow !== 'wf_auto') {
+  if (flags.workflow === 'auto') flags.workflow = AUTO_WORKFLOW_ID;
+  if (flags.humanInLoop === false && !capabilitiesOf(flags.workflow).decidesTopology) {
     out(c('yellow', '--no-human only affects the Auto workflow (--workflow auto); ignored for this run.'));
   }
   let row;
@@ -456,7 +457,7 @@ export async function bareRun(argv, { out, c, fail }) {
   }
   {
     const { validateMemoryScope } = await import('../core/memory-sync.mjs');
-    const reason = validateMemoryScope({ workflowId: flags.workflow || 'wf_default', memoryScope: flags.memoryScope, isWorkspace: false });
+    const reason = validateMemoryScope({ workflowId: flags.workflow || DEFAULT_WORKFLOW_ID, memoryScope: flags.memoryScope, isWorkspace: false });
     if (reason) fail(reason);
     if (flags.noMemory && flags.memoryScope) fail('--no-memory cannot be set on a Memory defragment run');
   }

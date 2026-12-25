@@ -58,6 +58,14 @@ test('a 0644 file is tightened; 0600, missing and win32 change nothing', POSIX, 
   assert.equal(modeOf(FILE), 0o644);
 });
 
+test('a folder at the path is left as it is: with 0600 it could not be opened again', POSIX, async () => {
+  const { tightenSettingsFileMode } = await settings();
+  reset(); mkdirSync(FILE, { recursive: true }); chmodSync(FILE, 0o755);
+  assert.deepEqual(tightenSettingsFileMode(), { changed: false, reason: 'already' });
+  assert.equal(modeOf(FILE), 0o755);
+  rmSync(FILE, { recursive: true });
+});
+
 test('a leftover settings.json temp copy is tightened too', POSIX, async () => {
   const { tightenSettingsFileMode } = await settings();
   reset(); seed(0o600); seed(0o644, TMP); seed(0o644, join(DIR, 'settings.json.notes.tmp'));

@@ -9,18 +9,20 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, installFailingClientHooks, useGitSandbox } from './helpers/metrics-git.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { withEnv } from './helpers/with-env.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { writeTeamMetricsPrefs, writeTeamPolicyPrefs } from '../src/core/config.mjs';
+import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { refreshTeamLayer, teamMemoryStatus } from '../src/core/memory-team.mjs';
 import {
   fetchTeamBranch, runTeamGit, ensureBranchWorktree, pushHint, samePath, createDiscovery, MISSING_REMOTE_REF, DISCOVERY_TTL_MS, DISCOVERY_RETRY_MS,
   _testing as teamGit,
 } from '../src/core/team-branch.mjs';
 import {
-  discoverAll as discoverAllMetrics, enableTeamMetrics, resolveProjectSink, writeOutbox, flushSlug, projectMetricsStatus,
+  discoverAll as discoverAllMetrics, discoverProject, enableTeamMetrics, resolveProjectSink, writeOutbox, flushSlug, projectMetricsStatus,
   worktreePath as metricsWorktree, ensureWorktree as ensureMetricsWorktree, metricsEvents, METRICS_BRANCH, PROTECTION_HINT as METRICS_HINT, _testing as metricsTesting,
 } from '../src/core/metrics/sync.mjs';
 import { readScope, _testing as readTesting } from '../src/core/metrics/read.mjs';
@@ -131,7 +133,7 @@ test('ensureBranchWorktree: a second try after a half-made folder, a broken chec
     teamGit.setGit(async (_cwd, args) => (args[0] === 'fetch' ? fetch : args[0] === 'rev-parse' ? { ...ok, stdout: `${dir}\n` } : ok));
     teamGit.setWorktreeAdd(async (_project, at) => { tries.push(existsSync(at)); mkdirSync(at, { recursive: true }); return adds[tries.length - 1]; });
   };
-  const fails = failed('fatal: could not create the checkout\nhint: try again');
+  const fails = failed('Preparing worktree (detached HEAD 1234567)\nfatal: could not create the checkout\nhint: try again');
   let recreated = 0;
   const ensure = () => ensureBranchWorktree(dir, root, POLICY_BRANCH, { onRecreated: () => { recreated += 1; } });
 
@@ -148,6 +150,10 @@ test('ensureBranchWorktree: a second try after a half-made folder, a broken chec
   rmSync(dir, { recursive: true });
   setUp({ adds: [fails, fails] });
   await assert.rejects(ensure(), { code: 'WORKTREE_FAILED', message: 'fatal: could not create the checkout', stderr: fails.stderr });
+  const echoes = failed('fatal: unable to access https://bot:q0pw@git.example.test/x.git/');
+  rmSync(dir, { recursive: true });
+  setUp({ adds: [echoes, echoes] });
+  await assert.rejects(ensure(), (err) => !/q0pw/.test(err.message + err.stderr) && err.message === 'fatal: unable to access https://***@git.example.test/x.git/');
   setUp({ adds: [{ ...fails, replaced: true }, ok] });
   rmSync(dir, { recursive: true });
   await assert.rejects(ensure(), { code: 'WORKTREE_FAILED' });
@@ -208,6 +214,12 @@ test('a refused push of team metrics comes with the exemption advice wherever it
   assert.deepEqual([flushed.code, flushed.hint], ['PUSH_REJECTED', METRICS_HINT], 'the flush');
   assert.equal((await row('hint-sink', dir)).lastErrorHint, METRICS_HINT, 'the project');
   assert.equal((await row('hint-member', member.dir)).lastErrorHint, METRICS_HINT, 'a project that records there');
+  const chatter = 'remote: checking https://bot:q0pw@git.example.test/rules\n'.repeat(40);
+  refusePush(`${chatter}${RULES}\n${chatter}`);
+  const long = await flushSlug('hint-sink');
+  assert.deepEqual([long.stderr.includes(RULES), long.stderr.includes('q0pw')], [true, false], 'a long answer is whole, without the login the remote echoed');
+  const kept = await row('hint-sink', dir);
+  assert.deepEqual([kept.lastErrorHint, kept.lastError.includes('q0pw')], [METRICS_HINT, false], 'and so is what is kept of it');
   const page = await readScope({ kind: 'project', id: projectKey(dir) });
   assert.deepEqual(page.sync.map((s) => [s.slug, s.hint]), [['hint-sink', METRICS_HINT]], 'the page');
 
@@ -243,6 +255,38 @@ test('a refused push of a team policy comes with the advice about rights, for a 
     await assert.rejects(enableTeamPolicy(follower.dir, { mode: 'follow', delegateTo: 'rights-other', change: true }), refused, 'follows another');
     await assert.rejects(publishPolicy(dir, { ...doc, title: 'New title' }), refused, 'published');
   }
+  const stderr = 'To github.com:acme/shop.git\n ! [remote rejected] x -> y (pre-receive hook declined)';
+  const message = '! [remote rejected] x -> y (pre-receive hook declined)';
+  refusePush(stderr);
+  await assert.rejects(enableTeamPolicy(fresh.dir, { mode: 'here' }), { message, stderr }, 'the policy names the reason, not the address');
+  await assert.rejects(enableTeamMetrics(fresh.dir, { mode: 'here' }), { message, stderr }, 'and so do the metrics');
+});
+
+test('an origin that holds a token and is refused: git\'s words are kept and shown without the token', { skip }, async () => {
+  const { dir } = await project('token-origin');
+  const key = projectKey(dir);
+  await enableTeamMetrics(dir, { mode: 'here' });
+  writeProjectSettings({ projectDir: dir }, { 'memory.team': true });
+  await writeOutbox('token-origin', makeRecord({ id: 'token0001', project: 'token-origin', actor: 'ada@example.com' }));
+  // What git 2.54 prints for https://t0ken@git.example.com/… once the host answers 401.
+  const refused = failed('fatal: could not read Password for \'https://t0ken@git.example.com\': terminal prompts disabled\n');
+  answerGit((args) => (['ls-remote', 'fetch', 'push'].includes(args[0]) ? refused : null));
+  const WANT = 'fatal: could not read Password for \'https://***@git.example.com\': terminal prompts disabled';
+
+  assert.equal((await discoverPolicy(dir, { force: true })).lastDiscoveryError, WANT, 'team policy');
+  assert.equal((await discoverProject(dir, { force: true })).lastDiscoveryError, WANT, 'team metrics');
+  assert.equal((await readScope({ kind: 'project', id: key }, { refresh: true })).fetchError, WANT, 'the metrics page');
+  assert.equal((await flushSlug('token-origin')).stderr, WANT, 'a flush');
+  assert.equal((await projectMetricsStatus({ key, name: 'token-origin', path: dir, exists: true })).lastError, WANT, 'the flush, as it is kept');
+  assert.equal((await refreshTeamLayer(key, { maxAgeMs: 0 })).error, WANT, 'team memory');
+  assert.equal((await teamMemoryStatus(key)).remote.lastFetchError, WANT, 'team memory, as it is kept');
+
+  // A partial clone asks origin again for the files of a checkout, and may be refused only there.
+  teamGit.reset();
+  teamGit.setWorktreeAdd(async () => refused);
+  rmSync(metricsWorktree('token-origin'), { recursive: true, force: true });
+  const checkout = await flushSlug('token-origin');
+  assert.deepEqual([checkout.code, checkout.stderr], ['WORKTREE_FAILED', WANT], 'the checkout');
 });
 
 // ── the cached answer ────────────────────────────────────────────────────────────────────────────
@@ -376,5 +420,8 @@ test('samePath: one project, however its folder is spelled', { skip }, async () 
   assert.equal(samePath(dir, `${dir}/.`), true);
   assert.equal(samePath(dir, linked), true, 'a worktree of the project');
   assert.equal(samePath(dir, root), false);
+  const { disk, typed } = respelledTmpDir('worca-same-typed-');   // two repositories in it; `typed` is empty where letter case counts
+  for (const name of ['Shop', 'Shop 2']) git(root, 'init', '-q', join(disk, name));
+  for (const { how, path } of typed) assert.deepEqual(['Shop', 'Shop 2'].map((name) => samePath(join(disk, 'Shop'), join(path, name))), [true, false], how);
   for (const [a, b] of [[dir, null], ['', dir], [undefined, undefined], [null, null]]) assert.equal(samePath(a, b), false);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile, appendFile } from 'node:fs/promises';
+import { rm, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   DIRECTIONS_FILE, DIRECTION_MAX_CHARS, appendDirection, appendConsumption, appendDelivery, readDirections, pendingDirections,

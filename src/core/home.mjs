@@ -78,7 +78,8 @@ export function refuseRealHomeWrite(file) {
 /** The configured root base, or '' when unset/blank or the settings file cannot be read. Synchronous, never throws. */
 export function getWorcaRoot() {
   try {
-    const root = JSON.parse(readFileSync(settingsFile(), 'utf8'))?.root;
+    // A byte-order mark in front is skipped, as every other reader of the file does (json-file.mjs, not imported: above).
+    const root = JSON.parse(readFileSync(settingsFile(), 'utf8').replace(/^\uFEFF/, ''))?.root;
     return typeof root === 'string' && root.trim() ? root : '';
   } catch {
     return '';

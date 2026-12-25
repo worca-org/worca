@@ -12,7 +12,7 @@ import { join, relative, sep } from 'node:path';
 import { PLUGIN_MANIFEST, materializeSkillMount } from '../src/core/skills-registry/mount.mjs';
 import { skillsDir } from '../src/core/skills-registry/library.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform !== 'win32';
 const dirs = [];
@@ -109,6 +109,20 @@ test('materializeSkillMount: under a setgid shared folder every mount folder kee
   materializeSkillMount({ base, result: resultOf([mountRow('general', 'general', 'graphify', graph)]) });
   for (const rel of ['.', ...tree(base).filter((p) => p.endsWith('/'))]) {
     assert.equal(statSync(join(base, rel)).mode & 0o2777, 0o2750, `${rel} keeps setgid`);
+  }
+});
+
+test('materializeSkillMount: a skill folder typed in another spelling keeps the file its own absolute link names; a link out of it is still refused', { skip: POSIX ? RESPELLED.skip : 'symlinks need privileges on Windows' }, () => {
+  const { disk, typed } = respelledTmpDir('worca-skills-mount-typed-');
+  put(join(disk, 'outside.txt'), 'secret');
+  const good = skill(disk, 'good', { 'data/real.txt': ['real'] }); const bad = skill(disk, 'bad');
+  for (const { how, path } of typed) for (const [folder, said] of [[path, disk], [disk, path]]) {
+    symlinkSync(join(said, 'good', 'data', 'real.txt'), join(good, 'alias.txt')); symlinkSync(join(said, 'outside.txt'), join(bad, 'leak.txt'));
+    const base = join(tmp(), 'skills');
+    const r = materializeSkillMount({ base, result: resultOf(['good', 'bad'].map((n) => mountRow('billing', 'billing', n, join(folder, n)))) });
+    assert.deepEqual([r.plugins.map((p) => p.skills), r.failed.map((f) => f.name)], [[['good']], ['bad']], how);
+    assert.equal(readFileSync(join(base, 'billing', 'skills', 'good', 'alias.txt'), 'utf8'), 'real', how);
+    rmSync(join(good, 'alias.txt')); rmSync(join(bad, 'leak.txt'));
   }
 });
 

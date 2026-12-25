@@ -26,6 +26,7 @@ const { assertSlotModels } = await import('../src/core/config.mjs');
 const { savedLoginRefusal } = await import('../src/core/proxy-credentials.mjs');
 const { INTERNAL_KEY, userLine } = await import('../src/core/settings-errors.mjs');
 const { SAVED_TEXT, SAVED_OFF_TEXT, PORT_PENDING_TEXT } = await import('../src/shared/network-proxy-text.mjs');
+const flagsMod = await import('../src/core/flags.mjs');
 
 const settingsPath = () => join(HOME, '.worca-cc', 'settings.json');
 const seed = (obj) => { mkdirSync(join(HOME, '.worca-cc'), { recursive: true }); writeFileSync(settingsPath(), JSON.stringify(obj, null, 2) + '\n'); };
@@ -917,6 +918,22 @@ test('POST /api/setup/apply: 400 names the field and writes nothing', async () =
   await settled((await ok.json()).id);
 });
 
+test('POST /api/setup/apply over a settings file that cannot be read: 409 with the reason, nothing written', async () => {
+  const before = fileNow();
+  writeFileSync(settingsPath(), '{"theme":"dark",}');
+  try {
+    const res = await post({ work: { uiLevel: 'simple' } });
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.equal(body.code, 'JSON_UNREADABLE');
+    assert.match(body.error, /settings\.json is not valid JSON/);
+    let asked = false;
+    await assert.rejects(planSetupApply({ network: { networkProxy: { upstream: 'proxy.acme.example:8080' } } }, { checkProxy: async () => { asked = true; return {}; } }), { code: 'JSON_UNREADABLE' });
+    assert.equal(asked, false, 'refused before a proxy is tried or a key is put in the vault');
+    assert.equal(fileNow(), '{"theme":"dark",}');
+  } finally { if (before === null) rmSync(settingsPath()); else writeFileSync(settingsPath(), before); }
+});
+
 test('POST /api/setup/apply: 409 while one runs, 415 for a non-JSON body', async () => {
   let release;
   const started = new Promise((go) => {
@@ -1059,7 +1076,6 @@ test('the vault turned off: detection offers nothing and the move step says wher
 });
 
 // ── flags group: the setup guide's "Smart run names" switch ──
-const flagsMod = await import('../src/core/flags.mjs');
 async function withFlagsEnv(value, fn) {
   const prev = process.env.WORCA_FLAGS;
   if (value === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = value;

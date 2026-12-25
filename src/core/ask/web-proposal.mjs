@@ -4,8 +4,8 @@
 // yet; the user answers "for this chat", "always" or declines (docs/guardrails.md "Web access").
 // Pure: the allowed list and the team cap are injected, so the MCP child validates for the model's
 // self-correction and the parent turn re-validates authoritatively and mints the card — the
-// clone-proposal.mjs split. Nothing here allows anything: the cards route does
-// (ui/routes/chat/thread-cards.mjs), behind the user's click.
+// clone-proposal.mjs split. Nothing here allows anything: the card's Apply does
+// (ui/server/card-kinds.mjs), behind the user's click.
 import { checkWebUrl } from './web-fetch.mjs';
 import { ANY_HOST, hostAllowed } from '../web-allowlist.mjs';
 import { clip, eventText, cardEventPrompt } from './card-event-text.mjs';

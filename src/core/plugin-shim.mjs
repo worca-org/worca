@@ -17,6 +17,8 @@
 // per-op responses so smoke/tests run offline with zero plugins installed.
 
 import { redactAskText } from './ask/redact.mjs';
+import { crashLine, crashWords } from '../shared/error-text.mjs';
+import { clipMiddle } from './run-text.mjs';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -268,6 +270,16 @@ function completeFrame(stdout) {
   }
 }
 
+/** What a dead child said, masked, in about 400 characters: all of it, else its crash, else both ends of it, behind the line
+ *  that names the error when that stood between them. */
+function saidShort(said) {
+  if (said.length <= 400) return said;
+  const crash = crashWords(said);
+  if (crash) return clipMiddle(crash, 400);
+  const [ends, why] = [clipMiddle(said, 400), clipMiddle(crashLine(said), 200)];
+  return ends.includes(why) ? ends : `${why} (${clipMiddle(said, 200)})`;
+}
+
 /**
  * Run ONE connector op in an ephemeral child. Resolves with the op result;
  * rejects with PluginOpError. `logger(level, msg)` is optional — connector
@@ -365,8 +377,9 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
             + `(exit ${code ?? signal})${line ? `: ${redactAskText(line.trim()).slice(0, 160)}` : ''}; its answer is kept`);
           return settle(resolveFrame, answered);
         }
+        const said = redactAskText(stderr);
         return settle(rejectFrame, new PluginOpError('protocol',
-          `plugin "${plugin}" op "${op}": child exited ${code ?? signal}${stderr ? `: ${redactAskText(stderr).slice(0, 400)}` : ''}`));
+          `plugin "${plugin}" op "${op}": child exited ${code ?? signal}${said ? `: ${saidShort(said)}` : ''}`));
       }
       if (answered) return settle(resolveFrame, answered);
       settle(rejectFrame, new PluginOpError('protocol',
@@ -383,7 +396,12 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     throw new PluginOpError(frame.error?.kind || 'plugin', frame.error?.message || `plugin "${plugin}" op "${op}" failed`);
   }
   if (frame.stateDelta && typeof frame.stateDelta === 'object' && Object.keys(frame.stateDelta).length) {
-    writePluginState(plugin, frame.stateDelta, prof); // host-side persist; child never touches the store
+    // Host-side persist; child never touches the store. The op has happened: a state file that cannot be read, and is
+    // left alone, costs the connector this change, never the caller its answer.
+    try { writePluginState(plugin, frame.stateDelta, prof); } catch (err) {
+      if (err?.code !== 'JSON_UNREADABLE') throw err;
+      log('error', `state not saved: ${err.message}`);
+    }
   }
   return frame.result;
 }

@@ -20,9 +20,11 @@ import process from 'node:process';
 
 import { worcaHome, listProjects } from '../core/projects.mjs';
 import { gitAvailable } from '../core/git-available.mjs';
+import { readJsonToChange, rewriteJson } from '../core/json-store.mjs';
 import { readSettings } from '../core/settings.mjs';
 import { readProxyLogin } from '../core/proxy-credentials.mjs';
 import { resolveUpstream, upstreamLabel } from '../core/upstream-proxy.mjs';
+import { splitInline } from './args.mjs';
 import { readLoginInput } from './proxy.mjs';
 import { HARDENED_OVERLAYS, HARDENED_HELP, selectBox, hardenedBefore, hardenedUp, hardenedStatus, runningProject, hardenedProjectName } from './container-hardened.mjs';
 import { boxImageForCompose, readBoxImageRecord } from '../core/exec-env/box-image.mjs';
@@ -116,7 +118,9 @@ export function detectRuntime(exec, want) {
 
 function parse(argv) {
   const o = { verb: argv[0] || 'help', dir: null, runtime: null, projects: null, with: null, tag: null, project: null, noProject: false, follow: false, box: null, passthrough: [], _: [] };
-  const rest = argv.slice(1);
+  // `run` without `--` hands its words to the worca CLI in the box, so a `--k=v` there is that CLI's.
+  const own = !(o.verb === 'run' && !argv.includes('--'));
+  const rest = own ? splitInline(argv.slice(1), ['--dir', '--runtime', '--projects', '--with', '--tag', '--user', ...(o.verb === 'up' ? ['--project'] : [])]) : argv.slice(1);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--') { o.passthrough = rest.slice(i + 1); break; }
@@ -131,6 +135,8 @@ function parse(argv) {
     else if (a === '--follow' || a === '-f') o.follow = true;
     else if (a === '--hardened' || a === '--plain') o.box = a.slice(2);
     else if (a === '--user') { o._.push(a, rest[++i]); }
+    // Passed over, `up --hardened=true` would start the plain box.
+    else if (own && /^--(?:hardened|plain|no-project|follow)=/.test(a)) o.valued = a.slice(0, a.indexOf('='));
     else o._.push(a);
   }
   return o;
@@ -165,12 +171,8 @@ export function seedEnv(example, { projects, tz, gitName, gitEmail }) {
   return body;
 }
 
-function readState(dir) {
-  try { return JSON.parse(readFileSync(join(dir, STATE_FILE), 'utf8')); } catch { return {}; }
-}
-function writeState(dir, state) {
-  writeFileSync(join(dir, STATE_FILE), JSON.stringify(state, null, 2) + '\n');
-}
+const readState = (dir) => readJsonToChange(join(dir, STATE_FILE));
+const writeState = (dir, state) => rewriteJson(join(dir, STATE_FILE), state);
 
 /** compose reads it by itself only when no -f is given; every call here names its files, so it is named too. */
 export const OVERRIDE_FILE = 'compose.override.yml';
@@ -380,13 +382,16 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   settings = readSettings, login = readProxyLogin, stdin = process.stdin, aliasesOf = maskAliases } = {}) {
   if (argv[0] === 'build') return (await import('./container-build.mjs')).cmdContainerBuild(argv.slice(1), { out, c, fail, exec, dir: dirOverride, env: hostEnv });
   const a = parse(argv);
+  if (a.valued) { fail(`${a.valued} takes no value`); return 2; }
   if (a.verb === 'help' || a.verb === '--help' || a.verb === '-h') { out(`${CONTAINER_HELP}${HARDENED_HELP}`.trimEnd()); return 0; }
   const dir = resolve(a.dir || dirOverride || join(worcaHome(), 'container'));
   if (a.verb === 'where') { out(dir); return 0; }
 
   const rt = detectRuntime(exec, a.runtime);
   if (rt.error) { fail(rt.error); return 1; }
-  const state = readState(dir);
+  // A damaged file read as a new dir would send every verb, `down` too, to another box than the one it names.
+  let state;
+  try { state = readState(dir); } catch (err) { fail(err.message); return 1; }
   // The hardened box (container-hardened.mjs): its own fixed overlays, remembered by `up --hardened`.
   const box = selectBox(a.box, state);
   let overlays = box === 'hardened' ? [...HARDENED_OVERLAYS] : Array.isArray(state.with) ? state.with : [];

@@ -3,6 +3,7 @@
 // `--version` prints a version and exits `versionExit`, without touching the records.
 import { writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { shq } from '../../src/core/exec-env/shell.mjs';
 
 /** The stream-json lines of one successful goose run whose reply is `text`. */
 export function gooseReplyLines(text, { costUsd = 0.0012 } = {}) {
@@ -29,7 +30,7 @@ export function fakeGoose(dir, reply, { lines: given = null, exit = 0, stderr = 
     'for(let i=0;i<a.length;i++)if(a[i]==="--with-extension"){const f=a[i+1].split(q).join("");try{w[f]=fs.readFileSync(f,"utf8")}catch{w[f]=null}}' +
     `fs.writeFileSync(${JSON.stringify(rec)},JSON.stringify({args:a,env:process.env,cwd:process.cwd(),stdin:fs.readFileSync(0,"utf8"),wrappers:w}))`;
   writeFileSync(bin, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo " 1.54.0"; exit ${versionExit}; fi\n` +
-    `node -e '${record}' -- "$@"\ncat ${JSON.stringify(out)}\n${stderr ? `echo ${JSON.stringify(stderr)} >&2\n` : ''}exit ${exit}\n`);
+    `node -e '${record}' -- "$@"\ncat ${JSON.stringify(out)}\n${stderr ? `printf '%s\\n' ${shq(stderr)} >&2\n` : ''}exit ${exit}\n`);
   chmodSync(bin, 0o755);
   const read = () => (existsSync(rec) ? JSON.parse(readFileSync(rec, 'utf8')) : null);
   return { bin, record: read, args: () => read()?.args ?? null, env: () => read()?.env ?? null };

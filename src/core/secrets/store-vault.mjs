@@ -5,7 +5,7 @@
 //
 // Lock order: a store lock first, the vault lock second (vault.mjs). The MCP store seals and releases inside its own
 // lock; the lockless stores (plugin, proxy, settings) seal before their sync read-modify-write and release after it.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { VaultError } from './refs.mjs';
@@ -244,18 +244,22 @@ export async function settleDroppedOnPrime({ home, env, now } = {}) {
 
 async function settleOnce(h, env, now) {
   try {
-    const { settingsFile } = await import('../settings.mjs');
-    const { storedRef } = await import('../proxy-credentials.mjs');
+    const { settingsToChange } = await import('../settings.mjs');
+    const { proxyLoginFile, storedRef } = await import('../proxy-credentials.mjs');
+    const { readJsonToChange } = await import('../json-store.mjs');
     const { pluginSecretRefs } = await import('../plugin-config.mjs');
     const { pluginsRoot } = await import('../plugins-lock.mjs');
     const readOr = (read, missing) => { try { return read(); } catch (err) { if (err?.code === 'ENOENT') return missing; throw err; } };
     const held = (store) => {
       if (store === 'settings') {
-        return new Set(readOr(() => settingsSecretRefs(JSON.parse(readFileSync(settingsFile(), 'utf8'))), []).map((r) => r.ref));
+        return new Set(settingsSecretRefs(settingsToChange()).map((r) => r.ref));
       }
-      if (store === 'proxy') return new Set([storedRef(h)].filter(Boolean));
+      if (store === 'proxy') {
+        readJsonToChange(proxyLoginFile(h));   // storedRef answers null for a file it cannot read
+        return new Set([storedRef(h)].filter(Boolean));
+      }
       const names = readOr(() => readdirSync(pluginsRoot(), { withFileTypes: true }), []).filter((d) => d.isDirectory());
-      return new Set(names.flatMap((d) => pluginSecretRefs(d.name).map((r) => r.ref)));
+      return new Set(names.flatMap((d) => pluginSecretRefs(d.name, { strict: true }).map((r) => r.ref)));
     };
     return await settleDroppedRefs(held, { home: h, env, ...(now ? { now } : {}) });
   } catch (err) {

@@ -9,6 +9,7 @@ import { ago } from '../branch-sync.mjs';
 import { createFlyout } from '../side-flyout.mjs';
 import { LEVEL_WORDS, readinessMenuModel, renderLevelLabel, renderReadinessChip } from '../readiness-chip.mjs';
 import { failedTitle } from '../action-errors.mjs';
+import { jumpTo } from '../shell/jump-to.mjs';
 
 // The row summary of a fresh report (the server's summaryOf, report.mjs).
 const summaryOfClient = (r) => ({ level: r.level, failingCount: r.counts.mustFix + r.counts.shouldFix, ...r.counts });
@@ -352,12 +353,13 @@ export function createReadinessMenu({ deps }) {
 
   // The project's Settings tab, scrolled to the Agent readiness card once that card has filled (fillReadinessCard).
   let readinessScrollTo = null;
+  const settingsCardOf = (key) => [...document.querySelectorAll('.readiness-settings-card')].find((c) => c.dataset.key === key);
+  const goToCard = (key) => jumpTo(() => settingsCardOf(key), { field: (c) => c, behavior: 'auto' });
   function openReadinessSettings(key) {
     closeReadinessPopovers();
     const hash = `projects/${key}/settings`;
     // Already on that tab (the header chip's popover): no hashchange will refill the card, so go to it now.
-    const card = location.hash === `#${hash}` && [...document.querySelectorAll('.readiness-settings-card')].find((c) => c.dataset.key === key);
-    if (card) { card.scrollIntoView({ block: 'start' }); card.focus({ preventScroll: true }); return; }
+    if (location.hash === `#${hash}` && settingsCardOf(key)) { goToCard(key); return; }
     readinessScrollTo = key;
     location.hash = hash;
   }
@@ -432,7 +434,7 @@ export function createReadinessMenu({ deps }) {
     }
     if (readinessScrollTo === key && card.isConnected) {
       readinessScrollTo = null;
-      requestAnimationFrame(() => { card.scrollIntoView({ block: 'start' }); card.focus({ preventScroll: true }); });
+      requestAnimationFrame(() => goToCard(key));
     }
     const own = settings && settings.own && settings.own['readiness.ignore'];
     const ignored = new Set(Array.isArray(own) ? own : []);

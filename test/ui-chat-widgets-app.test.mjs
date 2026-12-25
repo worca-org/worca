@@ -1,4 +1,4 @@
-// test/ui-chat-widgets-app.test.mjs — a chat's widgets in the real app (plan 02, 02-2a2 Δ6): app.js makes the column's
+// test/ui-chat-widgets-app.test.mjs — a chat's widgets in the real app (plan 02, 02-2a2 Δ6): chat/chat-page.mjs makes the column's
 // host and passes it to the panel as `chatWidgets`. The jsdom column tests inject their deps, so only a boot sees the
 // wiring line. ONE test() (one app.js boot per file, test/suite-guard.test.mjs); 02-2b and 02-3 add their real-app
 // checks to it (02-3: Escape closes the widgets' sheet first, Δ2; 02-4 Δ3: a row bound to a run sequence opens its
@@ -63,7 +63,7 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   await ctx.settle(6);
   assert.deepEqual([...aside.querySelectorAll(':scope > section.chat-widget')].map((s) => s.dataset.widget), ['plans', 'notes']);
 
-  // 02-2b Δ1: a bound run row reads app.js's run store (`runStore: askRunStore`) and moves on its poke, with no
+  // 02-2b Δ1: a bound run row reads the Chat page's run store (`runStore: askRunStore`) and moves on its poke, with no
   // widget request and no run request.
   const PID = 'c3d4e5f6';
   hello(ctx, [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it' })]);
@@ -97,7 +97,7 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   assert.equal(first.defaultPrevented, true);
   assert.equal(page.dataset.widgetsSheet, undefined, 'Escape closes the sheet');
   assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'and stays on the chat');
-  // One real-app row per wiring line of app.js's createChatWidgets({ … }).
+  // One real-app row per wiring line of chat/chat-page.mjs's createChatWidgets({ … }).
   const doc = ctx.window.document;
   const urls = (from) => ctx.calls.slice(from).map((c) => c.url);
   const widgetGets = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/ask/threads/${TID}/widgets` && !(c.opts && c.opts.method)).length;
@@ -267,7 +267,7 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
     assert.equal(runReads(), n + 1, `${frame.type}: the run's card reads its run again`);
   }
 
-  // Chat widgets fixes C8: a press on the card's file hands the viewer the files the card counted (app.js's `openFile`
+  // Chat widgets fixes C8: a press on the card's file hands the viewer the files the card counted (chat-page.mjs's `openFile`
   // and `chatDeps.openArtifact` pass the list on): the popup steps to the run's other file.
   const card2 = group2.firstElementChild;
   if (group2.dataset.folded === 'true') { click(ctx, card2.querySelector('h3.chat-run-title > button.chat-run-fold')); await ctx.settle(6); }

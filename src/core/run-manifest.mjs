@@ -24,8 +24,8 @@ import { writeFileAtomic } from './fs-atomic.mjs';
 import { pathInside } from './fs-scope.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
-import { copyRegularFile, readRegularBytes, readRegularText } from './regular-file.mjs';
-import { copyTreeEntry, inRealFolder, removeFolderTree, removeTreeEntry } from './real-folder.mjs';
+import { copyRegularFile, PASSES, readRegularBytes, readRegularText } from './regular-file.mjs';
+import { copyTreeEntry, inRealFolder, mayBeThere, notThere, removeFolderTree, removeTreeEntry } from './real-folder.mjs';
 import { mountFolder } from './mount-folder.mjs';
 import { firstLine } from '../shared/error-text.mjs';
 
@@ -124,7 +124,7 @@ export function _resetManifestWarnsForTests() { _manifestWarned.clear(); }
  *  record is live only while one does; P3's work_copy_failed members (a `copyDir`) are honoured the same way. */
 export function liveRetainMembers(retain) {
   const members = Array.isArray(retain?.members) ? retain.members : [];
-  return members.filter((m) => (m?.worktreeDir && existsSync(m.worktreeDir)) || (m?.copyDir && existsSync(m.copyDir)));
+  return members.filter((m) => (m?.worktreeDir && mayBeThere(m.worktreeDir)) || (m?.copyDir && mayBeThere(m.copyDir)));
 }
 
 /**
@@ -132,14 +132,17 @@ export function liveRetainMembers(retain) {
  * Shape-tolerant on purpose: Phase 1 writes a subset of the Phase 3 schema, and a
  * hand-written fixture is a legitimate input. An agent can write in its run root, so a link or a pipe planted there
  * reads as no manifest: updateRunManifest would else copy what the link points at into a file the agent can read.
+ * `strict`: throws when it cannot be read only for now (PASSES), for a caller that removes what no manifest speaks for.
  * @param {string} runRoot
+ * @param {{ strict?: boolean }} [o]
  * @returns {Promise<object|null>}
  */
-export async function readRunManifest(runRoot) {
+export async function readRunManifest(runRoot, { strict = false } = {}) {
   if (!runRoot) return null;
   try {
     return parseJsonOr(await readRegularText(runManifestPath(runRoot), { maxBytes: RUN_MANIFEST_MAX_BYTES }), null, { accept: 'record' });
-  } catch {
+  } catch (err) {
+    if (strict && PASSES.has(err?.code)) throw err;
     return null;
   }
 }
@@ -148,13 +151,18 @@ export async function readRunManifest(runRoot) {
 // steps, an MCP server reporting its state, a warning), so the changes of one run root take turns.
 const manifestQueue = createKeyedQueue();
 const inTurn = (runRoot, fn) => (runRoot ? manifestQueue.run(resolve(runRoot), fn) : Promise.resolve(false));
+/** The manifest a change starts from. undefined when it cannot be read for now: a write would drop all that it says. */
+const manifestToChange = (runRoot) => readRunManifest(runRoot, { strict: true }).catch((err) => warnDropped('run.json change', runRoot, err));
 
 /**
  * Merge `patch` into an existing manifest (or create one). Used by Phase 3's
  * assembly and by teardown when it appends warnings. Never throws.
  */
 export function updateRunManifest(runRoot, patch) {
-  return inTurn(runRoot, async () => writeRunManifest(runRoot, { ...await readRunManifest(runRoot), ...patch }));
+  return inTurn(runRoot, async () => {
+    const cur = await manifestToChange(runRoot);
+    return cur !== undefined && writeRunManifest(runRoot, { ...cur, ...patch });
+  });
 }
 
 /**
@@ -168,7 +176,9 @@ export function updateRunManifest(runRoot, patch) {
  */
 export function appendRunManifestWarnings(runRoot, lines, patch = {}) {
   return inTurn(runRoot, async () => {
-    const cur = (await readRunManifest(runRoot)) || {};
+    const read = await manifestToChange(runRoot);
+    if (read === undefined) return false;
+    const cur = read || {};
     const had = Array.isArray(cur.warnings) ? cur.warnings : [];
     const fresh = [...new Set(lines)].filter((line) => !had.includes(line));
     const next = { ...cur, ...patch, ...(fresh.length ? { warnings: [...had, ...fresh] } : {}) };
@@ -211,15 +221,16 @@ export async function rmGuarded(runRoot, { worcaHome, pipelineId } = {}) {
   }
 }
 
-/** All file paths under `p`, relative to it, never inside a directory named in `skip`. A plain file yields ['']. [] when absent. */
+/** All file paths under `p`, relative to it, never inside a directory named in `skip`. A plain file yields ['']. [] when absent.
+ *  Throws when a folder cannot be looked through. */
 async function filesUnder(p, skip = RESCUE_SKIP_DIRS) {
   let st;
-  try { st = await lstat(p); } catch { return []; }
+  try { st = await lstat(p); } catch (err) { if (notThere(err)) return []; throw err; }
   if (!st.isDirectory()) return [''];
   const out = [];
   const walk = async (rel) => {
     let entries;
-    try { entries = await readdir(join(p, rel), { withFileTypes: true }); } catch { return; }
+    try { entries = await readdir(join(p, rel), { withFileTypes: true }); } catch (err) { if (notThere(err)) return; throw err; }
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const child = rel ? join(rel, e.name) : e.name;
       if (e.isDirectory()) { if (!skip.has(e.name)) await walk(child); }
@@ -301,7 +312,7 @@ export function stripClaudeMdFence(text, pipelineId) {
 }
 
 /** The text of a regular file at `p`, a link the project keeps there followed; null when there is none. */
-const textAt = (p) => readRegularText(p, { follow: true }).catch(() => null);
+const textAt = (p) => readRegularText(p, { follow: true }).catch((err) => { if (PASSES.has(err?.code)) throw err; return null; });
 const named = (list) => `${list.slice(0, 5).map((f) => `\`${f}\``).join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''}`;
 /** What a warning says of a kept copy: where it is, or why there is none (a link an agent planted above it). */
 const keptAt = (dest, refused) => (refused ? `not kept: ${refused}` : `rescued to \`${dest || '(no pipeline dir)'}\``);
@@ -325,11 +336,12 @@ const whyNot = (err, dir) => (err?.code === 'ENOTDIR' ? `\`${dir}\` is not a rea
  *   pipelineDir the durable artifact dir; null skips the copy (warning still emitted)
  *   scope       projectKey, or 'runRoot'
  *   links       the links the project itself had on the way to its mounts (readMountLinks), from the run's branch record
+ *   unsaved     gets what could not be looked at or copied for now (PASSES): it goes with the mount unless the caller keeps that
  * run.json is agent-writable (P3-D13), so an entry may name anything: a mount is reached through mountFolder only, never
  * past the checkout, and never through a link that is not the project's own.
  * @returns {Promise<string[]>} warnings (one per rescued entry)
  */
-export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scope, pipelineId, links = null } = {}) {
+export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scope, pipelineId, links = null, unsaved = [] } = {}) {
   const warnings = [];
   if (!baseDir || !Array.isArray(entries) || !entries.length) return warnings;
   // The scope is a run.json key too: a rescue copy never lands outside <pipelineDir>/stray.
@@ -352,7 +364,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
         let refused = null;
         if (dest) {
           try { await inRealFolder(pipelineDir, dirname(dest), (d) => writeFileAtomic(d.at(basename(dest)), live + '\n')); }
-          catch (err) { refused = whyNot(err, dirname(dest)); }
+          catch (err) { refused = whyNot(err, dirname(dest)); if (PASSES.has(err?.code)) unsaved.push(e.path); }
         }
         warnings.push(
           `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable; ${keptAt(dest, refused)}; ` +
@@ -386,6 +398,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
           } catch (err) {   // one unreadable file never costs the rest
             refused ??= whyNot(err, dirname(to));
             skipped.push(rel || basename(e.path));
+            if (PASSES.has(err?.code)) unsaved.push(join(e.path, rel));
           }
         }
       }
@@ -397,7 +410,10 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
         `${none ? `the ${changed.length} changed file(s) were ${keptAt(dest, refused)}` : `rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}`}; ` +
         `apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
       );
-    } catch { /* rescue is best-effort per entry */ } finally { await folder?.close(); }
+    } catch (err) {   // best-effort per entry; a link or a file on the way holds nothing of worca's
+      if (!notThere(err)) warnings.push(`what an agent changed in the mounted \`${e.path}\` could not be looked for: ${firstLine(err)}`);
+      if (PASSES.has(err?.code)) unsaved.push(e.path);
+    } finally { await folder?.close(); }
   }
   return warnings;
 }
@@ -407,24 +423,31 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
  * to `<pipelineDir>/stray/` with a loud warning, so the guarded removal below can
  * never silently lose an agent's misplaced write. A link is kept as the link it is, never as what it points at: an
  * agent could point one at a file only Worca may read. The warning says what was not kept. Never throws.
+ * `unsaved` gets the names of what is not kept only for now (PASSES): the caller leaves the run root, and the next sweep
+ * copies them.
  * @returns {Promise<string[]>} warnings
  */
-export async function scanStrayEntries({ runRoot, pipelineDir } = {}) {
+export async function scanStrayEntries({ runRoot, pipelineDir, unsaved = [] } = {}) {
   const warnings = [];
   if (!runRoot) return warnings;
   let entries;
-  try { entries = await readdir(runRoot, { withFileTypes: true }); } catch { return warnings; }
+  try { entries = await readdir(runRoot, { withFileTypes: true }); } catch (err) {
+    if (!notThere(err)) { unsaved.push(runRoot); warnings.push(`the run root could not be looked through: ${firstLine(err)}`); }
+    return warnings;
+  }
   // P3: `work` is worca's own only at a no-project run's root; at any other (a workspace run's cwd) it is a stray.
   const noProject = entries.some((e) => e.name === 'work') && (await readRunManifest(runRoot))?.workMode === 'none';
   for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (RUN_ROOT_KNOWN_SET.has(e.name) && (e.name !== 'work' || noProject)) continue;
     const stray = pipelineDir ? join(pipelineDir, 'stray') : null;
     const left = [];
+    const errors = [];
     let refused = null;
     if (stray) {
       try {
-        await inRealFolder(runRoot, runRoot, (from) => inRealFolder(pipelineDir, stray, (to) => copyTreeEntry(from, to, e.name, left)));
-      } catch (err) { refused = whyNot(err, stray); }
+        await inRealFolder(runRoot, runRoot, (from) => inRealFolder(pipelineDir, stray, (to) => copyTreeEntry(from, to, e.name, left, { errors })));
+      } catch (err) { refused = whyNot(err, stray); errors.push(err); }
+      if (errors.some((err) => PASSES.has(err?.code))) unsaved.push(e.name);
     }
     const target = e.isSymbolicLink() ? await readlink(join(runRoot, e.name)).catch(() => null) : null;
     const kept = left.includes(e.name) ? `not kept: \`${e.name}\` could not be read`
@@ -435,6 +458,19 @@ export async function scanStrayEntries({ runRoot, pipelineDir } = {}) {
     );
   }
   return warnings;
+}
+
+/**
+ * rmGuarded for a run root that outlived its run (a kept copy, a checkout): what the end of the run could not copy out of
+ * it is copied now, and while it still cannot be, the root stays for the next sweep. `warnings`: what the scan found. The end
+ * of the run has said it already, unless a Check out made the root anew.
+ * @returns {Promise<{ok:boolean, removed:boolean, warnings:string[], reason?:string}>}
+ */
+export async function releaseRunRoot(runRoot, { worcaHome, pipelineId, pipelineDir } = {}) {
+  const unsaved = [];
+  const warnings = await scanStrayEntries({ runRoot, pipelineDir, unsaved });
+  if (unsaved.length) return { ok: false, removed: false, warnings, reason: `${runRoot} stays until the next start of Worca: ${unsaved.join(', ')} could not be copied out of it` };
+  return { ...await rmGuarded(runRoot, { worcaHome, pipelineId }), warnings };
 }
 
 /**

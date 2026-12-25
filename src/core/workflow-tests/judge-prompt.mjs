@@ -1,7 +1,7 @@
 // src/core/workflow-tests/judge-prompt.mjs — Part 4 (plans/workflow-tests-part4-plan.md D89, D90, D104): what the checking model is
 // told, how its answer is read, and where its proof is searched. Pure. The prompts are Worca's own words (D104).
 import { randomBytes } from 'node:crypto';
-import { normLoose, proofFound } from '../../shared/workflow-tests/exact-checks.mjs';
+import { proofFound } from '../../shared/workflow-tests/exact-checks.mjs';
 
 export const SUBJECT_MAX = 200_000;
 export const CONTEXT_MAX = 100_000;

@@ -1,7 +1,7 @@
 // src/shared/away-mode/describe.mjs — the ONE source of Away mode's plain-English text: the Settings
 // card summary, the project card, the run page pill, the New-run hint, Ask Worca and its card.
 // Pure; `now` is passed in. Copy: plans/away-mode-wording.md §3.1 A, §3.2, §3.3, §3.4.
-import { inWindow, nightState, decideDelayMs, parseWindow, windowStartMs } from './activation.mjs';
+import { nightState, decideDelayMs, parseWindow, windowStartMs } from './activation.mjs';
 import { kindLabel, pillText } from './labels.mjs';
 import { andList } from '../text.mjs';
 

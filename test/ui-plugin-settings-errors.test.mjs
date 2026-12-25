@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
-import { discardPrompt, pressEscape } from './helpers/popups.mjs';
+import { discardChanges, discardPrompt, openTypedForm, pressEscape } from './helpers/popups.mjs';
 import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
@@ -197,6 +197,63 @@ test('Save or Connect pressed while the settings are being saved does nothing: e
   assert.deepEqual([...doc.querySelectorAll('#toasts .toast .tt')].map((t) => t.textContent), ['Settings saved.']);
 });
 
+test('plugin settings and their own Save: opened again meanwhile they show what was saved; text typed since the press keeps the dialog open', async () => {
+  let url = 'https://old.example';
+  let land;
+  const { window } = await boot({
+    '/api/plugins/jira/config': (u, opts) => {
+      if ((opts.method || 'GET') !== 'PUT') return json({ sources: [{ id: 'jira', schema: [{ key: 'url', type: 'text', label: 'URL' }], values: { url } }], channels: [] });
+      return new Promise((r) => { land = () => { url = JSON.parse(opts.body).values.url; r(); }; }).then(() => json({ ok: true }));
+    },
+  });
+  const doc = window.document;
+  const ticks = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  const field = () => doc.querySelector('#plugin-modal-body input[data-key="url"]');
+  const typeUrl = (value) => { field().value = value; field().dispatchEvent(new window.Event('input', { bubbles: true })); };
+  openSettings(doc, 'jira');
+  await waitFor(() => modalOpen(doc, 'plugin-modal') && field(), 'the settings modal');
+  typeUrl('https://new.example');
+  actionBtn(doc, 'Save').click();
+  await ticks();
+  actionBtn(doc, 'Cancel').click();
+  openSettings(doc, 'jira');
+  await ticks();
+  land();
+  await waitFor(() => modalOpen(doc, 'plugin-modal'), 'the settings modal, again');
+  assert.equal(field().value, 'https://new.example');
+
+  typeUrl('https://third.example');
+  actionBtn(doc, 'Save').click();
+  await ticks();
+  typeUrl('https://typed-since.example');
+  land();
+  await ticks();
+  assert.deepEqual([url, modalOpen(doc, 'plugin-modal'), field().value], ['https://third.example', true, 'https://typed-since.example']);
+  assert.match(doc.querySelector('.pl-settings-err').textContent, /^Saved, without what you changed meanwhile/);
+  actionBtn(doc, 'Save').click();
+  await ticks();
+  land();
+  await ticks();
+  assert.deepEqual([url, modalOpen(doc, 'plugin-modal')], ['https://typed-since.example', false]);
+});
+
+test('a refused Save of untouched plugin settings leaves nothing to discard: another profile opens without a question', async () => {
+  const reads = [];
+  const { window } = await boot({
+    '/api/plugins/jira/config': (u, opts) => ((opts.method || 'GET') === 'PUT' ? json({ error: 'disk full' }, 500)
+      : reads.push(u) && json({ sources: [{ id: 'jira', multiProfile: true, profile: 'a', profiles: ['a', 'b'], schema: [{ key: 'url', type: 'text', label: 'URL' }], values: { url: 'https://old.example' } }], channels: [] })),
+  });
+  const doc = window.document;
+  openSettings(doc, 'jira');
+  await waitFor(() => modalOpen(doc, 'plugin-modal') && doc.querySelector('.pl-profile-sel'), 'the settings modal');
+  actionBtn(doc, 'Save').click();
+  await waitFor(() => /disk full/.test(doc.querySelector('.pl-settings-err').textContent), 'the refusal');
+  const sel = doc.querySelector('.pl-profile-sel');
+  sel.value = 'b';
+  sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => /profile=b/.test(reads.at(-1)), 'the other profile, asked for at once');
+});
+
 // The dialog is gone, so its error line is too: what a Save or a Connect did after that is a toast.
 test('a Save or Connect whose dialog was closed says what became of it: saved in part, refused, or saved', async () => {
   const src = (id) => ({ id, schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} });
@@ -245,23 +302,85 @@ test('a Save or Connect whose dialog was closed says what became of it: saved in
   }
 });
 
-test('an edit made while Connect waits for a sign-in is asked about, not dropped', async () => {
+test('an edit Connect saved is not asked about; one made while the write is out, or while it waits for a sign-in, is', async () => {
+  let gate = Promise.resolve();             // a write is answered once it opens
+  let puts = 0;
+  let refused = false;
   const { window } = await boot({
-    '/api/plugins/jira/config': (u, opts) => ((opts.method || 'GET') === 'PUT' ? json({ ok: true })
-      : json({ sources: [{ id: 'jira', schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} }], channels: [] })),
+    '/api/plugins/jira/config': (u, opts) => ((opts.method || 'GET') === 'PUT' ? (puts += 1, gate.then(() => (refused ? json({ error: 'no such site' }, 400) : json({ ok: true }))))
+      : json({ sources: [{ id: 'jira', multiProfile: true, profile: 'work', profiles: [{ id: 'work', label: 'Work' }, { id: 'home', label: 'Home' }],
+        schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} }], channels: [] })),
     '/api/sources/call': () => json({ ok: true, result: { ok: false, pending: true, message: 'Finish the sign-in in your browser' } }),
   });
   const doc = window.document;
-  openSettings(doc, 'jira');
-  await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Connect'), 'the settings modal');
+  const profileAsks = async (why) => {
+    const profile = doc.querySelector('.pl-profile-sel');
+    profile.value = 'home';
+    profile.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => modalOpen(doc, 'confirm-modal'), why);
+    doc.getElementById('confirm-cancel').click();
+  };
+  const typeUrl = (value) => {
+    const input = doc.querySelector('#plugin-modal-body input[data-key="url"]');
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  const signingIn = () => waitFor(() => /Finish the sign-in/.test(doc.querySelector('.pl-connect-slot').textContent), 'the sign-in line');
+  const open = async () => {
+    openSettings(doc, 'jira');
+    await waitFor(() => modalOpen(doc, 'plugin-modal') && actionBtn(doc, 'Connect'), 'the settings modal');
+  };
+  const asked = async () => {
+    pressEscape(window);
+    const prompt = !!discardPrompt(doc);
+    if (prompt) discardChanges(doc);
+    await waitFor(() => !modalOpen(doc, 'plugin-modal'), 'the modal to close');
+    return prompt;
+  };
+  await open();
   actionBtn(doc, 'Connect').click();
-  await waitFor(() => /Finish the sign-in/.test(doc.querySelector('.pl-connect-slot').textContent), 'the sign-in line');
-  const input = doc.querySelector('#plugin-modal-body input[data-key="url"]');
-  input.value = 'https://late.example';
-  input.dispatchEvent(new window.Event('input', { bubbles: true }));
-  pressEscape(window);
-  assert.ok(discardPrompt(doc), 'nothing is being written: the edit is the person\'s to give up');
-  assert.equal(modalOpen(doc, 'plugin-modal'), true);
+  await signingIn();
+  typeUrl('https://late.example');
+  assert.equal(await asked(), true, 'nothing is being written: the edit is the person\'s to give up');
+
+  await open();
+  typeUrl('https://saved.example');
+  actionBtn(doc, 'Connect').click();
+  await signingIn();
+  assert.equal(await asked(), false, 'Connect saved it: nothing is left to lose');
+
+  await open();
+  typeUrl('https://saved.example');
+  let release;
+  gate = new Promise((r) => { release = r; });
+  const before = puts;
+  actionBtn(doc, 'Connect').click();
+  await waitFor(() => puts > before, 'the write to go out');
+  await profileAsks('another profile to ask while the write is out');
+  typeUrl('');
+  release();
+  await signingIn();
+  assert.equal(await asked(), true, 'changed while the write was out, back to what it was before: not saved');
+
+  await open();
+  typeUrl('https://saved.example');
+  gate = new Promise((r) => { release = r; });
+  const sent = puts;
+  actionBtn(doc, 'Save').click();
+  await waitFor(() => puts > sent, 'the write to go out');
+  typeUrl('https://during.example');
+  release();
+  await waitFor(() => /without what you changed meanwhile/.test(doc.querySelector('#plugin-modal-body .pl-settings-err').textContent), 'Save to say what it left out');
+  actionBtn(doc, 'Save').click();
+  await waitFor(() => !modalOpen(doc, 'plugin-modal'), 'the second Save to close the modal');
+
+  await open();
+  typeUrl('https://refused.example');
+  refused = true;
+  actionBtn(doc, 'Save').click();
+  await waitFor(() => { const e = doc.querySelector('#plugin-modal-body .pl-settings-err'); return e && !e.hidden && e.textContent; }, 'the refusal');
+  await profileAsks('another profile to ask too');
+  assert.equal(await asked(), true, 'refused: still not saved');
 });
 
 test('Connect of a closed dialog stops asking; a check that got no answer says to try again', async () => {
@@ -424,4 +543,21 @@ test('a rejected profile Remove is reported inside the Settings modal', async ()
     'the in-modal error line carries hint+err so it picks up the error colour');
   assert.ok(modalOpen(doc, 'plugin-modal'));
   assert.equal(doc.getElementById('plugins-msg').textContent, '', 'nothing posted behind the modal');
+});
+
+test('plugin settings read while the person typed in a dialog opened since do not open over it', async () => {
+  let release;
+  const { window } = await boot({ '/api/plugins/jira/config': () => new Promise((r) => { release = () => r({ ok: true, status: 200,
+    json: async () => ({ sources: [{ id: 'jira', schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} }], channels: [] }) }); }) });
+  const doc = window.document;
+  openSettings(doc, 'jira');
+  await waitFor(() => release, 'the settings read');
+  const form = openTypedForm(doc);
+  release();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(modalOpen(doc, 'plugin-modal'), false);
+  form.close();
+  openSettings(doc, 'jira');
+  release();
+  await waitFor(() => modalOpen(doc, 'plugin-modal'), 'the settings, with nothing in the way');
 });

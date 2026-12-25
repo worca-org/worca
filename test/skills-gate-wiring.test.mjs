@@ -11,13 +11,12 @@
 // test that fails when that happens.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectRequiredSkills, validateSkills } from '../src/core/skills.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
-import { projectKey } from '../src/core/store.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';

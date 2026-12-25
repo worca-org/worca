@@ -414,6 +414,64 @@ test('a folder picked while a clone runs opens on Folder and can be added; the c
   assert.deepEqual(lastToast(doc), { tone: 'ok', title: 'Cloned and added “api”.', detail: '', action: '' });
 });
 
+test('a clone that ends while another tab shows: Escape asks after a failure, whose URL waits for another try, and not once the project is there', async () => {
+  for (const [end, asks] of [[{ state: 'error', error: 'no access' }, true], [{ state: 'done', project: { name: 'api', path: '/data/projects/api' } }, false]]) {
+    const { window, doc, ws } = await boot({ clone: running('cln_00000005') });
+    await openClone(window, doc);
+    type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
+    click(window, $(doc, '#proj-add-save'));
+    await tick(); await tick();
+    click(window, $(doc, '#proj-add-tab-folder'));
+    ws._msg({ type: 'clone-changed', job: { id: 'cln_00000005', ...end } });
+    await tick(); await tick(); await tick();
+    assert.equal($(doc, '#proj-clone-url').value, asks ? 'https://github.com/acme/api' : '');
+    pressEscape(window);
+    assert.deepEqual([!!discardPrompt(doc), isHidden(doc)], [asks, !asks], end.state);
+    if (asks) { discardChanges(doc); await tick(); }
+    await openClone(window, doc);
+    assert.equal($(doc, '#proj-clone-url').value, '', 'the next open starts empty');
+  }
+});
+
+test('a clone that ends while another tab shows takes the source branch picked for it along, not one that waits for a project there', async () => {
+  const again = async (window, doc, mode) => {                    // hidden, and opened anew while the clone runs
+    click(window, $(doc, '#proj-add-cancel'));
+    await openAdd(window, doc);
+    click(window, $(doc, `#proj-add-tab-${mode}`));
+  };
+  const pickBranch = (window, doc, v) => { const s = $(doc, '#proj-add-source-branch'); s.value = v; s.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  const rows = [
+    ['nothing else was touched', () => {}, 'current', false],
+    ['picked anew on the Folder tab', (window, doc) => pickBranch(window, doc, 'decide'), 'decide', true],
+    ['a folder waits there', (window, doc) => type(window, $(doc, '#proj-add-path'), '/data/projects/web'), 'require', true],
+    ['put back to the default there', (window, doc) => pickBranch(window, doc, 'current'), 'current', false],
+    ['opened anew', (window, doc) => again(window, doc, 'new'), 'current', false],
+    ['opened anew, the same one picked for a new project', async (window, doc) => { await again(window, doc, 'new'); pickBranch(window, doc, 'require'); }, 'require', true],
+  ];
+  for (const [name, meanwhile, left, asks] of rows) {
+    const { window, doc, ws } = await boot({ clone: running('cln_0000000b') });
+    await openClone(window, doc);
+    type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
+    pickBranch(window, doc, 'require');
+    click(window, $(doc, '#proj-add-save'));
+    await tick(); await tick();
+    click(window, $(doc, '#proj-add-tab-folder'));
+    await meanwhile(window, doc);
+    if (asks) {                                                   // while the clone runs, too
+      pressEscape(window);
+      assert.ok(discardPrompt(doc), name);
+      click(window, discardPrompt(doc).querySelector('.discard-keep'));
+      await tick();
+    }
+    ws._msg({ type: 'clone-changed', job: { id: 'cln_0000000b', state: 'done', project: { name: 'api', path: '/data/projects/api' } } });
+    await tick(); await tick(); await tick();
+    assert.equal($(doc, '#proj-add-source-branch').value, left, name);
+    pressEscape(window);
+    assert.deepEqual([!!discardPrompt(doc), isHidden(doc)], [asks, !asks], name);
+    if (asks) { discardChanges(doc); await tick(); }
+  }
+});
+
 test('the in-app folder browser over Add project takes Escape and backdrop clicks alone, and has a footer Cancel', async () => {
   const { window, doc } = await folderAdd();
   window.fetch = ((orig) => (u, o) => (String(u).includes('/api/fs/dirs') ? json(200, { path: '/Users/me', parent: '/Users', dirs: [] }) : orig(u, o)))(window.fetch);

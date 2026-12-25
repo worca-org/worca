@@ -113,6 +113,25 @@ test('initDir copies every compose file, seeds .env once (0600) and never overwr
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a damaged .worca-container.json: every verb refuses and leaves it, instead of acting on another box than the one it names', async () => {
+  const dir = tmp();
+  try {
+    const { exec, calls } = fakeExec();
+    assert.equal(await cmdContainer(['up', '--with', 'egress'], { ...io(), exec, dir }), 0);
+    const file = join(dir, '.worca-container.json');
+    const bad = readFileSync(file, 'utf8').slice(0, -4);
+    writeFileSync(file, bad);
+    calls.length = 0;
+    for (const argv of [['up'], ['init'], ['proxy', 'login'], ['run', '--', 'proxy', 'login'], ['shell'], ['status'], ['logs'], ['down']]) {
+      const o = io();
+      assert.equal(await cmdContainer(argv, { ...o, exec, dir }), 1, argv.join(' '));
+      assert.match(o.fails.join('\n'), /\.worca-container\.json is not valid JSON/, argv.join(' '));
+      assert.equal(readFileSync(file, 'utf8'), bad, argv.join(' '));
+    }
+    assert.deepEqual(calls.filter((k) => ['up', 'run', 'exec', 'down'].some((v) => k.args.includes(v))), [], 'no box was started, entered or stopped');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('up remembers --with overlays; later verbs reuse them; run passes args through', async () => {
   const dir = tmp();
   try {
@@ -129,6 +148,19 @@ test('up remembers --with overlays; later verbs reuse them; run passes args thro
     calls.length = 0;
     assert.equal(await cmdContainer(['status'], { ...o, exec, dir }), 0);
     assert.deepEqual(calls.at(-1).args, ['compose', '-f', 'compose.yml', '-f', 'compose.egress.yml', '-f', 'compose.ssh.yml', 'ps']);
+
+    calls.length = 0;
+    assert.equal(await cmdContainer(['up', '--with=egress,ssh', '--tag=1.4.0'], { ...o, exec, dir }), 0);
+    assert.equal(calls.find((k) => k.args.includes('up')).env.WORCA_TAG, '1.4.0', 'the = form is read');
+
+    calls.length = 0;
+    const said = [];
+    assert.equal(await cmdContainer(['up', '--hardened=true'], { ...o, exec, dir, fail: (m) => said.push(m) }), 2);
+    assert.deepEqual([said, calls], [['--hardened takes no value'], []], 'never the plain box in its place');
+
+    calls.length = 0;
+    assert.equal(await cmdContainer(['run', '--tag=a', 'list'], { ...o, exec, dir }), 0);
+    assert.deepEqual(calls.at(-1).args.slice(-2), ['--tag=a', 'list'], 'without `--` a `--k=v` is for the CLI in the box');
 
     calls.length = 0;
     assert.equal(await cmdContainer(['run', '--', '--project', '/Users/me/dev/api', '--prompt', 'add search'], { ...o, exec, dir }), 0);

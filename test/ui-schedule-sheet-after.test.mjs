@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
+import { discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const sheetPath = fileURLToPath(new URL('../ui/public/schedule-sheet.mjs', import.meta.url));
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
@@ -140,6 +141,18 @@ test('Change… on an after-ticket opens on the After side and can switch to a t
   ]);
 });
 
+test('"Start even if it fails or is stopped" is a change: Escape asks once it is flipped, and not once it is flipped back', async () => {
+  for (const flips of [1, 2]) {
+    const { doc, window, done } = await open({ candidates: CANDS, initial: { after: { kind: 'pipeline', id: 'p1', title: 'Refactor' }, afterPolicy: 'any' } });
+    for (let i = 0; i < flips; i += 1) doc.getElementById('sched-after-any').dispatchEvent(new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('sched-after-any').getAttribute('aria-checked'), String(flips === 2));
+    pressEscape(window);
+    assert.equal(!!discardPrompt(doc), flips === 1);
+    if (flips === 1) discardChanges(doc);
+    assert.equal(await done, null);
+  }
+});
+
 test('Change… on a ticket waiting for a FINISHED pipeline keeps that predecessor', async () => {
   const { doc, done } = await open({
     mode: 'ticket',
@@ -166,4 +179,15 @@ test('a caller that still passes a mode gets the ticket sheet: no presets, no re
     const out = await done;
     assert.ok(out.scheduledFor && !out.repeat, 'a time, never a repeat');
   } })));
+});
+
+test('a look at After a run and back changes nothing: Escape closes without a question, with the list of runs loaded', async () => {
+  const { doc, window, done } = await open({ mode: 'ticket', candidates: CANDS });
+  doc.querySelector('button[data-kind="after"]').click();
+  await tick(2);
+  assert.equal(doc.getElementById('sched-after').value, 'pipeline:p1', 'the list came');
+  doc.querySelector('button[data-kind="time"]').click();
+  pressEscape(window);
+  assert.equal(discardPrompt(doc), null);
+  assert.equal(await done, null);
 });

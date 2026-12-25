@@ -6,19 +6,19 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { basename, join, dirname, resolve } from 'node:path';
 
 import { addProject, removeProject, listProjects, insertProject, getProjectByPath, displayPath,
   getProjectByName, ownsProjectFolder, removeProjectAndFolder, enclosingRepoOf, worcaNestedRepoOf, nestedInRepoMessage,
-  worcaNestedRepoHint } from '../src/core/projects.mjs';
+  worcaNestedRepoHint, getProjectByFolder } from '../src/core/projects.mjs';
 import { createProject } from '../src/core/project-create.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdirSync, symlinkSync, rmSync, writeFileSync, existsSync, lstatSync, realpathSync } from 'node:fs';
+import { mkdirSync, symlinkSync, renameSync, rmSync, writeFileSync, existsSync, lstatSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const homes = [];
 async function freshHome() {
@@ -323,4 +323,79 @@ test('ownsProjectFolder: never the Worca home, even when a projects-folder symli
   assert.equal(ownsProjectFolder(await named('wh')), false);
   assert.equal((await removeProjectAndFolder('wh')).folder, null);
   assert.equal(existsSync(join(home, '.worca-cc')), true);
+});
+
+/** Whether two spellings of a folder differ in letter case alone, and not in the form of an accent. */
+const onlyCase = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+test('two folders whose names differ only in letter case are two projects where the disk says so', async (t) => {
+  await freshHome();
+  const dir = tmpDir('worca-projdb-two-cases-');
+  mkdirSync(join(dir, 'Work'));
+  try { mkdirSync(join(dir, 'work')); } catch { t.skip('this disk ignores letter case'); return; }
+  await addProject({ name: 'one', path: join(dir, 'Work') });
+  await addProject({ name: 'two', path: join(dir, 'work') });
+  assert.deepEqual(['Work', 'work'].map((name) => getProjectByFolder(join(dir, name))?.name), ['one', 'two']);
+  mkdirSync(join(dir, 'Alpha'));
+  await addProject({ name: 'gone', path: join(dir, 'Alpha') });
+  rmSync(join(dir, 'Alpha'), { recursive: true }); mkdirSync(join(dir, 'ALPHA'));
+  assert.equal(getProjectByFolder(join(dir, 'ALPHA')), null, 'the registered one is gone, and this is another folder');
+});
+
+test('a folder that is registered twice, in two spellings: each path finds its own project, through a link too, and runs as the one it always ran as', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-projdb-twice-');
+  const above = join(tmpDir('worca-projdb-above-'), 'above'); symlinkSync(dirname(disk), above);
+  for (const { how, path } of typed) {
+    await freshHome();
+    await addProject({ name: 'first', path: disk });
+    getDb().prepare("INSERT INTO projects (key, name, path, created_at) VALUES ('second-00000001', 'second', ?, '2099-01-01')").run(path);
+    const paths = [disk, path, `${path}/.`, join(above, basename(disk)), join(above, basename(path))];
+    const own = ['first', 'second', 'second', 'first', 'second'];
+    assert.deepEqual(paths.map((p) => getProjectByFolder(p).name), own, how);
+    assert.deepEqual(paths.map((p) => getProjectByPath(p).name), onlyCase(disk, path) ? own.map(() => 'first') : own, how);
+  }
+});
+
+test('a folder in another spelling than the registered one runs as it always did, whatever is filed there, and can be added', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-projdb-runs-as-');
+  for (const { how, path } of typed) {
+    await freshHome();
+    await addProject({ name: 'registered', path: disk });
+    assert.equal(getProjectByPath(path)?.name, onlyCase(disk, path) ? 'registered' : undefined, how);
+    assert.equal(getProjectByFolder(path).name, 'registered', how);
+    await addProject({ name: 'added', path });
+    assert.deepEqual([disk, path].map((p) => getProjectByFolder(p).name), ['registered', 'added'], how);
+  }
+});
+
+test('looking a folder up asks nothing more about the projects elsewhere than where their links lead: one can be on a disk that does not answer', async (t) => {
+  const elsewhere = tmpDir('worca-projdb-elsewhere-');
+  await addProject({ name: 'elsewhere', path: elsewhere });
+  const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+  assert.equal(getProjectByFolder(tmpDir('worca-projdb-asked-')), null);
+  assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => resolve(p).includes(basename(elsewhere))), []);
+});
+
+test('a folder typed in another spelling is found as its registered project, and the repository it is in is named too', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-projdb-typed-');
+  const outer = join(disk, 'Outer'); const plain = join(disk, 'Plain');
+  renameSync(repoOf('projdb-typed', { branch: 'main', user: true, files: { 'o.txt': 'o\n' } }), outer);
+  mkdirSync(join(outer, 'inner')); mkdirSync(plain);
+  for (const { how, path } of typed) {
+    for (const [stored, asked] of [[disk, path], [path, disk]]) {
+      await freshHome();
+      await addProject({ name: 'outer', path: join(stored, 'Outer') });
+      await addProject({ name: 'plain', path: join(stored, 'Plain') });
+      assert.equal(getProjectByFolder(join(asked, 'Plain'))?.name, 'plain', how);
+      assert.equal(getProjectByFolder(join(asked, 'Outer'))?.name, 'outer', how);
+      assert.equal(getProjectByFolder(join(asked, 'Plain 2')), null, how);
+      renameSync(plain, `${plain} away`);
+      assert.equal(getProjectByFolder(join(asked, 'plain'))?.name, 'plain', `${how}, while the folder is gone`);
+      renameSync(`${plain} away`, plain);
+      const nested = (e) => e.code === 'NESTED_IN_REPO' && e.partOf === 'outer';
+      await assert.rejects(addProject({ name: 'inner', path: join(asked, 'Outer', 'inner') }), nested, how);
+      const restore = withNoGit();
+      try { await assert.rejects(addProject({ name: 'inner', path: join(asked, 'Outer', 'inner') }), nested, `${how}, without git`); } finally { restore(); }
+    }
+  }
 });

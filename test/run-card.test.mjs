@@ -343,6 +343,8 @@ test('paused by a limit, with an older action of a person still recorded: Paused
   const past = NOW - 600000;
   assert.equal(card(RUN({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: new Date(past).toISOString() })).wait.text,
     `It reset at ${clockText(past, NOW)}`);
+  const run = RUN({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: new Date(reset).toISOString() });
+  assert.equal(card(run, { at: (iso) => `<${iso}>` }).wait.text, `It resets at <${new Date(reset).toISOString()}>`, 'on the page\'s own clock where it has one');
 });
 
 test('an interrupted run reads as paused', () => {

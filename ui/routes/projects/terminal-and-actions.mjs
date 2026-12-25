@@ -14,6 +14,7 @@ import { findBranchWorktree, listBranchWorktrees } from '../../../src/core/termi
 import { enforceBranchWorktreeCap, openBranchWorktree, removeBranchWorktree } from '../../../src/core/terminal/worktrees.mjs';
 import { currentBranch, listLocalBranches } from '../../../src/core/worktree.mjs';
 import { projectDirForKey } from '../../../src/core/run-resume.mjs';
+import { ENDED, sqlStatuses } from '../../../src/shared/run-status.mjs';
 import { badRequest, sendError } from '../http.mjs';
 
 export function register(app, ctx) {
@@ -108,7 +109,7 @@ app.post('/api/projects/:key/actions/:actionId/try', async (req, res) => {
   // `branch LIKE '%"feature"%'` also matches `"feature":null`, and SQL cannot see retained work or
   // liveness, so pick in JS from the newest few candidates.
   const row = getDb().prepare(`SELECT * FROM pipelines WHERE project_key = ? AND target = 'project' AND archived_at IS NULL AND is_test IS NULL
-      AND status IN ('done','stopped','error') ORDER BY started_at DESC LIMIT 25`).all(req.params.key)
+      AND status IN (${sqlStatuses(ENDED)}) ORDER BY started_at DESC LIMIT 25`).all(req.params.key)
     .find((r) => membersOfRow(r)[0]?.br?.feature && !retainedWorkFor(r) && !ctx.isLiveRun(r.id));
   if (!row) return res.status(404).json({ error: 'No finished run yet.', code: 'NO_FINISHED_RUN' });
   const action = readProjectActions(req.params.key).actions.find((a) => a.id === req.params.actionId);

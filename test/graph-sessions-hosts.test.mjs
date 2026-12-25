@@ -5,6 +5,8 @@ import { thumbnailSvg } from '../src/shared/graph/thumbnail.mjs';
 import { flowOrder } from '../src/shared/graph/flow-layout.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { realPortsFn } from './helpers/graph-ports.mjs';
+import { boot, loopFixture, portsFn as viewPorts, AGENTS } from './helpers/graph-view-fixture.mjs';
+import { createGraphView } from '../ui/public/graph/view.mjs';
 
 const portsFn = realPortsFn();
 const seed = (id) => structuredClone(SEED_TEMPLATES.find((s) => s.id === id));
@@ -52,8 +54,6 @@ test('flow order keeps members adjacent', () => {
 });
 
 // ── corrections: every branch the plan pins has its own case ──
-const { boot, loopFixture, portsFn: viewPorts, AGENTS } = await import('./helpers/graph-view-fixture.mjs');
-const { createGraphView } = await import('../ui/public/graph/view.mjs');
 const grouped = () => {
   const t = loopFixture();
   for (const id of ['n_agent', 'n_rev']) t.nodes.find((n) => n.id === id).config.session = 's_aaaaaaaa';

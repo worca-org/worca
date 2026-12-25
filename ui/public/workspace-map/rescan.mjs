@@ -305,7 +305,15 @@ export function createWorkspaceRescan({ host: el, deps }) {
     const proj = state.projects.find((p) => p.path === path);
     const name = (proj && proj.name) || basenameOf(path);
     const homes = [w.metricsProject === path ? 'metrics' : '', w.policyProject === path ? 'policy' : ''].filter(Boolean);
+    // The advice waits for a change of this workspace that is still under way: no second Remove meanwhile, its question would
+    // take the place of this one. Leaving the page drops the question.
+    const page = deps.wsDetail;
+    if (page?.id !== id) return;
+    const live = [...page.screen.querySelectorAll('.wd-member-remove:not(:disabled)')];
+    for (const b of live) b.disabled = true;
     const { rec, error } = await fetchRemoveImpact(id, path);
+    for (const b of live) b.disabled = false;
+    if (deps.wsDetail !== page) return;
     const recommended = rec ? rec.level : 'full';
     const res = await confirmModal({
       title: 'Remove project', danger: true, confirmLabel: 'Remove',

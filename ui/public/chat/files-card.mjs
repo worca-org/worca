@@ -191,7 +191,7 @@ export function buildFilesCard(block, ctx) {
   return { el: root };
 }
 
-/** Register the built-in renderers and the card. app.js calls it above createAskPanel, beside registerChatActionCards. */
+/** Register the built-in renderers and the card. chat-page.mjs calls it above createAskPanel, beside registerChatActionCards. */
 export function registerFilesCard() {
   registerBuiltinFileRenderers();
   registerChatCard(FILES_CARD_TYPE, buildFilesCard);

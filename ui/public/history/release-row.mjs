@@ -8,7 +8,7 @@ const SOURCE = (h) => (h && h.from === 'tag' ? `Last tag ${h.lastTag} + minor`
   : h && h.from === 'package' ? `From package.json ${h.packageVersion}`
     : 'No tag or package.json version: type one');
 
-/** → { el, setHint(hint), check() → { ok:true, value:{version}|null } | { ok:false } } */
+/** → { el, setHint(hint), added(), check() → { ok:true, value:{version}|null } | { ok:false } } */
 export function renderReleaseRow(doc, hint = null) {
   const h = (tag, cls, text) => make(doc, tag, cls, text);
   const el = h('div', 'release-row');
@@ -49,6 +49,8 @@ export function renderReleaseRow(doc, hint = null) {
     el,
     /** The hint arrives after the dialog opened (GET /api/pr/remotes): only an untouched row takes it. */
     setHint(next) { if (!open) { cur = next || null; } },
+    /** A release was asked for. A confirmed version is no field any more, so the dialog's close guard asks here. */
+    added: () => open,
     check() {
       if (!open) return { ok: true, value: null };
       if (editing && !commit()) return { ok: false };

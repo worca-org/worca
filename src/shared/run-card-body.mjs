@@ -4,6 +4,7 @@
 import { applyPresetStart } from './run-presets.mjs';
 import { planInputOfCard } from './plan-input.mjs';
 import { isObj } from './is.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from './workflow-capabilities.mjs';
 
 /** The named keys in C2's order. */
 const NAMED_ORDER = ['engine', 'execEnv', 'guardrails', 'models', 'pr', 'attachments', 'tags', 'preset'];
@@ -17,6 +18,9 @@ export function cardTarget(card) {
   if (card.target !== undefined && card.target !== null) return null;
   return card.workspaceId ? 'workspace' : card.projectKey ? 'project' : null;
 }
+
+/** The workflow a run card starts: Default when it names none. */
+export const workflowIdOf = (card) => card.workflowId || DEFAULT_WORKFLOW_ID;
 
 /** What the proposal itself set (C2): `card.named` when stored; for a card stored before 05-1, the keys whose value
  *  is on the card, and `guardrails` only for a set other than `normal`. */
@@ -61,14 +65,14 @@ export function runBodyFromCard(card, { threadId, cardId, projectDirOf = null } 
   const named = namedOf(card);
   const body = {
     prompt: String(card.brief || ''),
-    workflowId: card.workflowId || 'wf_default',
+    workflowId: workflowIdOf(card),
     // D4: only a set the card named; otherwise the server takes the install's default (cardGuardrails).
     ...(named.includes('guardrails') && card.guardrailsId ? { guardrailsId: card.guardrailsId } : {}),
     ...(card.title ? { title: card.title } : {}),
     mock: false,
     askThreadId: threadId, askCardId: cardId,
   };
-  if (card.memoryScope && body.workflowId === 'wf_memory_defrag') body.memoryScope = card.memoryScope;
+  if (card.memoryScope && capabilitiesOf(body.workflowId).takesMemoryScope) body.memoryScope = card.memoryScope;
   if (Array.isArray(card.tags) && card.tags.length) body.tags = card.tags;
   if (card.engine) body.engine = card.engine;
   if (card.execEnv) body.execEnv = card.execEnv;

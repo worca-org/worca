@@ -16,6 +16,7 @@ import { NO_PROJECT_NAME } from '../../shared/no-project.mjs';
 import { writeFileAtomic } from '../fs-atomic.mjs';
 import { copyRegularFile, readRegularBytes, readRegularText } from '../regular-file.mjs';
 import { worcaHome } from '../home.mjs';
+import { realOnDisk } from '../fs-scope.mjs';
 import { listProjects } from '../project-registry.mjs';
 import { claimRunDir, claimRunExtras, shareFailureReason } from '../agent-pool.mjs';
 import { insertRunTags } from '../run-tags-store.mjs';
@@ -91,9 +92,8 @@ async function ensureMeta(projectDir, _root, { projectKey, plain = false } = {})
   let name = basename(canonical) || 'project';
   try {
     const projects = await listProjects();
-    const hit = projects.find((pr) => {
-      try { return realpathSync(pr.path) === canonical; } catch { return resolve(pr.path) === canonical; }
-    });
+    const own = realOnDisk(canonical);
+    const hit = projects.find((pr) => pr.key === key) ?? projects.find((pr) => realOnDisk(pr.path) === own);
     if (hit) name = hit.name;
   } catch { /* registry optional */ }
   const meta = { key, path: canonical, name, firstSeenAt: new Date().toISOString() };

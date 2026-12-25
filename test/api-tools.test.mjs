@@ -5,16 +5,12 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { rm, realpath } from 'node:fs/promises';
-import { existsSync, realpathSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { realpathSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { insertSession, startBlock, listBranchWorktrees } from '../src/core/terminal/store.mjs';
-import { branchCheckoutName } from '../src/core/terminal/worktrees.mjs';
-import { branchWorktreeRoot } from '../src/core/terminal/paths.mjs';
-import { worcaHome } from '../src/core/projects.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -102,7 +98,7 @@ before(async () => {
   seedPipelineRow({ id: 'run-arch', projectKey: key, status: 'paused', branch: { feature: 'worca/a', worktreeDir: wt2 } });
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
-  runsMap = mod.runs;
+  runsMap = mod._testing.ctx.runs;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
   base = `http://127.0.0.1:${port}`;

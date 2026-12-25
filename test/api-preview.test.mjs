@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import { writeFile, rm, realpath } from 'node:fs/promises';
+import { rm, realpath } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
@@ -355,7 +355,7 @@ test('a token minted for a dev server is refused once another Worca answers on i
     await new Promise((r) => quiet.close(r));
     await new Promise((r) => fake.listen(p, '127.0.0.1', r));   // the dev server went; a Worca took its port
     assert.equal((await post('/api/preview/sessions', { port: p })).status, 409, 'a fresh mint is refused');
-    (await import('../ui/server.mjs')).previewProxy.forget(p);   // as if the host cache (PREVIEW_LIMITS.hostCacheMs) ran out
+    (await import('../ui/server.mjs'))._testing.ctx.previewProxy.forget(p);   // as if the host cache (PREVIEW_LIMITS.hostCacheMs) ran out
     seen.length = 0;
     const old = await raw('POST', `${prefix}api/settings`, { origin: 'null', 'content-type': 'application/json' }, '{}');
     assert.equal(old.status, 409);

@@ -3,7 +3,7 @@
 import { withButton } from '../feedback.mjs';
 import { kindCounts, pluginIconKind } from './kinds.mjs';
 import { createDialog, LAYER_CLOSED } from '../design-system/layers.mjs';
-import { dialogOpen } from '../modal-guard.mjs';
+import { dialogOpen, typedSince } from '../modal-guard.mjs';
 import { updatesChip } from './page.mjs';
 import { needsReview } from '../../../src/shared/plugin-access.mjs';
 import { updatable, goesAway, removeChanges, usedByRow, usedByNote, leftoverIconKind, policyItems } from './installed-model.mjs';
@@ -63,8 +63,9 @@ export function createInstalledTab({ doc, win, page, deps }) {
     const row = rowOf(name);
     if (!row) return;
     const ticket = ++opening;
+    const typed = typedSince(doc);
     const [det, refs] = await Promise.all([deps.api('GET', `/api/plugins/${enc(name)}`), refsOf(name)]);
-    if (ticket !== opening) return;   // a later Remove or Purge was asked for meanwhile
+    if (ticket !== opening || typed()) return;   // a later Remove or Purge was asked for meanwhile, or a form was opened
     const inventory = det.ok ? det.data.inventory || null : null;
     const context = { name, opener, onRemoved };
     if (refs.length) openDialog('blocked', blockedParts(name, refs), context);

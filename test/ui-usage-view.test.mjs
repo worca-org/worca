@@ -160,6 +160,26 @@ test('submenu blocks', () => {
   assert.deepEqual([...menu.querySelectorAll('.uw-kind')].map((n) => n.textContent), ['Day']);
 });
 
+test('submenu: a reset breaks before its day, one with a date only between its date and its time', () => {
+  const doc = shell().document;
+  const menu = doc.getElementById('usage-menu');
+  for (const [locale, at, pieces] of [
+    ['en-GB', '2026-11-18T14:50:00Z', ['14:50']],
+    ['en-GB', '2026-11-19T09:00:00Z', ['Thu 09:00']],
+    ['en-GB', '2026-11-25T10:00:00Z', ['resets Nov 25', '10:00']],
+    ['en-US', '2026-11-19T10:00:00Z', ['Thu 10:00 AM']],
+    ['en-US', '2026-11-25T10:00:00Z', ['resets Nov 25', '10:00 AM']],
+    ['en-US', '2027-01-02T15:00:00Z', ['resets Jan 2, 2027', '03:00 PM']],
+  ]) {
+    renderUsageMenu(menu, usageModel(answer(harness('codex', [win('week', 100, at)])), { now: NOW }), { doc, ...OPTS, locale });
+    const reset = menu.querySelector('.uw-reset');
+    const plain = (s) => s.replace(/\s/g, ' ');   // some languages part the hour and AM with a narrow space
+    assert.deepEqual([...reset.children].map((n) => plain(n.textContent)), pieces);
+    assert.equal(reset.classList.contains('is-dated'), pieces.length > 1);
+    assert.equal(plain(reset.textContent), pieces.length > 1 ? pieces.join(' ') : `resets ${pieces[0]}`);
+  }
+});
+
 test('submenu at 100', () => {
   const doc = shell().document;
   const menu = doc.getElementById('usage-menu');

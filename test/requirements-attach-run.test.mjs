@@ -22,7 +22,7 @@ const started = [];
 
 before(async () => {
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   server = mod._testing;
   const { addProject } = await import('../src/core/projects.mjs');
   projDir = gitDir('attach-run');

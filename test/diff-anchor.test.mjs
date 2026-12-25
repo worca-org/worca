@@ -3,7 +3,7 @@
 // takes patch text, so no home and no DB — the test/diff-view.test.mjs shape.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveAnchor, hunkContext, patchMembers, AnchorError } from '../src/core/diff-anchor.mjs';
+import { resolveAnchor, hunkContext, patchMembers } from '../src/core/diff-anchor.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const SIMPLE = `diff --git a/src/a.js b/src/a.js

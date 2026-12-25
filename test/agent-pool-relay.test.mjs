@@ -6,7 +6,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assignPoolUser, agentPool, agentIdentityFor } from '../src/core/agent-pool.mjs';
@@ -54,6 +54,24 @@ test('identity: each person gets their own user and HOME, stored; nobody in part
   assert.ok(['worca-agent-01', 'worca-agent-02'].includes(cy.user));
   assert.equal(cy.dedicated, false);
   assert.equal(agentIdentityFor('bob@acme.dev', ENV, { file }).dedicated, true);
+});
+
+test('identity: while agent-pool.json cannot be read nobody is given a user as their own, and who has which is not lost', () => {
+  const file = join(dir, 'damaged-pool.json');
+  for (const who of ['ada@acme.dev', 'bob@acme.dev']) agentIdentityFor(who, ENV, { file });
+  const good = readFileSync(file, 'utf8');
+  for (const text of [good.slice(0, -5), '{"people":["ada@acme.dev"]}']) {
+    writeFileSync(file, text);
+    for (const who of ['ada@acme.dev', 'cy@acme.dev']) {
+      const id = agentIdentityFor(who, ENV, { file });
+      assert.ok(agentPool(ENV).users.includes(id.user), id.user);
+      assert.equal(id.dedicated, false);
+      assert.deepEqual(agentIdentityFor(who, ENV, { file }), id, 'the same one every time');
+    }
+    assert.equal(readFileSync(file, 'utf8'), text);
+  }
+  writeFileSync(file, good);
+  assert.deepEqual(['ada@acme.dev', 'bob@acme.dev'].map((who) => agentIdentityFor(who, ENV, { file }).user), ['worca-agent-01', 'worca-agent-02']);
 });
 
 test('relay config: the child gets the relay URL and this turn\'s token, nothing that points at worca\'s files', () => {

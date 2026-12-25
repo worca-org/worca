@@ -7,13 +7,15 @@
 // needs a live checkout. Commands are "<execPath>" "<script>", so nothing depends on a shell tool.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
-import { join, basename } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { writeFile, rm, realpath } from 'node:fs/promises';
+import { join, basename, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const prev = { WORCA_HOME: process.env.WORCA_HOME, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -539,7 +541,7 @@ test('open-in-editor: a live run opens its worktree, and a file there at its lin
   const mod = await import('../ui/server.mjs');
   const s = await liveSeed('running');
   const runId = `uuid-OPEN-${randomUUID().slice(0, 6)}`;
-  mod.runs.set(runId, { id: runId, pipelineId: s.id, kind: 'run', status: 'running', title: 'live', projectDir: repo });
+  mod._testing.ctx.runs.set(runId, { id: runId, pipelineId: s.id, kind: 'run', status: 'running', title: 'live', projectDir: repo });
   try {
     await useArgvEditor();
     const r = await openIn(s.id, `projectKey=${key}`, {});
@@ -548,7 +550,7 @@ test('open-in-editor: a live run opens its worktree, and a file there at its lin
     await rm(ARGV_OUT, { force: true });
     assert.equal((await openIn(s.id, `projectKey=${key}`, { file: 'src/a.mjs', line: 3 })).status, 200);
     assert.deepEqual(await argvOf(), [s.dir, join(s.dir, 'src', 'a.mjs'), '3']);
-  } finally { mod.runs.delete(runId); }
+  } finally { mod._testing.ctx.runs.delete(runId); }
 });
 
 test('open-in-editor: a paused run opens its worktree', async () => {
@@ -635,6 +637,30 @@ test('open-in-editor: not checked out → 409 and nothing changes; after Check o
   assert.equal((await post('/api/settings', { actions: { editor: '' } })).status, 200);
 });
 
+test('a branch held by a folder that cannot be found: the model offers no such folder, and Check out says why it cannot go on, or frees the branch of a deleted one', async () => {
+  const { seedPipeline } = await import('./helpers/db-seed.mjs');
+  const { worcaHome } = await import('../src/core/projects.mjs');
+  const s = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: 'worca-cc/unseen', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
+  git(repo, ['branch', 'worca-cc/unseen']);
+  const own = worktreeOutOfReach(repo, 'worca-cc/unseen');
+  const q = `projectKey=${key}`;
+  for (const [says, body] of [[/cannot be found now/, {}], [/cannot be found now/, { useExisting: true }], [/has no "\.git" any more/, { useExisting: true }]]) {
+    if (/git/.test(says.source)) mkdirSync(own.dir);
+    const [m] = (await getJson(`/api/runs/${s.id}/actions?${q}`)).members;
+    assert.deepEqual([m.state, m.heldBy], ['not-checked-out', undefined]);
+    const refused = await post(`/api/runs/${s.id}/checkout?${q}`, body);
+    const said = await refused.json();
+    assert.deepEqual([refused.status, said.code, said.holder], [409, 'BRANCH_OUT_OF_REACH', own.dir]);
+    assert.ok(said.error.includes(own.dir) && says.test(said.error), said.error);
+  }
+  await rm(own.dir, { recursive: true });
+  mkdirSync(join(dirname(own.dir), 'something-else'));   // their disk is there: it was deleted
+  assert.equal((await post(`/api/runs/${s.id}/checkout?${q}`, {})).status, 200);
+  assert.equal((await getJson(`/api/runs/${s.id}/actions?${q}`)).members[0].state, 'checked-out');
+  assert.equal((await fetch(`${base}/api/runs/${s.id}/checkout?${q}`, { method: 'DELETE', headers: JSONH, body: '{}' })).status, 200);
+});
+
 test('open-in-editor: a linked folder (Use that folder) opens the file there', async () => {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   git(repo, ['switch', '-q', '-c', 'worca-cc/open-held']);
@@ -699,7 +725,7 @@ test('live-diff carries protectedPaths, and the cached body is never written to'
   const runId = `uuid-LD-${randomUUID().slice(0, 6)}`;
   const entry = { id: runId, pipelineId: `p-${runId}`, kind: 'run', status: 'running', title: 'ld', projectDir: repo,
     orch: { liveDiff: async () => { calls += 1; return { results: { summary: {} }, patch, untrackedCapped: false }; } } };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   try {
     const first = await getJson(`/api/runs/${runId}/live-diff`);
     assert.deepEqual(first.protectedPaths, ['.env']);
@@ -707,5 +733,5 @@ test('live-diff carries protectedPaths, and the cached body is never written to'
     const second = await getJson(`/api/runs/${runId}/live-diff`);
     assert.deepEqual(second, first, 'a second read within 3 s answers the same body');
     assert.equal(calls, 1);
-  } finally { mod.runs.delete(runId); }
+  } finally { mod._testing.ctx.runs.delete(runId); }
 });

@@ -3,9 +3,13 @@
 // tab (D15) and its Ship for a user group (D6). The old Shaper's #feature/:id address opens the Runs list.
 import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime, dueTime } from '../src/shared/format.mjs';
+import { stopAfter } from '../src/shared/text.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
 import { runPageOn } from './helpers/run-page-boot.mjs';
 import { REPLAY_FRAMES } from './helpers/run-states.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const member = (i) => ({ position: i, title: `Slice ${i}`, pipelineId: `p${i}`, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null });
 const GROUPS = { groups: [
@@ -278,6 +282,32 @@ test('slice 3: a combine check that fails (500) keeps One off with "Could not ch
   assert.equal(modal.querySelector('.shipit-ok').textContent, 'Create 2 PRs');
 });
 
+test('the group dialog: the Watch setting that comes after Draft was ticked and unticked again is no change', async () => {
+  const hist = [3, 4].map((i) => ({ id: `p${i}`, projectKey: 'acme', title: `Slice ${i}`, status: 'done', mtime: Date.now() }));
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const ctx = await boot((url, o = {}) => {
+    if (url.startsWith('/api/history')) return json({ pipelines: hist });
+    if (url.startsWith('/api/run-groups/g_1/combine')) return json({ n: 2, oneOff: '', line: '', base: 'dev' });
+    if (url === '/api/projects/acme/settings') return gate.then(() => json({ effective: { watchNewPrs: { value: true, source: 'project' } } }));
+    return handler(url, o);
+  });
+  await ctx.settle(4);
+  ctx.go('group/g_1');
+  await ctx.settle(6);
+  pageOf(ctx).querySelector('.gpage-card .rd-pr-slot button').click();
+  await ctx.settle(4);
+  const doc = ctx.window.document;
+  const modal = doc.getElementById('shipit-modal');
+  for (let i = 0; i < 2; i += 1) modal.querySelector('.shipit-draft-input').click();
+  release();
+  await ctx.settle(4);
+  assert.equal(modal.querySelector('.shipit-watch-input').checked, true);
+  pressEscape(ctx.window);
+  assert.equal(discardPrompt(doc), null);
+  assert.equal(modal.classList.contains('hidden'), true);
+});
+
 test('Decisions: one section per member with a decision or a receipt; a live member\'s receipts come from its run', async () => {
   const DECISION = { id: 'd1', pipelineId: 'p3', kind: 'clarify', question: 'Which DB?', answer: 'Postgres', decidedBy: 'away', at: '2026-10-18T10:00:00Z' };
   const decisions = (url, o) => (url.startsWith('/api/night-decisions')
@@ -286,8 +316,8 @@ test('Decisions: one section per member with a decision or a receipt; a live mem
   ctx.go('group/g_1/decisions');
   await ctx.settle(8);
   assert.equal(pageOf(ctx).querySelectorAll('.gpage-decision').length, 1, 'p3\'s away-mode decision');
-  const clock = new Date(DECISION.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  assert.ok(pageOf(ctx).querySelector('.gpage-decision .rd-slabel').textContent.includes(clock), 'the page\'s one clock');
+  assert.match(whenLabel(DECISION.at), /^[A-Z][a-z]{2} \d+(, \d{4})?, /);
+  assert.equal(pageOf(ctx).querySelector('.gpage-decision .rd-slabel').textContent.split(' · ')[1], whenLabel(DECISION.at), 'with its date: the tab names none of its runs\' days');
   // p4 goes live with the recorded run's last frame: its plan and review receipts, with no decision fetched for it.
   const last = REPLAY_FRAMES[REPLAY_FRAMES.length - 1];
   ctx.dispatch({ type: 'hello', runs: [{ runId: 'r4', pipelineId: 'p4', title: 'Slice 4', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' }] });
@@ -485,23 +515,40 @@ const clockSeq = (stop, mb2) => ({ id: 'seq_0c10c10c', kind: 'sequence', title: 
     { position: 1, title: 'One', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
     { position: 2, title: 'Two', pipelineId: 'p2', ticketId: 't2', status: mb2, pr: null, ticket: null, after: null, adhoc: false }],
   cost: { usd: 0, byPipeline: {} } });
-// The person's own clock, as on the run page: 12 or 24 hours by their language.
-const hhmmOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-async function openClock(seq, hist) {
-  const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [seq] }) : url.startsWith('/api/history') ? json({ pipelines: hist }) : handler(url, o)));
+async function openClock(seq, hist, tickets = []) {
+  const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [seq] }) : url.startsWith('/api/history') ? json({ pipelines: hist })
+    : url.startsWith('/api/schedules') ? json({ schedules: [], tickets }) : handler(url, o)));
   await ctx.settle(4);
   ctx.go('group/seq_0c10c10c');
   await ctx.settle(8);
   return pageOf(ctx).querySelector('.gpage');
 }
 
-test('memberRun: History elapsedMs sums into the card Time, and a stopped member reads "Stopped at" its mtime', async () => {
-  const mtime = Date.UTC(2026, 11, 5, 9, 7);
-  const gp = await openClock(clockSeq({ position: 2, title: 'Two', reason: 'stopped', waiting: 0, alsoSkips: [] }, 'stopped'), [
-    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 10 * 60000 },
-    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'stopped', mtime, elapsedMs: 35 * 60000 }]);
+test('memberRun: History elapsedMs sums into the card Time, and a stopped member reads "Stopped at" its mtime, with its date', async () => {
+  const mtime = Date.now() - 40 * 86_400_000;
+  const runs = [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', startedAt: new Date(mtime - 3_600_000).toISOString(), mtime: 1, elapsedMs: 10 * 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'stopped', mtime, elapsedMs: 35 * 60000 }];
+  const gp = await openClock(clockSeq({ position: 2, title: 'Two', reason: 'stopped', waiting: 0, alsoSkips: [] }, 'stopped'), runs);
   assert.equal(gp.querySelector('.gcard-stat[data-stat="time"] .gcard-stat-v').textContent, '45m');
-  assert.equal(gp.querySelector('.gruns-row[data-key="p2"] .gruns-line').textContent, `Stopped at ${hhmmOf(mtime)}`);
+  const stopped = `Stopped at ${whenLabel(mtime)}`;
+  assert.match(stopped, /^Stopped at [A-Z][a-z]{2} \d+(, \d{4})?, /);
+  const memberLine = (page) => page.querySelector('.gruns-row[data-key="p2"] .gruns-line').textContent;
+  assert.equal(memberLine(gp), stopped);
+  assert.ok(gp.querySelector('.gcard').textContent.includes(`${stopped}${stopAfter(stopped)} No run is queued after it.`), gp.querySelector('.gcard').textContent);
+  assert.ok(gp.querySelector('.gpage-state').textContent.endsWith(` · started ${whenLabel(mtime - 3_600_000)}`), gp.querySelector('.gpage-state').textContent);
+  assert.equal(memberLine(await openClock(clockSeq(null, 'stopped'), runs)), stopped, 'also where the group did not stop at it');
+});
+
+test('a group is finished when the last of its runs was; while one of them says no end, the line names the start', async () => {
+  const day = 86_400_000;
+  const [first, second] = [Date.now() - 40 * day, Date.now() - 42 * day];   // two runs side by side: the first one took longer
+  const startedAt = new Date(Date.now() - 45 * day).toISOString();
+  const line = async (two) => (await openClock(clockSeq(null, 'done'), [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', startedAt, mtime: first, elapsedMs: 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'done', startedAt, elapsedMs: 60000, ...two }])).querySelector('.gpage-state').textContent;
+  assert.ok((await line({ mtime: second })).endsWith(` · finished ${whenLabel(first)}`));
+  assert.ok((await line({ mtime: null })).endsWith(` · started ${whenLabel(startedAt)}`));
 });
 
 test('memberRun: an old run with elapsedMs null falls back to totalActiveMs', async () => {
@@ -511,13 +558,53 @@ test('memberRun: an old run with elapsedMs null falls back to totalActiveMs', as
   assert.equal(gp.querySelector('.gcard-stat[data-stat="time"] .gcard-stat-v').textContent, '25m');
 });
 
-test('memberRun: a paused member carries limitResetAt to the card sentence', async () => {
-  const reset = Date.UTC(2026, 11, 5, 14, 30);
+test('memberRun: a paused member carries limitResetAt to the card sentence, and its planned resume where there is one', async () => {
+  const reset = Date.now() + 2 * 86_400_000;
   const seq = { ...clockSeq(null, 'paused'), state: 'running' };
-  const gp = await openClock(seq, [
+  const runs = [
     { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 60000 },
-    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'paused', pauseReason: 'usage_limit', limitResetAt: reset, mtime: 1, elapsedMs: 60000 }]);
-  assert.match(gp.textContent, new RegExp(`goes on by itself at ${hhmmOf(reset)}`));
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'paused', pauseReason: 'usage_limit', limitResetAt: reset, mtime: 1, elapsedMs: 60000 }];
+  const gp = await openClock(seq, runs);
+  assert.ok(gp.textContent.includes(`The usage limit was reached. It resets at ${dueTime(reset)}`), gp.textContent);
+  const runAt = new Date(reset + 300_000).toISOString();
+  const planned = await openClock(seq, runs, [{ id: 'tk1', title: 'Resume Two', status: 'scheduled', runAt, scheduleId: null, resumePipelineId: 'p2' }]);
+  assert.ok(planned.textContent.includes(`The usage limit was reached. Run 2 resumes automatically at ${dueTime(runAt)}`), planned.textContent);
+  // The resume is cancelled while another page shows, where no schedules are read: the way back reads them.
+  const tickets = [{ id: 'tk1', title: 'Resume Two', status: 'scheduled', runAt, scheduleId: null, resumePipelineId: 'p2' }];
+  const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [seq] }) : url.startsWith('/api/history') ? json({ pipelines: runs })
+    : url.startsWith('/api/schedules') ? new Promise((r) => { setTimeout(r, 5); }).then(() => json({ schedules: [], tickets: [...tickets] })) : handler(url, o)));
+  const help = async () => { ctx.go('group/seq_0c10c10c'); await new Promise((r) => { setTimeout(r, 40); }); await ctx.settle(8); return pageOf(ctx).querySelector('.gcard-help').textContent; };
+  assert.match(await help(), /resumes automatically/);
+  ctx.go('settings');
+  await ctx.settle(8);
+  tickets.length = 0;
+  ctx.dispatch({ type: 'schedules-changed' });
+  await ctx.settle(8);
+  assert.match(await help(), /It resets at/);
+  const over = Date.now() - 2 * 86_400_000;
+  const late = await openClock(seq, [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'paused', pauseReason: 'usage_limit', limitResetAt: over, mtime: 1, elapsedMs: 60000 }]);
+  assert.ok(late.textContent.includes(`The usage limit was reached. It reset at ${whenLabel(over)}${stopAfter(whenLabel(over))}`), late.textContent);
+});
+
+test('a run that starts on another day, or was to: its row in the list and its group page name the day, on one clock', async () => {
+  for (const days of [2, -1, 9]) {   // nine days on, a weekday alone would name the wrong day
+    const runAt = new Date(Date.now() + days * 86_400_000).toISOString();
+    const [one, two] = clockSeq(null, null).members;
+    const chain = { id: 'chain_c10c', kind: 'chain', title: 'Clock', projectKey: 'acme', cost: { usd: 0, byPipeline: {} }, members: [one,
+      { ...two, pipelineId: null, ticket: { id: 't2', status: 'scheduled', runAt, after: null } }] };
+    const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [chain] })
+      : url.startsWith('/api/history') ? json({ pipelines: [{ id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 60000 }] }) : handler(url, o)));
+    await ctx.settle(4);
+    ctx.go('group/chain_c10c');
+    await ctx.settle(8);
+    const starts = `starts ${clockTime(runAt, { now: Date.now() })}`;
+    const gp = pageOf(ctx).querySelector('.gpage');
+    assert.ok(gp.querySelector('.gcard').textContent.includes(starts), gp.querySelector('.gcard').textContent);
+    assert.equal(gp.querySelector('.gruns-row[data-key="t2"] .gruns-line')?.textContent, starts.replace('s', 'S'));
+    assert.equal(ctx.window.document.querySelector('#runs-list .runs-item[data-row-key="chain:chain_c10c"] .runs-row-rest').textContent, ` · ${starts}`);
+  }
 });
 
 test('memberRun: a limit reset that cannot be read as a time prints no time', async () => {

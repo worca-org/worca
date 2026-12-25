@@ -80,7 +80,7 @@ test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset →
 });
 
 test('hello: a run entry carries settled, false while the server still finishes it', async () => {
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   runs.set('settled-a', { id: 'settled-a', kind: 'run', status: 'done', projectDir: '/tmp/p', title: 'a', settled: true });
   runs.set('settled-b', { id: 'settled-b', kind: 'run', status: 'done', projectDir: '/tmp/p', title: 'b' });
   try {
@@ -92,7 +92,7 @@ test('hello: a run entry carries settled, false while the server still finishes 
 });
 
 test('a run that ends sends one pipelines-changed frame naming it as settledRunId (the client flips settled on it)', async () => {
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const frames = [];
   const ws = new WebSocket(wsBase);
   ws.on('message', (data) => { const m = JSON.parse(String(data)); if (m.type === 'pipelines-changed') frames.push(m); });

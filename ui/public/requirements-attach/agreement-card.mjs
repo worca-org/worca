@@ -59,7 +59,7 @@ export function renderAgreementBody(doc, plan, { onAnswer } = {}) {
 export function renderAgreementAsk(panel, pq, deps) {
   const { doc } = deps;
   const err = errLine(doc);
-  const send = answerSender({ ...deps, submit: (payload) => {
+  const send = answerSender({ doc, submit: (payload) => {
     panel.dispatchEvent(new doc.defaultView.CustomEvent('plan-answer', { bubbles: true, detail: { ...payload } }));
     return deps.submit(payload);
   } }, err);

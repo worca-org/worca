@@ -15,7 +15,7 @@ import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeOpencode, opencodeReplyLines } from './helpers/fake-opencode.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/opencode/', import.meta.url);
 const text = (name) => readFileSync(new URL(name, FIX), 'utf8');
@@ -775,4 +775,15 @@ test('normalizer (OpenCode 2, --thinking): a reasoning line is a thinking event;
   assert.deepEqual(evs[1], { type: 'thinking', text: 'Check a.txt.', parentId: null, messageId: 'msg_1' });
   assert.deepEqual(n.push({ type: 'reasoning', sessionID: 'ses_1', part: { type: 'reasoning', text: '' } }), []);
   assert.equal(n.finish().text, '', 'reasoning is never the answer');
+});
+
+test('spawn: a path rule holds when the project or the rule is typed in another spelling', { skip: POSIX.skip || RESPELLED.skip }, async () => {
+  const { disk, typed } = respelledTmpDir('worca-opencode-typed-');
+  for (const { how, path } of typed) {
+    const fake = fakeOpencode(tmp(), 'done');
+    await runOpencodeProcess({ cwd: path, bin: fake.bin, prompt: 'go', model: 'anthropic/x', allowedTools: ['Read'], permissionRules: { deny: [`Read(/${disk}/a.txt)`, `Edit(/${path}/b/**)`] } });
+    const p = fake.config().permission;
+    assert.equal(p.read['a.txt'], 'deny', `${how}: a rule as the disk has it`);
+    assert.equal(p.edit['b/**'], 'deny', `${how}: a rule typed like the project`);
+  }
 });

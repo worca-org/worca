@@ -3,7 +3,6 @@
 // Every test imports a fresh copy of app.js (cache-busted) and node keeps each module instance, so one
 // file of ~110 tests outgrew the default heap; each suite file runs in its own process.
 import { afterEach } from 'node:test';
-import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { installAppDom } from './app-dom.mjs';

@@ -4,10 +4,11 @@ import { failedTitle } from './action-errors.mjs';
 import { notify, cardAlert } from './feedback.mjs';
 import { button, h } from './dom.mjs';
 import { jsonFetch } from './http.mjs';
+import { clockTime } from '../../src/shared/format.mjs';
 
 const when = (iso) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? '' : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clockTime(d)}`;
 };
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 const EMPTY = 'No sources yet. Add a CLAUDE.md, project memory or a spec in plans/, then refresh.';

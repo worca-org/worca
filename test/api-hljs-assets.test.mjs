@@ -5,16 +5,15 @@ import { appServer } from './helpers/app-server.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { SUPPORTED_LANGUAGE_IDS, HLJS_GRAMMAR_IDS } from '../src/shared/hljs-languages.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { resolveHljsAssets } from '../ui/server/vendor-files.mjs';
 
 useTempHome(after);
 
 let srv;
 let base;
-let testing;
 
 before(async () => {
   const mod = await import('../ui/server.mjs');
-  testing = mod._testing;
   srv = appServer(mod.app);
   await new Promise((resolve, reject) => {
     srv.once('error', reject);
@@ -96,7 +95,7 @@ test('SPA fallback remains narrow and index has no highlighter script tag', asyn
 
 test('asset resolution failure returns null and warns once', () => {
   const warnings = [];
-  const result = testing.resolveHljsAssets(
+  const result = resolveHljsAssets(
     () => { throw new Error('unavailable'); },
     (message) => warnings.push(message),
   );

@@ -2,20 +2,22 @@
 // its own over a stand-in host: the tab bar, the Task, Memory and Overview tabs, the wait for a usage limit, and the presets.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
+import { held, usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { endsAt, readerWrites } from './helpers/reader-clock.mjs';
 import { createDetailTabs, reselectHiddenDetailTabs } from '../ui/public/run-page/detail-tabs.mjs';
 import { createLimitPanel } from '../ui/public/run-page/limit-panel.mjs';
 import { createLiveTabs } from '../ui/public/run-page/live-tabs.mjs';
 import { createTaskTab, taskSubWord } from '../ui/public/run-page/task-tab.mjs';
+import { openTypedForm } from './helpers/popups.mjs';
 import { createPresets } from '../ui/public/run-presets/presets.mjs';
 import { createRunToPreset, paintRerunOf } from '../ui/public/run-presets/run-to-preset.mjs';
 import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
+import { dueTime } from '../src/shared/format.mjs';
 
 const page = usePage({ beforeEach, afterEach });
 const $ = (sel) => page.$(sel);
 const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.textContent);
-const held = (body) => { let release; const gate = new Promise((r) => { release = r; }); return [async () => { await gate; return body; }, release]; };
 const reads = (path) => page.calls.filter((c) => c.method === 'GET' && c.url.split('?')[0] === path).length;
 const level = (name) => { page.document.documentElement.dataset.level = name; };
 
@@ -82,14 +84,13 @@ test('tabs: the ones that do not fit go under More, and its menu opens them', ()
 // ── The wait for a usage limit ──────────────────────────────────────────────
 
 const HOUR = 3_600_000;
-const at = (ms) => new Date(ms).toISOString().slice(11, 16);
 function limitRig(known = {}) {
   page.body('<p><span id="copy">kept</span><span id="acts"></span></p>');
   const tickets = [];
   const posted = [];
   const view = { isLoaded: () => true, tickets: () => tickets, noteTicket: (t) => { tickets.push(t); }, forgetTicket: (id) => { tickets.splice(tickets.findIndex((t) => t.id === id), 1); } };
   const { deps, asked, names } = page.deps({
-    hhmm: at, timeEl: (ms) => Object.assign(page.document.createElement('time'), { textContent: at(ms) }), schedulesView: view, runs: new Map(), runDetailState: {}, histDetailState: null,
+    schedulesView: view, runs: new Map(), runDetailState: {}, histDetailState: null,
     postResumeTicket: async (body) => { posted.push(body); return { data: { runId: 't1', scheduledFor: body.scheduledFor } }; }, ...known,
   });
   const limit = createLimitPanel({ deps });
@@ -99,9 +100,10 @@ function limitRig(known = {}) {
 }
 
 test('usage limit: Resume at books one resume, then Cancel stands in its place with the focus; Cancel takes it back', async () => {
-  const { paint, tickets, posted } = limitRig();
+  const { paint, tickets, posted, run } = limitRig();
   assert.equal(paint().state, 'B');
-  assert.match($('#copy').textContent, /session limit\. It resets at \d\d:\d\d, in 2h|session limit\. It resets at \d\d:\d\d, in 1h 59m/);
+  const resets = `session limit. It resets at ${dueTime(run.limitResetAt)}, in `;
+  assert.ok(['2h', '1h 59m'].some((left) => $('#copy').textContent.includes(`${resets}${left}`)), $('#copy').textContent);
   $('.limit-resume').focus();
   const press = $('.limit-resume'); press.click(); press.click(); await page.settle(3);
   assert.deepEqual(posted.map((b) => b.pipelineId), ['p1']);
@@ -123,7 +125,7 @@ test('usage limit: a refused booking says so and gives the button back; without 
   page.click($('.limit-resume')); await page.settle(3);
   assert.match(toasts().join(), /Could not schedule.*the run is live/s);
   assert.equal($('.limit-resume').disabled, false);
-  assert.equal(limit.limitRowNote({ ...run, pauseReason: 'usage_limit' }), `resets ${at(Date.parse(run.limitResetAt))}`);
+  assert.equal(limit.limitRowNote({ ...run, pauseReason: 'usage_limit' }), `resets ${dueTime(run.limitResetAt)}`);
   assert.equal(limit.limitRowNote({ ...run, pauseReason: 'error' }), '');
   $('#copy').textContent = 'kept';
   assert.equal(limit.paintLimitNotice($('#copy'), $('#acts'), { ...run, limitResetAt: null }).state, 'A');
@@ -133,6 +135,14 @@ test('usage limit: a refused booking says so and gives the button back; without 
   assert.equal($('#item').hidden, false);
   limit.paintLimitItem($('#item'), null);
   assert.equal($('#item').hidden, true);
+});
+
+test('usage limit: a time that brings its own full stop ends its sentence', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 9, 21, 12).getTime() });   // no reset of this test was yesterday
+  readerWrites(t, '06:00 p.m.');
+  const { limit, run } = limitRig();
+  const says = (ago) => { limit.paintLimitNotice($('#copy'), $('#acts'), { ...run, limitResetAt: new Date(Date.now() - ago).toISOString() }); return $('#copy').textContent.replace(/^.*limit\. /, ''); };
+  assert.deepEqual([60_000, HOUR].map(says), ['It reset at 06:00 p.m.', 'It reset at 06:00 p.m. Resume to continue.']);
 });
 
 test('usage limit: one clock runs while a notice counts down, and stops when none does; two panels have their own', (t) => {
@@ -241,7 +251,7 @@ test('Overview of a running run: the checklists of the reviews are read once it 
   assert.equal($('.rd-checklists').hidden, true, 'the answer holds none');
 });
 
-test('what a run that stands still says', () => {
+test('what a run that stands still says', (t) => {
   const { live } = liveRig({ modelById: (id) => ({ label: id === 'm' ? 'Fable' : id }) });
   const says = (over, step) => live.rdStateCopy({ ...RUN(), status: 'paused', ...over }, step);
   assert.equal(says({ pendingQuestion: {} }, 'Plan'), 'Parked on Plan until the questions above are answered.');
@@ -251,6 +261,10 @@ test('what a run that stands still says', () => {
   assert.match(says({ lastAction: { kind: 'pause', by: 'Ann' } }), /^Paused by Ann\./);
   assert.equal(says({ status: 'stopped', lastAction: { kind: 'stop', by: 'Ann' } }), 'Stopped by Ann.');
   assert.equal(says({ status: 'running' }), '');
+  const ended = { status: 'stopped', finishedAtMs: Date.now() - 86_400_000 };
+  assert.equal(says(ended), endsAt('Stopped. Finished at', ended.finishedAtMs));
+  readerWrites(t, '09:05 a.m.');
+  assert.equal(says(ended), 'Stopped. Finished at 09:05 a.m.');
 });
 
 // ── Task and Memory ──────────────────────────────────────
@@ -311,12 +325,12 @@ test('Memory of a running run: only a changed list is drawn again, and the focus
 
 const PRESET = (id, over = {}) => ({ id, name: `Preset ${id}`, scope: { kind: 'global' }, setup: { workflowId: 'wf_default', engine: 'claude', ...over } });
 function presetsRig({ state = {}, known = {} } = {}) {
-  page.body('<select id="projects"><option></option><option></option></select><button id="btn"></button><button id="update"></button><span id="chip" hidden></span><div id="broken"></div><div id="notes"></div><textarea id="prompt"></textarea><input type="checkbox" id="mock">');
-  const host = { projectSelect: $('#projects'), presetBtn: $('#btn'), presetUpdate: $('#update'), presetChip: $('#chip'), presetBroken: $('#broken'), rerunNotes: $('#notes'), prompt: $('#prompt'), mock: $('#mock') };
+  page.body('<select id="projects"><option></option><option></option></select><button id="btn"></button><button id="update"></button><button id="clear"></button><span id="chip" hidden></span><div id="broken"></div><div id="notes"></div><textarea id="prompt"></textarea><input type="checkbox" id="mock"><div id="msg"></div>');
+  const host = { formMsg: $('#msg'), projectSelect: $('#projects'), presetBtn: $('#btn'), presetUpdate: $('#update'), presetClear: $('#clear'), presetChip: $('#chip'), presetBroken: $('#broken'), rerunNotes: $('#notes'), prompt: $('#prompt'), mock: $('#mock') };
   const st = { presets: [PRESET('a'), PRESET('b')], preset: null, rerun: null, runTarget: 'project', projects: [{ key: 'one', name: 'One', path: '/one' }], workspaces: [], models: [], guardrailSets: [], config: {}, tagDims: { dims: [] }, sync: {}, workflowId: 'wf_default', ...state };
   const { deps, asked, names } = page.deps({
     state: st, router: { currentShownView: 'new', newFormVisit: 0 }, selectedProjectPath: () => '/one', runPrFields: () => ({ apply() {} }), buildRunBody: () => ({ projectDir: '/one', workflowId: 'wf_default' }),
-    listWorkflowsApi: async () => [], EXTRAS_MAX_BYTES: 1000, ...known,
+    listWorkflowsApi: async () => [], ...known,
   });
   const presets = createPresets({ host, deps });
   presets.wire();
@@ -346,9 +360,77 @@ test('a preset: the check of the one picked last is the only one that lands; one
   assert.equal(presets.presetBlockReason(), 'Model gone');
   page.answers[check('a')] = LOST;
   await presets.applyPreset('a');
-  assert.deepEqual(said(), [`Could not check the preset: ${UNREACHABLE_READ}`]);
+  const FAILED = `Could not check the preset: ${UNREACHABLE_READ}`;
+  assert.deepEqual(said(), [FAILED]);
+  page.answers[check('a')] = { broken: [] };
+  $('#msg').textContent = 'Select a project first.';
+  await presets.applyPreset('a');
+  assert.deepEqual(said(), [FAILED], 'another message stays');
+  page.answers[check('a')] = LOST;
+  await presets.applyPreset('a');
+  $('#msg').textContent = FAILED;
+  page.answers[check('a')] = { broken: [] };
+  await presets.applyPreset('a');
+  assert.deepEqual(said(), [FAILED, FAILED, ''], 'a later check that went through takes the message away');
   await presets.applyPreset('nobody');
   assert.equal(state.preset, null);
+});
+
+test('a preset of a project, picked before the list of projects is there, waits for it; the one picked last is applied', async () => {
+  const projects = Promise.withResolvers();
+  const { presets, state } = presetsRig({ state: { projects: [], projectsLoaded: false }, known: { bootProjects: projects.promise } });
+  state.presets = [PRESET('a'), { ...PRESET('b', { sourceBranch: 'dev' }), scope: { kind: 'project', ref: 'two' } }];
+  for (const id of ['a', 'b']) page.answers[check(id)] = { broken: [] };
+  const [first, last] = [presets.applyPreset('a'), presets.applyPreset('b')];
+  await page.settle(5);
+  assert.equal(state.preset, null);
+  state.runTarget = 'none';   // a card that waited too was for No project: no person changed that
+  Object.assign(state, { projectsLoaded: true, projects: [{ key: 'two', name: 'Two', path: '/two' }] });
+  projects.resolve(); await Promise.all([first, last]);
+  assert.deepEqual([state.preset.id, $('#projects').selectedIndex], ['b', 1]);
+});
+
+test('a preset that waits for the list of projects gives way to a rerun, and a pinned one to a target the person picks', async () => {
+  for (const giveWay of [
+    async ({ presets }) => { page.answers['GET /api/pipelines/p1/rerun'] = { prompt: 'Again', target: { kind: 'project' }, setup: null, broken: [], extras: [] }; await presets.rerunRun('p1'); },
+    async ({ presets, state }) => { state.runTarget = 'none'; void presets.reapplyPresetAfter(); },
+    async ({ state }) => { state.selectedWorkspaceId = 'ws_two'; },
+  ]) {
+    const projects = Promise.withResolvers();
+    const rig = presetsRig({ state: { projects: [], projectsLoaded: false, selectedWorkspaceId: 'ws_one' }, known: { bootProjects: projects.promise } });
+    rig.state.presets = [{ ...PRESET('b'), scope: { kind: 'project', ref: 'one' } }];
+    const picked = rig.presets.applyPreset('b');
+    await giveWay(rig);
+    Object.assign(rig.state, { projectsLoaded: true, projects: [{ key: 'one', name: 'One', path: '/one' }] });
+    projects.resolve(); await picked;
+    assert.equal(rig.state.preset, null);
+  }
+});
+
+test('Save as preset refused while the person typed in a dialog opened since: said in a toast, not asked again over it', async () => {
+  const press = { form: () => { page.click($('#btn')); page.click([...page.document.querySelectorAll('[role="menuitem"]')].find((n) => n.textContent.trim() === 'Save as preset')); },
+    run: () => page.click($('#save')) };
+  for (const from of ['form', 'run']) {
+    const [late, release] = held({ status: 409, body: { error: 'taken' } });
+    const prompts = [];
+    const promptModal = async (o) => { prompts.push(o.title); return prompts.length > 1 ? null : { name: 'Mine', scope: 'global' }; };
+    page.answers['POST /api/presets'] = late;
+    page.answers['POST /api/pipelines/p1/preset'] = late;
+    page.answers['GET /api/pipelines/p1/setup'] = { setup: { engine: 'claude' } };
+    if (from === 'form') presetsRig({ known: { promptModal } });
+    else await saveRig({ promptModal }).use.paintRunSavePreset($('#save'), { id: 'p1' }, () => true);
+    press[from]();
+    await page.settle(4);
+    assert.equal(page.sent('POST').length, from === 'form' ? 1 : 2, `${from}: the preset is being saved`);
+    const said = toasts().length;
+    const form = openTypedForm(page.document);
+    release();
+    await page.settle(4);
+    assert.equal(prompts.length, 1, from);
+    assert.equal(toasts().length, said + 1);
+    assert.match(toasts().at(-1), /Could not save the preset.*already exists/);
+    form.close();
+  }
 });
 
 test('a preset: a burst of form changes is checked once, and the preset reads as modified', async () => {
@@ -367,6 +449,114 @@ test('a preset: a burst of form changes is checked once, and the preset reads as
   page.answers['PUT /api/presets/a'] = { preset: { ...PRESET('a'), name: 'Again' } };
   page.click($('#update')); await page.settle(4);
   assert.deepEqual([state.preset.modified, state.presets[0].name], [false, 'Again']);
+});
+
+test('Rename or Edit scope of a preset that waits for its own save stays away once another dialog holds typed text', async () => {
+  await checkRows(['Rename', 'Edit scope'].map((name) => ({ name, run: async () => {
+    const asked = [];
+    const r = presetsRig({ known: { withWorkspaces: async () => {}, loadProjects: async () => {}, promptModal: async (o) => { asked.push(o.title); return o.title === 'Rename preset' ? { name: 'Renamed' } : null; } } });
+    page.document.body.insertAdjacentHTML('beforeend', '<div id="presets-list"></div>');
+    page.answers['GET /api/presets'] = { presets: [PRESET('a'), PRESET('b')] };
+    await r.presets.loadPresetsView();
+    const press = async (label) => { page.click([...$('#presets-list').querySelectorAll('button')].find((b) => b.textContent.trim() === label)); await page.settle(3); };
+    const [late, release] = held({ preset: { ...PRESET('a'), name: 'Renamed' } });
+    page.answers['PUT /api/presets/a'] = late;
+    await press('Rename');
+    await press(name);
+    const form = openTypedForm(page.document);
+    release();
+    await page.settle(6);
+    assert.deepEqual(asked, ['Rename preset'], 'only the first one was shown');
+    form.close();
+  } })));
+});
+
+test("Rename from New run's Preset menu that stays away leaves the focus in the dialog that holds typed text", async () => {
+  const r = presetsRig({ known: { promptModal: async () => ({ name: 'Renamed' }) } });
+  page.answers[check('a')] = { broken: [] };
+  await r.presets.applyPreset('a');
+  page.document.body.insertAdjacentHTML('beforeend', '<div id="presets-list"></div>');
+  page.answers['GET /api/presets'] = { presets: [PRESET('a')] };
+  await r.presets.loadPresetsView();
+  const [late, release] = held({ preset: { ...PRESET('a'), name: 'Renamed' } });
+  page.answers['PUT /api/presets/a'] = late;
+  page.click([...$('#presets-list').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Rename'));
+  await page.settle(3);
+  page.click($('#btn'));
+  page.click([...page.document.querySelectorAll('[role="menuitem"]')].find((n) => /^Rename/.test(n.textContent.trim())));
+  await page.settle(3);
+  const form = openTypedForm(page.document);
+  const box = page.document.querySelector('.viewer-modal input');
+  box.focus();
+  release();
+  await page.settle(6);
+  await new Promise((done) => { page.window.requestAnimationFrame(() => page.window.requestAnimationFrame(done)); });
+  assert.equal(page.document.activeElement, box);
+  form.close();
+});
+
+test('a preset that waits for its own save gives way to what is picked after it: another preset, none, an earlier run', async () => {
+  await checkRows([['another preset', ({ presets }) => presets.applyPreset('b'), 'b'], ['none', () => page.click($('#clear')), null],
+    ['an earlier run', ({ presets, state }) => { state.preset = null; page.answers['GET /api/pipelines/p1/rerun'] = { prompt: 'again', extras: [], broken: [], setup: {} }; return presets.rerunRun('p1'); }, null]]
+    .map(([name, pick, want]) => ({ name, run: async () => {
+      const r = presetsRig({ known: { promptModal: async () => ({ name: 'Renamed' }) } });
+      page.answers[check('a')] = { broken: [] };
+      page.answers[check('b')] = { broken: [] };
+      const [late, release] = held({ preset: { ...PRESET('a'), name: 'Renamed' } });
+      page.answers['PUT /api/presets/a'] = late;
+      await r.presets.applyPreset('a');
+      page.click($('#btn'));
+      page.click([...page.document.querySelectorAll('[role="menuitem"]')].find((n) => /^Rename/.test(n.textContent.trim())));
+      await page.settle(3);
+      const waiting = r.presets.applyPreset('a');
+      await page.settle(2);
+      await pick(r);
+      release();
+      await waiting;
+      await page.settle(4);
+      assert.equal(r.state.preset?.id ?? null, want);
+    } })));
+});
+
+test('a preset and its own save: picked or renamed again meanwhile it is as saved; a form change since the press stays a change', async () => {
+  const names = [];
+  const { presets, state } = presetsRig({ known: { promptModal: async (o) => { names.push(o.fields[0].value); return { name: 'Renamed' }; }, buildRunBody: () => ({ projectDir: '/one', workflowId: 'wf_default', engine: 'codex' }) } });
+  page.answers[check('a')] = { broken: [] };
+  page.answers[check('b')] = { broken: [] };
+  const [late, release] = held({ preset: PRESET('a', { engine: 'codex' }) });
+  page.answers['PUT /api/presets/a'] = late;
+  await presets.applyPreset('a');
+  presets.notePresetChange();
+  page.click($('#update'));
+  await page.settle(2);
+  presets.notePresetChange();
+  await page.settle(2);
+  const other = presets.applyPreset('b');
+  await other;
+  const back = presets.applyPreset('a');
+  release();
+  await back;
+  assert.deepEqual([state.preset.setup.engine, state.preset.modified], ['codex', false]);
+
+  const [slow, land] = held({ preset: PRESET('a', { engine: 'codex' }) });
+  page.answers['PUT /api/presets/a'] = slow;
+  presets.notePresetChange();
+  page.click($('#update'));
+  await page.settle(2);
+  presets.notePresetChange();
+  land();
+  await page.settle(4);
+  assert.equal(state.preset.modified, true, 'the change since the press is not saved');
+
+  const [rename, renamed] = held({ preset: { ...PRESET('a'), name: 'Renamed' } });
+  page.answers['PUT /api/presets/a'] = rename;
+  const press = async () => { page.click($('#btn')); page.click([...page.document.querySelectorAll('[role="menuitem"]')].find((n) => /^Rename/.test(n.textContent.trim()))); await page.settle(3); };
+  await press();
+  await press();
+  assert.deepEqual(names, ['Preset a'], 'the name on the page is about to change');
+  renamed();
+  await page.settle(4);
+  assert.deepEqual(names, ['Preset a', 'Renamed']);
 });
 
 test('Run again: the last click wins, a page left meanwhile keeps its form, a lost read is said', async () => {

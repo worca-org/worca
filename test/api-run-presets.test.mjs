@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -31,7 +31,7 @@ before(async () => {
   process.env.WORCA_IDENTITY_HEADER = H;   // a request without the header is the local install (sees every preset)
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -121,6 +121,30 @@ test('the pick-time engine probe checks a preset naming no guardrails against th
   await send('DELETE', `/api/presets/${preset.id}`).then((r) => r.body?.cancel());
 });
 
+test('the pick-time check on a workspace judges the engine against its members; a workspace that is gone is no error', async () => {
+  const { createWorkspace, deleteWorkspace } = await import('../src/core/workspaces.mjs');
+  const other = gitDir('presetsmember');
+  extraDirs.push(other);
+  const ws = await createWorkspace({ name: 'Preset WS', projectPaths: [projectDir, other] });
+  const make = async (name, engine, extra = {}) => (await (await post('/api/presets', { name, setup: { workflowId: 'wf_default', guardrailsId: 'normal', engine, mock: true },
+    basis: { workspaceId: ws.id }, ...extra })).json()).preset;
+  const checked = async (preset, target) => { const r = await post(`/api/presets/${preset.id}/check`, target); return [r.status, await r.json()]; };
+  const claude = await make('WS Claude', 'claude');
+  const codex = await make('WS Codex', 'codex');
+  const pinned = await make('WS pinned', 'codex', { scope: { kind: 'workspace', workspaceId: ws.id } });
+  assert.deepEqual(await checked(claude, { workspaceId: ws.id }), [200, { broken: [] }]);
+  for (const [preset, target] of [[codex, { workspaceId: ws.id }], [pinned, {}]]) {
+    const [status, { broken }] = await checked(preset, target);
+    assert.deepEqual([status, broken.map((b) => b.item)], [200, ['engine']], JSON.stringify(broken));
+    assert.match(broken[0].message, /guardrail set "normal" has permission rules this engine cannot enforce/);
+  }
+  await deleteWorkspace(ws.id);
+  assert.deepEqual(await checked(claude, { workspaceId: ws.id }), [200, { broken: [] }]);
+  const [status, { broken }] = await checked(pinned, {});
+  assert.deepEqual([status, broken.map((b) => b.item)], [200, ['workspace']], JSON.stringify(broken));
+  for (const p of [claude, codex, pinned]) await send('DELETE', `/api/presets/${p.id}`).then((r) => r.body?.cancel());
+});
+
 test('a preset whose guardrail set or model is gone is refused with named items', async () => {
   const gr = await (await post('/api/guardrails', { name: 'Tight', settings: {} })).json();
   const { preset } = await (await post('/api/presets', { name: 'Tight run', setup: { workflowId: 'wf_default', guardrailsId: gr.guardrails.id,
@@ -179,6 +203,23 @@ test('a gone workflow is named; a pinned project removed from worca is named wit
   const unknown = await post('/api/presets', { name: 'Nowhere', scope: { kind: 'project', projectDir: otherDir }, setup: {} });
   assert.equal(unknown.status, 400);
   assert.match((await unknown.json()).error, /scope names a project or workspace worca does not know/);
+});
+
+test('a preset pinned to a project by its path in another spelling is pinned to that project', RESPELLED, async () => {
+  const { addProject } = await import('../src/core/projects.mjs');
+  const { disk, typed } = respelledTmpDir('worca-cc-presets-typed-');
+  const own = (await addProject({ name: 'presetstyped', path: disk })).find((p) => p.name === 'presetstyped');
+  for (const { how, path } of typed) {
+    const r = await post('/api/presets', { name: how, scope: { kind: 'project', projectDir: path }, setup: { workflowId: 'wf_default' } });
+    const { preset } = await r.json();
+    assert.deepEqual([r.status, preset?.scope], [201, { kind: 'project', ref: own.key }], how);
+    // Past the check of the pin, so the overlay is what is refused: no run starts. Not from the other spelling: that run would
+    // be filed under another key, where the project does not list it.
+    for (const [projectDir, why] of [[path, /is pinned to project/], [disk, /overlay\.nodes\.n_plan must be an object/], [project.path, /is pinned to project/]]) {
+      const start = await post('/api/run', { projectDir, prompt: 'z', presetId: preset.id, overlay: { nodes: { n_plan: 5 } } });
+      assert.equal(start.status, 400, how); assert.match((await start.json()).error, why, how);
+    }
+  }
 });
 
 test('on a shared deployment another person\'s preset answers 404 everywhere', async () => {

@@ -4,10 +4,10 @@
 // file-reader.mjs; this module adds the chat's roots under the Worca home (plus, for a turn with set skills, that
 // message's skill mount, and for a Design chat its design's work/ folder and project, Design P8 L8.10). Present in the
 // MCP child only for a locked-down chat (WORCA_ASK_ENGINE names its engine); a Claude chat keeps its native Read/Grep/Glob.
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, isAbsolute, resolve, relative, dirname, basename } from 'node:path';
 import { worcaHome } from '../projects.mjs';
-import { isWithin } from '../fs-scope.mjs';
+import { isWithin, realOnDisk, realOrNullSync } from '../fs-scope.mjs';
 import { DESIGN_ID_RE } from '../design/ids.mjs';
 import { createAskFileReader } from './file-reader.mjs';
 import { lockedChatEngine } from '../model-env.mjs';
@@ -20,7 +20,6 @@ const MESSAGE_RE = /^askm_[0-9a-f]{8}$/;
 const DESIGN_OUTSIDE = "outside this chat's files";
 const SKILLS_OUTSIDE = "outside this chat's worktrees, attachments and memory and this turn's skills";
 
-const realOr = (p) => { try { return realpathSync(p); } catch { return p; } };   // a missing path keeps its text
 const normalAbs = (p) => typeof p === 'string' && isAbsolute(p) && resolve(p) === p;
 
 /** A project root a Design chat may read: a direct child of worca's default projects folder (`<home>/projects`), or a
@@ -28,8 +27,8 @@ const normalAbs = (p) => typeof p === 'string' && isAbsolute(p) && resolve(p) ==
  *  so a link to a folder above the home, or from the projects folder into the home, is refused. */
 function projectRootOk(home, p) {
   const fits = (hm, q) => dirname(q) === join(hm, 'projects') || (!isWithin(q, hm) && !isWithin(hm, q));
-  const homes = [home, realOr(home)];
-  return [p, realOr(p)].every((q) => homes.every((hm) => fits(hm, q)));
+  const homes = [home, realOnDisk(home)];
+  return [p, realOnDisk(p)].every((q) => homes.every((hm) => fits(hm, q)));
 }
 
 /** A Design chat's roots (Design P8 L8.10): `design.workDir` only when it is exactly `<home>/design/<design id>/work`
@@ -54,12 +53,13 @@ export function askFileRoots({ home = worcaHome(), threadId, skillRoot = null, d
   return roots;
 }
 
-/** The real path each root must keep. The chat's own folders (worktrees, attachments, skills) are the ones below the real
- *  ask/ folder, there or not yet: the agent can write beside them, and a link in place of one is no root. */
+/** The real path each root must keep, as the reader finds it (file-reader.mjs). The chat's own folders (worktrees,
+ *  attachments, skills) are the ones below the real ask/ folder, there or not yet: the agent can write beside them, and a
+ *  link in place of one is no root. */
 function rootPins(home, roots) {
   const ask = join(home, 'ask');
-  const askReal = realOr(ask);
-  return roots.map((r) => (isWithin(r, ask) ? (askReal === ask && !existsSync(ask) ? null : join(askReal, relative(ask, r))) : realOr(r)));
+  const askReal = realOrNullSync(ask);
+  return roots.map((r) => (isWithin(r, ask) ? askReal && join(askReal, relative(ask, r)) : realOrNullSync(r) ?? r));
 }
 
 /** WORCA_ASK_DESIGN_ROOTS (ask/spawn.mjs buildMcpConfig): JSON, or null when it is absent or does not parse. */

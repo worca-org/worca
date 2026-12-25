@@ -6,13 +6,21 @@ import { discoverProject } from '../../src/core/metrics/sync.mjs';
 import { discoverPolicy } from '../../src/core/policy/sync.mjs';
 import { listModels } from '../../src/core/config.mjs';
 import { readWorkspaceMap, removeImpactFor, resynthBlocker } from '../../src/core/workspaces.mjs';
-import { WORKSPACE_SCAN_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID } from '../../src/core/graph/builtin-workflows.mjs';
+import { WORKSPACE_SCAN_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID, capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
 import { createScanStarter } from '../../src/core/workspace-map/start.mjs';
 import { configuredClaudeBin } from '../../src/core/onboarding.mjs';
 import { probeClaudeAuth, CLAUDE_SIGNED_OUT_CODE, CLAUDE_SIGNED_OUT_MESSAGE } from '../../src/core/preflight.mjs';
+import { createKeyedQueue } from '../../src/core/keyed-queue.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
 export function createWorkspaceScans(ctx) {
+/** One at a time per workspace: a change of its members with the re-scan it starts, a re-scan a person starts, a delete.
+ *  Until a scan has started, no run says that it owns the workspace. A second change in that moment would neither stop the
+ *  scan of the older member set nor get one of its own, and the workspace would end without a map of its members.
+ *  Not re-entrant (keyed-queue.mjs): the routes and Ask's card take the turn, nothing in here does. */
+const turns = createKeyedQueue();
+const workspaceTurn = (id, fn) => turns.run(id, fn);
+
 // ---------------------------------------------------------------------------
 // Workspace registry: a named set of 2+ onboarded git repos with one editable
 // interconnection description. Thin delegation to src/core/workspaces.mjs (which
@@ -73,7 +81,7 @@ const startAutoRescan = (ws, opts) => scanStarter.autoRescan(ws, opts);
  *  removeWorkspaceMember's own coded refusals. `git`: a memoGitProbe shared with the removal. */
 function removeRecommendation(id, projectPath, git) {
   const auto = liveAutoRescan(id);
-  const pendingRescan = !auto ? null : auto.orch?.workflowId === WORKSPACE_RESYNTH_WORKFLOW_ID ? 'partial' : 'full';
+  const pendingRescan = !auto ? null : capabilitiesOf(auto.orch?.workflowId).startsFromStoredMap ? 'partial' : 'full';
   return removeImpactFor(id, projectPath, { pendingRescan, ...(git ? { git } : {}) });
 }
 
@@ -147,7 +155,7 @@ async function refuseSignedOutClaude(res, message = CLAUDE_SIGNED_OUT_MESSAGE) {
 }
 
 return {
-  liveAutoRescan, workspaceMembersBusy, markResumedRescan, startAutoRescan, removeRecommendation, prunedNote, afterMembersChanged, scanStarter,
+  workspaceTurn, liveAutoRescan, workspaceMembersBusy, markResumedRescan, startAutoRescan, removeRecommendation, prunedNote, afterMembersChanged, scanStarter,
   refuseSignedOutClaude,
 };
 }

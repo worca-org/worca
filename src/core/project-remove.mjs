@@ -5,8 +5,8 @@
 // Its own module: scheduler.mjs imports projects.mjs, so these checks cannot stand there.
 
 import { reconcileStaleRunning } from './runs/run-ownership.mjs';
-import { canon } from './checkout.mjs';
 import { getDb } from './db.mjs';
+import { realOnDisk } from './fs-scope.mjs';
 import { samePath } from './project-kind.mjs';
 import { getProjectByName, ownsProjectFolder, removeProject, removeProjectAndFolder } from './projects.mjs';
 import { cancelForTarget } from './scheduler.mjs';
@@ -15,6 +15,12 @@ import { LIVE } from '../shared/run-status.mjs';
 
 /** The run statuses that hold a project. 'interrupted' never does: it cannot be stopped. */
 export const PROJECT_HOLD_STATUSES = Object.freeze([...LIVE, 'paused']);
+
+/** Whether a path is `folder`: the same place on disk, however it is written. False for what is no path. */
+export function sameFolderAs(folder) {
+  const dir = realOnDisk(folder);
+  return (p) => typeof p === 'string' && !!p && samePath(realOnDisk(p), dir);
+}
 
 /**
  * The run that holds `project` — one that is starting, running, pausing, paused or still tearing down — or null.
@@ -30,8 +36,7 @@ export function projectHolder(project, { liveHolder = () => null, liveIds = [] }
   try { reconcileStaleRunning({ liveIds }); } catch { /* best-effort: a dead owner's row then reads as live */ }
   const live = liveHolder(project);
   if (live) return live;
-  const dir = canon(project.path);
-  const same = (p) => typeof p === 'string' && !!p && samePath(canon(p), dir);
+  const same = sameFolderAs(project.path);
   const keys = new Set([project.key].filter(Boolean));          // a Folder project's runs carry its stored key
   try { keys.add(projectKey(project.path)); } catch { /* the stored key stands */ }
   const marks = PROJECT_HOLD_STATUSES.map(() => '?').join(', ');

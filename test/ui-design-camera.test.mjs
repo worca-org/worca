@@ -58,7 +58,7 @@ test('M11: moves only when the crew changes, at most 400 ms, instantly under red
   const grown = run(a.state, [rects([['a', 0, 2000, 1440, 900], ['b', 0, 2900, 1440, 600], ['c', 0, 3500, 1440, 600]], { docH: 6000 })], 2000).state;
   assert.deepEqual(step(grown, 2100).effects, [], 'growth alone never moves it');
   const resized = reduceUser(a.state, { type: 'resize', stageW: 1096, stageH: 700 }, 2500).state;
-  assert.equal(step(resized, 2500).effects.filter((e) => e.type === 'camera').length, 1, 'a new stage size reframes (engine.js:822)');
+  assert.equal(step(resized, 2500).effects.filter((e) => e.type === 'camera').length, 1, 'a new stage size reframes');
   const more = run(a.state, [agent(A2, 'writing', { sectionId: 'b', job: 'B' })], 3000).state;
   assert.equal(step(more, 3000).effects.filter((e) => e.type === 'camera').length, 1);
   const r = run(initialStage({ designId: DID, kind: 'web', canvas: { w: 1440 }, reduced: true }), [{ user: { type: 'resize', stageW: 1096, stageH: 900 } }, ...CREW]).state;

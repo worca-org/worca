@@ -4,7 +4,7 @@
 // that stay plain text until the server confirms them (one batched POST /api/ask/files/resolve per render pass, none
 // while the answer streams; one request in flight per chat, the rest queued), and a cache with a TTL. Every node is
 // built with DOM APIs and textContent. The same pass names the answer's web links for screen readers (D11b): "…, opens
-// in the panel" or "…, opens in a new tab", from `webHint` (chat-link-route.mjs linkHint, given by app.js).
+// in the panel" or "…, opens in a new tab", from `webHint` (chat-link-route.mjs linkHint, given by chat/open-links.mjs).
 import { fileRefsInText, fileRefFromCode, clampLines, FILE_REFS_MAX } from '../../src/shared/file-refs.mjs';
 import { h } from './dom.mjs';
 

@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { makeOrigin, cloneAs, useGitSandbox, git, rejectAllPushes } from './helpers/metrics-git.mjs';
@@ -38,7 +38,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
-after(async () => { if (srv) await new Promise((r) => srv.close(r)); mod?.runs.clear(); rmSync(root, { recursive: true, force: true }); });
+after(async () => { if (srv) await new Promise((r) => srv.close(r)); mod?._testing.ctx.runs.clear(); rmSync(root, { recursive: true, force: true }); });
 
 let gw, dr, gwKey, drKey, wsId;
 

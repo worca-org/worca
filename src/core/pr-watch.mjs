@@ -585,13 +585,14 @@ export function createPrWatcher(deps = {}) {
     const f = await deps.git.fetch(where);
     if (!f?.ok) return { retry: f || {} };
     let s = await deps.git.status(where);
-    if (!s?.ok) return { retry: s || {} };
+    if (!s?.ok || s.uncompared) return { retry: s || {} };   // uncompared: git gave no answer about the branch or the PR head
     if (!s.hasRemote) return { stop: 'remote-missing' };
     if (s.remoteSha !== pr.headSha) return { moved: true };
     if (s.checkedOutHere || s.checkedOutElsewhere?.length) return { stop: 'checkout-busy' };
     if (s.ahead > 0 && s.behind > 0) return { stop: 'diverged' };
     if (!s.hasLocal || s.behind > 0) {
       const ff = await deps.git.fastForward(where);
+      if (ff?.uncompared) return { retry: ff };
       if (!ff?.ok) return { stop: ff?.kind === 'diverged' ? 'diverged' : 'fast-forward-failed' };
       s = await deps.git.status(where);
       if (!s?.ok) return { retry: s || {} };
@@ -638,7 +639,10 @@ export function createPrWatcher(deps = {}) {
     if (pr.branch !== origin.branch) return stop(seen, 'branch-mismatch');
     if (await deps.liveOnBranch({ projectDir: origin.projectDir, branch: origin.branch })) return waitOn(w, origin, 'waiting-run');
     try { await deps.freeCheckout({ projectDir: origin.projectDir, branch: origin.branch }); }
-    catch (err) { return err?.code === 'BUSY' ? waitOn(w, origin, 'waiting-checkout') : stop(seen, err?.code ? `checkout-${String(err.code).toLowerCase()}` : 'checkout-failed'); }
+    catch (err) {
+      if (err?.code === 'NO_ANSWER') return retry(w, 'preflight');
+      return err?.code === 'BUSY' ? waitOn(w, origin, 'waiting-checkout') : stop(seen, err?.code ? `checkout-${String(err.code).toLowerCase()}` : 'checkout-failed');
+    }
     w = waitOn(w, origin, null);   // free now: a merge Worca pushes itself (pushMerged) reserves no batch to clear it
     let pre = await preflight(w, origin, pr);
     if (pre.moved) {

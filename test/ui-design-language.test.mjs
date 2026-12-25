@@ -529,6 +529,35 @@ test('the option mark is a 16px circle; picked is an ink ring with a content-box
   assert.deepEqual(round, ['.qopt::before'], 'only the mark is round');
 });
 
+test('a picture token (--tick) stands only where a picture belongs: in a shadow or a colour the browser drops the rule', () => {
+  const pictures = [...new Set(ALL.flatMap((r) => [...r.body.matchAll(/(--[\w-]+)\s*:\s*url\(/g)].map((m) => m[1])))];
+  assert.ok(pictures.includes('--tick'), 'the scan finds the picture tokens');
+  const PICTURE = /^(background|background-image|(-webkit-)?mask|(-webkit-)?mask-image|border-image(-source)?|list-style(-image)?|content|cursor|--.+)$/;
+  const wrong = ALL.flatMap((r) => [...r.body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]*)/g)]
+    .filter(([, prop, value]) => !PICTURE.test(prop) && pictures.some((p) => new RegExp(`var\\(\\s*${p}(?![\\w-])`).test(value)))
+    .map(([, prop]) => `${r.sel} { ${prop} }`));
+  assert.deepEqual(wrong, []);
+});
+
+test('a picked mark is told apart with forced colours, which leave no shadow and no fill of ours: one that is off in grey', () => {
+  const filled = (colour) => ALL.filter((r) => /forced-colors:\s*active/.test(r.media || '') && new RegExp(`background(-color)?\\s*:\\s*${colour}\\b`).test(r.body))
+    .flatMap((r) => r.sel.split(/\s*,\s*/));
+  for (const [colour, sels] of [
+    ['Highlight', ['input[type="checkbox"]:checked', 'input[type="checkbox"]:indeterminate', 'input[type="radio"]:checked', '.tg-val[aria-checked="true"] .tg-radio']],
+    ['GrayText', ['input[type="checkbox"]:disabled:checked', 'input[type="checkbox"]:disabled:indeterminate', 'input[type="radio"]:disabled:checked']],
+    ['ButtonText', ['.menu button.menu-item[role="menuitemradio"][aria-checked="true"]::before']],
+  ]) for (const sel of sels) assert.ok(filled(colour).includes(sel), `${sel} in ${colour}`);
+  // A radio of a group with no pick yet is :indeterminate too: it stays empty.
+  assert.deepEqual([...filled('Highlight'), ...filled('GrayText')].filter((sel) => /radio.*:indeterminate/.test(sel)), []);
+});
+
+test('Highlight, the pale colour of selected text, fills a mark with forced colours only: with more contrast the ink fill stays', () => {
+  const pale = ALL.filter((r) => /:[^;]*(?<![\w-])(highlight|selecteditem)(?![\w-])/i.test(r.body) && !/^@media\s*\(forced-colors:\s*active\)$/.test(r.media || ''));
+  assert.deepEqual(pale.map((r) => `${r.media} ${r.sel}`), []);
+  const edged = ALL.filter((r) => /prefers-contrast:\s*more/.test(r.media || '') && /border-color\s*:\s*CanvasText/.test(r.body)).flatMap((r) => r.sel.split(/\s*,\s*/));
+  for (const sel of ['input[type="radio"]', '.tg-radio']) assert.ok(edged.includes(sel), `the edge of ${sel} at full strength`);
+});
+
 test('the docs state the pick-one mark and the agent note in a card', () => {
   const doc = readFileSync(join(ROOT, 'docs/design-system.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(doc, /round mark/);
@@ -978,7 +1007,7 @@ const SLICE1_TYPE = new RegExp('(?:^|[\\s(,>+~])(?:' + [
   '\\.ask-shipcard-', '\\.plan-(?:body|meta|check-ok|tag|ground)', '\\.outline-est', '\\.ask-rp-shape-what', '\\.ask-md a\\.ask-ref-chip',
   '\\.chat-home', '\\.ask-composer', '\\.chat-head',                                                                       // Chat home
   '\\.agents-wf', '\\.agent-(?:mod|origin|row)', '\\.wf-engine-hints', '\\.step-(?:config|current)', '\\.branches-', '\\.bt-',   // New run
-  '\\.sp-', '\\.pl-profile-bar', '\\.src-badge', '\\.btn-split-menu',
+  '\\.sp-', '\\.pl-profile-bar', '\\.btn-split-menu',
 ].join('|') + ')');
 const inSlice1 = (entry) => { const s = entry.split(' → ')[0]; return SHARED_TYPE.includes(s) || SLICE1_TYPE.test(s); };
 
@@ -1057,9 +1086,10 @@ test('charts: the guide sets their heights and text steps; off-scale SVG text si
 
 // F-8: a typed uppercase kicker is a string literal of capitals set as visible text.
 const STATE_CODES = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPEN', 'MERGED', 'CLOSED', 'UNKNOWN', 'UNAVAILABLE', 'FAILED', 'DRAFT',
-  'BUTTON', 'SELECT', 'SPAN', 'MERGEABLE', 'CONFLICTING', 'PENDING', 'NONE', 'STALE'];
+  'BUTTON', 'SELECT', 'SPAN', 'MERGEABLE', 'CONFLICTING', 'PENDING', 'NONE', 'STALE',
+  'JSON'];   // a format's own name
 const KICKER = new RegExp(`(['"\`])(?!(?:${STATE_CODES.join('|')})\\1)[A-Z][A-Z0-9 ·&/-]{2,}[A-Z0-9]\\1`);
-const KICKER_DIRS = ['getting-started', 'history', 'models', 'new-run', 'projects', 'run-page', 'run-presets', 'runs', 'settings', 'shell',
+const KICKER_DIRS = ['chat', 'getting-started', 'history', 'models', 'new-run', 'projects', 'run-page', 'run-presets', 'runs', 'settings', 'shell',
   'team-metrics', 'team-policy', 'workflows', 'workspace-map'];
 // brand-marks.mjs is left out: a brand writes its own name in capitals.
 const KICKER_FILES = ['app.js', 'page-util.mjs', 'router.mjs', 'team-metrics-view.mjs', 'diff-pane.mjs', 'detail-shell.mjs',

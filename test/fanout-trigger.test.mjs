@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ctxFanOut, fanOutDirective, buildClarifyPrompt } from '../src/core/phases.mjs';
-import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 test('ctxFanOut: node flag wins, ctx flag for node-less contexts, false for anything malformed', async () => {

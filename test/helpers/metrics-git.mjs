@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { shq } from '../../src/core/exec-env/shell.mjs';
 import { tmpDir } from './tmp.mjs';
 
 const NO_SIGN = ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false'];
@@ -68,7 +69,7 @@ function writeHook(file, body) {
 }
 
 export function rejectAllPushes(bare, message = 'protected branch hook declined') {
-  writeHook(join(bare, 'hooks', 'pre-receive'), `echo "${message}" >&2\nexit 1`);
+  writeHook(join(bare, 'hooks', 'pre-receive'), `printf '%s\\n' ${shq(message)} >&2\nexit 1`);
 }
 
 /** Failing client-side hooks in a clone's shared hooks dir (husky/lefthook/beads stand-in). */

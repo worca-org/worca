@@ -54,6 +54,11 @@ test('system prompt: rules + catalog, byte-stable under permutation, wf_default 
   assert.ok(a.includes('[worca context]'), 'the context-block rule is stated');
   assert.ok(a.includes('propose_run'));
   assert.ok(a.indexOf('wf_default') < a.indexOf('wf_review'), 'default workflow first');
+  const early = { ...CATALOG.workflows[0], id: 'wf_architecture', name: 'Architecture' };
+  for (const workflows of [[early, ...CATALOG.workflows], [...CATALOG.workflows, early]]) {
+    assert.deepEqual(buildSystemPrompt({ ...CATALOG, workflows }).match(/^- wf_\w+(?= ")/gm), ['- wf_default', '- wf_architecture', '- wf_review'],
+      'also before an id that sorts ahead of it');
+  }
   assert.ok(a.includes('- worca-cc (key worca-cc-551183d0)'));
   assert.ok(a.includes('- Team (id wks-team-0000abcd) members: app-00000001, worca-cc-551183d0'));
   assert.equal(a.split('Reviews the diff').length - 1, 1, 'each agent description appears once');

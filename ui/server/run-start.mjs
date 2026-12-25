@@ -16,7 +16,7 @@ import { listModels } from '../../src/core/config.mjs';
 import { clearPendingCardComments, peekPendingCardComments } from '../../src/core/diff-comments.mjs';
 import { flagEnabled } from '../../src/core/flags.mjs';
 import { gitState } from '../../src/core/git-available.mjs';
-import { capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
 import { defaultGuardrailSetId } from '../../src/core/guardrail-store.mjs';
 import { callerStartOrigin, resolveIdentity, sharedNameOf } from '../../src/core/identity.mjs';
 import { checkStartPair } from '../../src/core/memory-defrag-model.mjs';
@@ -326,7 +326,7 @@ async function readStart(body, origin) {
   // orchestrator resolves topology + per-project run-config into an executable
   // plan at run start; here we only normalize + reject an unknown id up front
   // so the client gets a clean 400 instead of a mid-run error event. A `shape` key is not read (plan 08).
-  const workflowId = (typeof body.workflowId === 'string' && body.workflowId.trim()) || 'wf_default';
+  const workflowId = (typeof body.workflowId === 'string' && body.workflowId.trim()) || DEFAULT_WORKFLOW_ID;
   // ONE gate for every run entry point, ONE status: unknown (today's text) and
   // archived (the upgrade explanation the UI shows verbatim) answer 400 through
   // badRequest. A graph row runs on the graph engine — createOrchestratorFor

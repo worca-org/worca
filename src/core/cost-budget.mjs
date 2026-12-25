@@ -7,6 +7,7 @@
 
 import { prepare } from './db.mjs';
 import { DEMO_RUN_SQL } from './real-run.mjs';
+import { fmtUsd } from '../shared/format.mjs';
 import {
   pipelineCostLimitUsd, totalCostLimitUsd, costLimitResetPeriod,
   COST_RESET_PERIODS, DEFAULT_COST_RESET_PERIOD,
@@ -24,6 +25,9 @@ export { COST_RESET_PERIODS, DEFAULT_COST_RESET_PERIOD };
 export function roundUsd(n) {
   return Math.round((n + Number.EPSILON) * 1e4) / 1e4;
 }
+
+/** A spend against the cap it reached, as a pause and a refusal say it: `$2,150.40 >= $2,000.00`. */
+export const overCapText = (spent, cap) => [spent, cap].map((usd) => fmtUsd(usd, { round: 'fixed' })).join(' >= ');
 
 /** Start of the current budget window (local calendar). Calendar-component
  *  Date constructors keep boundaries at local midnight through DST. */

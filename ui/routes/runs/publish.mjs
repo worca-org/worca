@@ -91,7 +91,8 @@ app.post('/api/runs/:id/publish', async (req, res) => {
   if (refusal) return res.status(422).json({ error: refusal, kind: 'unsupported' });
 
   const tips = await branchTips(repoDir, feature, pushRemote);
-  if (!tips?.local) return res.status(409).json({ error: `The branch \`${feature}\` is no longer in the repository.` });
+  if (!tips) return res.status(500).json({ error: `git could not read the branch \`${feature}\`. Try again.` });
+  if (!tips.local) return res.status(409).json({ error: `The branch \`${feature}\` is no longer in the repository.` });
   const pushed = await pushBranch(repoDir, feature, pushRemote);
   if (!pushed.ok) return res.status(500).json({ error: `git push failed: ${scrubGitTail(pushed.stderr)}` });
 

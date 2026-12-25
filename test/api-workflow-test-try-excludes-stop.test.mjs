@@ -35,7 +35,7 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'workflowTests';
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing } = mod);
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   artifacts = await import('../src/core/artifacts.mjs');
   real = templateRepo('wftpexcl', { branch: 'main', user: true, files: { 'README.md': '# hi\n', '.claude/settings.json': SETTINGS } });
   extra.push(real);

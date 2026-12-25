@@ -5,8 +5,8 @@
 // SETTINGS_FORM_TABS. A wrong pattern is not silent: its routes never render, so coverage lists them as unvisited and
 // the run fails.
 /** The modules under ui/public that hold a tab list. test/parity-crawl.test.mjs fails when a list sits anywhere else. */
-export const TAB_SOURCES = ['app.js', 'router.mjs', 'team-policy/policy-page.mjs', 'projects/project-page.mjs',
-  'workspace-map/workspaces-page.mjs', 'history/saved-tabs.mjs'];
+export const TAB_SOURCES = ['router.mjs', 'team-policy/policy-page.mjs', 'projects/project-page.mjs',
+  'workspace-map/workspaces-page.mjs', 'history/saved-tabs.mjs', 'run-page/live-tab-row.mjs'];
 export const TAB_ROUTES = {
   SETTINGS_TABS: (t) => (t === 'general' ? ['#settings'] : [`#settings/${t}`]),
   SETTINGS_FORM_TABS: () => [],   // the subset of SETTINGS_TABS painted from GET /api/settings: same routes, no new ones

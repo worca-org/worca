@@ -6,6 +6,7 @@ import { byActor } from '../../src/core/identity.mjs';
 import { getDb } from '../../src/core/db.mjs';
 import { drainTimeoutMs, autoResumeMode, autoResumeCandidates, DRAIN_ACTIVE_STATUSES } from '../../src/core/drain.mjs';
 import { resumeTicketsFor } from '../../src/core/scheduler.mjs';
+import { PARKED, sqlStatuses } from '../../src/shared/run-status.mjs';
 
 export function createDrain(ctx) {
 // ---------------------------------------------------------------------------
@@ -83,7 +84,7 @@ function drainServer({ timeoutMs = drainTimeoutMs(), reason = 'stop' } = {}) {
 function bootResumePicks({ interruptedIds = [], env = process.env } = {}) {   // slice 5 (D7): the runs a start resumes
   const mode = autoResumeMode(env); if (mode === 'off') return [];
   const rows = getDb().prepare(`SELECT id, status, started_by, archived_at, resume_point FROM pipelines
-    WHERE status IN ('paused', 'interrupted') AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at ASC`).all().map((r) => { let rp = null; try { rp = r.resume_point ? JSON.parse(r.resume_point) : null; } catch { /* unreadable point */ } return { ...r, resumePoint: rp }; });
+    WHERE status IN (${sqlStatuses(PARKED)}) AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at ASC`).all().map((r) => { let rp = null; try { rp = r.resume_point ? JSON.parse(r.resume_point) : null; } catch { /* unreadable point */ } return { ...r, resumePoint: rp }; });
   return autoResumeCandidates(rows, { interruptedNow: new Set(interruptedIds), hasResumeTicket: (id) => resumeTicketsFor(id).length > 0, includeInterrupted: mode === 'all' });
 }
 async function autoResumeOnBoot({ interruptedIds = [], env = process.env, mock = ctx.serverMockMode(), resume = ctx.resumeRun } = {}) {

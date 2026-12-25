@@ -17,7 +17,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 /** n calendar days before today, at local noon: age() counts calendar days, so DST cannot shift it. */
 const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
-const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
+const { age, createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
 const Q = [{ id: 'who', question: 'Who may cancel?', options: ['Customers', 'Support'], recommended: 'Customers', why: 'Decides the button' }];
 // The six readiness checks as featureView carries them (A2 D1): three pass, three do not.
@@ -1194,6 +1194,16 @@ test('run setup: Escape asks once a model, its harness or the note changed; what
   same.type('');
   pressEscape(window);
   assert.deepEqual([discardPrompt(document), setupDlg()], [null, null], 'typed and taken back, on the loaded rows: nothing to lose');
+  host.querySelector('[data-ui="start-go"]').click();
+  const early = setupDlg().querySelector('[data-ui="runsetup-note"]');
+  const typeEarly = (words) => { early.value = words; early.dispatchEvent(new window.Event('input', { bubbles: true })); };
+  assert.equal(setupDlg().querySelector('[data-ui="model-n_plan"]'), null, 'the rows are not there yet');
+  typeEarly('Skip the docs');
+  for (let i = 0; i < 6; i++) await tick();
+  assert.ok(setupDlg().querySelector('[data-ui="model-n_plan"]'), 'loaded');
+  typeEarly('');
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(document), setupDlg()], [null, null], 'typed before the rows came, and taken back');
   for (const [what, edit, undo] of [
     ['a model', (d) => change(d.model, 'claude-opus-5-5'), (d) => change(d.model, '')],
     ['its harness', (d) => { d.model.dataset.engine = 'codex'; change(d.model, d.model.value); }, (d) => { d.model.dataset.engine = ''; change(d.model, d.model.value); }],
@@ -2010,7 +2020,6 @@ test('run pill: a live run waiting for the person says "Waiting for you" (amber)
 
 // ---- A7 Task 7: the brief page with no brief yet (board 11), Your notes for Worca, the list's group header ----
 
-const { age } = await import('../ui/public/requirements-view.mjs');
 const BRIEF_URL = '/api/requirements/brief/project/shop-1';
 // The brief page's body (A7 §5): no brief yet, the target with its default branch, the notes, the estimate.
 const briefBody = (over = {}) => ({ brief: null, target: { name: 'shop', branch: 'main', leftOut: [], slow: [] },

@@ -5,10 +5,14 @@
 // tests and the shipping default can never drift apart.
 //
 // Pure data + one pure helper — no IO, no dependency on the registry. The imports are pure shared constants: the
-// role-review round cap, Auto's id and name, and the capability table.
-import { ROLE_REVIEW_MAX_ROUNDS } from '../../shared/review/role-review.mjs';
-import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME } from '../../shared/workflow-capabilities.mjs';
-export { capabilitiesOf } from '../../shared/workflow-capabilities.mjs';
+// ids and names the browser knows too, and the capability table.
+import {
+  AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME,
+  MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME,
+} from '../../shared/workflow-capabilities.mjs';
+export {
+  DEFAULT_WORKFLOW_ID, LEAN_WORKFLOW_ID, LEAN_WORKFLOW_NAME, MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME, capabilitiesOf,
+} from '../../shared/workflow-capabilities.mjs';
 export { WORKSPACE_SCAN_DEFAULT_MODELS } from '../factory-models.mjs';
 
 /** Recursively freeze a value and everything reachable from it, returning the
@@ -28,8 +32,8 @@ export function deepFreeze(value) {
  *  cycle: a refine that still blocks (or asks for its re-check) continues with the open
  *  issues recorded instead of looping, and the code review catches what is left. */
 export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
-  id: 'wf_default',
-  name: 'Default',
+  id: DEFAULT_WORKFLOW_ID,
+  name: DEFAULT_WORKFLOW_NAME,
   version: 2,
   domain: 'coding',
   createdAt: '1970-01-01T00:00:00.000Z',
@@ -65,8 +69,6 @@ export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
  *  loop budgets are keyed by wire id). Reserved like wf_memory_defrag: never a row, listed after
  *  Default, opened read-only in the composer. The id has an underscore so no NAME can slug onto it
  *  (a saved "Lean" stays wf_lean). It is NOT the fallback default (yet). */
-export const LEAN_WORKFLOW_ID = 'wf_lean_build';
-export const LEAN_WORKFLOW_NAME = 'Lean';
 export const GRAPH_LEAN_WORKFLOW = deepFreeze({
   id: LEAN_WORKFLOW_ID,
   name: LEAN_WORKFLOW_NAME,
@@ -115,8 +117,6 @@ export const AUTO_WORKFLOW_STUB = deepFreeze({
  *  task and End. Reserved like wf_default — never a row, read through readWorkflow, hidden
  *  from listWorkflows, undeletable, opened read-only in the composer. A run of it needs the
  *  `memoryScope` option (memory-sync.mjs validateMemoryScope). */
-export const MEMORY_DEFRAG_WORKFLOW_ID = 'wf_memory_defrag';
-export const MEMORY_DEFRAG_WORKFLOW_NAME = 'Memory defragment';
 export const GRAPH_MEMORY_DEFRAG_WORKFLOW = deepFreeze({
   id: MEMORY_DEFRAG_WORKFLOW_ID,
   name: MEMORY_DEFRAG_WORKFLOW_NAME,
@@ -191,7 +191,7 @@ export const GRAPH_WORKSPACE_SCAN_WORKFLOW = deepFreeze({
  *  seed (script: the stored, pruned map the run froze → workspace-map.json + the synth brief)
  *  -> synth (workspaceSynthesizer) -> render -> End. No investigator, no graphify build
  *  (codeGraph: false): one agent rewrites the overview, the missing roles and the coordination
- *  notes. A scan in every other respect (isWorkspaceScanWorkflow): read-only, overrides frozen, saved
+ *  notes. A scan in every other respect (its capabilities): read-only, overrides frozen, saved
  *  by finalizeWorkspaceScan on `done` behind the same SET_CHANGED guard. Reserved, never listed. */
 export const WORKSPACE_RESYNTH_WORKFLOW_ID = 'wf_workspace_resynth';
 export const WORKSPACE_RESYNTH_WORKFLOW_NAME = 'Workspace re-synthesis';
@@ -218,9 +218,6 @@ export const GRAPH_WORKSPACE_RESYNTH_WORKFLOW = deepFreeze({
     { id: 'w5', from: { node: 'n_render', port: 'workspace' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
-/** Workflows that ARE a Workspace scan (read-only run, finalize saves the map on done). */
-export const WORKSPACE_SCAN_WORKFLOW_IDS = Object.freeze([WORKSPACE_SCAN_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID]);
-export function isWorkspaceScanWorkflow(id) { return WORKSPACE_SCAN_WORKFLOW_IDS.includes(id); }
 
 /** The PR fix workflow every Watch PR fix run and #620's Resolve in a pipeline start (pr-watch.mjs
  *  FIX_WORKFLOW_ID): Implementation

@@ -121,14 +121,14 @@ test('sessionHistoryShown: a session that never had a host hides what a restore 
     { ...hosted, hostSessionId: null, turns: 0 }, { ...separate, hostSessionId: 'H' }].map(sessionNeverHosted), [true, true, true, false, false, false, false, false]);
 });
 
-test('clockAt: the time today, the weekday before it on another day, in the zone asked for', () => {
+test('clockAt: the time today, the weekday before it on another day, the date further off, in the zone asked for', () => {
   const now = Date.parse('2026-10-19T10:00:00Z');   // a Monday
   const at = (iso, opts) => clockAt(Date.parse(iso), { now, timeZone: 'UTC', ...opts });
   assert.equal(at('2026-10-19T21:00:00Z'), '21:00');
   assert.equal(at('2026-10-20T03:00:00Z'), 'Tue 03:00');
   assert.equal(at('2026-10-19T00:05:00Z'), '00:05', 'midnight reads 00, not 24');
   assert.equal(at('2026-10-19T21:00:00Z', { timeZone: 'Asia/Tokyo' }), 'Tue 06:00', 'the day is the zone\'s own');
-  assert.equal(at('2026-10-26T10:00:00Z'), 'Mon 10:00', 'a week later is another day');
+  assert.equal(at('2026-10-26T10:00:00Z'), 'Oct 26 10:00', 'a week later: a bare Monday would read as this one');
   // One moment in the two zones furthest apart: the weekday is the zone's own, whatever zone this machine is in.
   assert.equal(at('2026-10-22T10:30:00Z', { timeZone: 'Pacific/Kiritimati' }), 'Fri 00:30');
   assert.equal(at('2026-10-22T10:30:00Z', { timeZone: 'Etc/GMT+12' }), 'Wed 22:30');

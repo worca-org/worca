@@ -314,6 +314,8 @@ export function createAddModelFlow({ host: el, deps }) {
       return;
     }
     const apiKey = typed ? dlg.list.apiKey : '';
+    const pair = () => ['.mimp-base', '.mimp-key'].map((s) => card.querySelector(s)?.value || '').join('\n');
+    const asked = pair();
     const seq = dlg.seq;
     addListing.add(card);
     const listBtn = card.querySelector('.mimp-list');
@@ -333,7 +335,7 @@ export function createAddModelFlow({ host: el, deps }) {
       const filter = card.querySelector('.mimp-filter');
       if (filter) filter.value = '';
       mountAddSheet(card, dlg.list.payload);
-      deps.modelEditorGuard?.markClean();   // a fresh list is the new starting point
+      if (pair() === asked) deps.modelEditorGuard?.markClean();   // a fresh list is the new starting point, but for an address or key typed since
     } catch (e) {
       if (addLive(seq, 'list', card)) setAddListMsg(card, e.message, 'err');
     } finally {

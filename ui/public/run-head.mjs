@@ -1,6 +1,6 @@
 // ui/public/run-head.mjs — slice 3: the run page card's status head (the page's status words, the head buttons, the
 // View PR ▾ items) and its read-only route of where the work is (s2), for both run pages. Pure: headModel / routeModel
-// read the facts app.js builds (headFactsOf); renderHeadButtons / renderRoute draw over the host's ownerDocument, never
+// read the facts run-page/shared-head.mjs builds (headFactsOf); renderHeadButtons / renderRoute draw over the host's ownerDocument, never
 // fetch.
 import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
@@ -147,7 +147,7 @@ export function tryStep(f) {
 /**
  * The card head for one run: `status` overrides the page model's dot / word / line (null keeps the model's),
  * `before` and `after` are head buttons around the PR control `cta` (paintPrCta's state, or null).
- * @param {object} f headFactsOf(…) in app.js
+ * @param {object} f headFactsOf(…) in run-page/shared-head.mjs
  */
 export function headModel(f) {
   return withBranchActs(runHead(f), f);
@@ -168,7 +168,7 @@ export function headSplit(head) {
 }
 
 /** Issue 1692: the branch's own buttons join the head's group. `f.published` ({ state, remote } of the run's branch, or
- *  null) gives Publish / Push changes; `f.baseLine` (the stored base check, app.js baseLineOf) gives Update and
+ *  null) gives Publish / Push changes; `f.baseLine` (the stored base check, run-page/shared-head.mjs baseLineOf) gives Update and
  *  Re-check. Fix conflicts is the row that needs you's (run 07, S16, case 11), with Fix in terminal in its menu; the head
  *  keeps Fix in terminal only where the row does not carry it. Advanced and up, as the buttons were under the title.
  *  Never on a live run, a workspace, a folder copy or kept work. */
@@ -396,7 +396,7 @@ export function landingOf(f) {
 }
 
 /**
- * The run's place in its chain or run sequence (D3), from app.js groupHomeOf(pid) and the History rows (`histOf`, runs/run-items.mjs), or
+ * The run's place in its chain or run sequence (D3), from runs/run-control.mjs groupHomeOf(pid) and the History rows (`histOf`, runs/run-items.mjs), or
  * null outside one (a user group's runs are independent). Pure.
  * @param {{ row:{groupKind:string,members:object[]}, member:object, position:number, total:number }|null} home
  */
@@ -670,7 +670,7 @@ function finish(rows, fold = null) {
 /**
  * The route under the card head, or null when it does not show (a run that never started, a stopped run with no kept
  * work, a project without git or folder mode). `fold` is the one-line summary at an end state, else null.
- * @param {object} f headFactsOf(…) in app.js
+ * @param {object} f headFactsOf(…) in run-page/shared-head.mjs
  */
 export function routeModel(f) {
   const st = f && f.m && f.m.state;

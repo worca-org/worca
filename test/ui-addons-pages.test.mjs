@@ -793,6 +793,38 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(card.classList.contains('is-found'), false, 'no late flash on a block the address no longer names');
       assert.equal(card.contains(doc.activeElement), false, 'the focus stays where the user is');
     } })),
+    { name: 'a Jobs block link whose settings land while the person types in the top search leaves them there', run: async () => {
+      const settings = heldRoute({ root: '/tmp/x', default: '/tmp/x' });
+      const { window, doc } = await boot({ hash: 'models/jobs/engine-settings-card', routes: { '/api/settings': settings.route } });
+      const search = doc.getElementById('tsearch-input');
+      search.focus();
+      search.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      settings.release();
+      await settle(40);
+      assert.ok(doc.getElementById('jobs-steps'), 'the tab painted');
+      assert.equal(doc.getElementById('jobs-steps').classList.contains('is-found'), false);
+      assert.equal(doc.activeElement, search);
+    } },
+    { name: 'a Jobs block link on a page that is there from the last visit: a person who scrolls before the settings land is left where they are', run: async () => {
+      for (const scrolled of [true, false]) {
+        const routes = {};
+        const { window, doc } = await boot({ hash: 'models/jobs', routes });
+        await go(window, 'chat');
+        const settings = heldRoute({ root: '/tmp/x', default: '/tmp/x' });
+        routes['/api/settings'] = settings.route;
+        await go(window, 'models/jobs/engine-settings-card');
+        assert.ok(doc.getElementById('jobs-steps'), 'the last visit left it there');
+        doc.getElementById('jobs-steps').classList.remove('is-found');
+        const main = doc.querySelector('.main');
+        main.dispatchEvent(new window.Event('wheel', { bubbles: true }));
+        if (scrolled) main.dispatchEvent(new window.Event('scroll'));
+        settings.release();
+        await settle(40);
+        const card = doc.getElementById('jobs-steps');
+        assert.equal(card.classList.contains('is-found'), !scrolled);
+        assert.equal(card.contains(doc.activeElement), !scrolled);
+      }
+    } },
     { name: 'a providers load that lands after the user moved to the Catalogue with the same rest flashes nothing on the hidden row', run: async () => {
       const routes = {};
       const { window, doc } = await boot({ hash: 'models/providers', routes });
@@ -807,6 +839,28 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       await settle(12);
       assert.deepEqual(shownPanels(doc), ['catalogue']);
       assert.equal(card.classList.contains('is-found'), false);
+    } },
+    { name: 'a re-entry on a provider row that is there from the last visit: once the person went on, the read that lands does not take the page back', run: async () => {
+      const routes = {};
+      const { window, doc } = await boot({ hash: 'models/providers', routes });
+      await go(window, 'chat');
+      const providers = heldRoute({});
+      routes['/api/providers'] = providers.route;
+      const { scrollIntoView } = window.Element.prototype;
+      let scrolls = 0;
+      window.Element.prototype.scrollIntoView = () => { scrolls += 1; };
+      try {
+        window.location.hash = 'models/providers/openai';   // one route, as in a browser (go() makes two)
+        await settle();
+        assert.equal(scrolls, 1);
+        assert.ok(pvRow(doc, 'openai').contains(doc.activeElement));
+        doc.body.dispatchEvent(new window.Event('wheel', { bubbles: true }));
+        doc.activeElement.blur();
+        providers.release();
+        await settle(12);
+        assert.equal(scrolls, 1);
+        assert.equal(doc.activeElement, doc.body);
+      } finally { window.Element.prototype.scrollIntoView = scrollIntoView; }
     } },
     { name: 'a re-entry whose providers read fails takes the old card away; a focus re-read that works draws it at the next switch', run: async () => {
       const routes = { '/api/credentials': { enabled: true } };
@@ -1347,6 +1401,28 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
     const held = new Promise((r) => { release = r; });
     return { route: () => held.then(() => ({ ok: true, status: 200, json: async () => answer })), release: () => release() };
   };
+  /** The Providers tab with answers a test changes on the way; the first path that fits answers, so a row's own comes before '/api/providers'. */
+  const bootRows = async (routes) => ({ ...(await boot({ hash: 'models/providers', routes })), routes });
+  const imageRow = ({ window, doc }) => {
+    const field = (key) => item(doc, 'images').querySelector(`.mv-im-field[data-field="${key}"]`);
+    return { field, service: (id) => { field('service').value = id; field('service').dispatchEvent(new window.Event('change', { bubbles: true })); } };
+  };
+  /** Presses the row's Save, does `meanwhile`, lets the Save land with `kept`, presses Save again: what the second one sent. */
+  const saveTwice = async ({ window, doc, routes }, name, btn, kept, meanwhile) => {
+    const save = heldRoute(kept);
+    const press = () => item(doc, name).querySelector(btn).click();
+    routes[`/api/providers/${name}`] = save.route;
+    press();
+    await settle();
+    meanwhile();
+    routes['/api/providers'] = kept;
+    save.release();
+    await settle(12);
+    const bodies = patches(window);
+    press();
+    await settle();
+    return JSON.parse(bodies[0].slice(bodies[0].indexOf(' ') + 1));
+  };
   await checkRows([
     { name: 'every row starts folded; a head click unfolds one, and a redraw keeps it open (and folded again once folded)', run: async () => {
       const { window, doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': P } });
@@ -1379,6 +1455,109 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       assert.equal(now.value, 'sk-typed');
       assert.equal(body(doc, 'openai').hidden, true, 'still folded');
       assert.equal(item(doc, 'openrouter').querySelector('.mv-or-fallbacks').checked, false, 'the switch stays off');
+    } },
+    { name: 'a key typed on a linked row while the page reads anew: the redraw keeps the text and the cursor', run: async () => {
+      const routes = { '/api/providers': P };
+      const { window, doc } = await boot({ hash: 'models/providers', routes });
+      await go(window, 'chat');
+      const fresh = heldRoute({ ...P, openai: { ...P.openai, baseUrl: 'https://other.example/v1' } });
+      routes['/api/providers'] = fresh.route;
+      window.location.hash = 'models/providers/openai';
+      await settle();
+      const key = item(doc, 'openai').querySelector('.mv-pv-key');
+      assert.equal(doc.activeElement, key);
+      key.dispatchEvent(new window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
+      type(window, key, 'sk-1');
+      key.setSelectionRange(2, 2);
+      fresh.release();
+      await settle(12);
+      const now = item(doc, 'openai').querySelector('.mv-pv-key');
+      assert.notEqual(now, key, 'the changed address drew the tab again');
+      assert.equal(now.value, 'sk-1');
+      assert.equal(doc.activeElement, now);
+      assert.equal(now.selectionStart, 2);
+    } },
+    { name: 'a key that comes with the read on a linked, untouched field: the cursor stands behind it', run: async () => {
+      const routes = { '/api/providers': { ...P, openai: { ...P.openai, keySet: false, keyMasked: null } } };
+      const { window, doc } = await boot({ hash: 'models/providers', routes });
+      await go(window, 'chat');
+      const fresh = heldRoute(P);
+      routes['/api/providers'] = fresh.route;
+      window.location.hash = 'models/providers/openai';
+      await settle();
+      assert.deepEqual([doc.activeElement, doc.activeElement.value], [item(doc, 'openai').querySelector('.mv-pv-key'), '']);
+      fresh.release();
+      await settle(12);
+      const now = item(doc, 'openai').querySelector('.mv-pv-key');
+      assert.equal(now.value, P.openai.keyMasked);
+      assert.deepEqual([doc.activeElement === now, now.selectionStart], [true, now.value.length]);
+    } },
+    { name: 'a key typed while the row\'s own Save is out stays whole, with its cursor; what was sent gives way to the server\'s', run: async () => {
+      const kept = { ...P, openai: { ...P.openai, baseUrl: 'https://kept.example/v1' } };
+      const save = heldRoute(kept);
+      const routes = { '/api/providers/openai': save.route, '/api/providers': P };
+      const { window, doc } = await boot({ hash: 'models/providers/openai', routes });
+      const field = (cls) => item(doc, 'openai').querySelector(cls);
+      type(window, field('.mv-pv-baseurl'), 'https://kept.example/v1/');
+      field('.mv-pv-save').click();
+      await settle();
+      const key = field('.mv-pv-key');
+      key.focus();
+      type(window, key, 'sk-AAAA');
+      key.setSelectionRange(5, 5);
+      routes['/api/providers'] = kept;
+      save.release();
+      await settle(12);
+      const now = field('.mv-pv-key');
+      assert.notEqual(now, key, 'the Save drew the tab again');
+      assert.deepEqual([now.value, doc.activeElement === now, now.selectionStart], ['sk-AAAA', true, 5]);
+      assert.equal(field('.mv-pv-baseurl').value, 'https://kept.example/v1');
+    } },
+    { name: 'an image service put back while the row\'s Save is out keeps its typed model and price, though the Save sent the same; the key does not follow it', run: async () => {
+      const own = { ...P.images, model: 'gpt-image-custom', price: 0.09, keyRef: '${IMG_KEY}', keyMasked: null };
+      const ctx = await bootRows({ '/api/providers/images': null, '/api/providers': { ...P, images: own } });
+      const row = imageRow(ctx);
+      row.service('other');
+      for (const [key, value] of Object.entries({ baseUrl: 'http://127.0.0.1:7860/v1', model: own.model, price: '0.09', apiKey: own.keyRef })) type(ctx.window, row.field(key), value);
+      const next = await saveTwice(ctx, 'images', '.mv-im-save', { ...P, images: { ...own, service: 'other', baseUrl: 'http://127.0.0.1:7860/v1' } }, () => row.service('openai'));
+      assert.deepEqual(next, { service: 'openai', baseUrl: 'https://api.openai.com/v1', model: own.model, price: 0.09, apiKey: '' });
+    } },
+    { name: 'a Copilot cap typed between the sign-out question and the Save stays in its field', run: async () => {
+      const copilot = { ...P.copilot, connected: true, login: 'carol', accountType: 'individual', githubHost: 'github.com', maxConcurrent: 2 };
+      const read = heldRoute({ ...P, copilot });
+      const { window, doc, routes } = await bootRows({ '/api/providers/copilot': null, '/api/providers': { ...P, copilot } });
+      const field = (cls) => item(doc, 'copilot').querySelector(cls);
+      field('.mv-cp-account').value = 'ghe-com';
+      field('.mv-cp-account').dispatchEvent(new window.Event('change', { bubbles: true }));
+      type(window, field('.mv-cp-host'), 'acme.ghe.com');
+      const kept = { ...P, copilot: { ...copilot, connected: false, login: '', accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com' } };
+      routes['/api/providers/copilot'] = kept;
+      const bodies = patches(window);
+      routes['/api/providers'] = read.route;
+      field('.mv-pv-save').click();
+      await settle();
+      doc.getElementById('confirm-ok').click();
+      await settle();
+      type(window, field('.mv-pv-conc'), '7');
+      read.release();
+      await settle();
+      routes['/api/providers'] = kept;
+      await settle(12);
+      assert.equal(JSON.parse(bodies[0].slice(bodies[0].indexOf(' ') + 1)).maxConcurrent, 2);
+      assert.equal(field('.mv-pv-conc').value, '7');
+    } },
+    { name: 'a switch and an image service put back while the row\'s own Save is out stay so, and the next Save sends them', run: async () => {
+      const ctx = await bootRows({ '/api/providers/openrouter': null, '/api/providers/images': null, '/api/providers': P });
+      const flip = (on) => { const c = item(ctx.doc, 'openrouter').querySelector('.mv-or-fallbacks'); c.checked = on; c.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
+      flip(false);
+      const router = await saveTwice(ctx, 'openrouter', '.mv-pv-save', { ...P, openrouter: { ...P.openrouter, allowFallbacks: false } }, () => flip(true));
+      assert.equal(router.allowFallbacks, true);
+      const row = imageRow(ctx);
+      row.service('xai');
+      type(ctx.window, row.field('apiKey'), 'xai-key');
+      const images = await saveTwice(ctx, 'images', '.mv-im-save', { ...P, images: { ...P.images, service: 'xai', baseUrl: 'https://api.x.ai/v1', model: 'grok-imagine-image-2.0', keyMasked: '••••••wxyz' } }, () => row.service('openai'));
+      assert.deepEqual([images.service, images.baseUrl, images.model, images.apiKey], ['openai', 'https://api.openai.com/v1', 'gpt-image-2.6-flare', ''],
+        'one service, and no masked text as its key');
     } },
     { name: 'a listed image model picked over a stored typed one comes back picked from the list after a redraw', run: async () => {
       const typed = { ...P, images: { ...P.images, model: 'gpt-image-custom' } };

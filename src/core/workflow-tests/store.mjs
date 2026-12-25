@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getDb, prepare, tx } from '../db.mjs';
 import { canon } from '../../shared/graph/diff-graphs.mjs';
 import { PROJECT_KEY_RE } from '../../shared/project-key.mjs';
+import { PARKED, sqlStatuses } from '../../shared/run-status.mjs';
 import { normaliseCriteria, normaliseJudge } from '../../shared/workflow-tests/criteria.mjs';
 import { normaliseCheck, normaliseBasics, DEFAULT_BASICS, PROJECT_KINDS, EXAMPLE_FILE_MAX_BYTES } from '../../shared/workflow-tests/checks.mjs';
 
@@ -515,10 +516,10 @@ export function recoverInterruptedTestRuns(now = nowIso()) {
       WHERE status = 'running'`).run(now);
     out.runs = Number(prepare("UPDATE wf_test_runs SET status = 'stopped', stop_reason = 'restart', finished_at = ? WHERE status = 'running'")
       .run(now).changes);
-    prepare("UPDATE pipelines SET resume_point = NULL WHERE is_test = 1 AND status IN ('paused', 'interrupted') AND resume_point IS NOT NULL").run();
+    prepare(`UPDATE pipelines SET resume_point = NULL WHERE is_test = 1 AND status IN (${sqlStatuses(PARKED)}) AND resume_point IS NOT NULL`).run();
     // 3a D61: nothing resumes a try, so a paused or interrupted one is stopped; the run-root sweep that follows in
     // bootMaintenance then reclaims its folder (it keeps an interrupted run's root).
-    prepare("UPDATE pipelines SET status = 'stopped' WHERE is_test = 1 AND status IN ('paused', 'interrupted')").run();
+    prepare(`UPDATE pipelines SET status = 'stopped' WHERE is_test = 1 AND status IN (${sqlStatuses(PARKED)})`).run();
     // Round 8: a try row that is still created, starting, running or pausing is left alone here: another UI server may share
     // this Worca home and be running it. reconcileStaleRunning (called first at boot) moves a dead owner's row (PID, heartbeat,
     // or an ownerless row past WORCA_STALE_RUN_MS) to interrupted, which the line above then stops.

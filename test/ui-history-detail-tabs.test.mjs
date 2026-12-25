@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   PROJECT, settle, go, KEY, ROW, DETAIL, PAUSED_DETAIL, RESULTS, retainedRow, blockedBudget, ok, okBudget,
   fail, DETAIL_URL, detailHash, historyArms, openDetail, deliverRows, click, secOf, badgeOf, PATCH,
-  diffResults, diffDetail, patchArm, filesOf, paneOf, confirmDialog, proposalFor, TABS_DETAIL,
+  diffResults, diffDetail, filesOf, paneOf, confirmDialog, proposalFor, TABS_DETAIL,
 } from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
@@ -1119,6 +1119,25 @@ test('History bar per finished/paused status: Run after, Resume split only when 
   await checkRows(rows);
 });
 
+test('Stop on a paused saved run: the run needs nobody as soon as it is stopped', async () => {
+  // The History load after it never answers: what the page shows comes from the stop alone.
+  let stopped = false;
+  const ctx = await bootDetail({ rows: [{ ...ROW, status: 'paused' }], detail: PAUSED_DETAIL, arms: (url, opts) => {
+    if (url.endsWith('/api/stop') && opts.method === 'POST') { stopped = true; return ok({ ok: true }); }
+    return stopped && url.endsWith('/api/history') ? new Promise(() => {}) : null;
+  } });
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const doc = ctx.window.document;
+  const needs = doc.getElementById('nav-needs-count');
+  assert.deepEqual([needs.hidden, needs.textContent], [false, '1'], 'a paused run needs you');
+  click(ctx.window, doc.querySelector('#hist-detail .hd-row1 .rd-bar-end .hd-stop'));
+  click(ctx.window, doc.querySelector('#stop-modal .stop-confirm'));
+  await settle(ctx.window, 6);
+  assert.ok(stopped);
+  assert.equal(needs.hidden, true);
+});
+
 // Pause and Stop act on the pipeline's LIVE run (POST /api/pause and /api/stop need its
 // runId); a paused one shows Resume only.
 test('History bar of a live pipeline: Pause and Stop act on its live run', async () => {
@@ -2002,12 +2021,12 @@ test('Terminal before Check out opens the confirm dialog with the branch and the
 });
 
 // #555: the saved run's Archive, like its Resume, reports its result in a toast.
-test('Archive confirms with a toast; a refused archive raises an error toast with Retry', async () => {
+test('Archive confirms with a toast that names what stayed behind; a refused archive raises an error toast with Retry', async () => {
   let deletes = 0;
   const ctx = await bootDetail({
     arms: (url, opts) => {
       if (!(url.startsWith(`/api/runs/${ROW.id}`) && opts.method === 'DELETE')) return null;
-      return ++deletes === 1 ? fail(500, { error: 'branch is checked out' }) : ok({ ok: true });
+      return ++deletes === 1 ? fail(500, { error: 'branch is checked out' }) : ok({ ok: true, warnings: ['kept worca-cc/x: it has moved', 'plan: left'] });
     },
   });
   await openDetail(ctx);
@@ -2024,8 +2043,8 @@ test('Archive confirms with a toast; a refused archive raises an error toast wit
   doc.querySelector('#confirm-ok').click();
   await settle(ctx.window, 6);
   assert.equal(deletes, 2);
-  assert.equal(lastToast(doc).title, 'Run archived');
-  assert.equal(lastToast(doc).tone, 'ok');
+  const { tone, title, detail } = lastToast(doc);
+  assert.deepEqual({ tone, title, detail }, { tone: 'warn', title: 'Run archived', detail: `${ROW.title}: kept worca-cc/x: it has moved. ${ROW.title}: plan: left.` });
 });
 
 // Uses the file's own bootDetail / openTab / DETAIL. Fixture: one agent execution whose only rows are

@@ -31,6 +31,7 @@ import {
 } from './team-branch.mjs';
 import { scanSecrets, describeFindings } from './secret-scan.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
+import { gitReasonLine } from '../shared/error-text.mjs';
 
 export const TEAM_MEMORY_BRANCH = 'worca-memory';
 export const TEAM_MEMORY_DIR = '.worca-memory';
@@ -77,7 +78,6 @@ function teamError(code, message, extra = {}) { return Object.assign(new Error(m
 /** A note name indexes an OWN key or nothing: `constructor`, `toString` and `__proto__` are valid note names, never a
  *  member the map inherits. The maps built here (readTeamNotes, readStatuses) have no prototype; a re-parsed team.json does. */
 const byName = (map, name) => (map && Object.hasOwn(map, name) ? map[name] : null);
-const firstLine = (s) => String(s || '').trim().split('\n').find(Boolean) || '';
 async function readJson(p) { try { return JSON.parse(await readFile(p, 'utf8')); } catch { return null; } }
 async function jsonFiles(dir) {
   try { return (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name.endsWith('.json')).map((e) => e.name); }
@@ -941,18 +941,18 @@ async function refreshLocked(projectKey, { projectDir, now, idle, fresh }) {
     let dir;
     try { dir = await ensureBranchWorktree(worktreeDir(projectKey), dir0, TEAM_MEMORY_BRANCH); }
     catch (err) {   // never throw out of a refresh: the last snapshot keeps serving
-      const error = firstLine(err?.stderr || err?.message) || 'worktree failed';
+      const error = gitReasonLine(err?.stderr || err?.message) || 'worktree failed';
       await writeSyncState(projectKey, { projectDir: dir0, lastFetchError: error, lastFetchErrorAt: at });
       return idle(prev, { error });
     }
     const reset = await runTeamGit(dir, ['reset', '--hard', TEAM_REMOTE_REF]);
-    if (!reset.ok) { await removeWorktreeDir(dir, dir0); return idle(prev, { error: firstLine(reset.stderr) || 'git reset failed' }); }   // recreated on the next refresh
+    if (!reset.ok) { await removeWorktreeDir(dir, dir0); return idle(prev, { error: gitReasonLine(reset.stderr) || 'git reset failed' }); }   // recreated on the next refresh
     await runTeamGit(dir, ['clean', '-fdq']);
     snapshot = await snapshotFromWorktree(dir, at, prev?.headSha);
   } else if (MISSING_REMOTE_REF.test(f.stderr)) {
     snapshot = { schema: 1, branch: TEAM_MEMORY_BRANCH, headSha: null, fetchedAt: at, missing: true, notes: {} };
   } else {
-    const error = firstLine(f.stderr) || 'git fetch failed';
+    const error = gitReasonLine(f.stderr) || 'git fetch failed';
     await writeSyncState(projectKey, { projectDir: dir0, lastFetchError: error, lastFetchErrorAt: at });
     return idle(prev, { error });   // offline: the last snapshot keeps serving, the caller is told why
   }
@@ -1681,7 +1681,7 @@ async function applyTeamDecisions(projectKey, list, { journal, source, now }) {
 async function refreshBeforeCommit(projectKey, list, projectDir) {
   const refresh = await refreshTeamLayer(projectKey, { projectDir, maxAgeMs: 0 });
   if (refresh?.error && list.some((d) => d.action === 'share')) {
-    throw teamError('FETCH_FAILED', `Could not reach the team branch to check it before sharing (${firstLine(refresh.error)}). Try again.`);
+    throw teamError('FETCH_FAILED', `Could not reach the team branch to check it before sharing (${gitReasonLine(refresh.error)}). Try again.`);
   }
 }
 

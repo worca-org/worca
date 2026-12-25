@@ -101,7 +101,7 @@ one left.
   resumed, keep the dependent waiting under either policy until they really end; there is no grace
   and no missed-slot policy on an after-run.
 - **Source branch from the run before it.** Pick *Branch of the run before it* in New
-  pipeline (or `sourceFromPrevious: true`): when the ticket fires, the predecessor's feature
+  run (or `sourceFromPrevious: true`): when the ticket fires, the predecessor's feature
   branch (per member project for a workspace) becomes this run's source branch. Feature
   branches always survive a run, so a `done` predecessor always has one. Any scheduled run,
   timed or not, may also pick a finished run's branch from the *Run branches* group of the

@@ -5,16 +5,15 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { resolveBrandIconsDir } from '../ui/server/vendor-files.mjs';
 
 useTempHome(after);
 
 let srv;
 let base;
-let testing;
 
 before(async () => {
   const mod = await import('../ui/server.mjs');
-  testing = mod._testing;
   srv = appServer(mod.app);
   await new Promise((resolve, reject) => {
     srv.once('error', reject);
@@ -62,7 +61,7 @@ test('a missing mark, another type, upper case or a way out of icons/ is a plain
 
 test('a pack that cannot be resolved leaves no folder and warns once', () => {
   const warnings = [];
-  const dir = testing.resolveBrandIconsDir(() => { throw new Error('unavailable'); }, (message) => warnings.push(message));
+  const dir = resolveBrandIconsDir(() => { throw new Error('unavailable'); }, (message) => warnings.push(message));
   assert.equal(dir, null);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /brand icons unavailable: unavailable/);

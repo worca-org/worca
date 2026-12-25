@@ -52,7 +52,7 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAndSettle(server.runs, () => true).catch(() => {});
+  await stopAndSettle(server._testing.ctx.runs, () => true).catch(() => {});
   if (srv) await new Promise((r) => srv.close(r));
   gitInfo.reset();
   delete process.env.WORCA_GH_WEBHOOK_SECRET;
@@ -131,7 +131,7 @@ test('an opened issue from a collaborator starts one run whose source is the iss
   const issue = (n, assoc) => ({ number: n, html_url: `https://github.com/o/r/issues/${n}`, title: `Crash ${n}`, body: 'Steps…', state: 'open',
     user: { login: 'alice' }, author_association: assoc, labels: [], created_at: at, updated_at: at });
   const { automations } = server._testing;
-  const { runs } = server;
+  const { _testing: { ctx: { runs } } } = server;
   await automations.handleWebhook('issues', { action: 'opened', repository: { full_name: 'o/r' }, issue: issue(9, 'NONE') });
   await automations.handleWebhook('issues', { action: 'opened', repository: { full_name: 'o/r' }, issue: issue(7, 'COLLABORATOR') });
   const events = (await (await call('GET', '/api/automations')).json()).events;

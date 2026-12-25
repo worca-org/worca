@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { ringDash, MINI_R } from '../ui/public/account-menu.mjs';
+import { fmtResetAt } from '../ui/public/stats-view.mjs';
+import { stopAfter } from '../src/shared/text.mjs';
 import { minLevelFor } from '../ui/public/ui-level.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -166,7 +168,8 @@ test('spend ring and card: boot paints them (warn band), budget-changed repaints
       assert.match(a.label, /new runs blocked/);
       assert.match(a.title, /new runs blocked/);
       assert.equal(card(doc).querySelector('.mc-btn').textContent, 'Raise limit');
-      assert.match(card(doc).querySelector('.mc-note').textContent, /^New runs are blocked until \w{3} \w{3} \d+, \d\d:\d\d\.$/);
+      const resets = fmtResetAt(ctx.box.budget.windowEndMs);
+      assert.equal(card(doc).querySelector('.mc-note').textContent, `New runs are blocked until ${resets}${stopAfter(resets)}`);
       assert.equal(doc.querySelector('#start-btn').disabled, true);
       const note = doc.querySelector('#newBlockedNote');
       assert.equal(note.hidden, false);

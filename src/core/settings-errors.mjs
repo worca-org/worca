@@ -168,8 +168,9 @@ const safe = (text, path, ctx) => (INTERNAL_KEY.test(text)
  */
 export function settingsErrorReply(err, ctx) {
   const raw = String((err && err.message) || err || 'invalid setting');
-  // No validator context: not a bad value. Say what failed, verbatim, with no field.
-  if (!ctx) return { error: sentence(`Settings were not saved: ${raw}`), field: null };
+  // No validator context, or a settings file nothing may be written over (json-store.mjs): not a bad value. Say what
+  // failed, verbatim, with no field.
+  if (!ctx || err?.code === 'JSON_UNREADABLE') return { error: sentence(`Settings were not saved: ${raw}`), field: null };
   for (const [re, f, text] of SPECIAL) {
     const m = re.exec(raw);
     if (!m) continue;

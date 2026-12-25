@@ -35,7 +35,7 @@ const ENDED = follow({ key: `run:${Q}`, run: Q, liveId: null, title: 'Fix the lo
 const memberF = (position, over = {}) => follow({ key: `seq:${SEQ}:${position}`, run: M, liveId: null, sequence: SEQ, title: 'Roles',
   origin: 'sequence', cardId: null, ...over });
 
-/** A live snapshot as app.js askRunSnapshot gives it. A run that ended settled long ago (its `settled` flag, set by the
+/** A live snapshot as chat/run-snapshots.mjs askRunSnapshot gives it. A run that ended settled long ago (its `settled` flag, set by the
  *  hello or the settle frame) unless the case says otherwise (`run.settled: false`): its card is the tab's copy. */
 const held = (runId, pipelineId, run, over = {}) => {
   const ended = ['done', 'stopped', 'error'].includes(run.status);

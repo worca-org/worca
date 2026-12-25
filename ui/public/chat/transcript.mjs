@@ -36,7 +36,7 @@ function toolArgs(input) {
 }
 
 const SCRIPT_TOOL_NAMES = new Set(['list_scripts', 'get_script', 'save_script', 'test_script']);
-const SCRIPT_APPROVAL_TYPE = 'script-approval';   // src/core/ask/script-approval.mjs
+const SCRIPT_APPROVAL_CARD_TYPE = 'script-approval';   // src/core/ask/script-approval.mjs
 
 /** The script tools' thread line: the key instead of a JSON blob, plus what came back once the call finished. `block.script` is
  *  stamped by the reducer (events.mjs#scriptToolKey at the call, #scriptResultNote at the result) and persisted with the block,
@@ -121,7 +121,7 @@ export function createTranscript(ctx) {
     const changeCard = block.card && CHANGE_CARD_TYPES.includes(block.card.type) ? CHANGE_CARD_BUILDERS[block.card.type] : null;
     const isCommand = !!(block.card && block.card.type === COMMAND_CARD_TYPE);
     const isComposer = !!(block.card && ASK_COMPOSER_CARD_TYPES.includes(block.card.type));
-    const isScriptApproval = !!(block.card && block.card.type === SCRIPT_APPROVAL_TYPE);
+    const isScriptApproval = !!(block.card && block.card.type === SCRIPT_APPROVAL_CARD_TYPE);
     const isProgress = isProgressBlock(block);
     // A command card is built in the mode the gate gives; a changed mode rebuilds it (the dispose below clears its ticker).
     const sumStale = isCommand && cached && cached.sum !== summariesOn();

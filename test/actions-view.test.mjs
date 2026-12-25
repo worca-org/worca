@@ -540,18 +540,19 @@ test('controller: Discard confirms, and SNAPSHOT_FAILED asks again before force'
   let deletes = 0;
   const { api, calls } = fakeApi((method) => {
     if (method === 'GET') return { ok: true, status: 200, data: m };
-    if (method === 'DELETE') return ++deletes === 1 ? { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED', error: 'x' } } : { ok: true, status: 200, data: { removed: ['app-0cea65fb'] } };
+    if (method === 'DELETE') return ++deletes === 1 ? { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED', error: 'Could not save x. Discard anyway to lose them.' } } : { ok: true, status: 200, data: { removed: ['app-0cea65fb'] } };
     return null;
   });
   const asked = [];
   const host = doc.createElement('div');
   const ctl = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host, doc,
-    confirm: async (o) => { asked.push(o.title); return true; }, navigate: () => {}, onModel: () => {} });
+    confirm: async (o) => { asked.push(o); return true; }, navigate: () => {}, onModel: () => {} });
   await ctl.refresh();
   [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
   for (let i = 0; i < 6; i++) await tick();
   assert.equal(asked.length, 2);
-  assert.equal(asked[0], 'Discard the checkout?');
+  assert.equal(asked[0].title, 'Discard the checkout?');
+  assert.equal(asked[1].message, 'Could not save x. Discard anyway to lose them.', 'the reason, so that the person can still save them');
   const dels = calls.filter((c) => c[0] === 'DELETE');
   assert.deepEqual(dels.map((c) => c[2]), [{ members: ['app-0cea65fb'] }, { members: ['app-0cea65fb'], force: true }]);
   ctl.destroy();
@@ -567,6 +568,20 @@ test('controller: a declined Discard sends nothing', async () => {
   [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(calls.some((c) => c[0] === 'DELETE'), false);
+  ctl.destroy();
+});
+
+test('controller: Discard refused half way, and a no to losing the rest: the card shows what is still there', async () => {
+  const m = model(member({ checkout: { setup: { status: 'ok' } } }));
+  const { api, calls } = fakeApi((method) => (method === 'GET' ? { ok: true, status: 200, data: m }
+    : { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED', error: 'x' } }));
+  const host = doc.createElement('div');
+  const ctl = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host, doc,
+    confirm: async (o) => o.title === 'Discard the checkout?', navigate: () => {}, onModel: () => {} });
+  await ctl.refresh();
+  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.deepEqual(calls.map((c) => c[0]).slice(-2), ['DELETE', 'GET']);
   ctl.destroy();
 });
 
@@ -666,6 +681,19 @@ test('controller: a Check out refused because the branch is held elsewhere refre
   for (let i = 0; i < 6; i++) await tick();
   assert.equal(host.querySelector('.act-notice'), null);
   assert.ok(labelsOf(host).includes('Use that folder'));
+  ctl.destroy();
+});
+
+test('controller: Use that folder, refused because the folder cannot be found: the card says what the server said', async () => {
+  const error = 'Can\'t check out: b is already checked out in /Volumes/disk/app, a folder that cannot be found now (connect its disk, …).';
+  const { api } = fakeApi((method) => (method === 'GET' ? { ok: true, status: 200, data: model(member({ heldBy: '/Volumes/disk/app' })) }
+    : { ok: false, status: 409, data: { code: 'BRANCH_OUT_OF_REACH', error, holder: '/Volumes/disk/app' } }));
+  const host = doc.createElement('div');
+  const ctl = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host, doc, confirm: async () => true, navigate: () => {} });
+  await ctl.refresh();
+  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use that folder').click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.ok(host.querySelector('.act-notice').textContent.includes(error));
   ctl.destroy();
 });
 

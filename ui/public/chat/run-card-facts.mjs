@@ -20,6 +20,8 @@ import { lineEndFor, planRowsOf, runCardOf, workingAgentsOf } from '../../../src
 import { taskOfStepKey } from '../../../src/shared/chat-widgets/facts.mjs';
 import { readsLikeDocument } from '../../../src/shared/artifact-kinds.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
+import { dueTime } from '../../../src/shared/format.mjs';
+import { whenLabel } from '../runs-list.mjs';
 
 const tasksUrl = (id) => `/api/runs/${encodeURIComponent(id)}/tasks`;
 const filesUrl = (id, offset) => `/api/runs/${encodeURIComponent(id)}/artifacts${offset ? `?offset=${offset}` : ''}`;
@@ -418,7 +420,7 @@ export function createRunCardFacts({ runStore = null, fetch, reads = null, now =
     const fileKey = s.source === 'rest' ? `${input.status}|${readNo.get(s) || 0}` : input.status;
     const card = runCardOf({ run: input, model, line, activity: isObj(input.activity) ? input.activity : {},
       files: pid ? filesOf(pid, fileKey) : null, fileTaken, canCreatePr: !!canCreatePr(), now: t,
-      results: isObj(s.results) ? s.results : null });  // C5: the size of the change, from the server's read
+      at: (iso) => (new Date(iso).getTime() > t ? dueTime : whenLabel)(iso, t), results: isObj(s.results) ? s.results : null });  // C5: the size of the change, from the server's read
     // The server words a question it holds (askWordsOf, `live.asking`): its own text, which the bare words lose.
     const pq = s.source === 'rest' && isObj(input.pendingQuestion) ? input.pendingQuestion : null;
     if (pq && card.wait && card.wait.kind === 'ask') {

@@ -135,7 +135,7 @@ before(async () => {
   _resetForTests(); // reopen the DB singleton against THIS home before any /api/workspaces call
   process.env.WORCA_MOCK = '1'; // keep /api/run offline
   const mod = await import('../ui/server.mjs'); // imported => no port bind
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   summarizeRuns = mod._testing.summarizeRuns;
   testing = mod._testing;
   srv = appServer(mod.app);
@@ -559,24 +559,77 @@ test('a member change the scan cannot read skips the re-scan with the reason, an
 });
 
 /** A 3-member workspace with a stored map (a → b over sampleMap's 3 edges; c in the map with no
- *  edges) and one manual a → b edge. The map is stamped NOW: the server recommends with the real
+ *  edges; with `spare` a fourth, d, as c) and one manual a → b edge. The map is stamped NOW: the server recommends with the real
  *  clock, and a map over 30 days old turns any member with edges into R4's "full". */
-async function mappedWorkspace(name, { extraEdge = null } = {}) {
+async function mappedWorkspace(name, { extraEdge = null, spare = false } = {}) {
   const { saveWorkspaceScanResult, addWorkspaceManualEdge } = await import('../src/core/workspaces.mjs');
   const { sampleMap } = await import('./helpers/wsmap-stored.mjs');
   const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
-  const { workspace: ws } = await (await post('/api/workspaces', { name, projectPaths: [a, b, c] })).json();
+  const d = spare ? await freshRepo() : null;
+  const { workspace: ws } = await (await post('/api/workspaces', { name, projectPaths: [a, b, c, d].filter(Boolean) })).json();
   await savePick(ws.id);   // the re-scans these tests start must not stop at needsModel
   const k = (p) => ws.projectKeys[ws.projectPaths.indexOf(p)];
   const s = sampleMap({ keys: [k(a), k(b)], names: ['a', 'b'], name });
   s.map.members.push({ ...s.map.members[0], key: k(c), name: 'c', aliases: [] });
+  if (d) s.map.members.push({ ...s.map.members[0], key: k(d), name: 'd', aliases: [] });
   s.map.scannedAt = new Date().toISOString();   // never sampleMap's fixed date (see the doc comment)
   await saveWorkspaceScanResult(ws.id, { map: s.map, synthesis: s.synthesis });
   await addWorkspaceManualEdge(ws.id, { from: k(a), to: k(b), kind: 'http', display: 'zz-keep-a-b' });
   if (extraEdge === 'c-uses-a') await addWorkspaceManualEdge(ws.id, { from: k(c), to: k(a), kind: 'http', display: 'zz-c-uses-a' });
-  return { ws, a, b, c, k };
+  return { ws, a, b, c, d, k };
 }
 const liveRunsOf = (id) => [...runs.values()].filter((e) => e.workspaceId === id && e.autoRescan && !['done', 'stopped', 'error'].includes(String(e.status).toLowerCase()));
+
+/** Sends a member change and goes on as soon as the new set of `size` projects is stored: its re-scan is only starting then.
+ *  → { answer: the response, still to come } */
+async function changing(id, body, size) {
+  const { readWorkspace } = await import('../src/core/workspaces.mjs');
+  const answer = post(`/api/workspaces/${id}/members`, body);
+  await until(async () => (await readWorkspace(id)).projectPaths.length === size);
+  return { answer };
+}
+
+test('two quick member changes: the second replaces the re-scan the first is only starting, and the map covers the last set', async () => {
+  const { readWorkspaceMap } = await import('../src/core/workspaces.mjs');
+  const [a, b, c, d] = [await freshRepo(), await freshRepo(), await freshRepo(), await freshRepo()];
+  const { workspace } = await (await post('/api/workspaces', { name: 'Quick', projectPaths: [a, b] })).json();
+  await savePick(workspace.id);
+  const { answer } = await changing(workspace.id, { add: [c] }, 3);
+  const second = await (await post(`/api/workspaces/${workspace.id}/members`, { add: [d] })).json();
+  const first = await (await answer).json();
+  assert.equal(second.workspace.projectPaths.length, 4);
+  assert.ok(first.rescan.runId && second.rescan.runId, JSON.stringify([first.rescan, second.rescan]));
+  assert.equal(runs.get(first.rescan.runId).superseded, true, 'the scan of the older set is stopped');
+  const { status } = await until(() => (['done', 'error'].includes(runs.get(second.rescan.runId).status) ? runs.get(second.rescan.runId) : null), 60000);
+  assert.equal(status, 'done');
+  const { map } = await readWorkspaceMap(workspace.id);
+  assert.deepEqual(map.members.map((m) => m.key).sort(), [...second.workspace.projectKeys].sort());
+  stopRunsOf(workspace.id);
+});
+
+test('a removal counts the re-scan an earlier change is only starting: it re-scans in full as well, and replaces it', async () => {
+  const { ws, c, d } = await mappedWorkspace('Quick Remove', { spare: true });
+  const url = `/api/workspaces/${ws.id}/members`;
+  const { answer } = await changing(ws.id, { remove: c, rescan: 'full' }, 3);
+  const { recommendation } = await (await get(`${url}/remove-impact?path=${encodeURIComponent(d)}`)).json();
+  assert.deepEqual([recommendation.level, recommendation.signals.pendingRescan], ['full', 'full'], recommendation.reason);
+  const removed = await (await post(url, { remove: d })).json();
+  assert.ok((await (await answer).json()).rescan.runId);
+  assert.equal(removed.rescan.mode, 'full');
+  assert.deepEqual(liveRunsOf(ws.id).map((e) => e.id), [removed.rescan.runId]);
+  stopRunsOf(ws.id);
+});
+
+test('while a scan is only starting it owns the workspace already: no delete, and of a scan a person starts and a member change one is refused', async () => {
+  const { ws } = await mappedWorkspace('Quick Scan');
+  const { answer } = await changing(ws.id, { add: [await freshRepo()] }, 4);
+  assert.equal((await del(`/api/workspaces/${ws.id}`)).status, 409);
+  assert.equal((await answer).status, 200);
+  stopRunsOf(ws.id);
+  const both = await Promise.all([post(`/api/workspaces/${ws.id}/scan`, {}), post(`/api/workspaces/${ws.id}/members`, { add: [await freshRepo()] })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], 'whichever came first');
+  stopRunsOf(ws.id);
+});
 
 test('GET members/remove-impact recommends from the stored map; refuses like the removal', async () => {
   const { ws, a, c } = await mappedWorkspace('Impact');
@@ -592,6 +645,19 @@ test('GET members/remove-impact recommends from the stored map; refuses like the
   assert.equal((await get(`/api/workspaces/${ws.id}/members/remove-impact`)).status, 400);
   assert.equal((await get(`/api/workspaces/${ws.id}/members/remove-impact?path=/nope`)).status, 400);
   assert.equal((await get('/api/workspaces/not-a-key/members/remove-impact?path=/x')).status, 404);
+});
+
+test('GET members/remove-impact: the automatic re-scan the removal would replace raises the answer to its own size', async () => {
+  const { ws, c } = await mappedWorkspace('Impact Pending');
+  const levelBeside = async (workflowId) => {
+    runs.set('auto-pending', { id: 'auto-pending', kind: 'workspace-run', workspaceId: ws.id, status: 'running', autoRescan: true, orch: { workflowId } });
+    try {
+      return (await (await get(`/api/workspaces/${ws.id}/members/remove-impact?path=${encodeURIComponent(c)}`)).json()).recommendation.level;
+    } finally { runs.delete('auto-pending'); }
+  };
+  assert.equal(await levelBeside('wf_workspace_resynth'), 'partial');
+  assert.equal(await levelBeside('wf_workspace_scan'), 'full');
+  assert.equal(await levelBeside('wf_default'), 'full', 'a just resumed run does not know its workflow yet: the safe answer');
 });
 
 test('remove with rescan: none prunes the map and starts no run; omitted applies the recommendation', async () => {

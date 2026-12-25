@@ -64,6 +64,19 @@ test('createAgent refuses a key that differs from an existing agent only in case
   await assert.rejects(() => createAgent({ meta: { ...META, key: 'Planner' }, markdown: MD }), (e) => e.code === 'DUPLICATE', 'a built-in twin too');
 });
 
+test('createAgent never takes the name of an agent whose sidecar is damaged: its prompt would be written over', async () => {
+  const at = (name) => join(userAgentsDir(), name);
+  const good = readFileSync(at('docsWriter.meta.json'), 'utf8');
+  try {
+    for (const damaged of [good.slice(0, -4), JSON.stringify({ ...JSON.parse(good), runnerType: 'producr' })]) {
+      writeFileSync(at('docsWriter.meta.json'), damaged);
+      await assert.rejects(() => createAgent({ meta: META, markdown: '# another\n' }), (e) => e.code === 'JSON_UNREADABLE' && /docsWriter\.meta\.json .* or move it and docsWriter\.md away/.test(e.message));
+      assert.equal(readFileSync(at('docsWriter.md'), 'utf8'), MD);
+      assert.equal(readFileSync(at('docsWriter.meta.json'), 'utf8'), damaged);
+    }
+  } finally { writeFileSync(at('docsWriter.meta.json'), good); }
+});
+
 test('readAgent returns {meta, markdown} for user AND builtin agents', async () => {
   const user = await readAgent('docsWriter');
   assert.equal(user.markdown, MD);

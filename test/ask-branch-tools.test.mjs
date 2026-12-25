@@ -422,6 +422,8 @@ test('defaultBranchDeps.status: sync for existing projects only; baseMoved count
   assert.equal(m.get('k1').behind, 2);
   assert.equal(m.get('k1').ahead, 0);
   assert.equal(m.get('k1').dirty, false);
+  _testing.setRunner((args, o) => (args.includes('--left-right') ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, o)));
+  assert.deepEqual([...await b.status([{ key: 'k1', path: clone }])], [['k1', null]], 'a git that could not compare is not "0 behind"');
 
   const seen = [];
   _testing.setRunner(async (args, o) => { seen.push(args[0]); return _testing.defaultRun(args, o); });

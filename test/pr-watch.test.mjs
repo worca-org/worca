@@ -52,7 +52,7 @@ function harness({ pr = openPr(), clock = { t: Date.now() }, originOf = (o) => o
     git: {
       fetch: async ({ remote }) => { calls.fetch.push(remote); return { ok: true }; },
       status: async () => ({ ok: true, checkedOutHere: false, checkedOutElsewhere: [], ...repo }),
-      fastForward: async () => { calls.ff.push(1); if (repo.ahead > 0) return { ok: false, kind: 'diverged' }; repo.headSha = repo.remoteSha; repo.behind = 0; repo.hasLocal = true; return { ok: true }; },
+      fastForward: async () => { calls.ff.push(1); if (repo.silent) return { ok: false, kind: 'failed', uncompared: true, error: 'git gave no answer' }; if (repo.ahead > 0) return { ok: false, kind: 'diverged' }; repo.headSha = repo.remoteSha; repo.behind = 0; repo.hasLocal = true; return { ok: true }; },
       push: async ({ remote }) => { calls.pushRemotes.push(remote); calls.push.push(repo.headSha); repo.remoteSha = repo.headSha; return { ok: true }; },
       subjects: async ({ from, to }) => { calls.subjects = [from, to]; return io.subjects ? { ok: true, subjects: io.subjects } : { ok: false, subjects: [] }; },
       checkMerge: async (a) => { calls.checkMerge = a; return io.merge || { ok: true, merged: true, markers: [] }; },
@@ -580,6 +580,20 @@ test('preflight: exact branch, live work defers, fast-forward when behind, diver
   Object.assign(h.io.repo, { headSha: 'MINE', ahead: 1, behind: 1 });
   await h.watcher.tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason, h.io.calls.start.length], ['needs-person', 'diverged', 0]);
+
+  getDb().exec('DELETE FROM pr_watch_runs; DELETE FROM pr_watches');
+  setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  h = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  Object.assign(h.io.repo, { headSha: 'OLD', uncompared: true });
+  await h.watcher.tick();
+  assert.deepEqual([getWatch(URL).retryState.preflight.count, h.io.calls.start.length], [1, 0], 'git could not compare the branches: no run on a branch that may be old');
+
+  getDb().exec('DELETE FROM pr_watch_runs; DELETE FROM pr_watches');
+  setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  h = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  Object.assign(h.io.repo, { headSha: 'OLD', behind: 1, silent: true });
+  await h.watcher.tick();
+  assert.deepEqual([getWatch(URL).status, getWatch(URL).retryState.preflight.count, h.io.calls.start.length], ['watching', 1, 0], 'nor a person called for a git that was only slow');
 });
 
 test('each phase keeps its own backoff: a good snapshot clears only read, a preflight retry only counts preflight', async () => {
@@ -740,6 +754,10 @@ test('start outcomes: a 200 is only accepted, a throw is refused, a busy checkou
   watcher = createPrWatcher(h.deps);
   await watcher.tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason, getWatch(URL).fixRuns], ['watching', 'waiting-checkout', 0]);
+  h.deps.freeCheckout = coded('NO_ANSWER');   // git did not say who holds the branch: asked again, never a stop
+  await createPrWatcher(h.deps).tick();
+  assert.deepEqual([getWatch(URL).status, getWatch(URL).retryState.preflight.count, getWatch(URL).fixRuns], ['watching', 1, 0]);
+  h.io.clock.t += 60_000;
   h.deps.freeCheckout = coded('FOREIGN_HOLDER');
   await createPrWatcher(h.deps).tick();
   assert.deepEqual([getWatch(URL).status, getWatch(URL).reason, getWatch(URL).fixRuns], ['needs-person', 'checkout-foreign_holder', 0]);

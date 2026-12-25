@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants as fsc, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitDir } from './helpers/git-dir.mjs';
+import { editInTheIndexSecond, gitDir } from './helpers/git-dir.mjs';
 import { ABSENT, worktreeTree, treeChanges, idsAt, workLost, earlierContents } from '../src/core/slice-worktree.mjs';
 
 const gitIn = (dir) => async (args, { env } = {}) => {
@@ -34,6 +34,16 @@ test('worktreeTree reads new, changed and deleted files without touching the rea
   assert.equal(ids.get('keep.txt'), changes.find(([p]) => p === 'keep.txt')[2]);
   assert.equal(ids.has('gone.txt'), false);
   assert.deepEqual(await treeChanges(git, t1, t1), []);
+});
+
+test('worktreeTree sees an edit of the same length in the second the index was written', async () => {
+  const dir = gitDir('slicewt');
+  writeFileSync(join(dir, 'keep.txt'), 'k0');
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  const git = gitIn(dir);
+  const t0 = await worktreeTree(git, dir);
+  editInTheIndexSecond(dir, 'keep.txt', 'k1');
+  assert.deepEqual((await treeChanges(git, t0, await worktreeTree(git, dir))).map(([p]) => p), ['keep.txt']);
 });
 
 test('worktreeTree copies the index git keeps, never a file an agent linked there, and waits on no pipe', { skip: process.platform === 'win32' }, async (t) => {

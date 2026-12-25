@@ -244,7 +244,7 @@ export function createIntentAddon({ onSend = null } = {}) {
     current: () => current, workflow: () => workflow };
 }
 
-/** Create the controller and register its add-on (CONTRACT §2). app.js calls this BEFORE createAskPanel. */
+/** Create the controller and register its add-on (CONTRACT §2). home-app.mjs calls this BEFORE createAskPanel. */
 export function installIntentAddon(opts = {}) {
   const ctl = createIntentAddon(opts);
   registerComposerAddon(ctl.addon);

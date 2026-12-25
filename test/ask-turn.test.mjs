@@ -23,7 +23,7 @@ import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { PROPOSAL_KINDS, PATCHABLE_CARD_TYPES } from '../src/core/ask/proposal-kinds.mjs';
-import { CARD_TYPES } from '../src/shared/chat-card-types.mjs';
+import { CARD_TYPES, PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -813,7 +813,8 @@ test('every kind of settings card is in the rows above, and its hook, tools and 
   assert.equal(new Set(PROPOSAL_KINDS.map((kind) => kind.hook)).size, PROPOSAL_KINDS.length);
   const { turn } = makeTurn(seed());
   for (const { type, validateKey } of PROPOSAL_KINDS) if (validateKey) assert.equal(typeof turn.deps[validateKey], 'function', `${type}: the turn checks it itself`);
-  for (const { type } of PROPOSAL_KINDS) assert.ok(CARD_TYPES.has(type) && PATCHABLE_CARD_TYPES.has(type), `${type}: named in the header, and its outcome can be stored`);
+  assert.deepEqual([...new Set(PROPOSAL_KINDS.map((kind) => kind.type))].sort(), [...PROPOSAL_CARD_TYPES].sort(), 'a row for each name, a name for each row');
+  for (const type of PROPOSAL_CARD_TYPES) assert.ok(CARD_TYPES.has(type) && PATCHABLE_CARD_TYPES.has(type), `${type}: named in the header, and its outcome can be stored`);
 });
 
 test('R-A settle race: a hook still pending when the user stops does not hang the turn', async () => {

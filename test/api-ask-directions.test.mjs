@@ -25,7 +25,7 @@ before(async () => {
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
 });
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
@@ -83,7 +83,7 @@ test('a live run goes through its orchestrator; the link may name the run by its
   const { id: pid } = await seedPipeline(await projectDir(), { title: 'Live run', status: 'running', steps: [] });
   const got = [];
   const orch = Object.assign(new EventEmitter(), { direct: async (text, source) => { got.push([text, source]); return { id: 'dlive0001', ts: new Date().toISOString(), source, text }; } });
-  mod.runs.set('uuid-LIVE-0001', { id: 'uuid-LIVE-0001', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run', projectDir: '/tmp/x',
+  mod._testing.ctx.runs.set('uuid-LIVE-0001', { id: 'uuid-LIVE-0001', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run', projectDir: '/tmp/x',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   try {
     const t = createThread();
@@ -95,7 +95,7 @@ test('a live run goes through its orchestrator; the link may name the run by its
     const user = (await snapshot(t.id)).messages.find((m) => m.role === 'user');
     assert.equal(user.blocks[0].pipelineId, pid, 'the pipeline id resolved through the live entry');
   } finally {
-    mod.runs.delete('uuid-LIVE-0001');
+    mod._testing.ctx.runs.delete('uuid-LIVE-0001');
   }
 });
 
@@ -137,7 +137,7 @@ test('the chip\'s own shape: a run linked by its live UUID AND its pipeline id i
   const { id: pid } = await seedPipeline(await projectDir(), { title: 'Live run 2', status: 'running', steps: [] });
   const got = [];
   const orch = Object.assign(new EventEmitter(), { direct: async (text, source) => { got.push([text, source]); return { id: 'dlive0002', ts: new Date().toISOString(), source, text }; } });
-  mod.runs.set('uuid-LIVE-0002', { id: 'uuid-LIVE-0002', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run 2', projectDir: '/tmp/x',
+  mod._testing.ctx.runs.set('uuid-LIVE-0002', { id: 'uuid-LIVE-0002', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run 2', projectDir: '/tmp/x',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   try {
     const t = createThread();
@@ -157,7 +157,7 @@ test('the chip\'s own shape: a run linked by its live UUID AND its pipeline id i
     assert.equal(got.length, 1, 'nothing posted for the deleting thread');
     assert.deepEqual((await snapshot(t2.id)).messages, []);
   } finally {
-    mod.runs.delete('uuid-LIVE-0002');
+    mod._testing.ctx.runs.delete('uuid-LIVE-0002');
   }
 });
 
@@ -165,7 +165,7 @@ test('a link the follower has not filled in yet (live UUID, no pipeline id) is r
   const { id: pid } = await seedPipeline(await projectDir(), { title: 'Fresh run', status: 'running', steps: [] });
   const got = [];
   const orch = Object.assign(new EventEmitter(), { direct: async (text, source) => { got.push([text, source]); return { id: 'dlive0003', ts: new Date().toISOString(), source, text }; } });
-  mod.runs.set('uuid-LIVE-0003', { id: 'uuid-LIVE-0003', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Fresh run', projectDir: '/tmp/x',
+  mod._testing.ctx.runs.set('uuid-LIVE-0003', { id: 'uuid-LIVE-0003', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Fresh run', projectDir: '/tmp/x',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   try {
     const t = createThread();
@@ -174,7 +174,7 @@ test('a link the follower has not filled in yet (live UUID, no pipeline id) is r
     assert.equal(res.status, 201);
     assert.deepEqual(got, [['Go', 'chat']]);
   } finally {
-    mod.runs.delete('uuid-LIVE-0003');
+    mod._testing.ctx.runs.delete('uuid-LIVE-0003');
   }
 });
 
@@ -185,7 +185,7 @@ test('a thread write that fails after the run took the direction still answers 2
   const got = [];
   // the chat is deleted while the run takes the direction: the thread rows can no longer be written
   const orch = Object.assign(new EventEmitter(), { direct: async (text, source) => { got.push(text); deleteThread(tid); return { id: 'dlive0004', ts: new Date().toISOString(), source, text }; } });
-  mod.runs.set('uuid-LIVE-0004', { id: 'uuid-LIVE-0004', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run 4', projectDir: '/tmp/x',
+  mod._testing.ctx.runs.set('uuid-LIVE-0004', { id: 'uuid-LIVE-0004', orch, pipelineId: pid, kind: 'run', status: 'running', title: 'Live run 4', projectDir: '/tmp/x',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null });
   try {
     tid = createThread().id;
@@ -195,6 +195,6 @@ test('a thread write that fails after the run took the direction still answers 2
     assert.deepEqual(await res.json(), { id: 'dlive0004', message: null, notice: null });
     assert.deepEqual(got, ['Go']);
   } finally {
-    mod.runs.delete('uuid-LIVE-0004');
+    mod._testing.ctx.runs.delete('uuid-LIVE-0004');
   }
 });

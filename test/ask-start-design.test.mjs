@@ -139,7 +139,7 @@ test('the server: startDesign attaches a design named from the brief to the aski
     assert.equal((await call('GET', `/api/ask/threads/${asking}`)).body.thread.designId, out.designId);
     // The chat's frame opens its Design tab on this broadcast.
     await waitFor(() => frames.find((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId));
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
   } finally { b.dispose(); ws.close(); }
 });
 
@@ -176,7 +176,7 @@ test('a second start_design in a chat with a design makes a second design there,
   const ws = await openWs((f) => frames.push(f));
   try {
     const one = (await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' })).body.result;
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
     const two = await tabs(b, 'startDesign', { brief: 'A launch deck for the shop', kind: 'presentation', decision: { verdict: 'new', reason: 'a deck, not the page' } });
     assert.equal(two.status, 200, JSON.stringify(two.body));
     const out = two.body.result;
@@ -187,7 +187,7 @@ test('a second start_design in a chat with a design makes a second design there,
     await waitFor(() => frames.find((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId));
     assert.equal(frames.filter((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId).length, 1);
     assert.deepEqual((await designRounds(asking)).map((c) => c.card.designId), [one.designId, out.designId], 'one new receipt');
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
   } finally { b.dispose(); ws.close(); }
 });
 
@@ -232,14 +232,14 @@ test('a turn of a two-design chat claims both designs', async () => {
   const first = (await call('POST', '/api/design', { kind: 'web', title: 'One' })).body;
   const second = createDesign({ kind: 'web', title: 'Two' }, { by: 'local' });
   attachDesignToThread(second.id, first.threadId);
-  const real = mod.designBuilds.claim;
+  const real = mod._testing.ctx.designBuilds.claim;
   const claimed = [];
-  mod.designBuilds.claim = function (id, o) { claimed.push(id); return real.call(this, id, o); };
+  mod._testing.ctx.designBuilds.claim = function (id, o) { claimed.push(id); return real.call(this, id, o); };
   try {
     const r = await call('POST', `/api/ask/threads/${first.threadId}/messages`, { text: 'hello', ...MODEL });
     assert.equal(r.status, 202, JSON.stringify(r.body));
     await settled(first.threadId);
-  } finally { mod.designBuilds.claim = real; }
+  } finally { mod._testing.ctx.designBuilds.claim = real; }
   assert.deepEqual([...new Set(claimed)].sort(), [first.design.id, second.id].sort());
 });
 
@@ -255,7 +255,7 @@ async function chatWithPage(title) {
   const b = bridgeFor(asking);
   const r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
   return { asking, b, page: r.body.result.designId };
 }
 /** Every file under `dir`, relative (none when it is missing). */
@@ -299,7 +299,7 @@ test('the kind rule: a video with the verdict "change" in a chat with a web page
     assert.deepEqual(designIdsForThread(asking).sort(), [page, film].sort());
     assert.equal(getThread(asking).activeDesignId, film);
     assert.equal(getDesign(film).kind, 'video');
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
   } finally { b.dispose(); }
 });
 
@@ -323,7 +323,7 @@ test('fromDesignId: another chat\'s design or one with nothing built is refused 
     r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web', decision: NEW, fromDesignId: '' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(existsSync(join(designWorkDir(r.body.result.designId), '.from')), false, 'a blank fromDesignId is none');
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
   } finally { b.dispose(); }
 });
 
@@ -341,7 +341,7 @@ test('fromDesignId: the new design\'s work/.from/ holds the source\'s kept versi
     assert.ok(kept.length > 0);
     const sourceBefore = getDesign(page);
     const plainB = (await tabs(b, 'startDesign', { brief: 'A plain second page', kind: 'web', decision: NEW })).body.result.designId;
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
     const r = await tabs(b, 'startDesign', { brief: 'A second page in the same look', kind: 'web', decision: NEW, fromDesignId: page });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const made = r.body.result.designId;
@@ -352,7 +352,7 @@ test('fromDesignId: the new design\'s work/.from/ holds the source\'s kept versi
     assert.match(latestBuild(made).brief, /^A second page in the same look\n\nBuilt on the design "A monkey illustration" \(web\): its files are in \.from\/ in the source folder/);
     assert.deepEqual(Object.keys(getDesign(made)).sort(), Object.keys(getDesign(plainB)).sort(), 'no field for a link');
     assert.deepEqual(getDesign(page), sourceBefore, 'the source row is unchanged');
-    await mod.designBuilds.settled();
+    await mod._testing.ctx.designBuilds.settled();
   } finally { b.dispose(); }
 });
 

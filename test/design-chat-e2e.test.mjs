@@ -22,7 +22,7 @@ const { buildContextHeader } = await import('../src/core/ask/prompt.mjs');
 const { getDb } = await import('../src/core/db.mjs');
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 let d; const frames = [];
-after(() => mod.designBuilds.settled());
+after(() => mod._testing.ctx.designBuilds.settled());
 
 test('first build: chat → engine → page, with no AI after it', async () => {
   const ws = await openWs((f) => frames.push(f));
@@ -48,11 +48,11 @@ test('first build: chat → engine → page, with no AI after it', async () => {
   ws.close();
 });
 test('a chat turn cannot start a second build', async () => {
-  const pair = await Promise.all([1, 2].map(() => mod.designChatActions.apply({ kind: 'design-change', instruction: 'Bolder', sections: [], needsLead: true }, { threadId: d.threadId, by: 'local' })));
+  const pair = await Promise.all([1, 2].map(() => mod._testing.ctx.designChatActions.apply({ kind: 'design-change', instruction: 'Bolder', sections: [], needsLead: true }, { threadId: d.threadId, by: 'local' })));
   assert.equal(pair.filter((r) => r.ok).length, 1);
   assert.equal(pair.find((r) => !r.ok).notice, 'A build is already open: wait for it, or press Resume or Stop.');
   pair.find((r) => r.ok).posted(false);
-  await waitFor(async () => !mod.designBuilds.live().some((b) => b.designId === d.design.id), 60000);
+  await waitFor(async () => !mod._testing.ctx.designBuilds.live().some((b) => b.designId === d.design.id), 60000);
 });
 test('change round: a pin names one section, only its builder runs, the same stage frames flow', async () => {
   frames.length = 0;
@@ -97,7 +97,7 @@ test('sound: a video\'s first start puts the sound card in the reply, and no rou
   const snap = await settled(v.threadId);
   assert.deepEqual(soundCardsOf(snap).map((b) => [b.state, b.card.step, b.card.keyNeeded, b.card.pending]), [['asking', 'ask', true, { kind: 'design-start', brief: FILM, designId: v.design.id }]]);
   assert.deepEqual(roundsOf(snap), []);
-  assert.equal(mod.designBuilds.live().some((b) => b.designId === v.design.id), false);
+  assert.equal(mod._testing.ctx.designBuilds.live().some((b) => b.designId === v.design.id), false);
   assert.deepEqual((await call('GET', `/api/design/${v.design.id}/sound`)).body.sound, { on: false });
   const card = soundCardsOf(snap)[0];
   const ctx = await mod._testing.resolveAskContext(v.threadId, { view: 'design' });
@@ -179,11 +179,11 @@ test('sound: a second answer while card 1 is being applied is a 409, and only th
   assert.equal(gear.status, 201);
   const url = `/api/ask/threads/${x.threadId}/cards/${gear.body.cardId}`;
   const mine = []; const ws = await openWs((f) => mine.push(f));
-  const real = mod.soundCards.answer;
+  const real = mod._testing.ctx.soundCards.answer;
   let release = () => {};
   const gate = new Promise((r) => { release = r; });
   const entered = [];
-  mod.soundCards.answer = async (a) => { entered.push(a.body?.answers?.apiKey); await gate; return real(a); };
+  mod._testing.ctx.soundCards.answer = async (a) => { entered.push(a.body?.answers?.apiKey); await gate; return real(a); };
   let first; let second;
   try {
     const pA = call('POST', url, { answers: { sound: 'yes', apiKey: 'sk_tab_a' } });
@@ -193,7 +193,7 @@ test('sound: a second answer while card 1 is being applied is a 409, and only th
     await waitFor(() => secondDone || entered.length === 2);   // guarded, it answers at once; unguarded, it reaches the card
     release();
     [first, second] = await Promise.all([pA, pB]);
-  } finally { mod.soundCards.answer = real; release(); }
+  } finally { mod._testing.ctx.soundCards.answer = real; release(); }
   await new Promise((r) => setTimeout(r, 200));   // the save's frame rides another socket than the answer
   ws.close();
   assert.deepEqual([first.status, second.status, second.body], [200, 409, { error: 'card is being applied' }]);
@@ -225,7 +225,7 @@ test('sound: the pick starts the round as the person who answered it, not the ch
   }
   assert.equal(r.status, 200);
   assert.equal((await call('GET', `/api/design/${x.design.id}`)).body.build.createdBy, 'ada@example.com');
-  await waitFor(async () => !mod.designBuilds.live().some((b) => b.designId === x.design.id), 60000);
+  await waitFor(async () => !mod._testing.ctx.designBuilds.live().some((b) => b.designId === x.design.id), 60000);
 });
 
 // Several designs per chat (one build per chat): the chat of the first test gets a second design, and its build is
@@ -235,11 +235,11 @@ test('a second design in the same chat cannot build while the first builds', asy
   const { attachDesignToThread, openBuildInThread } = await import('../src/core/design/chat-thread.mjs');
   const e = createDesign({ kind: 'web', title: 'Second' }, { by: 'local' });
   attachDesignToThread(e.id, d.threadId);
-  const first = await mod.designChatActions.apply({ kind: 'design-change', instruction: 'Bolder', sections: [], needsLead: true, designId: d.design.id }, { threadId: d.threadId, by: 'local' });
+  const first = await mod._testing.ctx.designChatActions.apply({ kind: 'design-change', instruction: 'Bolder', sections: [], needsLead: true, designId: d.design.id }, { threadId: d.threadId, by: 'local' });
   assert.equal(first.ok, true, first.notice);
   first.posted(false);
   assert.equal(openBuildInThread(d.threadId)?.designId, d.design.id, 'precondition: the first design builds');
-  const second = await mod.designChatActions.apply({ kind: 'design-start', brief: 'A second page', designId: e.id }, { threadId: d.threadId, by: 'local' });
+  const second = await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'A second page', designId: e.id }, { threadId: d.threadId, by: 'local' });
   assert.deepEqual(second, { ok: false, notice: 'Another design in this chat is building: wait for it, or press Resume or Stop.' });
-  await waitFor(async () => !mod.designBuilds.live().some((b) => b.designId === d.design.id), 60000);
+  await waitFor(async () => !mod._testing.ctx.designBuilds.live().some((b) => b.designId === d.design.id), 60000);
 });

@@ -134,7 +134,7 @@ export function renderDiff(text, mount) {
 
 /**
  * Render markdown through ask-markdown.mjs's createMarkdownRenderer. `deps.loadMarkdown` returns
- * { marked, createDOMPurify } (app.js wires it to window.__worcaTestHooks?.askMarkdown in tests). Falls back to
+ * { marked, createDOMPurify } (run-page/open-artifact.mjs wires it to window.__worcaTestHooks?.askMarkdown in tests). Falls back to
  * escaped plaintext when the bundle is unavailable or parsing/sanitizing fails.
  */
 export async function renderMarkdown(text, mount, deps = {}) {

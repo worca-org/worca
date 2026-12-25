@@ -3,15 +3,17 @@
 // GET /api/history?archived=1 lists exactly the soft-deleted rows (same wire shape as
 // plain /api/history, which keeps excluding them), and POST /api/runs/:id/restore
 // mirrors DELETE /api/runs/:id's scoping + status codes (400 missing scope, 404
-// unknown, 409 live) while clearing `archived_at` and writing the audit line.
+// unknown or deleted, 409 live) while clearing `archived_at` and writing the audit line.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { app, runs } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome, seededProjectDir;
 
@@ -86,6 +88,10 @@ test('restore writes the audit line and fires the pipelines-changed broadcast', 
 
 test('restore guards: 404 unknown, 409 while live in this process, 400 without scope', async () => {
   assert.equal((await restore('nope')).status, 404);
+  const gone = await seedPipeline(seededProjectDir, { status: 'done' });
+  getDb().prepare('UPDATE pipelines SET archived_at = ?, deleted_at = ? WHERE id = ?').run('2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', gone.id);
+  const r = await restore(gone.id);
+  assert.deepEqual([r.status, await r.json()], [404, { error: 'pipeline was deleted' }], 'a deleted run is gone, as an unknown one is');
 
   const { id } = await seedPipeline(seededProjectDir, { status: 'done' });
   runs.set('uuid-live-restore', { id: 'uuid-live-restore', pipelineId: id, status: 'running' });

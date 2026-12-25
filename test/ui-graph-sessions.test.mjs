@@ -2,6 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, loopFixture, portsFn, AGENTS } from './helpers/graph-view-fixture.mjs';
+import { realPortsFn } from './helpers/graph-ports.mjs';
+import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
+import { autoLayout } from '../src/shared/graph/layout.mjs';
 
 const viewPath = new URL('../ui/public/graph/view.mjs', import.meta.url).href;
 const S = 's_aaaaaaaa';
@@ -114,9 +117,6 @@ test('moveNodes re-routes once; setSessionChrome is a class/text toggle', async 
 });
 
 // ── corrections: every branch the plan pins has its own case ──
-const { realPortsFn } = await import('./helpers/graph-ports.mjs');
-const { SEED_TEMPLATES } = await import('../src/core/graph/seed-templates.mjs');
-const { autoLayout } = await import('../src/shared/graph/layout.mjs');
 const crosses = (pts, r) => pts.some((p, i) => i > 0 && p.y === pts[i - 1].y && p.y > r.y && p.y < r.y + r.h
   && Math.max(p.x, pts[i - 1].x) > r.x && Math.min(p.x, pts[i - 1].x) < r.x + r.w);
 

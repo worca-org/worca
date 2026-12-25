@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
@@ -121,7 +121,16 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
       return { lockWaitMs: 100 };
     },
   };
-  const want = { cancelled: ['cancelled', undefined], unreadable: ['refused', 'tampered'], 'server-running': ['refused', 'server-running'],
+  // One comma too many: which vault entries that file still names is not known, so none is deleted.
+  for (const name of ['settings', 'mcp', 'plugin', 'proxy']) {
+    cases[`${name} not readable`] = async (c) => {
+      const f = secretFiles(c.home, c.worca)[name];
+      writeFileSync(f, readFileSync(f, 'utf8').replace(/\}\s*$/, ',}'), { mode: 0o600 });
+      return {};
+    };
+  }
+  const want = { 'settings not readable': ['refused', 'file-unreadable'], 'mcp not readable': ['refused', 'file-unreadable'],
+    'plugin not readable': ['refused', 'file-unreadable'], 'proxy not readable': ['refused', 'file-unreadable'], cancelled: ['cancelled', undefined], unreadable: ['refused', 'tampered'], 'server-running': ['refused', 'server-running'],
     unresolved: ['refused', 'unresolved'], 'lock-busy': ['refused', 'lock-busy'] };
   for (const [name, arrange] of Object.entries(cases)) {
     const c = await fresh();
@@ -134,7 +143,19 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
     assert.deepEqual(peekKey(c.state, c.item), key, `${name}: the item is kept`);
     assert.equal(ops(c, 'deleteKey'), 0, name);
     if (name === 'unresolved') assert.deepEqual(r.unresolved, ['Provider key: anthropic']);
+    if (r.reason === 'file-unreadable') assert.ok(r.message, `${name}: the message names the file`);
   }
+});
+
+test('a file the export has no permission to read is named, and nothing is changed', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const c = await fresh();
+  const mcp = secretFiles(c.home, c.worca).mcp;
+  const vault = readFileSync(vaultFile(c));
+  chmodSync(mcp, 0);
+  let r;
+  try { r = await exportSecrets({ confirm: yes }); } finally { chmodSync(mcp, 0o600); }
+  assert.deepEqual([r.outcome, r.reason, r.message], ['refused', 'file-unreadable', 'MCP registry file mcp/secrets.json cannot be read (EACCES)']);
+  assert.deepEqual(readFileSync(vaultFile(c)), vault);
 });
 
 test('changed: an entry sealed after the snapshot keeps the vault and the item; every slot reads its original; a rerun completes', async () => {

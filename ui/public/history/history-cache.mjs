@@ -86,6 +86,14 @@ export function createHistoryCache({ host: el, deps }) {
     try { localStorage.removeItem(HISTORY_CACHE_KEY); } catch { /* private mode: never throw */ }
   }
 
+  /** A row was changed in place: both lists become new arrays of the same rows. What is worked out from a whole list (the
+   *  Runs list's items, the Needs you rows, the Chat home's pickers) is kept until the list is another array, so a change
+   *  that is not told here does not show. Tell it before anything repaints. */
+  function historyRowsEdited() {
+    historyAll = [...historyAll];
+    if (historyArchived) historyArchived = [...historyArchived];
+  }
+
   /** A run that was archived leaves the list, the Archived feed (a revisit must not show it as still archived) and the cache. */
   function dropHistoryRun(r) {
     historyAll = historyAll.filter((x) => !(x && x.id === r.id && x.projectKey === r.projectKey));
@@ -232,7 +240,7 @@ export function createHistoryCache({ host: el, deps }) {
     // 1) Update the in-memory model (by id AND projectKey): the Runs row's word and a
     //    later repaint read it from here. A workspace item also carries its per-member PRs.
     const row = historyAll.find((r) => r && r.id === id && r.projectKey === projectKey);
-    if (row) { row.pr = pr || null; setPrUnknown(row, prUnknown); applyWsMemberPrs(row, members); }
+    if (row) { row.pr = pr || null; setPrUnknown(row, prUnknown); applyWsMemberPrs(row, members); historyRowsEdited(); }
 
     // 2) Keep an OPEN detail screen for this run in step.
     hdSyncPr(projectKey, id, row);
@@ -249,6 +257,7 @@ export function createHistoryCache({ host: el, deps }) {
   // the load token. Workspace rows' members are resolved the same way, independently of
   // the row: a row whose rollup landed can still have a member no batch named.
   function finalizeHistoryPr() {
+    const settled = [];
     for (const row of historyAll) {
       if (!row) continue;
       // Workspace rows carry a per-member tri-state too (members[].pr); resolve it on its
@@ -258,9 +267,11 @@ export function createHistoryCache({ host: el, deps }) {
       if (row.pr !== undefined && !memberPending) continue;  // already resolved (object or null)
       if (row.pr === undefined) row.pr = null;                // resolved: no open/merged PR
       for (const m of members) if (m && m.pr === undefined) m.pr = null;
-      // A deep-linked eligible run must not keep `pr === undefined` and never offer Create PR.
-      hdSyncPr(row.projectKey, row.id, row);
+      settled.push(row);
     }
+    if (settled.length) historyRowsEdited();
+    // A deep-linked eligible run must not keep `pr === undefined` and never offer Create PR.
+    for (const row of settled) hdSyncPr(row.projectKey, row.id, row);
     updateNavCounts();
     scheduleRunsPaint();
   }
@@ -374,7 +385,7 @@ export function createHistoryCache({ host: el, deps }) {
   }
 
   return {
-    ensureHistoryLoaded, writeHistoryCache, dropHistoryRun, dropArchivedRun, firstHistoryAsk, loadHistoryView,
+    ensureHistoryLoaded, historyRowsEdited, writeHistoryCache, dropHistoryRun, dropArchivedRun, firstHistoryAsk, loadHistoryView,
     onHistoryPr, patchHistoryPr, reloadRunsHistory, historyChanged, reloadParkedHistory, resetHistoryReload, loadHistoryArchived,
     savedRunStanding,
     get historyLoadToken() { return historyLoadToken; }, get historyLoading() { return !!historyInFlight; },

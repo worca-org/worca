@@ -1,5 +1,5 @@
-// test/ui-log-frame-cost.test.mjs — what a server frame costs a tab with a long History: a log line of a run the tab
-// already holds maps no History row, and a save in another tab costs a page that is not Settings one settings read.
+// test/ui-log-frame-cost.test.mjs — what a server frame costs a tab with a long History: a frame of a run the tab
+// already holds maps no History row, a row that did change shows at once, and a save in another tab costs a page that is not Settings one settings read.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -68,6 +68,42 @@ test('200 log lines of a live run map no History row: with Activity open, and on
   assert.equal(badge(), 'needs 1', 'a state frame moves the badge at once');
 });
 
+test('state frames of a live run map no History row: on Runs, off it, and with Activity open', async () => {
+  const runId = await withLongHistory();
+  const states = async (name) => {
+    const start = builds();
+    for (let i = 0; i < 50; i++) { app.recv({ type: 'state', runId, status: 'running', steps: [], totalCostUsd: i }); await app.settle(1); }
+    assert.equal(builds() - start, 0, name);
+  };
+  await states('Runs');
+  app.go('new');
+  await app.settle(8);
+  await states('another page');
+  click($('#topnav-activity'));
+  await states('Activity open');
+  click($('#topnav-activity'));
+});
+
+test('a History row that a frame changes shows the change at once, in the list and in Activity', async () => {
+  const runId = await withLongHistory();
+  const recent = () => [...app.document.querySelectorAll('#activity-pop .activity-recent-t')].map((n) => n.textContent);
+  click($('#topnav-activity'));
+  assert.ok(recent().includes('Finished 0 finished'), recent().join(' | '));
+  app.recv({ type: 'title', runId, pipelineId: 'h0', title: 'Renamed' });
+  assert.ok(recent().includes('Renamed finished'), recent().join(' | '));
+  click($('#topnav-activity'));
+
+  // A pull request with failing checks needs you, and one a fix run works on does not.
+  const { token } = JSON.parse(app.calls.filter((c) => c.url.endsWith('/api/history/pr')).at(-1).opts.body);
+  const pr = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN', checks: { state: 'failing', total: 2, failed: 1, pending: 0 } };
+  app.recv({ type: 'history-pr', token, items: [{ projectKey: KEY, id: 'h1', pr }] });
+  assert.equal(badge(), 'needs 1');
+  app.recv({ type: 'pr-watch-changed', projectKey: KEY, pipelineId: 'h1', memberKey: null, fixing: true });
+  assert.equal(badge(), 'live 1');
+  app.recv({ type: 'pr-watch-changed', projectKey: KEY, pipelineId: 'h1', memberKey: null, fixing: false });
+  assert.equal(badge(), 'needs 1');
+});
+
 test('a log line that changes which runs the tab holds still moves the badge at once', async () => {
   const runId = await withLongHistory();
 
@@ -126,8 +162,9 @@ test('a save in another tab costs the Runs page one settings read, and no card i
   app.recv({ type: 'settings-changed' });
   await app.settle(8);
   assert.equal(count('/api/settings'), 1);
-  // What the page itself shows: the update mark, the spend, the Away row.
-  const shown = new Set(['/api/settings', '/api/app/version', '/api/app/update', '/api/budget', '/api/openrouter/free-daily', '/api/away-mode']);
+  // What the page itself shows: the update mark, the spend, the Away row. And the guide, a quarter of a second after a run
+  // ended: in a test above.
+  const shown = new Set(['/api/onboarding', '/api/settings', '/api/app/version', '/api/app/update', '/api/budget', '/api/openrouter/free-daily', '/api/away-mode']);
   assert.deepEqual(paths().filter((p) => !shown.has(p)), [], 'no Settings card reads anything');
 
   app.calls.length = 0;

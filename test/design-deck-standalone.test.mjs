@@ -260,6 +260,7 @@ test('a bundler failure is the export\'s error, with its last line, and leaves n
   const fail = (code, signal, line) => () => { const c = new EventEmitter(); c.stderr = new EventEmitter(); queueMicrotask(() => { c.stderr.emit('data', Buffer.from(`[build] one\n[build] ${line}\n`)); c.emit('close', code, signal); }); return c; };
   const work = await deckWorld();
   await assert.rejects(assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot, spawnImpl: fail(1, null, 'boom') }), (e) => e.code === 'IO' && /Could not bundle the deck: .*boom/.test(e.message));
+  await assert.rejects(assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot, spawnImpl: fail(1, null, 'two\nx.mjs:1\nboom(\n    ^\n\nSyntaxError: missing ) in the bundler\n    at a (node:internal:1:1)\n\nNode.js v24.1.0') }), /Could not bundle the deck: .*SyntaxError: missing \) in the bundler/);
   await assert.rejects(assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot, spawnImpl: fail(null, 'SIGKILL', '') }), (e) => e.code === 'IO' && /timed out/.test(e.message));
   const spawnErr = () => { const c = new EventEmitter(); c.stderr = new EventEmitter(); queueMicrotask(() => c.emit('error', new Error('ENOENT'))); return c; };
   await assert.rejects(assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot, spawnImpl: spawnErr }), (e) => e.code === 'IO' && /ENOENT/.test(e.message));

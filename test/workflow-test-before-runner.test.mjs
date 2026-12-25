@@ -5,7 +5,6 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import * as store from '../src/core/workflow-tests/store.mjs';
 import { createTestRunner } from '../src/core/workflow-tests/runner.mjs';

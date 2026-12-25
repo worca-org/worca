@@ -1,6 +1,6 @@
 // test/server-boot-sweeps.test.mjs
 // Phase 7: the BOOT WIRING of worca-cc's two janitors, `bootMaintenance()` in
-// ui/server.mjs. The helpers themselves are unit-tested in
+// ui/server/boot-maintenance.mjs. The helpers themselves are unit-tested in
 // test/run-root-layout.test.mjs (Phase 1 + the Phase-7 fan-out); what is pinned
 // HERE is only what the boot path adds:
 //   - the PINNED order reconcileStaleRunning -> sweepRunRoots -> sweepLegacyWorktrees
@@ -35,7 +35,10 @@ useTempHome(after);
 // ui/server.mjs is imported LAZILY (after useTempHome has pointed WORCA_HOME at
 // the throwaway dir), like every other server-importing suite.
 let bootMaintenance;
-before(async () => { ({ bootMaintenance } = await import('../ui/server.mjs')); });
+before(async () => {
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(ctx));
+});
 
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));

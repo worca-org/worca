@@ -4,10 +4,10 @@ import { listAgents } from '../../../src/core/agent-store.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { sendMapped } from '../http.mjs';
 
-// The refusals of the icon store: a person's input is wrong (400), the icon is not removable (409),
-// or it is already gone (404). agentErrorStatus is not reused: it answers 500 for a code it does not know.
+// The refusals of the icon store: a person's input is wrong (400), the icon is not removable or the gallery's file is
+// damaged (409), or the icon is already gone (404). agentErrorStatus is not reused: it answers 500 for a code it does not know.
 function iconErrorStatus(code) {
-  if (code === 'ICON_BUILTIN') return 409;
+  if (code === 'ICON_BUILTIN' || code === 'JSON_UNREADABLE') return 409;
   if (code === 'NOT_FOUND') return 404;
   if (code === 'NAME_REQUIRED' || (typeof code === 'string' && code.startsWith('ICON_'))) return 400;
   return 500;

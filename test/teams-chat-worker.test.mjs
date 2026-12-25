@@ -8,7 +8,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createSign } from 'node:crypto';
 import { createJwtValidator, decodeJwt } from '../plugins/teams-chat/channel/jwt.mjs';
-import { createTokenProvider } from '../plugins/teams-chat/channel/token.mjs';
 import {
   createTeamsWorker, validateConfig, renderCard, renderControls, stripMentions, parseSubmit, chatIdOf, splitConversationId,
   interactionIdOf, NOTICE, teamsFileHostOk,

@@ -9,8 +9,8 @@ import { engineRefusalFor } from '../../src/shared/engine-switch.mjs';
 import { readGuardrailSet, defaultGuardrailSetId } from '../../src/core/guardrail-store.mjs';
 import { assertRunnableWorkflow, resolveGraph } from '../../src/core/workflows.mjs';
 import { loadAgentRegistry } from '../../src/core/agent-registry.mjs';
-import { readWorkspace, WORKSPACE_KEY_RE, workspaceMembers } from '../../src/core/workspaces.mjs';
-import { capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
+import { readWorkspace, WORKSPACE_KEY_RE, workspaceMembers, memberWorkMode } from '../../src/core/workspaces.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../src/core/graph/builtin-workflows.mjs';
 import { projectKey } from '../../src/core/store.mjs';
 import { runEngineOpts } from './run-start-body.mjs';
 
@@ -42,7 +42,8 @@ async function presetScopeOf(raw) {
   if (!raw || raw.kind === undefined || raw.kind === 'global') return { kind: 'global', ref: null };
   if (raw.kind === 'project') {
     const dir = ctx.resolveProjectDir(raw.projectDir);
-    return dir && (await ctx.registeredProjectForDir(dir)) ? { kind: 'project', ref: projectKey(dir) } : null;
+    const project = await ctx.registeredProjectForDir(dir);
+    return project ? { kind: 'project', ref: projectKey(project.path) } : null;   // not of `dir`: another spelling has another key
   }
   if (raw.kind === 'workspace') {
     const id = String(raw.workspaceId || '');
@@ -59,9 +60,12 @@ async function presetScopeExists(scope) {
 /** The engine gate's early refusal for a setup on a target, without starting anything (pick-time check only). */
 async function presetEngineRefusal(setup, target, runEngine) {
   const overlay = setup.overlay && typeof setup.overlay === 'object' ? setup.overlay : null;
-  const base = { prompt: 'probe', agentsDir: ctx.AGENTS_DIR, workflowId: setup.workflowId || 'wf_default', guardrailsId: setup.guardrailsId || defaultGuardrailSetId(), claude: { mock: !!setup.mock, ...runEngine }, ...(overlay ? { overlay } : {}) };
-  const probe = await createOrchestratorFor(target.workspaceId
-    ? { ...base, workspace: { id: target.workspaceId, key: target.workspaceId, name: target.workspaceId, projects: [] } }
+  const base = { prompt: 'probe', agentsDir: ctx.AGENTS_DIR, workflowId: setup.workflowId || DEFAULT_WORKFLOW_ID, guardrailsId: setup.guardrailsId || defaultGuardrailSetId(), claude: { mock: !!setup.mock, ...runEngine }, ...(overlay ? { overlay } : {}) };
+  const id = target.workspaceId;
+  const members = id ? (await workspaceMembers(id)) || [] : null;
+  if (members && !members.length) return null;   // a workspace that is gone runs on no engine: a pinned preset names it already
+  const probe = await createOrchestratorFor(members
+    ? { ...base, workspace: { id, key: id, name: id, projects: members.map((m) => ({ projectKey: m.projectKey, projectName: m.name, projectDir: m.projectDir, workMode: memberWorkMode(m.projectDir) })) } }
     : { ...base, projectDir: target.projectDir });
   const refusal = await probe.engineStartRefusal();
   return refusal ? engineRefusalFor(refusal.error, 'ui') : null;
@@ -88,7 +92,7 @@ async function presetCheckCtx(scope, target, setup, { probeEngine }) {
 
 /** Full picks: resolve the graph for the basis target and fill every agent node and loop (D2). */
 async function snapshotFor(setup, basis) {
-  const wf = setup.workflowId || 'wf_default';
+  const wf = setup.workflowId || DEFAULT_WORKFLOW_ID;
   const parsed = setup.overlay === undefined || setup.overlay === null ? { overlay: null } : parseRunOverlay(setup.overlay);
   if (parsed.error) throw presetBad(parsed.error);
   if (capabilitiesOf(wf).decidesTopology) {

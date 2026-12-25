@@ -5,7 +5,6 @@
 // resume with no record of it ever having been posted.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';

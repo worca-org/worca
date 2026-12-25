@@ -47,7 +47,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  if (mod) await stopAndSettle(mod.runs);   // a stopped run still tears down and flushes its live log
+  if (mod) await stopAndSettle(mod._testing.ctx.runs);   // a stopped run still tears down and flushes its live log
   srv?.closeAllConnections?.();
   if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
@@ -163,7 +163,7 @@ test('server: a Ready feature starts a mock run through the run handler; its pip
     assert.equal(s.status, 201, JSON.stringify(s.json));
     const { runId } = s.json;
     assert.match(runId, /^[0-9a-f-]{36}$/);
-    assert.ok(mod.runs.has(runId), 'the run handler registered the reserved run id');
+    assert.ok(mod._testing.ctx.runs.has(runId), 'the run handler registered the reserved run id');
     v = (await call('GET', `/api/requirements/${seq}`)).json;
     assert.equal(v.feature.starts[0].runId, runId);
 
@@ -180,9 +180,9 @@ test('server: a Ready feature starts a mock run through the run handler; its pip
     // The wf_auto mock run parks on its workflow question: stop it and let the stop land, so the server can
     // close and the temp dir can go (Windows). The stop is a status change, so the feature hears it too.
     const heard = frames.filter((f) => f.seq === seq).length;
-    mod.runs.get(runId).orch.stop();
+    mod._testing.ctx.runs.get(runId).orch.stop();
     const settled = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
-    await waitFor(() => settled.has(String(mod.runs.get(runId)?.status || '')), 30000, 'the run to settle');
+    await waitFor(() => settled.has(String(mod._testing.ctx.runs.get(runId)?.status || '')), 30000, 'the run to settle');
     await waitFor(() => frames.filter((f) => f.seq === seq).length > heard, 10000, 'the stop frame');
   } finally { ws.close(); }
 });
@@ -223,14 +223,14 @@ test('server: runSummary finds a resumed run by its pipeline id; href is the liv
     db.prepare("INSERT INTO pipelines (id, project_key, workspace_key, target, title, status, phase) VALUES ('fade0002', ?, 'wsk-1', 'workspace', 'W', 'done', 'learn')").run(projKey);
     // a resumed run: a new runs-Map UUID driving the same pipeline
     const entry = { id: 'resumed-uuid-1', orch: {}, kind: 'run', pipelineId: 'fade0001', status: 'running' };
-    mod.runs.set(entry.id, entry);
+    mod._testing.ctx.runs.set(entry.id, entry);
     try {
       const live = requirementsRunSummary({ runId: 'first-uuid-gone', pipelineId: 'fade0001' });
       assert.equal(live.status, 'running');
       assert.equal(live.pipelineId, 'fade0001');
       assert.equal(live.href, '#running/resumed-uuid-1');
       assert.equal(live.costUsd, 1.5);
-    } finally { mod.runs.delete(entry.id); }
+    } finally { mod._testing.ctx.runs.delete(entry.id); }
     const settled = requirementsRunSummary({ runId: 'first-uuid-gone', pipelineId: 'fade0001' });
     assert.equal(settled.status, 'paused');
     assert.equal(settled.href, `#history/${projKey}/fade0001`);
@@ -275,19 +275,19 @@ test('the hook: a question from a started run notifies, and the next state after
 test('server: runSummary says waiting while the live run has a pending question', () => {
   const { requirementsRunSummary } = mod._testing;
   const entry = { id: 'waiting-uuid-1', orch: {}, kind: 'run', pipelineId: null, status: 'running', pendingQuestion: { id: 'q1' } };
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(entry.id, entry);
   try {
     assert.equal(requirementsRunSummary({ runId: entry.id, pipelineId: null }).waiting, true);
     entry.pendingQuestion = null;
     assert.equal(requirementsRunSummary({ runId: entry.id, pipelineId: null }).waiting, false);
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 /** Stops a live mock run and waits until it settled, so the server can close and the temp dir can go (Windows). */
 async function stopRun(runId) {
-  mod.runs.get(runId)?.orch?.stop?.();
+  mod._testing.ctx.runs.get(runId)?.orch?.stop?.();
   const done = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
-  await waitFor(() => !mod.runs.get(runId) || done.has(String(mod.runs.get(runId).status || '')), 30000, 'the run to settle');
+  await waitFor(() => !mod._testing.ctx.runs.get(runId) || done.has(String(mod._testing.ctx.runs.get(runId).status || '')), 30000, 'the run to settle');
 }
 const PIPE = ['mock.md', 'notes (2).md', 'notes.md', 'spec_ v2_.md'];
 
@@ -327,7 +327,7 @@ test('server: a start copies the switched-on files into the run\'s pipeline unde
     assert.deepEqual(s.json.feature.starts[0].files.map((x) => [x.name, x.from]),
       [['notes.md', 'feature'], ['mock.md', 'feature'], ['spec: v2?.md', 'feature'], ['notes.md', 'brief']], 'the start row keeps the display names');
     // createPipeline copies them into <pipeline>/extras, the copy the run's agents read
-    const pdir = await waitFor(() => mod.runs.get(runId)?.orch?.pipeline?.dir, 10000, 'the pipeline dir');
+    const pdir = await waitFor(() => mod._testing.ctx.runs.get(runId)?.orch?.pipeline?.dir, 10000, 'the pipeline dir');
     await waitFor(() => { try { return readdirSync(join(pdir, 'extras')).length === PIPE.length; } catch { return false; } }, 10000, 'the pipeline extras');
     assert.deepEqual(readdirSync(join(pdir, 'extras')).sort(), PIPE);
     assert.equal(readFileSync(join(pdir, 'extras', 'notes.md'), 'utf8'), 'notes');
@@ -354,7 +354,7 @@ test('server: invokeStartRun removes the staged copies of a start the run handle
     { runId, extrasFiles: [{ name: 'a.md', path: src }] });
   assert.ok(out.status >= 400 && out.status < 500, JSON.stringify(out.body));
   assert.equal(existsSync(staged), false);
-  assert.equal(mod.runs.has(runId), false);
+  assert.equal(mod._testing.ctx.runs.has(runId), false);
 });
 
 test('server: POST /api/run never takes _extrasPaths from its body', async () => {
@@ -364,7 +364,7 @@ test('server: POST /api/run never takes _extrasPaths from its body', async () =>
   assert.ok(r.status >= 200 && r.status < 300, JSON.stringify(r.json));
   const runId = r.json.runId || r.json.id;
   try {
-    const pdir = await waitFor(() => mod.runs.get(runId)?.orch?.pipeline?.dir, 10000, 'the pipeline dir');
+    const pdir = await waitFor(() => mod._testing.ctx.runs.get(runId)?.orch?.pipeline?.dir, 10000, 'the pipeline dir');
     assert.equal(existsSync(join(pdir, 'extras')), false);
     assert.equal(existsSync(join(tmpdir(), `orchestrator-extras-${runId}`)), false);
   } finally { await stopRun(runId); }
@@ -389,7 +389,7 @@ test('server: Start with Report back makes a plugin pipeline row; write-back rep
   assert.equal(s.status, 201, JSON.stringify(s.json));
   let runId = s.json.runId;
   try {
-    const pid = await waitFor(() => mod.runs.get(runId)?.orch?.pipeline?.id, 10000, 'the pipeline');
+    const pid = await waitFor(() => mod._testing.ctx.runs.get(runId)?.orch?.pipeline?.id, 10000, 'the pipeline');
     const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(pid);
     assert.equal(row.source_type, 'plugin');
     const ref = JSON.parse(row.source_ref);
@@ -406,7 +406,7 @@ test('server: Start with Report back makes a plugin pipeline row; write-back rep
     _reportTo: { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', taskId: 'SHOP-1', inputs: { writeBack: 'yes' } } });
   runId = r.json.runId || r.json.id;
   try {
-    const pid = await waitFor(() => mod.runs.get(runId)?.orch?.pipeline?.id, 10000, 'the plain pipeline');
+    const pid = await waitFor(() => mod._testing.ctx.runs.get(runId)?.orch?.pipeline?.id, 10000, 'the plain pipeline');
     assert.equal(getDb().prepare('SELECT source_type FROM pipelines WHERE id = ?').get(pid).source_type, 'markdown');
   } finally { await stopRun(runId); }
 });

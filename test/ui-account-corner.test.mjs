@@ -476,6 +476,12 @@ test('account menu: a hairline only between shown groups, never doubled or orpha
   ]);
 });
 
+test('Usage submenu: a reset can take two lines, one with a date asks for no more room than its row has; a piece of it never breaks', () => {
+  assert.doesNotMatch(cssRule('.uw-reset', CORNER_CSS), /width|white-space/);
+  assert.match(cssRule('.uw-reset:not(.is-dated)', CORNER_CSS), /^width:max-content;max-width:10em;$/, 'the widest weekday text with AM or PM has 9.95em');
+  assert.match(cssRule('.uw-piece', CORNER_CSS), /white-space:nowrap/);
+});
+
 test('account menu: the spend and identity cards have no --field / --surface fill', () => {
   const cards = [...CORNER_CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /\.(mcard|spend-card|id-card)\b/.test(m[1]));
   assert.ok(cards.length > 0);

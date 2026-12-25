@@ -5,7 +5,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
-import { ROW, DETAIL, openDetail, click, settle, go, ok, fail, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
+import { ROW, DETAIL, openDetail, click, settle, ok, fail, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { assertRunMenuIcon } from './helpers/run-icon.mjs';
 

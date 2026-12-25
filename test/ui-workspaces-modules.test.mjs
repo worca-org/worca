@@ -271,6 +271,25 @@ test('removing a member: the way to re-scan is asked with the server\'s advice; 
   assert.deepEqual([state.workspaces[0].projectPaths.length, a.box.wsRescans.get('ws1').state, a.error()], [2, 'pruned', '']);
 });
 
+test('removing a member: every Remove is off while the advice is awaited, and a page that was left asks nothing', async () => {
+  const asks = [];
+  const a = rescan(wsState(), { confirmModal: async (q) => { asks.push(q); return { ok: false }; } });
+  const btns = [false, false, true].map((disabled) => add('button', { className: 'wd-member-remove', disabled }, a.screen));
+  const off = () => btns.map((b) => b.disabled);
+  const advice = { recommendation: { level: 'full', reason: 'A re-scan is under way.', partialAvailable: false } };
+  // The last one leaves the page and opens the same workspace again.
+  for (const [left, asked] of [['', 1], ['ws2', 1], ['ws1', 1]]) {
+    a.deps.wsDetail = { id: 'ws1', screen: a.screen };
+    const [late, release] = held(advice);
+    page.answers['GET /api/workspaces/ws1/members/remove-impact'] = late;
+    const done = a.box.removeWsMember('ws1', '/w/docs');
+    assert.deepEqual(off(), [true, true, true]);
+    if (left) a.deps.wsDetail = { id: left, screen: a.screen };
+    release(); await done;
+    assert.deepEqual([off(), asks.length], [[false, false, true], asked], 'one that was off before stays off');
+  }
+});
+
 // ---- the overview ---------------------------------------------------------------------
 
 function overview(state, extra = {}) {
@@ -339,7 +358,7 @@ function view(state, extra = {}) {
   }
   const router = { currentShownView: 'workspaces' };
   const d = page.deps({
-    ...known(state), router, localStorage: page.window.localStorage, LAST_WORKSPACE_KEY: 'worca-cc.lastWorkspace', askPanel: null, gs: { status: null }, howItWorks: {}, claudeSignedOutHints: new Map(), runs: new Map(), tpCache: { at: 0 },
+    ...known(state), router, localStorage: page.window.localStorage, askPanel: null, gs: { status: null }, howItWorks: {}, claudeSignedOutHints: new Map(), runs: new Map(), tpCache: { at: 0 },
     parseHash: () => ['workspaces', ''], currentView: () => 'workspaces', peekTmScopes: () => null, loadTmScopes: async () => ({ workspaces: [] }), syncCheckedNodes: () => page.document.createElement('span'), detailTabsOf: () => null, ...extra,
   });
   return { ...d, router, list, view: createWorkspacesView({ host: { wsList: list, wsShell: shell, wsDetail: detail, wsMsg: add('p') }, deps: d.deps }) };

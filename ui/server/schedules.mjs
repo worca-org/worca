@@ -324,6 +324,12 @@ async function fireResumeTicket(ticket, pipelineId) {
   }
 }
 
+/** Why the run before this one cannot be continued on `branch` of `dir`, or null. A git that gave no answer is asked again. */
+async function branchProblem(dir, branch, where = '') {
+  try { return await isValidSourceRef(dir, branch) ? null : { ok: false, error: `branch ${branch} no longer exists${where}`, transient: false }; }
+  catch (err) { return { ok: false, error: errText(err), transient: true }; }
+}
+
 /** runDueTickets' `start`: a resume ticket goes to fireResumeTicket; anything else probes
  *  an external task first (transient errors retry), then starts a NEW run. */
 async function fireTicket(ticket) {
@@ -374,7 +380,8 @@ async function fireTicket(ticket) {
       if (prev && prev.pending) return { ok: false, error: 'the run before it is still merging its work back', transient: true };
       if (!prev) return { ok: false, error: 'the run before it left no branch to start from', transient: false };
       if (prev.sourceBranch) {
-        if (!(await isValidSourceRef(ticket.projectDir, prev.sourceBranch))) return { ok: false, error: `branch ${prev.sourceBranch} no longer exists`, transient: false };
+        const problem = await branchProblem(ticket.projectDir, prev.sourceBranch);
+        if (problem) return problem;
       } else {
         const ws = ticket.workspaceId ? await readWorkspace(ticket.workspaceId) : null;
         if (!ws) return { ok: false, error: 'workspace not found', transient: false };
@@ -384,7 +391,8 @@ async function fireTicket(ticket) {
           // A member added after the run before it: no branch of its own yet, so it starts from
           // its default source branch (buildWorkspaceMembers' fallback for a key the map lacks).
           if (!br) continue;
-          if (!(await isValidSourceRef(dir, br))) return { ok: false, error: `branch ${br} no longer exists in ${path.basename(dir)}`, transient: false };
+          const problem = await branchProblem(dir, br, ` in ${path.basename(dir)}`);
+          if (problem) return problem;
         }
       }
       delete body.sourceBranch; delete body.sourceBranchByKey;

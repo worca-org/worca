@@ -3,7 +3,7 @@
 // (URL, owner/repo, or local path) registered as a discovery source, with a
 // cached discovery snapshot so the Plugins view renders with zero network.
 // File conventions mirror plugins-lock.mjs: reads never throw, writes are
-// atomic, unknown keys survive read-modify-write.
+// atomic and refuse a file that cannot be read, unknown keys survive read-modify-write.
 // Installed plugins do NOT depend on this registry — the lock's own
 // repo/subdir/pinnedSha provenance keeps update/uninstall working after a
 // marketplace is removed (spec §4.5).
@@ -11,13 +11,16 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { writeJsonAtomic } from './fs-atomic.mjs';
-import { pluginsRoot, readPluginsLock, writePluginsLock } from './plugins-lock.mjs';
+import { readJsonFileSync } from './json-file.mjs';
+import { readJsonToChange, rewriteJson } from './json-store.mjs';
+import { pluginsLockToChange, pluginsRoot, writePluginsLock } from './plugins-lock.mjs';
 import { addPluginRepo, repoCacheDir, repoSlug, removeSnapshotRoot } from './plugin-repo.mjs';
 import { inventoryFromCache } from './plugin-inventory.mjs';
 import { gitAvailable, gitMissingError } from './git-available.mjs';
 import { githubRepoOf } from './git-free/github.mjs';
+import { gitReasonLine, gitReasonLines } from '../shared/error-text.mjs';
 import { relTime } from '../shared/format.mjs';
+import { isObj } from '../shared/is.mjs';
 
 export function marketplacesFile() { return join(pluginsRoot(), 'marketplaces.json'); }
 
@@ -72,34 +75,31 @@ export function presentMarketplace(e) {
     plugins: (Array.isArray(e.plugins) ? e.plugins : []).map((p) => (Array.isArray(p?.notes) ? p : { ...p, notes: [] })) };
 }
 
-/** Missing/corrupt/non-object -> empty state. Entries not normalized on read. */
-export function readMarketplaces() {
-  try {
-    const v = JSON.parse(readFileSync(marketplacesFile(), 'utf8'));
-    if (v && typeof v === 'object' && !Array.isArray(v)) {
-      return {
-        ...v, // unknown keys survive read-modify-write; normalized fields below win
-        seededBuiltin: v.seededBuiltin === true,
-        marketplaces: v.marketplaces && typeof v.marketplaces === 'object' && !Array.isArray(v.marketplaces)
-          ? Object.assign(Object.create(null), v.marketplaces) : Object.create(null),
-      };
-    }
-  } catch { /* fall through */ }
-  return { seededBuiltin: false, marketplaces: Object.create(null) };
+const HOLDS = { holds: (v) => isObj(v.marketplaces ?? {}) };
+
+/** Missing/corrupt/non-object -> empty state. Entries not normalized on read. `toChange`: for a caller that goes on to
+ *  add to it; a file that cannot be read throws (json-store.mjs). */
+export function readMarketplaces({ toChange = false } = {}) {
+  const v = toChange ? readJsonToChange(marketplacesFile(), HOLDS) : readJsonFileSync(marketplacesFile(), {}, { accept: 'record' });
+  return {
+    ...v, // unknown keys survive read-modify-write; normalized fields below win
+    seededBuiltin: v.seededBuiltin === true,
+    marketplaces: isObj(v.marketplaces) ? Object.assign(Object.create(null), v.marketplaces) : Object.create(null),
+  };
 }
 
 export function writeMarketplaces(state) {
-  writeJsonAtomic(marketplacesFile(), state ?? { seededBuiltin: false, marketplaces: {} });
+  rewriteJson(marketplacesFile(), state ?? { seededBuiltin: false, marketplaces: {} }, HOLDS);
   return state;
 }
 
-/** Reduce a multi-line git failure to its first `fatal:` line; map the empty-repo
+/** Reduce a multi-line git failure to its first `fatal:` line that says why, else its first such line; map the empty-repo
  *  case to plain language. Avoids leaking the internal .cache path into the UI. */
 function firstFatal(err) {
   const raw = String(err?.stderr || err?.message || err || '');
   if (/unknown revision|ambiguous argument 'HEAD'/.test(raw)) return 'repository has no commits yet';
-  return raw.split('\n').map((l) => l.trim()).find((l) => l.startsWith('fatal:'))?.replace(/^fatal:\s*/, '')
-    || (raw.split('\n')[0] || 'unknown error');
+  const lines = gitReasonLines(raw);
+  return lines.find((l) => l.startsWith('fatal:'))?.replace(/^fatal:\s*/, '') || gitReasonLine(raw) || 'unknown error';
 }
 
 /** `scheme://user:pass@host` -> `scheme://***@host`: everything up to the LAST `@` before the host goes, so a raw
@@ -188,7 +188,7 @@ function existsError(norm, id, entry) {
 }
 
 /** The refusals an add makes before any git work, in order: BAD_REQUEST, PLUGIN_FOLDER (+ dir), EXISTS (+ existing),
- *  GIT_MISSING. No network, no git. -> { url: <normalized>, id } */
+ *  GIT_MISSING; before them a marketplaces.json that cannot be read. No network, no git. -> { url: <normalized>, id } */
 export function checkMarketplaceAdd(url) {
   const norm = normalizeMarketplaceUrl(url);
   if (!norm) throw Object.assign(new Error('marketplace url is required'), { code: 'BAD_REQUEST' });
@@ -206,7 +206,7 @@ export function checkMarketplaceAdd(url) {
       { code: 'PLUGIN_FOLDER', dir: norm });
   }
   const id = marketplaceId(norm);
-  const cur = readMarketplaces().marketplaces[id];
+  const cur = readMarketplaces({ toChange: true }).marketplaces[id];
   if (cur) throw existsError(norm, id, cur); // cheap pre-check: fail before any git work
   if (marketplaceNeedsGit(norm)) throw gitMissingError(norm);
   return { url: norm, id };
@@ -234,7 +234,7 @@ export async function addMarketplace(url, { exec, onProgress } = {}) {
     dropCacheUnlessInstalled(norm);
     throw Object.assign(new Error(entry.warnings[0] || `could not read ${norm}`), { code: 'BAD_REQUEST', syncError: entry.lastError });
   }
-  const state = readMarketplaces(); // B8: LATEST state, not the pre-sync snapshot
+  const state = readMarketplaces({ toChange: true }); // B8: LATEST state, not the pre-sync snapshot
   if (state.marketplaces[id]) throw existsError(norm, id, state.marketplaces[id]);
   state.marketplaces[id] = entry;
   writeMarketplaces(state);
@@ -245,7 +245,7 @@ export async function addMarketplace(url, { exec, onProgress } = {}) {
 /** Read-modify-write the LATEST state, one entry only — so a long git sync can't
  *  clobber a concurrent remove/add. Drops the write if the entry vanished. */
 function mutateEntry(id, apply) {
-  const state = readMarketplaces();
+  const state = readMarketplaces({ toChange: true });
   if (!Object.hasOwn(state.marketplaces, id)) return null;
   apply(state.marketplaces[id]);
   writeMarketplaces(state);
@@ -253,7 +253,7 @@ function mutateEntry(id, apply) {
 }
 
 export async function syncMarketplace(id, { exec } = {}) {
-  const cur = readMarketplaces().marketplaces[id];
+  const cur = readMarketplaces({ toChange: true }).marketplaces[id];
   if (!cur) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
   if (marketplaceNeedsGit(cur.url)) throw gitMissingError(cur.url);   // a source off GitHub without git: Needs git
   const clone = { ...cur, plugins: [...(cur.plugins || [])], warnings: [...(cur.warnings || [])] };
@@ -270,7 +270,7 @@ export async function syncMarketplace(id, { exec } = {}) {
  *  mid-refresh (NOT_FOUND) both leave the others intact. */
 export async function refreshAllMarketplaces({ exec } = {}) {
   const out = [];
-  for (const id of Object.keys(readMarketplaces().marketplaces).sort()) {
+  for (const id of Object.keys(readMarketplaces({ toChange: true }).marketplaces).sort()) {
     try { out.push(await syncMarketplace(id, { exec })); }
     catch (err) {
       // A source off GitHub without git stays as stored (listed with needsGit) until git is back.
@@ -284,7 +284,7 @@ export async function refreshAllMarketplaces({ exec } = {}) {
 /** Remove the registry entry + snapshot. Installed plugins are untouched; the
  *  bare cache goes only when no plugins.lock.json entry shares the repo. */
 export function removeMarketplace(id) {
-  const state = readMarketplaces();
+  const state = readMarketplaces({ toChange: true });
   const entry = state.marketplaces[id];
   if (!entry) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
   delete state.marketplaces[id];
@@ -295,7 +295,9 @@ export function removeMarketplace(id) {
 
 /** Delete a repo's bare cache unless a plugins.lock.json entry still installs from it. */
 function dropCacheUnlessInstalled(url) {
-  const inUse = Object.values(readPluginsLock()).some((e) =>
+  let lock;
+  try { lock = pluginsLockToChange(); } catch { return; }   // damaged: which plugins use the cache is unknown, so it stays
+  const inUse = Object.values(lock).some((e) =>
     e && e.repo && (e.repo === url || normalizeMarketplaceUrl(e.repo) === url));
   if (!inUse) {
     rmSync(repoCacheDir(url), { recursive: true, force: true });
@@ -310,15 +312,16 @@ export function listMarketplaces() {
 }
 
 /** Install-source resolution (spec §4.10): explicit --repo > lock provenance >
- *  unique snapshot match > {candidates} on ambiguity > null. */
+ *  unique snapshot match > {candidates} on ambiguity > null. Null means that no list names the plugin, so a damaged
+ *  list throws (json-store.mjs). */
 export function resolveInstallSource(name, { repo } = {}) {
   if (repo) return { repoUrl: normalizeMarketplaceUrl(repo), subdir: null, sha: null, marketplace: null };
-  const lockEntry = readPluginsLock()[name];
+  const lockEntry = pluginsLockToChange()[name];
   if (lockEntry && lockEntry.repo) {
     return { repoUrl: lockEntry.repo, subdir: lockEntry.subdir ?? null, sha: null, marketplace: lockEntry.marketplace ?? null };
   }
   const hits = [];
-  for (const m of listMarketplaces()) {
+  for (const m of Object.values(readMarketplaces({ toChange: true }).marketplaces).map(presentMarketplace)) {
     for (const p of m.plugins || []) {
       if (p.name === name) {
         hits.push({ repoUrl: m.url, subdir: p.subdir, sha: m.lastSync ? m.lastSync.sha : null, marketplace: m.id });
@@ -355,7 +358,7 @@ export function builtinMarketplaceSource(env = process.env) {
  *  never auto-returns. */
 export function seedBuiltinMarketplace({ source = builtinMarketplaceSource() } = {}) {
   if (!source?.url) return { seeded: false, reason: 'no-source' };
-  const state = readMarketplaces();
+  const state = readMarketplaces({ toChange: true });
   const ref = source.ref ?? null;
   const id = marketplaceId(source.url);
   const old = Object.values(state.marketplaces).find((m) => m && m.builtin === true);
@@ -375,8 +378,10 @@ export function seedBuiltinMarketplace({ source = builtinMarketplaceSource() } =
   if (!sameBranch) delete entry.lastError;   // a new branch has not failed yet
   state.marketplaces[id] = entry;
   state.seededBuiltin = true;
+  // Read before anything is written: while the lock is damaged the builtin stays where it was, and the next start moves both.
+  const lock = replaced && isGithubUrl(old.url) && isGithubUrl(source.url) ? pluginsLockToChange() : null;
   writeMarketplaces(state);
-  if (replaced && isGithubUrl(old.url) && isGithubUrl(source.url)) adoptLockEntries(replaced, id);
+  if (lock) adoptLockEntries(lock, replaced, id);
   if (replaced) dropCacheUnlessInstalled(old.url);
   return { seeded: true, id, ...(replaced ? { replaced } : {}) };
 }
@@ -387,8 +392,7 @@ const isGithubUrl = (url) => /^https:\/\/github\.com\/[^/]+\/[^/]+$/i.test(Strin
  *  the builtin's id): plugins installed from the old builtin follow it, or their update hints
  *  (plugin-latest) would look for a marketplace that is gone. Their install repo URL stays: GitHub
  *  redirects it. Not for a local checkout swapped in or out (WORCA_BUILTIN_MARKETPLACE). */
-function adoptLockEntries(fromId, toId) {
-  const lock = readPluginsLock();
+function adoptLockEntries(lock, fromId, toId) {
   let moved = 0;
   for (const e of Object.values(lock)) {
     if (e && typeof e === 'object' && e.marketplace === fromId) { e.marketplace = toId; moved++; }

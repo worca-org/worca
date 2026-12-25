@@ -1,8 +1,9 @@
 // src/core/no-project-work.mjs — P3: a no-project run's work/ folder moves into its pipeline dir, and the files
-// worth indexing as `work` artifacts are listed. LEAF: node builtins only; never git, never the DB.
+// worth indexing as `work` artifacts are listed. LEAF: node builtins and real-folder.mjs only; never git, never the DB.
 
 import { rename as fsRename, cp as fsCp, readdir, lstat, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
+import { notThere } from './real-folder.mjs';
 
 export const WORK_ARTIFACT_KIND = 'work';
 export const WORK_INDEX_MAX = 2000;
@@ -15,9 +16,10 @@ const COPY_FALLBACK = new Set(['EXDEV', 'EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY',
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** cp filter: dirs and regular files only — fs.cp throws on a FIFO, socket or device, and recreating a link (never indexed
- *  or served) fails on Windows without the symlink privilege (EPERM) and when a re-copy meets a dangling one (ENOENT). */
+ *  or served) fails on Windows without the symlink privilege (EPERM) and when a re-copy meets a dangling one (ENOENT).
+ *  What cannot be looked at fails the copy: left out, it would go with the run root. */
 async function copyable(src) {
-  try { const st = await lstat(src); return st.isDirectory() || st.isFile(); } catch { return false; }
+  try { const st = await lstat(src); return st.isDirectory() || st.isFile(); } catch (err) { if (notThere(err)) return false; throw err; }
 }
 
 /** A directory itself — never a symlink or junction to one. */
@@ -30,8 +32,9 @@ export async function ownWorkDir(workDir) {
   return !!workDir && (await realDir(workDir)) && (await realDir(dirname(workDir)));
 }
 
+/** Whether anything stands at `p`. Only a plain "not there" says no: "no" ends in the run root's removal. */
 async function exists(p) {
-  try { await lstat(p); return true; } catch { return false; }
+  try { await lstat(p); return true; } catch (err) { return !notThere(err); }
 }
 
 /** Depth-first, sorted at each level; symlinks (junctions) and WORK_SKIP_DIRS never entered or listed. */

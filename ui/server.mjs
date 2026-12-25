@@ -28,23 +28,22 @@ import {
 } from '../src/core/update-check.mjs';
 import { UPDATE_EXIT_CODE, supervisorMatches, readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 import { isSharedInstall, updateEligibility, probeNpmGlobal, UPDATE_MESSAGES } from '../src/core/update-eligibility.mjs';
-import { reapAgentGroupsAtBoot } from '../src/core/engines/index.mjs';
-import { reconcileStaleRunning, listNetworkWaitRuns } from '../src/core/runs/run-ownership.mjs';
+import { listNetworkWaitRuns } from '../src/core/runs/run-ownership.mjs';
 import { countPipelines } from '../src/core/runs/run-history.mjs';
-import { runRootSweepLookups, legacySweepLookups, readPipelineStateById } from '../src/core/runs/run-lookup.mjs';
+import { readPipelineStateById } from '../src/core/runs/run-lookup.mjs';
 import { appendAuditById } from '../src/core/runs/run-record.mjs';
-import { listProjects, normalizeProjectPath, countProjects, worcaHome } from '../src/core/projects.mjs';
-import { projectDirForKey, resumeTargetDirs } from '../src/core/run-resume.mjs';
+import { getProjectByFolder, listProjects, normalizeProjectPath, countProjects, worcaHome } from '../src/core/projects.mjs';
+import { resumeTargetDirs } from '../src/core/run-resume.mjs';
 import { renderIndexHtml, INDEX_THEME_ANCHOR, FLAG_GATES_ANCHOR, SHELL_CSP } from '../src/core/index-html.mjs';
+import { lateModules } from '../src/core/page-modules.mjs';
 import { gitState, gitAvailable, currentGitState, onGitChange, GIT_MISSING } from '../src/core/git-available.mjs';
 import { allFlags, flagEvents, flagEnabled, requireFlag } from '../src/core/flags.mjs';
 import { createKeepAwake, countWorking } from '../src/core/keep-awake.mjs';
 import {
-  runRootMode, updateCheckEnabled, theme as storedTheme, uiLevel as storedUiLevel, setUiLevel, defaultUiLevel, nightModeSettings, nightModeToggle,
-  nightModeHereSince, actionsSettings, effectiveNetworkWait, networkProxySettings, migrateCorporateProxyFlag, tightenSettingsFileMode,
-  keepAwakeEnabled, migrateKeepAwakeFlag, migrateSecretVaultFlag, readSettings, onboardingPrefs,
+  updateCheckEnabled, theme as storedTheme, uiLevel as storedUiLevel, setUiLevel, defaultUiLevel, nightModeSettings, nightModeToggle,
+  nightModeHereSince, effectiveNetworkWait, networkProxySettings, migrateCorporateProxyFlag, tightenSettingsFileMode, keepAwakeEnabled,
+  migrateKeepAwakeFlag, migrateSecretVaultFlag, settingsToChange, onboardingPrefs, settingsProblem, warnSettingsProblem,
 } from '../src/core/settings.mjs';
-import { sweepAllBackends } from '../src/core/exec-env/sweep.mjs';
 import { markServerProcess } from '../src/core/exec-env/build.mjs';
 import { extrasUploadName, uniqueExtrasNames } from '../src/shared/extras-names.mjs';
 import { resolveNightConfig } from '../src/core/night/config.mjs';
@@ -52,18 +51,15 @@ import { effectiveNightConfig } from '../src/core/night/effective.mjs';
 import { nightAnsweredSince } from '../src/core/night/store.mjs';
 import { createAwayHoursWatch } from '../src/core/night/hours-watch.mjs';
 import {
-  ASK_ID_RE, getThread as askGetThread, updateThread as askUpdateThread, sweepEmptyThreads, sweepStreamingMessages, sweepCloningCards,
-  sweepDesignRoundCards, sweepRunQuestionCards, sweepStartingCards, appendMessage as askAppendMessage, listMessages as askListMessages,
-  findCard as askFindCard, newAskId, supersedeRefusal as askSupersedeRefusal,
+  ASK_ID_RE, getThread as askGetThread, updateThread as askUpdateThread, appendMessage as askAppendMessage,
+  listMessages as askListMessages, findCard as askFindCard, newAskId, supersedeRefusal as askSupersedeRefusal,
 } from '../src/core/ask/store.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { sweepAskWorktrees } from '../src/core/ask/worktrees.mjs';
 import { proseHead } from '../src/core/ask/redact.mjs';
 import { mockEnabled } from '../src/core/claude-runner.mjs';
 import { startTeamMetricsBackground, metricsEvents } from '../src/core/metrics/sync.mjs';
 import { policyEvents, resolveProjectPolicy, listPolicyScopes, startTeamPolicyBackground } from '../src/core/policy/sync.mjs';
 import { SETS_API_NOUNS } from '../src/core/mcp/definitions.mjs';
-import { reconcileMcpStore } from '../src/core/mcp/catalog.mjs';
 import { seedPolicyMarketplaces } from '../src/core/policy/local.mjs';
 import {
   readRemoteAccessConfig, checkRemoteAccessConfig, isRemoteMode, createHostGuard, createIdentityCheck, isInContainer,
@@ -77,13 +73,8 @@ import { detectDeployment } from '../src/core/deployment.mjs';
 import { resolveIdentity, sharedNameOf, actorOf, byActor } from '../src/core/identity.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { agentIdentity } from '../src/core/agent-user.mjs';
-import { reapOrphans } from '../src/core/actions/registry.mjs';
-import { markInterruptedSessions } from '../src/core/terminal/store.mjs';
-import { sweepBranchWorktrees } from '../src/core/terminal/worktrees.mjs';
-import { pidAlive, terminalReapOptions } from '../src/core/terminal/pty.mjs';
 import { createPageCapture } from '../src/core/page-capture.mjs';
-import { markInterruptedSetups, enforceCheckoutCap, releaseKeptCheckouts, withRunLock } from '../src/core/checkout.mjs';
-import { finishCutShortArchives } from '../src/core/run-retention.mjs';
+import { releaseKeptCheckouts } from '../src/core/checkout.mjs';
 import { sealBrokerSecret, brokerEnabled, brokerInfo, personSlots } from '../src/core/broker-client.mjs';
 import {
   startPlatformHeartbeat, buildHeartbeatBody, dbPipelineCounts, todayCounts, nextScheduledAt, dbWritable, diskNearlyFull,
@@ -99,30 +90,24 @@ import { startBridge } from '../src/core/bridge/server.mjs';
 import { patchSound } from '../src/core/bridge/provider-ops.mjs';
 import { listVoices, soundState } from '../src/core/sound.mjs';
 import { speechAssetStore } from '../src/core/speech-assets.mjs';
+import { sendStream } from '../src/core/stream-handle.mjs';
 import {
   DEFAULT_UI_PORT, UI_TOKEN_HEADER, newUiToken, writeUiInstance, removeUiInstance, uiUrl, keepIdleConnections,
 } from '../src/core/ui-instance.mjs';
-import { widgetCardFlipped } from '../src/core/chat-widgets/holds.mjs';
 import { listActiveConversations } from '../src/core/chat/conversations.mjs';
-import { sweepV1Runs } from '../src/core/db.mjs';
 import {
   registerRequirementsRoutes, requirementsChangeNotifier, REQUIREMENTS_UPLOAD_ROUTES, REQUIREMENTS_UPLOAD_JSON_LIMIT, requirementsUploadSlots,
 } from '../src/core/requirements/routes.mjs';
-import { recoverTestsAtBoot, sweepTestCopiesAtBoot } from '../src/core/workflow-tests/start.mjs';
 import { createRunEventHook, createRunSummary } from '../src/core/requirements/start.mjs';
-import { recoverInterrupted as recoverRequirements } from '../src/core/requirements/interview.mjs';
-import { recoverBriefs } from '../src/core/requirements/brief-job.mjs';
-import { recoverAttachmentReads, sweepReadFolders, sweepTempBodies } from '../src/core/requirements/attachment-job.mjs';
 import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { designCaps } from '../src/core/design/limits.mjs';
 import { registerDesignRoutes } from '../src/core/design/routes.mjs';
 import { createThumbs } from '../src/core/design/thumb.mjs';
-import { recoverDesignBuilds } from '../src/core/design/recover.mjs';
 import { createPreviewGate, designPreviewInline, registerPreviewTokenRoute } from '../src/core/design/preview-gate.mjs';
 import { previewGrants } from '../src/core/design/preview-grants.mjs';
 import { renderPreviewDoc } from '../src/core/design/preview-doc.mjs';
-import { getDesign, getBuild, updateDesign } from '../src/core/design/store.mjs';
-import { createRoundReceipts, ROUND_STATE_OF } from '../src/core/design/round-receipts.mjs';
+import { getDesign, updateDesign } from '../src/core/design/store.mjs';
+import { createRoundReceipts } from '../src/core/design/round-receipts.mjs';
 import { createDesignChatActions } from '../src/core/design/chat-actions.mjs';
 import { cardStart, createSoundCards } from '../src/core/design/sound-cards.mjs';
 import { stageDesignKit } from '../src/core/design/kit.mjs';
@@ -130,12 +115,9 @@ import { designWorkDir } from '../src/core/design/paths.mjs';
 import { designIdForThread } from '../src/core/design/chat-thread.mjs';
 import { listVersions, restoreVersion, snapshotVersion } from '../src/core/design/versions.mjs';
 import { drainTimeoutMs } from '../src/core/drain.mjs';
-import { sweepRunRoots, sweepLegacyWorktreesAll } from '../src/core/worktree.mjs';
 import { scrubGitText } from '../src/core/git-sync.mjs';
-import { draftReleasesOnMerge } from '../src/core/draft-release.mjs';
 import { projectSyncEvents, startProjectSyncBackground } from '../src/core/project-sync.mjs';
 import { watchReadiness } from '../src/core/repo-readiness/projects.mjs';
-import { runSyncOpts, syncPrecheck } from '../src/core/sync-before-run.mjs';   // Sync before run: per-member options and the start's precheck
 import { graduateAutomations, verifyGithubSignature, recordDelivery } from '../src/core/automations.mjs';
 import { azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
@@ -145,14 +127,12 @@ import { probeReachable, hostOf } from '../src/core/upstream-probe.mjs';
 import { PROJECT_KEY_RE } from '../src/core/store.mjs';
 import { startTeamMemoryBackground, teamMemoryEvents } from '../src/core/memory-team.mjs';
 import { ensureSetupMarker } from '../src/core/onboarding.mjs';
-import { sweepBenchDirs, benchRoot } from '../src/core/script-bench.mjs';
 import { seedBuiltinMarketplace } from '../src/core/marketplaces.mjs';
 import { readPluginConfig } from '../src/core/plugin-config.mjs';
 import { TokenBucket } from '../src/core/chat/rate-limiter.mjs';
 import { resumeTicketsFor } from '../src/core/scheduler.mjs';
 import { onNotification } from '../src/core/notifications.mjs';
 import { withheldProxyNotice } from '../src/core/plugin-shim.mjs';
-import { sweepRepoLooks } from '../src/core/auto/repo-look.mjs';
 import { BUGS_URL } from '../src/core/run-report.mjs';
 import { LIVE_SET } from '../src/shared/run-status.mjs';
 import { useEnvProxy, reinstallEnvProxy, proxyNotice } from '../src/core/env-proxy.mjs';
@@ -167,7 +147,7 @@ import { isPublicPart, publicRelPath } from '../src/core/public-assets.mjs';
 import { loadDevKit, stylePartsOf } from '../src/core/dev-kit.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
-import { runBootStep, startQuietly } from '../src/core/boot-steps.mjs';
+import { startQuietly } from '../src/core/boot-steps.mjs';
 
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
 import { createServerContext, provide } from './server/context.mjs';
@@ -179,6 +159,7 @@ import { createAskFollowers } from './server/ask-followers.mjs';
 import { createAskThreads } from './server/ask-threads.mjs';
 import { createAskTools } from './server/ask-tools.mjs';
 import { createAskTurns } from './server/ask-turns.mjs';
+import { createBootMaintenance } from './server/boot-maintenance.mjs';
 import { createChatChannels } from './server/chat-channels.mjs';
 import { createCloneJobs } from './server/clone-jobs.mjs';
 import { createComments } from './server/comments.mjs';
@@ -205,9 +186,10 @@ import { createServerAutomations } from './server/automations.mjs';
 import { createSettings } from './server/settings.mjs';
 import { createTeamErrors } from './server/team-errors.mjs';
 import { createTerminals } from './server/terminals.mjs';
+import { closeAtTokenExpiry } from './server/token-expiry.mjs';
 import { createToolPanel } from './server/tool-panel.mjs';
 import { createWorkspaceScans } from './server/workspace-scans.mjs';
-import { brandIconFiles, resolveBrandIconsDir, resolveHljsAssets, sendVendorFile, vendorFiles } from './server/vendor-files.mjs';
+import { brandIconFiles, sendVendorFile, vendorFiles } from './server/vendor-files.mjs';
 import { badRequest, errorResponse, sendError } from './routes/http.mjs';
 import { noteStoreCheck, startSecretsProbe } from './routes/settings/secrets.mjs';
 import { askCardRoute } from './routes/chat/thread-cards.mjs';
@@ -554,23 +536,6 @@ heartbeat.unref();
   };
 }
 
-// W7: a socket opened with an issuer's identity token closes when that token expires. The client
-// reconnects at once through the gate in front, which checks the session again and hands over a
-// fresh token, so access that ended (a removed member, a revoked session) ends for open tabs too.
-// Cloudflare Access tokens are not short-lived per request, so those sockets stay as they were.
-export const WS_TOKEN_EXPIRED = 4001;
-const MAX_TIMER_MS = 2 ** 31 - 1;
-function closeAtTokenExpiry(ws, who, now = Date.now()) {
-  if (who?.provider !== 'issuer' || typeof who.exp !== 'number') return null;
-  const ms = Math.min(Math.max(0, who.exp * 1000 - now), MAX_TIMER_MS);
-  const timer = setTimeout(() => {
-    try { ws.close(WS_TOKEN_EXPIRED, 'sign-in token expired'); } catch { /* already closing */ }
-  }, ms);
-  timer.unref?.();
-  ws.once('close', () => clearTimeout(timer));
-  return timer;
-}
-
 /** A paired extension's socket: Ask frames only, no runs, no terminals, no other subscriptions. */
 function acceptExtensionSocket(ws, req) {
   ws.worcaExtension = req.worcaExtension;
@@ -744,14 +709,14 @@ const runEvents = createRunEvents(ctx);
 const runSequences = createRunSequences(ctx);
 provide(ctx, { runEvents, runSequences, ...createSequencePr(ctx), serverMockMode });   // serverMockMode: declared below, and read while routes register
 const {
-  emitDiffCommentsChanged, resolvePending, SETTLED_RUN, liveRunEntry, memoryScopeKey, liveDefragRun, summarizeRuns, wireRun,
+  emitDiffCommentsChanged, SETTLED_RUN, liveRunEntry, memoryScopeKey, liveDefragRun, summarizeRuns, wireRun,
 } = provide(ctx, createLiveRuns(ctx));
-const { answerRun, stopRun, STOPS_IN_FLIGHT, stopPausedPipeline, settleStaleParkedEntries } = provide(ctx, createRunControl(ctx));
+const { answerRun, stopPausedPipeline, settleStaleParkedEntries } = provide(ctx, createRunControl(ctx));
 const { resumeRun } = provide(ctx, createResume(ctx));
 provide(ctx, createAgentJobs(ctx));
 const {
   SCHEDULER_TICK_MS, validateResumeTarget, maybeScheduleLimitResume, fireResumeTicket, fireTicket,
-  liveProbe, afterRunSettled, schedulerTick, sweepRunRetention, scheduleRunRetention, startScheduler,
+  afterRunSettled, sweepRunRetention, scheduleRunRetention, startScheduler,
 } = provide(ctx, createSchedules(ctx));
 const {
   chatActions, enqueueChatWork, handleChatInbound, chatBridge, watchChatThread, channelHost, chatNotifier,
@@ -759,15 +724,15 @@ const {
 const { releasesPass, pickPrRemotes, openMemberPr } = provide(ctx, createPullRequests(ctx));
 const { askFilesRunDir } = provide(ctx, createRunFiles(ctx));
 provide(ctx, createComments(ctx));
-const { actionsPidFileNow, actions, setupJobs, builtins, busyActionRunIds, stopCheckoutServices } = provide(ctx, createActions(ctx));
+const { actions, setupJobs, busyActionRunIds, stopCheckoutServices } = provide(ctx, createActions(ctx));
 const {
   liveRunOnBranch, terminalResolveOnBranch, prWatchMergeBase, prWatchOrigin, prWatchFrame, prWatcherDeps, prWatcher,
 } = provide(ctx, createPrWatch(ctx));
 const { automationAzureRepos, automationDraftPr, automations } = provide(ctx, createServerAutomations(ctx));
-const { terminalPidFileNow, terminals, terminalSameOrigin, terminalEnabledHere, handleTerminalMessage } = provide(ctx, createTerminals(ctx));
+const { terminals, terminalSameOrigin, terminalEnabledHere, handleTerminalMessage } = provide(ctx, createTerminals(ctx));
 const { askCommandsEnabled, chatAgentModeFor, askCommands } = provide(ctx, createToolPanel(ctx));
 const {
-  isPreviewPath, previewHostOk, previewTokens, previewProxy, handlePreview, upgradePreview, closePreviewSockets, toolTabs, tabTools,
+  isPreviewPath, previewHostOk, previewTokens, handlePreview, upgradePreview, closePreviewSockets, toolTabs, tabTools,
 } = provide(ctx, createPreviews(ctx));
 const { CLONE_JOBS, startCloneJob } = provide(ctx, createCloneJobs(ctx));
 const { askMemoryMutation, emitMemoryChanged } = provide(ctx, createMemory(ctx));
@@ -778,21 +743,22 @@ const {
 } = provide(ctx, createAskTools(ctx));
 const { attachAskFollower, askTrackRun, askPrFixRun, askFollowers } = provide(ctx, createAskFollowers(ctx));
 const {
-  askDeleting, askDeferred, postAskSystemNotice, switchThreadScope, drainAskDeferred, askInFlight, askHello, askSocketSees, replayAskJob,
+  askDeleting, postAskSystemNotice, switchThreadScope, drainAskDeferred, askHello, askSocketSees, replayAskJob,
   askWorktreesEnvelope, emitAskWorktrees, askRefResolver, deleteAskThreadFully,
 } = provide(ctx, createAskThreads(ctx));
 const { askWebAccessFor, askSystemPromptFor, resolveAskContext } = provide(ctx, createAskContext(ctx));
 const { chatActorReq, chatTurnIdentity, startAskTurn } = provide(ctx, createAskTurns(ctx));
 const {
-  askChangesAction, flipCard, autoStarter, startTerminalEventTurn, cardEventTexts, startCardEventTurn, startScopeEventTurn, followCloneCard,
+  askChangesAction, flipCard, startTerminalEventTurn, startScopeEventTurn, followCloneCard,
 } = provide(ctx, createAskEvents(ctx));
-const { namingPick } = provide(ctx, createNaming(ctx));
+provide(ctx, createNaming(ctx));
 const { MARKET_JOBS, pruneMarketJobs, marketJobFailure } = provide(ctx, createMarketJobs(ctx));
 provide(ctx, createRunMounts(ctx));
-const { applyProjectSettingsPatch, SETTINGS_PATCH_ROWS, applySettingsPatch } = provide(ctx, createSettings(ctx));
+const { applyProjectSettingsPatch, applySettingsPatch } = provide(ctx, createSettings(ctx));
 provide(ctx, createPresets(ctx));
-const { DRAIN, DRAIN_REFUSAL, drainServer, bootResumePicks, autoResumeOnBoot } = provide(ctx, createDrain(ctx));
+const { DRAIN, drainServer, bootResumePicks, autoResumeOnBoot } = provide(ctx, createDrain(ctx));
 provide(ctx, createTeamErrors(ctx));
+const { bootMaintenance } = createBootMaintenance(ctx);
 
 // ---------------------------------------------------------------------------
 // Teams ingress (chat-connectivity-design.md §4.7) — the ONE deliberate,
@@ -1144,8 +1110,7 @@ const streamSpeechAsset = (res) => ({ type, length, body }) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Cache-Control', 'no-store');
   if (length) res.set('Content-Length', String(length));
-  body.on('error', () => res.destroy());
-  body.pipe(res);
+  sendStream(body, res);
 };
 const speechAssetFail = (res, next) => (err) => {
   if (err && err.status === 404) return next();
@@ -1209,9 +1174,9 @@ function effectiveUiLevel() {
 }
 // "Fresh" is derived from state the user changes (welcomeSeen, the first project), so a new user's
 // mode would jump from simple to expert the moment they act. Each of those writes pins the derived
-// value first; a stored choice is never overwritten.
+// value first; a stored choice is never overwritten, nor looked for in a settings.json that cannot be read.
 async function pinUiLevel() {
-  if (!storedUiLevel()) await setUiLevel(effectiveUiLevel());
+  if (!storedUiLevel() && !settingsProblem()) await setUiLevel(effectiveUiLevel());
 }
 provide(ctx, { isFreshInstall, effectiveUiLevel, pinUiLevel });
 {
@@ -1221,7 +1186,7 @@ provide(ctx, { isFreshInstall, effectiveUiLevel, pinUiLevel });
 }
 function sendIndex(res) {
   let html;
-  try { html = renderIndexHtml(readIndexHtml(PUBLIC_DIR), storedTheme(), effectiveUiLevel(), allFlags(), { git: gitAvailable() }); }
+  try { html = renderIndexHtml(readIndexHtml(PUBLIC_DIR), storedTheme(), effectiveUiLevel(), allFlags(), { git: gitAvailable(), modules: REMOTE_MODE ? lateModules('/app.js', { '/src/shared/': SHARED_DIR, '/': PUBLIC_DIR }) : [] }); }
   catch (err) { return res.status(500).json({ error: scrubGitText(err?.message || '') || 'shell unavailable' }); }
   res.set('Content-Type', 'text/html; charset=utf-8');
   res.set('Cache-Control', 'no-store');
@@ -1276,11 +1241,10 @@ function resolveProjectDir(input) {
   return normalizeProjectPath(input);
 }
 
-/** The registered project whose path is `dir` (sync writes are limited to registered projects), or null. */
+/** The registered project whose folder is `dir`, however it is typed (sync writes are limited to registered projects), or null. */
 async function registeredProjectForDir(dir) {
-  if (!dir) return null;
-  const want = path.resolve(dir);
-  return (await listProjects()).find((p) => path.resolve(p.path) === want) || null;
+  const row = getProjectByFolder(dir);
+  return (row && (await listProjects()).find((p) => p.key === row.key)) || null;
 }
 const syncMode = (m) => (m === 'fetch' || m === 'ff' ? m : null);
 provide(ctx, { resolveProjectDir, registeredProjectForDir, syncMode });
@@ -1649,203 +1613,6 @@ app.use((err, _req, res, next) => {
   return sendError(res, err);
 });
 
-/**
- * Boot maintenance, in the PINNED order (§8.12):
- *   1. reconcileStaleRunning — stamps every stale `running` row -> `interrupted`,
- *   2. finishCutShortArchives, then sweepRunRoots — reclaims <worcaHome>/runs/* of finished/crashed runs,
- *   3. sweepLegacyWorktrees — over every REGISTERED project, prunes the
- *      <projectDir>/.worca-cc/worktrees/* the flip to detached run roots left behind.
- *
- * The order is load-bearing, not cosmetic: `interrupted` is a KEEP status for BOTH
- * sweeps, so reconciling first is what stops the very boot that made a crashed run
- * resumable from deleting the checkout it would resume. Reversed, a stale `running`
- * row is still `running` — also KEEP — and the sweeps are merely no-ops: safe but useless.
- *
- * Both sweeps' DB lookups (`runRootSweepLookups` / `legacySweepLookups`, runs/run-lookup.mjs)
- * THROW on a DB failure rather than reporting "no row", and each sweep turns that into
- * a SKIPPED candidate in `failed`. An unopenable sqlite file can therefore never be
- * read as "every run was deleted, reclaim them all".
- *
- * Exported (and returning its dispositions) so the order and the legacy sweep's
- * registry fan-out are testable without spawning a server. Fire-and-forget at boot:
- * everything up to the first `await` — including the reconcile — still runs before
- * `server.listen`, exactly as it did when this was an inline block.
- *
- * @param {{log?: (scope:'run-root'|'workflow-tests'|'legacy'|'ask-worktrees'|'repo-look', level:string, msg:string) => void}} [args]
- *        optional sink for the per-candidate lines both sweeps emit; omitted, each
- *        sweep keeps its own console default.
- */
-export async function bootMaintenance({ log, onReconciled } = {}) {
-  const summary = { reconciled: 0, sweptV1: 0, recoveredBriefs: 0, recoveredAttachmentReads: 0, attachmentReadFolders: null, attachmentTempBodies: null, runRoots: null, testCopies: null, legacy: null, ask: null, askWorktrees: null, repoLooks: null, requirementsRepoLooks: null, bench: null, e2b: null };
-  const sink = (scope) => (typeof log === 'function' ? (level, msg) => log(scope, level, msg) : undefined);
-
-  // Runs left 'running' by a previous process that died before writing a terminal
-  // status (crash/kill/restart). At boot this process owns no live runs.
-  try {
-    const { reconciled, ids } = reconcileStaleRunning({ liveIds: [] });
-    summary.reconciled = reconciled;
-    summary.reconciledIds = ids || [];
-    if (reconciled) console.log(`[worca-ui] reconciled ${reconciled} stale running record(s) -> interrupted`);
-  } catch (err) {
-    console.error(`[worca-ui] stale-run reconcile failed: ${err && err.message ? err.message : err}`);
-  }
-  if (typeof onReconciled === 'function') try { onReconciled(summary.reconciledIds || []); } catch (err) { console.error(`[worca-ui] boot resume marks failed: ${err?.message || err}`); }   // slice 5 (D6): before the first await
-  // Ask (§6.2), before the first await: no turn, clone or run question of this process is open yet, so the old ones are
-  // orphans. A turn, a clone or a run started meanwhile (a person, the scheduler's first tick) keeps its row and cards.
-  let askEarly = null;
-  try { askEarly = { interrupted: sweepStreamingMessages(), clones: sweepCloningCards() }; sweepRunQuestionCards(); const starting = [];
-    sweepStartingCards({ swept: starting });   // chat flow C4: a widget button held for a swept card waits with it
-    for (const { threadId, block } of starting) if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); } }
-  catch (err) { console.error(`[worca-ui] ask sweep failed: ${err?.message || err}`); }
-
-  // A DB stamped past 24 by a divergent ladder can still hold v1 resume points
-  // (crash-reconciled runs keep theirs). One idempotent sweep per boot.
-  // The steps up to the run-root sweep answer synchronously, so they run before the first await: never await them.
-  runBootStep(summary, { key: 'sweptV1', label: 'v1-run sweep', run: () => sweepV1Runs(), report: (swept) => {
-    if (swept.length) console.log(`[worca-ui] retired ${swept.length} run(s) paused on the v1 engine`);
-    return swept.length;
-  } });
-  // Requirements: a round cut short by this restart goes back to the product owner (design §4).
-  runBootStep(summary, { label: 'requirements sweep', run: () => recoverRequirements(), report: (n) => {
-    if (n) console.log(`[worca-ui] requirements: ${n} interrupted round(s) handed back`);
-  } });
-  recoverTestsAtBoot(); runEvents.startRunEventListeners();   // workflow tests (D27, 3b M2): interrupted tests and stale Claude staging folders; a sequence's stop and end wake its chat (06-4, once per process); synchronous, never throw
-  // Requirements A7 (D15): a product brief left `making` by this restart gets INTERRUPTED. This runs before the
-  // first await, but boot maintenance is not awaited before listen, so recoverBriefs skips a brief whose job runs.
-  runBootStep(summary, { key: 'recoveredBriefs', label: 'product brief sweep', run: () => recoverBriefs(), report: (n) => {
-    if (n) console.log(`[worca-ui] requirements: ${n} interrupted product brief(s) marked`);
-  } });
-  runBootStep(summary, { key: 'recoveredDesignBuilds', label: 'design sweep', run: () => recoverDesignBuilds({ isLive: (id) => !!designBuilds.get(id) }) });
-  // Requirements A8 (D5): a file left `reading` by this restart fails with INTERRUPTED; Try again reads it again.
-  runBootStep(summary, { key: 'recoveredAttachmentReads', label: 'requirements file-read sweep', run: () => recoverAttachmentReads(), report: (n) => {
-    if (n) console.log(`[worca-ui] requirements: ${n} interrupted file read(s) marked`);
-  } });
-
-  await runBootStep(summary, { key: 'runRoots', label: 'run-root sweep', run: () => finishCutShortArchives({ log: sink('run-root') }).then(() => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), lock: withRunLock, log: sink('run-root') })), report: (r) => {
-    if (r.removed.length || r.quarantined.length) {
-      console.log(`[worca-ui] run-root sweep: kept ${r.keep.length}, removed ${r.removed.length}, quarantined ${r.quarantined.length}`);
-    }
-    if (r.failed.length) {
-      console.error(`[worca-ui] run-root sweep: ${r.failed.length} run root(s) SKIPPED; run-root lookup failed; nothing was removed`);
-      for (const w of r.warnings) console.error(`[worca-ui]   ${w}`);
-    }
-  } });
-  summary.testCopies = await sweepTestCopiesAtBoot(sink('workflow-tests'));   // workflow tests (D61): after the run-root sweep; never rejects
-
-  // Orphan sandboxes of this instance, per backend (docs/e2b.md, sweep.mjs sweepAllBackends): before autoResumeOnBoot.
-  summary.execEnvs = await sweepAllBackends();
-  summary.e2b = summary.execEnvs.e2b ?? null;
-
-  // The one-time legacy sweep (§6 Phase 7). A TOTAL no-op while the effective mode is
-  // `legacy` — under legacy those paths hold every live and every paused run, so
-  // sweeping them would make the documented §10 rollback self-destroying. The mode is
-  // read ONCE, here, so the legacy default costs not even a DB read.
-  try {
-    const mode = runRootMode();
-    if (mode !== 'detached') {
-      summary.legacy = { skipped: true, projects: 0, keep: [], removed: [], quarantined: [], failed: [], warnings: [] };
-    } else {
-      const projects = await listProjects();
-      const r = await sweepLegacyWorktreesAll(projects.map((p) => p.path), {
-        mode, ...legacySweepLookups(), log: sink('legacy'),
-      });
-      summary.legacy = r;
-      if (r.removed.length || r.quarantined.length) {
-        console.log(`[worca-ui] legacy worktree sweep: kept ${r.keep.length}, removed ${r.removed.length}, quarantined ${r.quarantined.length} across ${r.projects} project(s)`);
-      }
-      if (r.failed.length) {
-        console.error(`[worca-ui] legacy worktree sweep: ${r.failed.length} worktree(s) SKIPPED; pipelines-row lookup failed; nothing was removed`);
-      }
-      for (const w of r.warnings) console.warn(`[worca-ui]   ${w}`);
-    }
-  } catch (err) {
-    console.error(`[worca-ui] legacy worktree sweep failed: ${err && err.message ? err.message : err}; nothing was removed`);
-  }
-
-  // Terminal (#573): kill shells a crashed server left (and the jobs under them), mark their rows
-  // interrupted, and sweep the branch worktrees under the keep policy and cap. Before Actions: its keep
-  // policy and checkout cap read the terminal pid file, which must not still hold the last server's rows.
-  await runBootStep(summary, { key: 'terminal', label: 'terminal boot maintenance', fallback: { orphans: 0, interrupted: 0, removed: 0, evicted: 0 }, run: async () => {
-    const termPidFile = terminalPidFileNow();
-    // Windows checks each pid is still its recorded shell; the rows are read before reapOrphans rewrites the file.
-    const orphans = await reapOrphans({ pidFile: termPidFile, ...terminalReapOptions(termPidFile) });
-    // reapOrphans keeps rows stamped with this pid; a restarted container reuses the old server's pid, so
-    // such rows would keep their runs "busy" for ever. Nothing is live here yet: rewrite the file.
-    terminals.writePidFile();
-    const interrupted = markInterruptedSessions({ isAlive: pidAlive, liveIds: new Set(terminals.live().map((t) => t.snap.id)) });
-    const { keep, maxCheckouts } = actionsSettings();
-    const swept = await sweepBranchWorktrees({ keep, maxCheckouts, busyDirs: () => terminals.busyDirs(), projectDirOf: projectDirForKey });
-    return { orphans, interrupted, ...swept };
-  }, report: (t) => { if (t.orphans) console.log(`[worca-ui] terminal: stopped ${t.orphans} orphaned shell(s) from a previous server`); } });
-  summary.agentGroups = await reapAgentGroupsAtBoot({ home: worcaHome });   // #1144: agents a SIGKILLed server/CLI left running
-
-  // Actions (issue #529): reap orphaned action processes, mark interrupted setups, release
-  // until-pr checkouts whose PR closed (D11) and apply the checkout cap (D12).
-  await runBootStep(summary, { key: 'actions', label: 'actions boot maintenance', fallback: { orphans: 0, interrupted: 0, released: 0, evicted: 0 }, run: async () => {
-    const orphans = await reapOrphans({ pidFile: actionsPidFileNow() });
-    if (orphans) console.log(`[worca-ui] actions: stopped ${orphans} orphaned process(es) from a previous server`);
-    const interrupted = markInterruptedSetups();
-    const { released } = await releaseKeptCheckouts({ busy: busyActionRunIds(), stopServices: stopCheckoutServices });
-    void releasesPass();     // Shaper s4: a ship PR that merged while the server was down gets its draft release
-    const { maxCheckouts } = actionsSettings();
-    const { evicted } = maxCheckouts
-      ? await enforceCheckoutCap({ max: maxCheckouts, busy: busyActionRunIds(), stopServices: stopCheckoutServices })
-      : { evicted: [] };
-    return { orphans, interrupted, released: released.length, evicted: evicted.length };
-  } });
-
-  // Ask Worca (§6.2): mark turns orphaned by a restart, sweep stale empty threads.
-  await runBootStep(summary, { key: 'ask', label: 'ask sweep', fallback: { interrupted: 0, emptyThreads: 0 }, run: () => {
-    const interrupted = askEarly ? askEarly.interrupted : 0;   // swept in the head (above)
-    const emptyThreads = sweepEmptyThreads();
-    // A clone job lives in this process: a clone card still `cloning` from the last one can never finish.
-    const clones = askEarly ? askEarly.clones : 0;
-    if (clones) console.log(`[worca-ui] ask sweep: ${clones} clone card(s) interrupted by the restart`);
-    // After recoverDesignBuilds: each open receipt takes its build row's state (a build started meanwhile maps to running).
-    sweepDesignRoundCards((bid) => { const row = getBuild(bid); return row ? ROUND_STATE_OF[row.status] ?? 'interrupted' : 'interrupted'; });
-    return { interrupted, emptyThreads };
-  }, report: ({ interrupted, emptyThreads }) => {
-    if (interrupted || emptyThreads) console.log(`[worca-ui] ask sweep: ${interrupted} interrupted turn(s), ${emptyThreads} empty thread(s)`);
-  } });
-
-  // Ask worktrees (P4 §5): reconcile ask_worktrees rows vs on-disk checkouts
-  // both ways. Three-state inside the sweep: a DB failure aborts with nothing
-  // removed. `sink('ask-worktrees')` is undefined on a log-less boot, which is
-  // exactly the sweep's own default — never call sink(...) directly.
-  await runBootStep(summary, { key: 'askWorktrees', label: 'ask-worktree sweep', run: () => sweepAskWorktrees({ log: sink('ask-worktrees') }), report: (r) => {
-    if (r.removedDirs || r.prunedRows) console.log(`[worca-ui] ask-worktree sweep: removed ${r.removedDirs} orphan dir(s), dropped ${r.prunedRows} stale row(s)`);
-    if (r.failed) console.error(`[worca-ui] ask-worktree sweep: ${r.failed} candidate(s) skipped`);
-  } });
-
-  // Removed and failed lines of the folder sweeps below, which all answer { removed: [], failed: [] }.
-  const tally = (what, removedNoun, failedNoun = removedNoun) => (r) => {
-    if (r.removed.length) console.log(`[worca-ui] ${what}: removed ${r.removed.length} ${removedNoun}`);
-    if (r.failed.length) console.error(`[worca-ui] ${what}: ${r.failed.length} ${failedNoun} could not be removed`);
-  };
-  // Chat repo looks (auto-look-*) a crashed MCP child left under <worcaHome>/tmp/ask.
-  await runBootStep(summary, { key: 'repoLooks', label: 'repo-look sweep', run: () => sweepRepoLooks(path.join(worcaHome(), 'tmp', 'ask'), { log: sink('repo-look') }), report: tally('repo-look sweep', 'stale look dir(s)', 'dir(s)') });
-  // Requirements code looks (plans/requirements-design.md D7) a restart cut short, under <worcaHome>/tmp/requirements.
-  await runBootStep(summary, { key: 'requirementsRepoLooks', label: 'requirements repo-look sweep', run: () => sweepRepoLooks(path.join(worcaHome(), 'tmp', 'requirements'), { log: sink('repo-look') }), report: tally('requirements repo-look sweep', 'stale look dir(s)', 'dir(s)') });
-  // Requirements A8 (D5, D9): read folders (att-read-*) a restart left under <worcaHome>/tmp/requirements, and temp bodies
-  // a crash left between a replace's write and its rename, each older than an hour.
-  await runBootStep(summary, { key: 'attachmentReadFolders', label: 'requirements read-folder sweep', run: () => sweepReadFolders(path.join(worcaHome(), 'tmp', 'requirements')), report: tally('requirements read-folder sweep', 'folder(s)') });
-  await runBootStep(summary, { key: 'attachmentTempBodies', label: 'requirements temp-body sweep', run: () => sweepTempBodies(), report: tally('requirements temp-body sweep', 'file(s)') });
-
-  // Script bench folders (workbench W11): the newest folder per script key
-  // outlives its run so the output tabs can still read it; 24 h later it is
-  // junk. os.tmpdir() would have been cleaned under us on macOS, hence
-  // <worcaHome>/bench and this sweep.
-  await runBootStep(summary, { key: 'bench', label: 'bench sweep', fallback: { removed: 0 }, run: () => sweepBenchDirs(benchRoot()), report: (removed) => {
-    if (removed.length) console.log(`[worca-ui] bench sweep: removed ${removed.length} folder(s)`);
-    return { removed: removed.length };
-  } });
-
-  // MCP registry (§4.4): a plugin can become honoured with no install event (a
-  // host API bump, a linked plugin's edit), so persist the bases it still lacks.
-  await runBootStep(summary, { label: 'MCP registry reconcile', run: () => reconcileMcpStore() });
-  return summary;
-}
-
 // Heartbeat to a control plane (W3, src/core/platform-heartbeat.mjs): off unless
 // WORCA_HEARTBEAT_URL and WORCA_HEARTBEAT_TOKEN are set. collect() reads only in-memory state and
 // a few cheap DB counts; no titles, projects or people leave the process.
@@ -1912,11 +1679,11 @@ if (isMain) {
   // else runs, so every child and worca's own fetch() (useEnvProxy, next) go through it. It fails
   // closed: without the proxy, agents would have no restriction at all.
   // D6: the old Labs flag becomes networkProxy.enabled, once, before the proxy reads it.
-  tightenSettingsFileMode(); await migrateCorporateProxyFlag();   // settings.json 0600 first, never fatal
+  tightenSettingsFileMode(); warnSettingsProblem(); await migrateCorporateProxyFlag();   // settings.json 0600 first, never fatal
   await migrateKeepAwakeFlag();   // the graduated flag becomes the keepAwake setting
   await migrateSecretVaultFlag();   // the graduated flag becomes secretVault.enabled, before the secret migration reads it
-  try { graduateAutomations({ settings: readSettings() }); }   // the graduated gitAutomations flag: an install that had it off keeps its rules, turned off
-  catch (err) { automationsHeld = true; console.warn(`[worca-ui] automations upgrade: ${err?.message || err}`); }
+  try { graduateAutomations({ settings: settingsToChange }); }   // the graduated gitAutomations flag: an install that had it off keeps its rules, turned off
+  catch (err) { automationsHeld = true; console.warn(`[worca-ui] automations upgrade: ${err?.code === 'JSON_UNREADABLE' ? 'automations and their webhooks wait until settings.json is corrected and Worca is started again' : err?.message || err}`); }
   // The vault's start under one deadline (never rejects): the key's prime, since the proxy login, channels, the notifier, plugin models and the
   // proxy host read vaulted secrets once at start, then the one-time move of file-stored secrets (local install). Settings shows a failed OS-store check.
   noteStoreCheck(await startSecretVault({ reason: 'start', deployment: DEPLOYMENT }));
@@ -2078,7 +1845,7 @@ if (isMain) {
     }).then(() => { wroteInstanceFile = true; }, (err) => {
       console.error(`[worca-ui] could not write the instance file (\`worca ui stop\` cannot stop this server; use Ctrl+C): ${err && err.message ? err.message : err}`);
     });
-    ensureSetupMarker({ isFresh: isFreshInstall() }).catch((err) => console.error(`[worca-ui] setup marker at boot failed: ${err && err.message ? err.message : err}`));
+    ensureSetupMarker({ isFresh: isFreshInstall() }).catch((err) => { if (err?.code !== 'JSON_UNREADABLE') console.error(`[worca-ui] setup marker at boot failed: ${err && err.message ? err.message : err}`); });   // a damaged settings.json was named at the start
     // Each loop starts on its own: one that throws or rejects is one line, and the rest still start.
     startQuietly('chat channel host failed to start', () => { channelHost.start(); }, { log: console.error });
     startQuietly('chat reconcile at boot failed', () => {
@@ -2140,13 +1907,9 @@ if (isMain) {
   });
 }
 
-export {
-  app, server, runs, designBuilds, schedulerTick, askFollowers, sockets, autoStarter, DRAIN, DRAIN_REFUSAL, invokeStartRun, runSyncOpts, broadcast,
-  askDeferred, drainServer, syncPrecheck, SETTINGS_PATCH_ROWS, namingPick, builtins, answerRun, resolvePending, attachAskFollower, cardEventTexts,
-  startCardEventTurn, askInFlight, startAskTurn, liveProbe, STOPS_IN_FLIGHT, liveRunEntry, designChatActions, soundCards, designApi, previewProxy,
-  stopRun, applySettingsPatch, runEvents, runSequences,
-};
+export { app, server };
 export const _testing = {
+  ctx,   // what the parts of the server share (ui/server/context.mjs): the live runs, the open sockets and every name a part gives
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, watchChatThread, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,
   // Chat context: tests never reach a CDN (null = the real fetch again).
@@ -2172,18 +1935,18 @@ export const _testing = {
   pkgVersion: RUNNING_VERSION,
   wireRun, summarizeRuns, fireTicket, afterMembersChanged, markResumedRescan,
   chatActions, channelHost, handleChatInbound, enqueueChatWork, answerRun,
-  chatNotifier, resumeRun, resolveHljsAssets, resolveBrandIconsDir, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
+  chatNotifier, resumeRun, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
   startCloneJob, followCloneCard, CLONE_JOBS, GIT_ONLY_ROUTES, MARKET_JOBS, pruneMarketJobs, marketJobFailure,
   emitDiffCommentsChanged, emitAskWorktrees, askWorktreesEnvelope, deleteAskThreadFully,
   askTrackRun, attachAskFollower, liveRunEntry, liveDefragRun, askRefResolver, requirementsRunSummary, invokeStartRun, memoryScopeKey, askSystemPromptFor, askMemoryMutation,
   uiControl, bearerMatches, uiToken: () => UI_TOKEN,
   broadcast, sockets, askFilesRunDir,
   validateResumeTarget, resumeTargetDirs, maybeScheduleLimitResume, fireResumeTicket, stopPausedPipeline,
-  trackHeartbeat, heartbeatTick, autoResumeOnBoot, bootResumePicks, DRAIN, collectPlatformHeartbeat, closeAtTokenExpiry, settleShutdownSteps,
+  trackHeartbeat, heartbeatTick, autoResumeOnBoot, bootResumePicks, collectPlatformHeartbeat, settleShutdownSteps,
   askCommandBridge, askProxyBridge, askCommands, askCommandsEnabled, askCommandTarget, drainAskDeferred, startScopeEventTurn, startTerminalEventTurn, terminals, prWatcher, automations, automationDraftPr, liveRunOnBranch, terminalResolveOnBranch, prWatchMergeBase, prWatchOrigin, prWatchFrame,
   prWatcherDeps, askPrFixRun, prFixRoundOf,
   applySettingsPatch, applyProjectSettingsPatch, askChatActions, askChatSettings, askChatTurnDeps, askChangesAction,
-  afterRunSettled, draftReleasesOnMerge,
+  afterRunSettled,
   startAutoRescan, sweepRunRetention,
   networkWatchTick: () => networkWatch().tick(),
   setNetworkProbe(fn) { _networkProbe = fn; },

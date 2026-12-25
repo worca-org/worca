@@ -19,7 +19,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
@@ -61,8 +61,8 @@ test('GET /api/ask/runs/:id: a live runId or pipeline id resolves through the ru
   // EARLIER in Map order — the entry still driving the pipeline must win.
   const stale = makeEntry({ id: 'uuid-STALE', pipelineId: id, status: 'error' });
   const entry = makeEntry({ id: 'uuid-LIVE', pipelineId: id, status: 'running' });
-  mod.runs.set(stale.id, stale);
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(stale.id, stale);
+  mod._testing.ctx.runs.set(entry.id, entry);
   try {
     for (const key of ['uuid-LIVE', id]) {
       const body = await (await fetch(`${base}/api/ask/runs/${key}`)).json();
@@ -72,5 +72,5 @@ test('GET /api/ask/runs/:id: a live runId or pipeline id resolves through the ru
         execEnvWaiting: null, lastAction: null, pauseReason: null, limitResetAt: null, elapsedMs: null, elapsedSince: null },
       `${key}: the live lineage, not the settled twin inserted first`);
     }
-  } finally { mod.runs.delete(entry.id); mod.runs.delete(stale.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); mod._testing.ctx.runs.delete(stale.id); }
 });

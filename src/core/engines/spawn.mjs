@@ -8,7 +8,7 @@ import { resolveCliCommand, explainUnspawnableCli, GENERIC_CLI } from '../cli-re
 import { createInterface } from 'node:readline';
 import { realpathSync, rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, dirname, basename, relative, sep, isAbsolute } from 'node:path';
+import { join, resolve, relative, sep, isAbsolute } from 'node:path';
 import { strongestClass } from '../recoverable-error.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
 import { agentSpawn, killAgentGroup, shareWithAgent } from '../agent-user.mjs';
@@ -18,7 +18,7 @@ import { isReservedModelEnvKey } from '../model-env.mjs';
 import { worcaHome } from '../projects.mjs';
 import { agentGroupsDir, createGroupTracker } from '../agent-groups.mjs';
 import { noteSpawned } from '../agent-tree.mjs';
-import { isWithin } from '../fs-scope.mjs';
+import { isWithin, realOnDisk, realOrNullSync } from '../fs-scope.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';
 import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { withoutProxyLogin } from '../env-proxy.mjs';
@@ -467,15 +467,12 @@ export function superviseSpawn(o) {
   });
 }
 
-/** `p` with symlinks resolved as far as it exists (a writable root may not be created yet). */
-function realPathOf(p) {
-  let head = resolve(p); const rest = [];
-  for (;;) {
-    try { return join(realpathSync(head), ...rest); } catch { /* not there yet: try its parent */ }
-    const up = dirname(head);
-    if (up === head) return resolve(p);
-    rest.unshift(basename(head)); head = up;
-  }
+/** The folder `d` as the path rules of another CLI name it: its real path as it was typed, and as it stands on the disk, which
+ *  is what a CLI reads as its own cwd. One entry where the two are the same; an absent or virtual folder keeps its path. */
+export function ruleDirs(d) {
+  let real = resolve(d);
+  try { real = realpathSync(d); } catch { /* absent */ }
+  return [...new Set([real, realOrNullSync(d) ?? real])];
 }
 
 /**
@@ -488,16 +485,16 @@ function realPathOf(p) {
  * @returns {string[]} the offending paths as given
  */
 export function writableRootsInWorcaHome({ cwd, roots = [], home = worcaHome() } = {}) {
-  const h = realPathOf(home);
+  const h = realOnDisk(home);   // a writable root may not be created yet
   const allowed = [join(h, 'store'), join(h, 'runs')];
   const bad = [];
   for (const r of roots) {
     if (typeof r !== 'string' || !r) continue;
-    const p = realPathOf(r);
+    const p = realOnDisk(r);
     // A root that holds the home, or one inside it that is not strictly inside the store or a run's folder.
     if (isWithin(h, p) || (isWithin(p, h) && !allowed.some((a) => p !== a && isWithin(p, a)))) bad.push(r);
   }
-  if (typeof cwd === 'string' && cwd && isWithin(h, realPathOf(cwd))) bad.unshift(cwd);   // the cwd is writable too
+  if (typeof cwd === 'string' && cwd && isWithin(h, realOnDisk(cwd))) bad.unshift(cwd);   // the cwd is writable too
   return bad;
 }
 

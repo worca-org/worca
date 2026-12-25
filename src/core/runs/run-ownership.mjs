@@ -3,7 +3,7 @@
 
 import { hostname } from 'node:os';
 import { getDb, tx } from '../db.mjs';
-import { LIVE } from '../../shared/run-status.mjs';
+import { LIVE, PARKED, sqlStatuses } from '../../shared/run-status.mjs';
 import { softWrite } from './run-rows.mjs';
 import { rowToState } from './run-state.mjs';
 
@@ -114,7 +114,7 @@ export function claimForResume(pipelineId, { pid = process.pid, host = hostname(
   const ts = new Date(now).toISOString();
   const r = getDb().prepare(`
     UPDATE pipelines SET status = 'running', owner_pid = ?, owner_host = ?, heartbeat_at = ?, updated_at = ?
-    WHERE id = ? AND status IN ('paused', 'interrupted') AND archived_at IS NULL
+    WHERE id = ? AND status IN (${sqlStatuses(PARKED)}) AND archived_at IS NULL
   `).run(pid, host, ts, ts, pipelineId);
   return r.changes === 1 || !getDb().prepare('SELECT 1 FROM pipelines WHERE id = ?').get(pipelineId);
 }
@@ -305,7 +305,7 @@ export function readPipelineForResume(pipelineId) {
 /** Paused / interrupted runs whose resume point carries a network outage (the server's network watch). */
 export function listNetworkWaitRuns() {
   const rows = getDb().prepare(`SELECT id, status, resume_point FROM pipelines
-    WHERE status IN ('paused', 'interrupted') AND archived_at IS NULL AND is_test IS NULL   -- D22: the network watch never resumes a try
+    WHERE status IN (${sqlStatuses(PARKED)}) AND archived_at IS NULL AND is_test IS NULL   -- D22: the network watch never resumes a try
       AND json_extract(resume_point, '$.network.since') IS NOT NULL`).all();
   const out = [];
   for (const r of rows) {

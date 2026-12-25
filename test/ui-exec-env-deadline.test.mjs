@@ -3,24 +3,27 @@
 // follows later state frames, and a local run never shows the line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
+import { stopAfter } from '../src/shared/text.mjs';
 import { bootApp as boot, runPanel, openRunPanel } from './helpers/run-page-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { readerWrites } from './helpers/reader-clock.mjs';
 
 const RUN_ID = 'run-e2b-wait-1';
 const GATE = { type: 'question', runId: RUN_ID, id: 'gate-w25-3', kind: 'gate', wireId: 'w25', nodeId: 'n_review',
   issues: [{ severity: 'major', title: 'The word "Chat" never appears on screen' }], deliveryNo: 3, holdNo: 1 };
-const until = new Date(Date.now() + 240 * 60_000).toISOString();
+const until = new Date(Date.now() + 26 * 3_600_000).toISOString();   // on another day, so the line names it
 const note = (panel) => panel && panel.querySelector('.qpanel-deadline');
 
-test('a waiting question on an E2B run shows when the sandbox is released; state frames update and clear it', async () => {
+test('a waiting question on an E2B run shows when the sandbox is released; state frames update and clear it', async (t) => {
   await checkRows([
     { name: 'the line names the time, the sandbox and what Resume does', run: async () => {
       const ctx = await boot();
       const panel = await openRunPanel(ctx, { runId: RUN_ID, question: GATE, run: { execEnv: 'e2b', execEnvWaitUntil: until } });
       const n = note(panel);
       assert.ok(n, 'the deadline line is shown');
-      const hhmm = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      assert.ok(n.textContent.includes(hhmm), n.textContent);
+      const due = clockTime(until, { now: Date.now() });
+      assert.ok(n.textContent.startsWith(`Answer by ${due}${stopAfter(due)} After that `), n.textContent);
       assert.match(n.textContent, /E2B sandbox/);
       assert.match(n.textContent, /pauses the run/);
       assert.match(n.textContent, /Resume continues in a fresh sandbox/);
@@ -40,6 +43,12 @@ test('a waiting question on an E2B run shows when the sandbox is released; state
       const ctx = await boot();
       const panel = await openRunPanel(ctx, { runId: RUN_ID, question: GATE, run: { execEnvWaitUntil: until } });
       assert.equal(note(panel), null);
+    } },
+    { name: 'a time that brings its own full stop ends the sentence', run: async () => {
+      const ctx = await boot();
+      readerWrites(t, '06:00 p.m.');
+      const panel = await openRunPanel(ctx, { runId: RUN_ID, question: GATE, run: { execEnv: 'e2b', execEnvWaitUntil: until } });
+      assert.match(note(panel).textContent, /^Answer by 06:00 p\.m\. After that /);
     } },
   ]);
 });

@@ -3,7 +3,7 @@
 //
 // The change happens here, behind the click, and never in the model's tool. Every kind of card follows the same steps, so
 // a fix to the order of the refusals, or to what a failure leaves on the card, is made once. What a kind does differently
-// is a step it hands in; the route (ui/routes/chat/thread-cards.mjs) has them in one table.
+// is a step it hands in; ui/server/card-kinds.mjs has them in one table.
 import { errText } from '../../shared/error-text.mjs';
 
 const refuse = (status, error) => ({ status, body: { error } });

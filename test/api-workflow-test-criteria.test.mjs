@@ -341,7 +341,7 @@ test('PUT and DELETE the result you liked', async () => {
 });
 
 test('the result you liked comes only from this workflow\'s own runs and tries; from-run with liked is all or nothing', { timeout: 300000 }, async () => {
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const settle = async (runId) => { const t0 = Date.now(); for (;;) { const e = runs.get(runId); if (e && e.settled) return; if (Date.now() - t0 > 120000) throw new Error('never settled'); await new Promise((r) => setTimeout(r, 50)); } };
   const other = { ...graph, id: 'wf_api_c2', name: 'Other writer' };
   assert.equal((await call('POST', '/api/workflows', other)).status, 201);
@@ -530,7 +530,7 @@ test("fix round 1: criteria a test never checked (Worca's spending limit, or the
   const { registerWorkflowTestRoutes } = await import('../src/core/workflow-tests/routes.mjs');
   const { createCriteriaJudge } = await import('../src/core/workflow-tests/criteria-runner.mjs');
   const { judgeCriterion } = await import('../src/core/workflow-tests/judge.mjs');
-  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps({ ...(await import('../ui/server.mjs')), serverMockMode: () => true });
+  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps({ ...(await import('../ui/server.mjs'))._testing.ctx, serverMockMode: () => true });
   const { JSDOM } = await import('jsdom');
   const { renderCompare } = await import('../ui/public/workflows/test-compare.mjs');
   const LIM = '/api/workflows/wf_api_lim/tests';

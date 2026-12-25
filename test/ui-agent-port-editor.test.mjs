@@ -1,17 +1,12 @@
 // test/ui-agent-port-editor.test.mjs — the v2 port editor: render, read-back,
 // add/remove/reorder, hints, and the store's rules mirrored verbatim.
-import { test, afterEach } from 'node:test';
+import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { usePage } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { agentFormRead, createAgentForm } from '../ui/public/workflows/agent-form.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
+const page = usePage({ beforeEach, afterEach });
 
 const MOCK_ROLES = ['clarify', 'planner-plan', 'reviewer', 'generic-producer', 'generic-verifier'];
 const META = {
@@ -37,23 +32,13 @@ const META = {
   ],
 };
 
-async function boot() {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  window.fetch = () => Promise.resolve({ ok: true, status: 200, json: async () => ({ agents: [], mockWriterRoles: MOCK_ROLES }) });
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const host = window.document.createElement('div');
+// The form on its own, over a page's empty agent list.
+function boot() {
+  const { deps } = page.deps({ agents: { list: [], mockWriterRoles: MOCK_ROLES } });
+  const host = page.document.createElement('div');
   host.className = 'agent-form';
-  window.document.body.appendChild(host);
-  return { window, host, api: window.__agents };
+  page.document.body.appendChild(host);
+  return { window: page.window, host, api: { agentFormRender: createAgentForm({ deps }).agentFormRender, agentFormRead } };
 }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const change = (window, node) => node.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -63,7 +48,7 @@ const change = (window, node) => node.dispatchEvent(new window.Event('change', {
 const input = (window, node) => node.dispatchEvent(new window.Event('input', { bubbles: true }));
 
 test('render → read round-trips a v2 sidecar byte-for-byte (extras included)', async () => {
-  const { window, host, api } = await boot();
+  const { window, host, api } = boot();
   api.agentFormRender(host, META, { markdown: '# body\n', mockWriterRoles: MOCK_ROLES, registryKeys: ['reviewer', 'planner'] });
   const { meta, markdown } = api.agentFormRead(host);
   assert.equal(markdown, '# body\n');
@@ -72,7 +57,7 @@ test('render → read round-trips a v2 sidecar byte-for-byte (extras included)',
 });
 
 test('render → read: the fields the REGISTRY computes never leave the form', async () => {
-  const { host, api } = await boot();
+  const { host, api } = boot();
   // What GET /api/agents/:key really returns: the v2 sidecar PLUS the registry's
   // COMPUTED fields. None of them may be authored back into a sidecar. (The v1
   // wiring fields normalizeMeta used to derive are gone with the v1 engine, so
@@ -91,7 +76,7 @@ test('render → read: the fields the REGISTRY computes never leave the form', a
 });
 
 test('optional capabilities are ABSENT when off, never false', async () => {
-  const { window, host, api } = await boot();
+  const { window, host, api } = boot();
   api.agentFormRender(host, { metaVersion: 2, key: 'plain', displayName: 'Plain', runnerType: 'producer', order: 99,
     inputs: [{ id: 'task', type: 'md', required: true, as: 'file' }],
     outputs: [{ id: 'notes', type: 'md', when: 'always', filename: 'notes.md', store: 'run' }] },
@@ -117,7 +102,7 @@ test('optional capabilities are ABSENT when off, never false', async () => {
 });
 
 test('add / remove / reorder ports, and the add button dies at 8 per side', async () => {
-  const { window, host, api } = await boot();
+  const { window, host, api } = boot();
   api.agentFormRender(host, META, { mockWriterRoles: MOCK_ROLES });
   const rows = () => [...host.querySelectorAll('.agent-ports-in .port-row .pf-id')].map((i) => i.value);
   assert.deepEqual(rows(), ['plan', 'fix']);
@@ -142,7 +127,7 @@ test('add / remove / reorder ports, and the add button dies at 8 per side', asyn
 });
 
 test('port-type rules: loop forces required off, void hides filename/store, and a void input is authorable via the blank `as` option', async () => {
-  const { window, host, api } = await boot();
+  const { window, host, api } = boot();
   await checkRows([
     { name: 'loop forces required off, expands is json-only, and void hides filename/store', run: async () => {
       api.agentFormRender(host, META, { mockWriterRoles: MOCK_ROLES });
@@ -194,7 +179,7 @@ test('port-type rules: loop forces required off, void hides filename/store, and 
 });
 
 test('hints mirror the store rules VERBATIM and appear/disappear live, without blocking', async () => {
-  const { window, host, api } = await boot();
+  const { window, host, api } = boot();
   api.agentFormRender(host, META, { mockWriterRoles: MOCK_ROLES });
   const hints = () => [...host.querySelectorAll('.pf-hint')].map((h) => h.textContent).join('\n');
   // A reserved id, live.

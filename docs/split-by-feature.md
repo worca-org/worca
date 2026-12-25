@@ -297,9 +297,9 @@ On the split tree (`ui/public/parts.json` exists), `node tools/split-by-feature.
   other check sees it: …`. Register the route in its feature's file under `ui/routes/`.
 - **A new export of `ui/server.mjs`.** Nothing under `ui/routes` or `ui/server` imports the server: `ui/server.mjs` makes one
   context (`ui/server/context.mjs`), puts each shared name on it, and hands it to every route file (`register(app, ctx)`)
-  and every module of `ui/server/` (`create…(ctx)`), which read `ctx.name` when they need it. Besides `app`, `server`,
-  `runs` and `_testing`, the server exports only the names in `tools/split-by-feature/server-exports.json` (tests read
-  them). Any other export fails, and so does a listed name that is no longer exported: the list only loses names.
+  and every module of `ui/server/` (`create…(ctx)`), which read `ctx.name` when they need it. The server exports only
+  `app`, `server` and `_testing`; any other export fails. A test imports a function from the module that has it, and
+  reaches what the running server made (its live runs, its sockets) through that context, `_testing.ctx`.
 - **Express 4 path syntax.** On Express 5, a route path in `ui/server.mjs`, `ui/server/**` or `ui/routes/**` written for
   Express 4 (a bare `*`, `:p?`, `:p(re)` or a reserved character) fails with
   `route GET /api/x/* (ui/routes/FEATURE/AREA.mjs:N) uses Express 4 path syntax: …; dev is on Express 5` and its Express 5

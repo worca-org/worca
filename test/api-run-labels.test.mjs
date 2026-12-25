@@ -44,7 +44,7 @@ before(async () => {
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');   // imported ⇒ no port bind, no scheduler timer
-  ({ runs, schedulerTick } = mod);
+  ({ _testing: { ctx: { runs, schedulerTick } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   ({ readRunTags } = await import('../src/core/run-tags-store.mjs'));
   ({ readRunLabels } = await import('../src/core/run-labels-store.mjs'));

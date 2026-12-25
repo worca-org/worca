@@ -35,7 +35,7 @@ before(async () => {
 
 after(async () => {
   // The /api/run tests leave mock runs whose teardown still writes into homeDir after `done`.
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   await stopAndSettle(runs);
   if (srv) await new Promise((r) => srv.close(r));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
@@ -200,7 +200,7 @@ test('POST /api/run validates guardrailsId: unknown 400, non-string 400, a built
 
 test('G13: GET /api/guardrails names the default (Normal on a fresh install); POST /api/run without guardrailsId runs it', async () => {
   const { prepare, tx } = await import('../src/core/db.mjs');
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const projectDir = tmpDir('worca-cc-grdef-');
   const postRun = (extra = {}) => fetch(`${base}/api/run`, {
     method: 'POST', headers: JSONH, body: JSON.stringify({ projectDir, prompt: 'demo task', mock: true, ...extra }),

@@ -8,7 +8,7 @@ import { agentIconOf } from './graph/view.mjs';
 import { button, h as make } from './dom.mjs';
 import { icon, strokeSvg } from './icons.mjs';
 import {
-  ICON_IMAGE_EDGE, ICON_IMAGE_MAX_BYTES, ICON_SOURCE_MAX_BYTES, checkIconFile, checkIconName, checkPastedMarkup, fileNameToIconName, imageDataUrl, isIconImageUrl,
+  ICON_IMAGE_EDGE, ICON_IMAGE_MAX_BYTES, ICON_SOURCE_MAX_BYTES, checkIconFile, checkIconName, checkPastedMarkup, fileNameToIconName, imageDataUrl,
 } from '../../src/shared/graph/agent-icon.mjs';
 import { buildGallery, filterGallery } from '../../src/shared/graph/icon-gallery.mjs';
 

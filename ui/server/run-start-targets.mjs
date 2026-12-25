@@ -22,6 +22,7 @@ import { runSyncOpts, syncPrecheck } from '../../src/core/sync-before-run.mjs';
 import { TRY_NEEDS_GIT_TEXT, tryRunOptions } from '../../src/core/workflow-tests/start.mjs';
 import { WORKSPACE_KEY_RE, isGitRepo, memberWorkMode, readWorkspace } from '../../src/core/workspaces.mjs';
 import { isValidSourceRef, resolveDefaultBranch } from '../../src/core/worktree.mjs';
+import { errText } from '../../src/shared/error-text.mjs';
 import { NO_PROJECT_NAME } from '../../src/shared/no-project.mjs';
 import { overriddenKeys } from '../../src/shared/run-presets.mjs';
 import {
@@ -325,10 +326,13 @@ async function inProject(start) {
   // leading-dash (option injection) or unknown ref here so the client gets a
   // clean 400 instead of a mid-run error event. featureBranch is sanitized
   // downstream by sanitizeBranchName, so it needs no ref check.
-  if (workMode === 'git' && branch.source && !(await isValidSourceRef(projectDir, branch.source))) {
-    const r = isSafeBranchName(branch.source)
-      ? await resolveSourceRef(projectDir, branch.source, { remote: effectiveSyncSettings(projectKey(projectDir)).remote })
-      : { ok: false };
+  let known;
+  let r = { ok: false };
+  try {
+    known = workMode !== 'git' || !branch.source || await isValidSourceRef(projectDir, branch.source);
+    if (!known && isSafeBranchName(branch.source)) r = await resolveSourceRef(projectDir, branch.source, { remote: effectiveSyncSettings(projectKey(projectDir)).remote });
+  } catch (err) { return answer(500, { error: errText(err) }); }   // git gave no answer: a scheduled run tries again on a 5xx (503 is a shutdown)
+  if (!known) {
     if (!r.ok || !r.remoteOnly) {
       // 'stale' = the remote could not be reached: do not claim the branch is missing.
       const why = !isSafeBranchName(branch.source) ? ''

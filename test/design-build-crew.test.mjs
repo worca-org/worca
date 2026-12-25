@@ -5,7 +5,10 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, recordMockBuild, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
+import { RESPELLED, respelledTmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
+import { _resetForTests } from '../src/core/db.mjs';
 import { crewFile, designDir, designWorkDir, distDir, sectionDir } from '../src/core/design/paths.mjs';
 import { getBuild, listAgents } from '../src/core/design/store.mjs';
 import { DESIGN_MAX_TURNS } from '../src/core/design/spawn-options.mjs';
@@ -312,6 +315,27 @@ test('deltas respect 16 KiB and are never written anywhere', async () => {
     const p = join(designDir(d.id), String(rel));
     if (statSync(p).isFile()) assert.equal(readFileSync(p, 'utf8').includes('design-delta'), false, String(rel));
   }
+});
+
+test('a Worca home typed in another spelling: a builder that names its file as the disk has it is still seen writing', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-design-typed-');
+  try {
+    for (const { how, path } of typed) await withEnv({ WORCA_HOME: path }, async () => {
+      _resetForTests();
+      const { build, frames } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1', deps: { runClaude: async (o) => {
+        if (!isSection(o)) return mockRun(o);
+        const file = join(disk, o.cwd.slice(path.length), 'index.html');
+        const body = '<section data-section="hero">Hi</section>';
+        const ti = (phase, extra = {}) => o.onEvent({ type: 'toolInput', phase, parentId: null, messageId: 'm1', index: 0, toolUseId: 't1', name: 'Write', ...extra });
+        ti('start'); ti('delta', { partialJson: JSON.stringify({ file_path: file, content: body }) }); ti('stop');
+        writeFileSync(file, body);
+        o.onEvent({ type: 'toolResult', parentId: null, meta: null, results: [{ toolUseId: 't1', isError: false, text: 'ok', content: 'ok' }] });
+        return { text: 'Built hero.', exitCode: 0 };
+      } } });
+      assert.deepEqual(await build.run(), { status: 'done', reason: null }, how);
+      assert.ok(framesOf(frames, 'design-delta').some((f) => f.path === 'sections/hero/index.html'), `${how}: the draft is live`);
+    });
+  } finally { _resetForTests(); }
 });
 
 test('snapshot() has the C-5 shape, and seq does not advance', async () => {

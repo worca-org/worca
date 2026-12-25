@@ -1,7 +1,7 @@
 // ui/public/run-status-card.mjs — the one status block (runs redesign spec §3.4, §5.3): the run page (live and
 // finished) draws the dot or symbol, the status line, the stage bar and the actions from runModel / groupModel through this
 // module. The group page's card, rail and line of runs are group-card.mjs, group-page.mjs and runs-line.mjs. Pure DOM
-// over the host's ownerDocument; app.js and group-page.mjs bind the handlers.
+// over the host's ownerDocument; run-page/ and group-page.mjs bind the handlers.
 import { paintStatusDot } from './status-dot.mjs';
 import { paintProgressBar, paintChainBar } from './run-progress-bar.mjs';
 import { ACTION_LABEL } from '../../src/shared/run-model.mjs';

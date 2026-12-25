@@ -10,19 +10,17 @@ import { listProjects } from '../projects.mjs';
 import { projectKey as storeKey } from '../store.mjs';          // the key PATCH /api/config, effective.mjs and pipeline rows use
 import { describeAwayMode, describeRun } from '../../shared/away-mode/describe.mjs';
 import { pillText } from '../../shared/away-mode/labels.mjs';
-import { ENDED_SET } from '../../shared/run-status.mjs';
+import { ENDED_SET, PARKED_SET } from '../../shared/run-status.mjs';
 import { createAwayChangeValidator } from './away-proposal.mjs';
 
 const safe = (fn, dflt) => () => { try { return fn() ?? dflt; } catch { return dflt; } };
-
-const HELD = new Set(['paused', 'interrupted']);   // pipelines statuses where nothing is answered
 
 function runLine({ config, toggle, hereSince, now, row, live }) {
   // Status first: liveRunEntry also returns PAUSED runs, and describeRun has no paused case,
   // so a paused marked run would otherwise read "answers after 30 min" by day.
   const status = String((live && live.status) || (row && row.status) || '');
   if (ENDED_SET.has(status)) return { state: 'never', pill: pillText('never'), reason: 'The run is over.' };
-  if (HELD.has(status)) return { state: 'wait', pill: pillText('wait'), reason: 'The run is paused; nothing is answered until it is resumed.' };
+  if (PARKED_SET.has(status)) return { state: 'wait', pill: pillText('wait'), reason: 'The run is paused; nothing is answered until it is resumed.' };
   if (live && live.night) {
     const r = describeRun({ config, toggle, hereSince, now, run: { ...live.night, waiting: live.waiting === true, done: false } });
     return { state: r.state, pill: r.pill, reason: r.reason, ...(r.minutes != null ? { answersAfterMin: r.minutes } : {}) };
@@ -80,7 +78,7 @@ export const validateAwayChange = createAwayChangeValidator({
   toggle: safe(nightModeToggle, 'auto'), now: () => Date.now(),
 });
 
-/** Behind the card's Apply (ui/server.mjs cards route): re-validate against the CURRENT layers, then write
+/** Behind the card's Apply (ui/server/card-kinds.mjs): re-validate against the CURRENT layers, then write
  *  with the same writers and key as POST /api/settings / PATCH /api/config. */
 export async function applyAwayChange(card) {
   const r = await validateAwayChange({ level: card.level, projectKey: card.projectKey, set: card.set, unset: card.unset });

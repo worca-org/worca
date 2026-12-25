@@ -83,7 +83,7 @@ export function openAnswerDialog({ doc, win, pair = null, onSave, onRemove = nul
   const a = el(doc, 'textarea');
   a.id = 'wft-qa-answer'; a.rows = 3; a.maxLength = 2000; a.value = pair ? pair.answer : '';
   return testDialog({
-    doc, win, title: pair ? 'Edit the question and answer' : 'Add a question and answer', confirmLabel: 'Save',
+    doc, win, kind: 'form', title: pair ? 'Edit the question and answer' : 'Add a question and answer', confirmLabel: 'Save',
     body: [el(doc, 'p', 'hint', "Copy the question from a past run of this workflow. Case, spacing and punctuation do not matter. If Worca asks something else, the example's choice below decides."),
       field(doc, 'Question', q, { id: q.id }), field(doc, 'Your answer', a, { id: a.id })],
     onRemove: pair && onRemove ? onRemove : null,
@@ -276,7 +276,7 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
   // D99: a check made from a criterion keeps its words; an edited check keeps the words it had.
   const said = suggest ? { said: suggest.criterion.text } : check && check.said ? { said: check.said } : {};
   dlg = testDialog({
-    doc, win, title: check ? 'Edit the automatic check' : 'Add an automatic check', confirmLabel: check ? 'Save check' : ADD_CHECK,
+    doc, win, kind: 'form', title: check ? 'Edit the automatic check' : 'Add an automatic check', confirmLabel: check ? 'Save check' : ADD_CHECK,
     body: [...(box ? [box] : []), el(doc, 'p', 'hint', project ? CHECK_DIALOG_HINT_PROJECT : 'Counted exactly, without AI.'), field(doc, 'What to check', skinned(doc, kind), { id: kind.id }), fields, preview],
     onRemove: check && onRemove ? onRemove : null,
     onConfirm: () => {
@@ -322,7 +322,7 @@ function basicRow(doc, id, text, on, extra = null, after = null) {
  *   read); needsProject: the workflow changes a project's code (D62); projectView: the overview's view of the example's
  *   project (its drift, D63); runningExampleIds + confirm (app.js's confirmModal): a save or a file change that changes
  *   an example the running test is trying asks first, and "Save and stop" calls actions.stopTest() → {ok, error?} before
- *   it (U-T9, F17). Part 4 (Task 22): onConfirmCriterion(criterion) opens Check the checker; with changes not saved yet, the
+ *   it, both inside actions.asSave(work) where the caller gives one (U-T9, F17). Part 4 (Task 22): onConfirmCriterion(criterion) opens Check the checker; with changes not saved yet, the
  *   editor saves first through actions.saveQuiet(value) → {ok, example} (the Save path and its question, but staying here)
  *   Board 59 A: openLiked opens a saved example with its "A result you liked" dialog (Check the checker's "Pick a result you liked").
  * @returns {{value: () => object, changed: () => boolean}} changed: the form differs from the example as last saved or opened
@@ -372,8 +372,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   const acts = el(doc, 'div', 'wft-acts');
   // U-T9 (F17): only what a try gets or is judged by (store.mjs exampleFingerprint) stops a running test: the name, the
   // note and the tries do not. The baseline is taken once the page is painted.
-  const fingerprintSig = () => {
-    const v = value();
+  const fingerprintSig = (v = value()) => {
     return JSON.stringify([v.request, v.answers, v.otherwise, v.basics, v.checks.map(({ id: _id, ...c }) => c), v.project]);
   };
   let baseline = null;
@@ -395,12 +394,15 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
    *  nothing. Once stopped, nothing here runs any more: no second question, Try is free again. */
   const stopFirst = async (how, fn) => {
     if (how !== 'stop') return fn();
-    const s = await actions.stopTest();
-    if (!s || !s.ok) return { ok: false, error: (s && s.error) || 'The test was not stopped, so nothing was changed.' };
-    runningExampleIds = [];
-    testRunning = false;
-    head.querySelector('#wft-busy')?.remove();
-    return fn();
+    const work = async () => {
+      const s = await actions.stopTest();
+      if (!s || !s.ok) return { ok: false, error: (s && s.error) || 'The test was not stopped, so nothing was changed.' };
+      runningExampleIds = [];
+      testRunning = false;
+      head.querySelector('#wft-busy')?.remove();
+      return fn();
+    };
+    return actions.asSave ? actions.asSave(work) : work();   // opened again meanwhile, the example waits for the stop too
   };
   const run = async (fn) => {
     if (busyN) return { ok: false };
@@ -411,7 +413,13 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     // U-T9: a save that changes what a running test is trying asks first, and "Save and stop" stops the test, then saves.
     const how = fn === actions.save || fn === actions.saveQuiet ? await askFirst(fingerprintSig() !== baseline) : 'go';
     if (how === 'cancel') return { ok: false };
-    const r = await busyWhile(() => stopFirst(how, () => fn(value())));
+    const sent = value();
+    const sigs = [JSON.stringify(sent), fingerprintSig(sent)];   // read now: the checks in `sent` are the live list
+    const r = await busyWhile(() => stopFirst(how, () => fn(sent)));
+    if (r && r.ok) {
+      [savedSig, baseline] = sigs;                               // typed meanwhile: not saved yet, and asked about before the page leaves
+      if (draft.id == null) showFiles(r);                        // its first save: it has an id now
+    }
     if (!unsupported(r)) failed(r, 'That did not work. Try again.');
     if (r && !r.ok && r.body && r.body.code === 'NO_DISK' && r.body.disk) {   // board 39: Try it once now, not enough free disk
       const c = card(doc, DISK_TITLE, 'wft-ex-disk-h', null, 'wft-refusal');
@@ -513,8 +521,9 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     if (how === 'cancel') return;
     const firstSave = draft.id == null;
     const v = value();
+    const sig = JSON.stringify(v);   // read now: the checks in `v` are the live list
     const r = await busyWhile(() => stopFirst(how, () => actions.addFiles(list, v)));
-    if (firstSave && r && r.example && r.example.id != null) savedSig = JSON.stringify(v);   // G17 saved the example first (B5)
+    if (firstSave && r && r.example && r.example.id != null) savedSig = sig;   // G17 saved the example first (B5)
     showFiles(r);   // also after a partly done upload: the files that went up
     failed(r, 'The file was not added.');
   });
@@ -815,8 +824,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     if (JSON.stringify(value()) === savedSig) { await onConfirmCriterion(c); return; }
     const r = await run(actions.saveQuiet);
     if (!r || !r.ok || !r.example) return;
-    savedSig = JSON.stringify(value());
-    baseline = fingerprintSig();
     const saved = (r.example.criteria || []).find((x) => x.id === c.id);
     if (saved) await onConfirmCriterion(saved);
   }

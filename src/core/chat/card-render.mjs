@@ -1,7 +1,7 @@
 // src/core/chat/card-render.mjs — freeform chat (D4/D10): what a chat conversation shows for one Ask message, built
 // from persisted data only. Executable controls come from this table and the card's own fields, never from model
 // prose. Pure: ids for refs come from the injected `issue(action, cardId, state)`.
-import { cardTarget, namedOf } from '../../shared/run-card-body.mjs';
+import { cardTarget, namedOf, workflowIdOf } from '../../shared/run-card-body.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 import { sequenceStopAlso, sequenceStopHead, sequenceStopLine, sequenceVerbWord } from '../../shared/run-sequence-words.mjs';
 import { reviewReasonLine } from '../../shared/reviewer-stop-words.mjs';
@@ -84,7 +84,7 @@ function runCardText(block) {
   const branch = c.sameAsSource === true ? ` · on ${c.sourceBranch || 'the source branch'}` : c.featureBranch ? ` · branch ${c.featureBranch}` : '';
   const lines = [`**Proposed run**: ${clip(c.title || c.brief || 'run', 120)}`,
     // 05-2a (C16): guardrails only when the card named them; otherwise the run takes the install's default.
-    `${where} · workflow ${c.workflowName || c.workflowId || 'wf_default'}${namedOf(c).includes('guardrails') && c.guardrailsId ? ` · guardrails ${c.guardrailsId}` : ''}${branch}`];
+    `${where} · workflow ${c.workflowName || workflowIdOf(c)}${namedOf(c).includes('guardrails') && c.guardrailsId ? ` · guardrails ${c.guardrailsId}` : ''}${branch}`];
   // Plan 03 C9: a card with a plan names it after the second line; a text plan is quoted by its first sentence.
   const p = c.plan && typeof c.plan === 'object' ? c.plan : null;
   if (p) {

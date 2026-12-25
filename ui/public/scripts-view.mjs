@@ -24,6 +24,7 @@ import { iconSvgOf } from '../../src/shared/graph/script-icons.mjs';
 import { splitMessage } from './feedback.mjs';
 import { bareReason } from './action-errors.mjs';
 import { dialogOpen } from './modal-guard.mjs';
+import { pendingSaves } from './pending-saves.mjs';
 import {
   SCRIPT_TEMPLATES, SCRIPT_WIN32_TEMPLATE, SHELL_COMMAND_TEMPLATE, SCRIPT_EXAMPLES, RUNTIME_DEFAULTS, blankScriptMeta,
 } from '../../src/shared/graph/script-templates.mjs';
@@ -194,21 +195,26 @@ export function nextCopyKey(key, list) {
  * destroys it on leave; it owns the endpoint calls and exactly four delegated
  * listeners on `host`. `inferDelayMs` is the editor → interface debounce (S13).
  */
+const saves = pendingSaves();   // the page is built anew on every visit, and a save outlives it
+
 export function createScriptsController({
-  host, msgEl = null, api, navigate, confirm, highlight, renderMarkdown = async () => {}, modal = null,
+  host, msgEl = null, api: store, navigate, confirm, highlight, renderMarkdown = async () => {}, modal = null,
   ws = null, doc = globalThis.document, inferDelayMs = 150, notify = null,
 } = {}) {
   const win = doc.defaultView || globalThis;
+  // Its test cases are part of the script: a page opened while they are written is read after that.
+  const api = { ...store, writeCases: (key, cases) => saves.save(key, () => store.writeCases(key, cases)) };
   const st = {
     param: '', mode: 'list', step: 1, runtime: 'node', key: '', query: '',
     list: [], runtimes: null, caseState: new Map(), flash: null,
     data: null, savedMeta: null, root: null, isNew: false, baseline: '', stepDirty: false, srcMode: '', srcTab: 'default',
     rows: null, removed: new Set(), verdict: false, routing: false, advOpen: false, keyTouched: false, pickerInPlace: false,
-    bench: null, benchMounting: false, projects: [], inferTimer: null, saving: false, pendingCases: [],
+    bench: null, benchMounting: false, projects: [], inferTimer: null, saving: null, created: '', deleted: '', pendingCases: [],
   };
   // Request token: a route change, a frame poke and a write can all be in flight
   // at once, and the LAST one issued must win however the responses land.
   let seq = 0;
+  let gone = false;   // destroy() ran: the host belongs to the next page, and an answer still out paints and navigates nothing
   const say = (textValue, kind) => {
     // #555: a result is a toast; progress text (no kind) stays on the inline line.
     if (kind && textValue && notify) { notify({ tone: kind, ...splitMessage(textValue) }); textValue = ''; kind = ''; }
@@ -428,6 +434,7 @@ export function createScriptsController({
 
   function unmountBench() {
     if (st.bench) { st.bench.destroy(); st.bench = null; }
+    st.benchMounting = false;                             // one on its way was for this page, not for the next
     const slot = st.root && st.root.querySelector('.script-test-mount');
     if (slot) slot.replaceChildren();
   }
@@ -495,7 +502,9 @@ export function createScriptsController({
   }
 
   async function route(param = '') {
+    if (gone) return;
     const my = ++seq;
+    const before = parseScriptsParam(st.param);
     st.param = String(param || '');
     const parsed = parseScriptsParam(st.param);
     if (!st.flash) say('');
@@ -505,16 +514,16 @@ export function createScriptsController({
       st.runtimes = r.ok ? r.data : {};
     }
     // The same open script: a stray tab word in the hash never reloads over the draft.
-    if (parsed.mode === 'detail' && st.mode === 'detail' && st.key === parsed.key && st.root) return;
+    if (parsed.mode === 'detail' && st.mode === 'detail' && st.key === parsed.key && st.root && st.deleted !== st.key) return;
     if (parsed.mode === 'new') {
-      const fresh = st.mode !== 'new';
+      const fresh = st.mode !== 'new' || (Boolean(st.created) && before.mode === 'detail');   // back from the page of the script just made
       st.mode = 'new'; st.isNew = true; st.key = ''; st.pickerInPlace = false;
       if (fresh) {
         // From another page — the list, or a SAVED script's workspace (browser Back after a save lands
         // here): the old tree goes FIRST. Both arms below read the mounted tree through snapshot(),
         // which spreads st.data.meta — null from here on — and a saved script's tree is never the draft.
         disposeDetail();
-        st.data = null; st.savedMeta = null; st.keyTouched = false; st.stepDirty = false; st.runtime = 'node'; st.baseline = ''; st.pendingCases = [];
+        st.data = null; st.savedMeta = null; st.keyTouched = false; st.stepDirty = false; st.runtime = 'node'; st.baseline = ''; st.created = ''; st.pendingCases = [];
       }
       if (parsed.step === 1) {
         // Leaving step 2 for the picker: what is typed lives in the DOM, and paintRuntimeStep
@@ -536,10 +545,13 @@ export function createScriptsController({
       return;
     }
     if (parsed.mode === 'detail') {
-      st.mode = 'detail'; st.isNew = false; st.step = 2; st.pickerInPlace = false;
-      st.key = parsed.key; st.srcMode = ''; st.srcTab = 'default'; st.keyTouched = true; st.stepDirty = false;
-      const r = await api.read(st.key);
+      const r = await saves.read(parsed.key, () => (my === seq ? api.read(parsed.key) : null));
       if (my !== seq) return;
+      const typed = r.ok && st.isNew && st.created === parsed.key && isDirty() ? unsaved() : null;
+      // Only now: until the answer is here the page on screen is still the one before, and its Save, Delete and
+      // Duplicate act on what these fields name.
+      st.mode = 'detail'; st.isNew = false; st.created = ''; st.deleted = ''; st.step = 2; st.pickerInPlace = false;
+      st.key = parsed.key; st.srcMode = ''; st.srcTab = 'default'; st.keyTouched = true; st.stepDirty = false;
       if (!r.ok) {
         disposeDetail();
         host.replaceChildren();
@@ -551,13 +563,18 @@ export function createScriptsController({
       st.runtime = st.data.meta.runtime || 'node';
       initInterface();
       paintDetail({ rebase: true });
+      if (typed) {                                         // typed since the Save that made this script: still there, still unsaved
+        const { meta, source, sourceWin32 } = typed.data;
+        Object.assign(st, typed, { data: { ...st.data, source, sourceWin32, meta: { ...st.data.meta, ...meta, key: st.key, origin: st.data.meta.origin } } });
+        paintDetail();
+      }
       showFlash();
       return;
     }
-    st.mode = 'list';
-    disposeDetail();
     const l = await api.list();
     if (my !== seq) return;
+    st.mode = 'list';                                      // only now, as above: a script gone back to meanwhile keeps its page
+    disposeDetail();
     if (!l.ok) { st.list = []; fail(l); paintList(); return; }
     st.list = Array.isArray(l.data.scripts) ? l.data.scripts : [];
     paintList();
@@ -600,14 +617,18 @@ export function createScriptsController({
 
   // ── actions ───────────────────────────────────────────────────────────────
 
+  /** The page still shows, and this script on it, not another one opened since, or on its way. */
+  const showing = (key) => !gone && st.mode === 'detail' && st.key === key && parseScriptsParam(st.param).key === key;
+
   async function duplicate(key) {
+    const asked = showing(key);
     let list = st.list;
     if (st.mode !== 'list') { const l = await api.list(); list = l.ok && Array.isArray(l.data.scripts) ? l.data.scripts : []; }
     const r = await api.duplicate(key, nextCopyKey(key, list));
     if (!r.ok) { fail(r); return; }
     flash(`Duplicated as "${r.data.meta.key}".`, 'ok');
     if (st.mode === 'list') { await route(st.param); return; }
-    await leaveDetail(scriptRoute(r.data.meta.key));
+    if (asked && showing(key)) await leaveDetail(scriptRoute(r.data.meta.key));
   }
 
   async function remove(key) {
@@ -627,33 +648,46 @@ export function createScriptsController({
       return;
     }
     flash(`Deleted "${key}".`, 'ok');
-    if (st.mode === 'list') { await route(''); return; }
-    navigate(scriptRoute());
+    st.deleted = key;
+    if (st.mode === 'list') { await route(st.param); return; }
+    if (showing(key)) navigate(scriptRoute());
   }
 
   async function save() {
-    if (st.saving || !onWorkspace() || readOnlyNow()) return;
+    if (st.saving === st.root || !onWorkspace() || readOnlyNow()) return;
     if (!(nameOk() && keyOk())) { syncSave(); return; }
     const root = st.root;
     const draft = collectScriptDraft(root);
-    st.saving = true;
+    const target = !st.isNew ? st.key : st.created === draft.meta.key ? st.created : '';
+    const cases = st.isNew ? st.pendingCases || [] : null;   // null: a script that has its own page
+    const here = () => st.root === root;                     // false: another script came on the page while an answer was out
+    st.saving = root;
     let r;
-    try { r = st.isNew ? await api.create(draft) : await api.update(st.key, draft); } finally { st.saving = false; }
-    if (st.root !== root) return;
-    if (!r.ok) { fail(r); return; }
-    const key = (r.data.meta && r.data.meta.key) || draft.meta.key;
-    const warnings = Array.isArray(r.data.warnings) ? r.data.warnings : [];
-    if (st.isNew) {
-      st.baseline = JSON.stringify(draft);                 // the page is clean now: no leave-guard on the way to its own hash
-      flash(`Saved "${key}".`, 'ok');
-      if (Array.isArray(st.pendingCases) && st.pendingCases.length) {
-        const c = await api.writeCases(key, st.pendingCases);
-        if (!c.ok) flash(`Saved "${key}". Its test cases ${c.status === 0 ? 'may not be' : 'were not'} saved: ${bareReason((c.data && c.data.error) || `HTTP ${c.status}`)}.`, 'warn');
-        st.pendingCases = [];
-      }
-      navigate(scriptRoute(key));
+    try { r = await saves.save(target || draft.meta.key, () => (target ? api.update(target, draft) : api.create(draft))); } finally { if (st.saving === root) st.saving = null; }
+    const key = target || (r.ok && r.data.meta && r.data.meta.key) || draft.meta.key;
+    const notSaved = (a, was) => `${a.status === 0 ? 'may not be' : `${was} not`} saved: ${bareReason((a.data && a.data.error) || `HTTP ${a.status}`)}.`;
+    if (!r.ok) {
+      if (here()) fail(r); else flash(`"${key}" ${notSaved(r, 'was')}`, 'err');
       return;
     }
+    if (cases) {
+      if (here()) {
+        st.baseline = JSON.stringify(draft);                 // the page is clean now: no leave-guard on the way to its own hash
+        st.created = key;                                    // a Save pressed before its own page is read writes this script, not a second one
+      }
+      flash(`Saved "${key}".`, 'ok');
+      if (cases.length) {
+        const c = await api.writeCases(key, cases);
+        if (!c.ok) flash(`Saved "${key}". Its test cases ${notSaved(c, 'were')}`, 'warn');
+        if (here()) st.pendingCases = [];
+      }
+      if (!here()) return;
+      if (parseScriptsParam(st.param).mode === 'new') navigate(scriptRoute(key));
+      else if (target) await route(st.param);              // its page is on its way with the text before this Save: read it again
+      return;
+    }
+    if (!here()) { flash(`Saved "${key}".`, 'ok'); return; }
+    const warnings = Array.isArray(r.data.warnings) ? r.data.warnings : [];
     st.baseline = JSON.stringify(draft);
     st.savedMeta = { ...st.savedMeta, ...draft.meta };     // the sidecar on disk is what the page just sent (origin kept)
     st.removed = new Set();
@@ -678,6 +712,13 @@ export function createScriptsController({
     const draft = collectScriptDraft(st.root);
     const meta = { ...st.data.meta, ...draft.meta, command: joinCommand(val('meta:command'), val('meta:commandExtra')) };
     return { ...st.data, meta, source: val('script:source'), sourceWin32: val('script:sourceWin32') };
+  }
+
+  /** What the page of a new script holds, for the page that takes its place. */
+  function unsaved() {
+    syncRowsFromDom();
+    const { rows, removed, verdict, routing, srcMode, srcTab } = st;
+    return { data: onWorkspace() ? snapshot() : st.data, rows, removed, verdict, routing, srcMode, srcTab };
   }
 
   /** A mode / platform hop swaps ONLY the editor panel (S15): the bench under it — a run in
@@ -714,10 +755,11 @@ export function createScriptsController({
     if (!onWorkspace() || readOnlyNow()) return;
     const ex = SCRIPT_EXAMPLES[st.data.meta.runtime];
     if (!ex) return;
+    const root = st.root;
     if (isDirty()) {
       await new Promise((r) => setTimeout(r, 0));
       const okToGo = await confirm({ title: 'Load example', message: `Replace the program and the identity with “${ex.name}”?`, confirmLabel: 'Load', danger: false });
-      if (!okToGo || !onWorkspace()) return;
+      if (!okToGo || st.root !== root) return;               // another script opened meanwhile keeps its own program
     }
     const snap = snapshot();
     snap.meta = {
@@ -901,6 +943,7 @@ export function createScriptsController({
     onFrame(msg) { if (st.bench) st.bench.onFrame(msg); },
     isDirty,
     destroy() {
+      gone = true;
       seq += 1;
       disposeDetail();
       host.removeEventListener('click', onClick);

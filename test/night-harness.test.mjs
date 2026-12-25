@@ -403,8 +403,8 @@ test('the night spend cap ignores attended daytime spend and counts the unattend
   try {
     const { id: pid } = await seedPipeline(dir);
     const at = (iso) => Date.parse(iso);
-    recordCostDelta({ pipelineId: pid, amountUsd: 5, tsMs: at('2026-09-27T10:00:00Z') });   // attended morning spend
-    await setNightMode({ enabled: true, graceMinutes: 1, strategy: 'weights', window: '22:00-08:00', timeZone: 'UTC', spendCapUsd: 1 });
+    recordCostDelta({ pipelineId: pid, amountUsd: 5000, tsMs: at('2026-09-27T10:00:00Z') });   // attended morning spend
+    await setNightMode({ enabled: true, graceMinutes: 1, strategy: 'weights', window: '22:00-08:00', timeZone: 'UTC', spendCapUsd: 1000 });
     const clock = fakeClock(at('2026-09-27T15:00:00Z'));
     const orch = createOrchestrator({ projectDir: '/tmp/night-h20', nightClock: clock, nightMode: true });
     orch.state.status = 'running';
@@ -412,14 +412,14 @@ test('the night spend cap ignores attended daytime spend and counts the unattend
     await clock.tick(61_000);
     assert.deepEqual(await p1, { answers: [{ id: 'a', choice: 'x' }] }, 'a grace decision at 15:00 is not charged the morning');
 
-    recordCostDelta({ pipelineId: pid, amountUsd: 2, tsMs: clock.now() });                   // spent while unattended
+    recordCostDelta({ pipelineId: pid, amountUsd: 2000, tsMs: clock.now() });                // spent while unattended
     const p2 = orch._ask({ id: 'c20b', kind: 'clarify', questions: Q });
     const rejected = assert.rejects(p2, (e) => isPause(e));
     await clock.tick(61_000);
     await rejected;
     assert.equal(orch.pauseReason, 'night_guardrail');
-    assert.match(orch.pauseDetail, /spending while away reached \$1\.00/);
-    assert.ok(Math.abs(orch._nightSpentUsd({ window: '22:00-08:00', timeZone: 'UTC', graceMinutes: 1 }) - 2) < 1e-9, 'only the unattended $2 counts');
+    assert.match(orch.pauseDetail, /spending while away reached \$1,000\.00\. /);
+    assert.ok(Math.abs(orch._nightSpentUsd({ window: '22:00-08:00', timeZone: 'UTC', graceMinutes: 1 }) - 2000) < 1e-9, 'only the unattended $2,000 counts');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

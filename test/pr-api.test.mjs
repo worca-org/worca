@@ -318,6 +318,17 @@ test('GET /api/pr/remotes lists parsed remotes with upstream-preferred base defa
   assert.equal(j.remembered, null);
 });
 
+test('GET /api/pr/remotes never sends a remote\'s address, which can hold a password or a token', async () => {
+  const remotesV = 'origin\thttps://me:s3cret@github.com/me/repo.git (fetch)\norigin\thttps://ghp-t0ken@github.com/me/repo.git (push)\n'
+    + 'own\thttps://bot:s3cret@git.example.com/team/repo.git (fetch)\nown\thttps://bot:s3cret@git.example.com/team/repo.git (push)\n';
+  stubAzureRepo([], { remotesV });
+  const r = await getRemotes({ projectKey: betaKey, id: betaId });
+  assert.equal(r.status, 200);
+  const body = await r.text();
+  assert.doesNotMatch(body, /s3cret|t0ken|https:/);
+  assert.deepEqual(JSON.parse(body).remotes.map((x) => [x.name, x.slug, x.host]), [['origin', 'me/repo', 'github.com'], ['own', 'git.example.com/team/repo', 'git.example.com']]);
+});
+
 test('GET /api/pr/remotes -> 400 without id, 404 on a malformed key, 500 when git fails', async () => {
   stubForkRepo([]);
   assert.equal((await getRemotes({ projectKey: betaKey })).status, 400);

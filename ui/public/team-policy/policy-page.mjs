@@ -5,12 +5,13 @@ import { notify, withButton } from '../feedback.mjs';
 import { renderNeedsGit } from '../plugins-view.mjs';
 import { renderScopeOptions } from '../team-metrics-view.mjs';
 import {
-  docFromEditor, renderEffectiveTable, renderPolicyCatalogPanel, renderPolicyEditor, renderPolicyEmptyState, renderPolicyEnableDialogBody,
+  docFromEditor, editorDirty, renderEffectiveTable, renderPolicyCatalogPanel, renderPolicyEditor, renderPolicyEmptyState, renderPolicyEnableDialogBody,
   renderPolicyHeader, renderPolicyPluginsPanel, renderPolicyStats, renderPolicySyncChip, renderTeamCapsReadout, renderTeamChip,
   renderWsPolicyLine,
 } from '../team-policy-view.mjs';
 import { renderRouteResults } from '../team-metrics-surfaces.mjs';
 import { oneWrite } from '../page-util.mjs';
+import { pendingSaves } from '../pending-saves.mjs';
 
 const TP_EMPTY = () => ({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, homes: [], requirements: [], blockedPlugins: [], anyEnabled: false });
 const WS_POLICY_STATE_TEXT = {
@@ -211,6 +212,8 @@ export function createPolicyView({ host: el, deps }) {
       el.tpBody.replaceChildren(renderPolicyEmptyState({ doc: document }));
       return;
     }
+    await saves.settled(tpState.scopeId);
+    if (seq !== tpState.loadSeq) return;
     const { ok, status, data } = await jsonResult('GET', `/api/policy?scope=${encodeURIComponent(tpState.scopeId)}`);
     if (seq !== tpState.loadSeq) return;
     settle();
@@ -223,12 +226,15 @@ export function createPolicyView({ host: el, deps }) {
     tpState.data = data;
     renderTeamPolicyRead();
   }
+  function paintSyncChip(data) {
+    el.tpSync.hidden = false;
+    el.tpSync.replaceChildren(renderPolicySyncChip(data, { doc: document, now: Date.now(), busy: tpState.checking }));
+  }
   function renderTeamPolicyRead() {
     const data = tpState.data;
     if (!data || !el.tpBody) return;
     tpState.editing = false;
-    el.tpSync.hidden = false;
-    el.tpSync.replaceChildren(renderPolicySyncChip(data, { doc: document, now: Date.now(), busy: tpState.checking }));
+    paintSyncChip(data);
     const parts = [];
     const ver = (data.rows || []).find((r) => r.key === 'worca.minVersion' && r.team);
     if (ver && data.worcaVersion && !semverGte(data.worcaVersion, ver.team.value)) {
@@ -281,6 +287,7 @@ export function createPolicyView({ host: el, deps }) {
     const data = tpState.data;
     if (!data || !data.canPublish || !el.tpBody) return;
     tpState.editing = true;
+    await saves.settled(scopeOf(data));
     const registry = data.registry || [];
     const known = await knownForPolicyEditor();
     if (!tpState.editing || tpState.data !== data) return;   // the page moved on while the lists loaded
@@ -291,7 +298,7 @@ export function createPolicyView({ host: el, deps }) {
       try { await navigator.clipboard.writeText(json); msgEl.className = 'form-msg tp-msg ok'; msgEl.textContent = 'Copied. Paste it into .worca-policy/policy.json on a pull request against the worca-policy branch.'; }
       catch { const pre = editor.querySelector('.tp-json'); pre.hidden = false; pre.textContent = json; msgEl.className = 'form-msg tp-msg'; msgEl.textContent = 'Copy the JSON above into .worca-policy/policy.json on a pull request against the worca-policy branch.'; }
     });
-    editor.querySelector('.tp-publish').addEventListener('click', () => { void publishFromEditor(editor, registry); });
+    editor.querySelector('.tp-publish').addEventListener('click', () => { void publishFromEditor(editor, registry, data); });
     // The controls live on the header, next to Cancel editing: Publish beside it, the change count
     // and the JSON links under them. The editor's bar is dismantled — nothing floats over the form.
     const head = renderPolicyHeader(data, { doc: document, now: Date.now(), editing: true });
@@ -328,28 +335,42 @@ export function createPolicyView({ host: el, deps }) {
     out.workflows = (await listOf('/api/workflows', 'workflows')).map((w) => ({ id: w.id, name: w.name || w.id }));
     return out;
   }
-  async function publishFromEditor(editor, registry) {
+  const saves = pendingSaves();
+  const scopeOf = (data) => `${data.scope.kind}:${data.scope.id}`;
+  /** `data`: the policy the editor was opened on. Its scope is not the picker's: another one may be picked and still loading. */
+  async function publishFromEditor(editor, registry, data) {
     const doc = docFromEditor(editor, { registry });
+    const sent = JSON.stringify(doc);
     const msgEl = editor.querySelector('.tp-msg');
     const btn = el.tpBody.querySelector('.tp-publish');   // on the header, beside Cancel editing
     msgEl.className = 'form-msg tp-msg'; msgEl.textContent = '';
     const fail = (text) => { msgEl.className = 'form-msg tp-msg err'; msgEl.textContent = text; return { ok: false }; };
     // The header button carries the progress; a rejection stays verbatim at the top of the form.
-    const r = await withButton(btn, async () => {
+    // The check belongs to the save: an editor opened again meanwhile waits for both.
+    const r = await withButton(btn, () => saves.save(scopeOf(data), async () => {
       const { status: checked, data: v } = await jsonResult('POST', '/api/policy/validate', { doc });
       if (!checked) return fail(refusalText(0, null, 'GET'));   // a check stores nothing
       if (!v.ok) return fail((v.warnings || []).join('\n') || 'invalid policy document');
-      const { ok, status, data: j } = await jsonResult('PUT', '/api/policy', { scope: tpState.scopeId, doc });
+      const { ok, status, data: j } = await jsonResult('PUT', '/api/policy', { scope: scopeOf(data), doc });
       if (status === 409 && j.code === 'GIT_MISSING') { msgEl.replaceChildren(renderNeedsGit(document)); return { ok: false }; }   // a home off GitHub, no git here
       if (!ok) return fail([j.error, j.stderr && String(j.stderr).trim(), j.hint, ...(Array.isArray(j.warnings) ? j.warnings : [])].filter(Boolean).join(' · ') || refusalText(status, j));
+      // An editor opened from the same read starts from what was published; Cancel editing reads the page anew.
+      Object.assign(data, { policy: { ...data.policy, doc: j.doc || doc }, outdated: true });
       return { ok: true, j };
-    }, { busy: 'Publishing…', done: 'Published' });
+    }), { busy: 'Publishing…', done: 'Published' });
     if (r.skipped) return;
-    if (!r.ok) { if (r.error) fail(r.error); return; }
+    if (!r.ok) {
+      if (r.error) fail(r.error);
+      if (!editor.isConnected || tpSection.classList.contains('hidden')) notify({ tone: 'err', title: 'Policy not published', detail: msgEl.textContent });   // its form is out of sight: another scope or another page shows
+      return;
+    }
     tpCache.at = 0;
     notify(r.j.unchanged
       ? { tone: 'ok', title: 'Nothing to publish', detail: 'The branch already holds this document.' }
       : { tone: 'ok', title: 'Policy published', detail: `Commit ${String(r.j.sha || '').slice(0, 7)}` });
+    // Another editor is open by now, or this one holds what was typed since: a reload would drop it.
+    if (editor.isConnected ? JSON.stringify(docFromEditor(editor, { registry })) !== sent : tpState.editing) return;
+    editor.inert = true;   // the page on its way takes it along: nothing is typed into it any more
     await loadTeamPolicyView();
   }
   const tpSection = document.querySelector('section[data-view="team-policy"]');
@@ -383,7 +404,10 @@ export function createPolicyView({ host: el, deps }) {
     });
     if (tpSection) tpSection.addEventListener('click', async (e) => {
       if (e.target.closest && e.target.closest('.tp-edit')) {
-        if (tpState.editing) renderTeamPolicyRead(); else void renderTeamPolicyEdit();
+        if (el.tpBody.classList.contains('is-loading')) return;   // the page on its way would replace an editor opened now
+        if (!tpState.editing) void renderTeamPolicyEdit();
+        else if (tpState.data?.outdated) void loadTeamPolicyView();
+        else renderTeamPolicyRead();
         return;
       }
       const checkBtn = e.target.closest && e.target.closest('.tp-check-now');
@@ -398,6 +422,13 @@ export function createPolicyView({ host: el, deps }) {
         if (!asked.ok) checkFailed(refusalText(asked.status, asked.data, 'GET'));   // a check changes nothing: Retry is safe
         tpCache.at = 0;
         tpState.checking = false;
+        const [data, editor] = [tpState.data, el.tpBody.querySelector('.tp-editor')];
+        if (editor && editorDirty(editor, data.policy?.doc, { registry: data.registry || [] })) {
+          data.outdated = true;   // what is typed stays; Cancel editing reads the page anew
+          paintSyncChip(data);
+          return;
+        }
+        if (editor) editor.inert = true;   // as after Publish
         loadTeamPolicyView();
         return;
       }

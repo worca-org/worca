@@ -9,6 +9,7 @@ import { pairBlock, pairReasonText } from '../ui/public/workflows/criteria-rows.
 import { openFromRunDialog } from '../ui/public/workflows/test-dialogs.mjs';
 import { renderSideBySide } from '../ui/public/workflows/test-compare.mjs';
 import { renderExampleEditor } from '../ui/public/workflows/example-editor.mjs';
+import { discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
 
 const dom = () => { const d = new JSDOM('<!doctype html><body></body>'); return { doc: d.window.document, win: d.window }; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -263,9 +264,46 @@ test('P4-M7: the note\'s hint, loading, the chips, a chip added, and what is sen
   assert.ok(chips()[1].querySelector('svg'), 'the tick');
   blur(note);
   assert.equal(asked.length, 1, 'the same note is not asked again');
+  note.value = '';
+  pressEscape(win);
+  assert.ok(discardPrompt(doc), 'the picked criterion would be lost');
+  keepEditing(doc);
+  await tick();
   click(doc.querySelector('.wft-dlg-ok'));
   await tick();
   assert.deepEqual(sent.criteria, [{ text: 'Ranks the filters by how often they are used' }]);
+});
+
+test('Escape asks for a picked criterion also while Worca reads the note again, and after it could not', async () => {
+  const { doc, win } = dom();
+  let answer;
+  openFromRunDialog({ doc, win, past: past(), onSuggest: () => new Promise((r) => { answer = r; }), onSubmit: async () => ({ ok: true }) });
+  const note = doc.getElementById('wft-fr-note');
+  const box = doc.querySelector('.wft-sugg-box');
+  const asks = async (words) => {
+    assert.match(box.textContent, words);
+    note.value = '';
+    pressEscape(win);
+    assert.ok(discardPrompt(doc), String(words));
+    keepEditing(doc);
+    await tick();
+  };
+  note.value = LONG;
+  note.dispatchEvent(new win.Event('input', { bubbles: true }));
+  pressEscape(win);
+  assert.ok(discardPrompt(doc), 'a typed note alone asks too');
+  keepEditing(doc);
+  await tick();
+  blur(note);
+  answer({ suggestions: ['Uses numbers from usage.csv'] });
+  await tick();
+  click(box.querySelector('button.wft-sugg-chip'));
+  note.value = `${LONG} And the export limit.`;
+  blur(note);
+  await asks(/^Worca is reading your note/);
+  answer({ error: 'Worca could not get suggestions this time. Try again.' });
+  await tick();
+  await asks(/^Worca could not get suggestions/);
 });
 
 test('P4-M7 and board 58: none found, and a failure in the server\'s words; the next blur asks again', async () => {

@@ -63,6 +63,6 @@ export async function seedNodeModules({ projectDir, worktreeDir }) {
   let err = await attempt(process.platform === 'darwin' ? ['-c', '-R', src, dst] : ['-R', '--reflink=auto', src, dst]);
   // macOS off APFS refuses -c: a plain copy still beats every agent installing.
   if (err && process.platform === 'darwin') err = await attempt(['-R', src, dst]);
-  if (err) return { seeded: false, reason: `cp failed: ${redactHead(err?.message || err, 200)}` };
+  if (err) return { seeded: false, reason: `cp failed: ${redactHead(String(err?.stderr || '').trim() || err?.message || err, 200)}` };
   return { seeded: true, ms: Date.now() - t0 };
 }

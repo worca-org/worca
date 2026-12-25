@@ -52,7 +52,7 @@ function protectedBase(base, env = process.env) {
  *  modes 0640 / 0750 (exec bit kept), SKILL_LIMITS enforced again (a linked plugin is live). `.git` is never part of a
  *  skill, as in P1's inspect and catalog: never copied (its config can hold a credential), never counted. */
 function copySkillTree(src, dst) {
-  const root = realpathSync(src);
+  const root = realpathSync.native(src);   // as on the disk, like each entry below: a link's own text can be in other letter case
   if (!statSync(root).isDirectory()) throw new Error('not a folder');
   const totals = { files: 0, bytes: 0 };
   const open = new Set();
@@ -64,7 +64,7 @@ function copySkillTree(src, dst) {
       if (name === '.git') continue;
       const from = join(dir, name);
       let real;
-      try { real = realpathSync(from); } catch { throw new Error(`${relative(root, from)}: a broken link`); }
+      try { real = realpathSync.native(from); } catch { throw new Error(`${relative(root, from)}: a broken link`); }
       const rel = relative(root, real);
       if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error(`${relative(root, from)}: a link out of the skill folder`);
       const st = statSync(real);

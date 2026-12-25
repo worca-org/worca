@@ -21,7 +21,7 @@ import { actionError } from '../action-errors.mjs';
 import { sourceRefNote } from '../branch-sync.mjs';
 import { execEnvLabel } from '../exec-envs.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
-import { cardTarget, namedOf, runBodyFromCard, scheduleFieldsOf } from '../../../src/shared/run-card-body.mjs';
+import { cardTarget, namedOf, runBodyFromCard, scheduleFieldsOf, workflowIdOf } from '../../../src/shared/run-card-body.mjs';
 import { planInputOfCard } from '../../../src/shared/plan-input.mjs';
 import { proposalChips, shownChips } from '../../../src/shared/run-card-chips.mjs';
 import { scheduleShortText, workflowStepNames, splitBranchTail } from '../../../src/shared/run-card-words.mjs';
@@ -40,11 +40,11 @@ export const RUN_PROPOSAL_BUILDER = 'run-proposal';
 /** Several runs in a row (plan 05 C15): a real `card.type`, one of the chat's moment cards (chat/moments.mjs). */
 export const SEQUENCE_CARD_TYPE = 'run-sequence';
 
-/** The run controls (app.js chatRunControls) a started line's Stop calls (C18): handed over at registration, since the
+/** The run controls (run-controls.mjs chatRunControls) a started line's Stop calls (C18): handed over at registration, since the
  *  cards' ctx holds none. */
 let registeredControls = null;
 
-/** Register the four-line card under RUN_PROPOSAL_BUILDER, and the sequence card under its type. app.js calls this
+/** Register the four-line card under RUN_PROPOSAL_BUILDER, and the sequence card under its type. chat-page.mjs calls this
  *  beside registerChatRunLine, with the run controls the started line's Stop uses. */
 export function registerRunProposalCard({ controls = null } = {}) {
   registeredControls = controls && typeof controls === 'object' ? controls : null;
@@ -239,7 +239,7 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
   const threadId = typeof ctx.threadId === 'function' ? ctx.threadId() : undefined;
   const reqs = !card.source && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
   const target = cardTarget(card) || 'project';
-  const p = { target, workflowId: card.workflowId || 'wf_default' };
+  const p = { target, workflowId: workflowIdOf(card) };
   // Only a set the card named; otherwise the install's default of the moment (New run keeps its last pick without one).
   if (namedOf(card).includes('guardrails') && card.guardrailsId) p.guardrailsId = card.guardrailsId;
   else {

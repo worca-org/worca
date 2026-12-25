@@ -4,7 +4,11 @@ import { jsonFetch } from '../http.mjs';
 import { countdownText, limitNotice, resumeTicketOf } from '../limit-notice.mjs';
 import { announce, notify } from '../feedback.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
+import { dueTime } from '../../../src/shared/format.mjs';
+import { stopAfter } from '../../../src/shared/text.mjs';
+import { whenLabel } from '../runs-list.mjs';
 import { isPaused } from '../runs/step-model.mjs';
+import { timeEl } from './page-parts.mjs';
 
 /** Call BEFORE a repaint that rebuilds `host`'s notice buttons; call the returned function AFTER it. If a
  *  Resume at / Cancel button held keyboard focus and the rebuild dropped it to <body> (any repaint, not just
@@ -33,7 +37,7 @@ function repaintKeepingFocus(btn, hadFocus, repaint) {
 }
 
 export function createLimitPanel({ deps }) {
-  const { hhmm, timeEl, postResumeTicket, paintHdLive, repaintRunNeed } = deps;
+  const { postResumeTicket, paintHdLive, repaintRunNeed } = deps;
 
   /** The notice's state for a run or saved-run row: the resume ticket (once the schedules are loaded) and the reset time. */
   function limitModelOf(p) {
@@ -42,12 +46,13 @@ export function createLimitPanel({ deps }) {
       limitResetAt: p.limitResetAt, ticket });
   }
 
-  /** The Runs-list / glance note on a usage-limit pause: "resets 18:00" (B), "resumes 18:05" (C), else ''. */
+  /** The Runs-list / glance note on a usage-limit pause: "resets 18:00" (B; "resets Fri 18:00" on another day) while that is to
+   *  come, "resumes 18:05" (C), else ''. */
   function limitRowNote(x) {
     if (x.pauseReason !== 'usage_limit') return '';
     const model = limitModelOf({ pipelineId: x.pipelineId || x.id, pauseDetail: x.pauseDetail, limitEngine: x.limitEngine, limitResetAt: x.limitResetAt });
-    if (model.state === 'B') return model.timeAt ? `resets ${hhmm(model.timeAt)}` : '';
-    return model.state === 'C' ? `resumes ${hhmm(model.timeAt)}` : '';
+    if (model.state === 'B') return model.timeAt > Date.now() ? `resets ${dueTime(model.timeAt)}` : '';
+    return model.state === 'C' ? `resumes ${dueTime(model.timeAt)}` : '';
   }
 
   /** Paint the usage-limit notice for `p` = { pipelineId, pauseDetail, limitEngine, limitResetAt } into
@@ -70,7 +75,8 @@ export function createLimitPanel({ deps }) {
     copyEl.replaceChildren(model.lead);
     if (model.sentence) {
       const [before, after] = model.sentence.split('{t}');
-      copyEl.append(' ', before, timeEl(model.timeAt), after || '');
+      const time = timeEl(model.timeAt, model.timeAt > Date.now() ? dueTime : whenLabel);   // a reset or a missed resume that is over: with its date
+      copyEl.append(' ', before, time, (after || '').replace(/^\./, stopAfter(time.textContent)));
       if (model.countdownTo) {
         const cd = document.createElement('span');
         cd.className = 'limit-countdown';
@@ -78,15 +84,15 @@ export function createLimitPanel({ deps }) {
         cd.textContent = countdownText(model.countdownTo);
         copyEl.append(', ', cd);
       }
-      copyEl.append('.');
+      copyEl.append(stopAfter(copyEl.textContent));
     }
     if (model.repaintAt) copyEl.dataset.limitRepaint = String(model.repaintAt);
     if (model.action?.kind === 'schedule') {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-sm limit-resume';
-      btn.textContent = `Resume at ${hhmm(model.action.at)}`;
-      btn.setAttribute('aria-label', `Resume at ${hhmm(model.action.at)}, when the usage limit resets`);
+      btn.textContent = `Resume at ${dueTime(model.action.at)}`;
+      btn.setAttribute('aria-label', `Resume at ${dueTime(model.action.at)}, when the usage limit resets`);
       btn.addEventListener('click', () => scheduleLimitResume(p.pipelineId, model.action.at, btn, repaint));
       actionsEl.append(btn);
     } else if (model.action?.kind === 'cancel') {
@@ -111,7 +117,7 @@ export function createLimitPanel({ deps }) {
       return;
     }
     deps.schedulesView.noteTicket({ id: data.runId, runAt: data.scheduledFor, status: 'scheduled', resumePipelineId: pipelineId, scheduleId: null });
-    announce(`Resume scheduled for ${hhmm(at)}`);
+    announce(`Resume scheduled for ${dueTime(at)}`);
     repaintKeepingFocus(btn, hadFocus, repaint);
   }
 
@@ -172,7 +178,7 @@ export function createLimitPanel({ deps }) {
     item.disabled = false;
     if (at) {
       item.dataset.at = String(at);
-      item.querySelector('b').textContent = `Resume at ${hhmm(at)}`;
+      item.querySelector('b').textContent = `Resume at ${dueTime(at)}`;
     } else {
       delete item.dataset.at;
     }

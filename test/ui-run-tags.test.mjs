@@ -4,7 +4,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
-import { openDetail, deliverRows, settle, click, ok as okRes, fail, ROW, DETAIL, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
+import { openDetail, deliverRows, settle, ok as okRes, fail, ROW, DETAIL, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

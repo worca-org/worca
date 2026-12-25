@@ -11,7 +11,7 @@
 //
 // LEAF MODULE: node builtins and regular-file.mjs only (run-manifest.mjs loads it).
 
-import { closeSync, constants as fsc, lstatSync, mkdirSync, openSync, readdirSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
+import { closeSync, constants as fsc, lstatSync, mkdirSync, openSync, readdirSync, rmSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, readlink, rm, rmdir, stat, symlink, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -21,16 +21,28 @@ const FD_DIR = process.platform === 'linux' ? '/proc/self/fd' : null;   // as de
 const O_FOLDER = fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0) | (fsc.O_NOFOLLOW ?? 0);
 const idOf = (st) => `${st.dev}:${st.ino}`;
 export const notReal = (p) => Object.assign(new Error(`${p} is not a real folder`), { code: 'ENOTDIR' });
+/** Whether an open or an lstat failed because no real folder stands there: nothing, a file, a link. Any other error (too many
+ *  open files, no permission, a disk that errors) says nothing about the folder: what is in it is still there. */
+export const notThere = (err) => ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(err?.code);
+/** existsSync for a question whose "no" ends in a removal: a disk that errors is no "no". A path that no disk can have is. */
+export const mayBeThere = (p) => {
+  try { statSync(p); return true; } catch (err) { return !notThere(err) && err?.code !== 'ENAMETOOLONG' && !!err?.syscall; }
+};
+/** Why the folder `p` could not be opened, with the path a person reads: node's own message names the `/proc/self/fd` one.
+ *  `closed`: an agent took Worca's right to it away, so it is no use to try again. */
+const cannotOpen = (p, err) => Object.assign(new Error(`${p} cannot be opened (${err?.code || err?.message || err})`),
+  { code: err?.code, cause: err, closed: err?.code === 'EACCES' });
 
 /** The `dev:ino` of `<base>/<parts…>` when every folder below `base` down to it is a real folder (lstat: a link is no
- *  folder), else null (missing, a link, a file). `base` itself is trusted. */
-async function chainId(base, parts) {
+ *  folder), else null (missing, a link, a file). Throws when it cannot be told. `base` itself is trusted. It does not wait:
+ *  a removal asks it before each of many files, and acts on the answer at once. */
+function chainId(base, parts) {
   let cur = base;
   let st = null;
   try {
-    st = await stat(base);
-    for (const part of parts) { cur = join(cur, part); st = await lstat(cur); if (!st.isDirectory()) return null; }
-  } catch { return null; }
+    st = statSync(base);
+    for (const part of parts) { cur = join(cur, part); st = lstatSync(cur); if (!st.isDirectory()) return null; }
+  } catch (err) { if (notThere(err)) return null; throw cannotOpen(cur, err); }
   return st.isDirectory() ? idOf(st) : null;
 }
 
@@ -47,24 +59,29 @@ class Folder {
     const ref = this.at();
     return this.fh && (s === ref || s.startsWith(`${ref}/`)) ? join(this.path, s.slice(ref.length + 1)) : s;
   }
-  /** Whether `<base>/<parts…>` is still this folder, every folder down to it real. */
-  async same() { return (await chainId(this.base, this.parts)) === this.id; }
-  async assertSame() { if (!(await this.same())) throw notReal(this.path); }
+  /** Whether `<base>/<parts…>` is still this folder, every folder down to it real; false too when it cannot be told. It does
+   *  not wait (chainId). */
+  same() { try { return chainId(this.base, this.parts) === this.id; } catch { return false; } }
+  async assertSame() { if (chainId(this.base, this.parts) !== this.id) throw notReal(this.path); }
   /** The real folder `name` in this one (made where missing, one level, when `create`), or null: missing (no `create`),
-   *  a link, a file. Never through a link standing at `name`. */
+   *  a link, a file. Never through a link standing at `name`. Throws when it cannot be told: a folder that is there and
+   *  cannot be opened is never "nothing there". */
   async child(name, { create = false, mode } = {}) {
     const parts = [...this.parts, name];
     for (let tries = 0; tries < 2; tries++) {
       if (FD_DIR) {
         let fh;
         try { fh = await open(this.at(name), O_FOLDER); }
-        catch (err) { if (err?.code !== 'ENOENT' || !create || tries) return null; }
+        catch (err) {
+          if (!notThere(err)) throw cannotOpen(join(this.path, name), err);
+          if (err.code !== 'ENOENT' || !create || tries) return null;
+        }
         if (fh) {
           try { return new Folder(this.base, parts, idOf(await fh.stat()), fh); }
           catch (err) { await fh.close().catch(() => {}); throw err; }
         }
       } else {
-        const st = await lstat(this.at(name)).catch((err) => { if (err?.code === 'ENOENT') return null; throw err; });
+        const st = await lstat(this.at(name)).catch((err) => { if (notThere(err)) return null; throw cannotOpen(join(this.path, name), err); });
         if (st) return st.isDirectory() ? new Folder(this.base, parts, idOf(st), null) : null;   // its same() checks the chain
         if (!create || tries) return null;
         await this.assertSame();
@@ -83,18 +100,18 @@ class Folder {
 }
 
 /** The real folder `<base>/<parts…>`: every level below `base` a real folder, reached one level at a time (made where
- *  missing when `create`, with `mode`), else null. `base` itself is trusted. Close it when done. */
+ *  missing when `create`, with `mode`), else null: at one level nothing stands there, or a link or a file does. A level that
+ *  cannot be opened for another reason throws. `base` itself is trusted. Close it when done. */
 export async function openFolder(base, parts, { create = false, mode } = {}) {
+  const none = (err) => { if (notThere(err)) return null; throw cannotOpen(base, err); };
+  const fh = FD_DIR ? await open(base, fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0)).catch(none) : null;
+  if (FD_DIR && !fh) return null;
   let cur;
-  if (FD_DIR) {
-    let fh;
-    try { fh = await open(base, fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0)); } catch { return null; }
-    try { cur = new Folder(base, [], idOf(await fh.stat()), fh); } catch { await fh.close().catch(() => {}); return null; }
-  } else {
-    const st = await stat(base).catch(() => null);
+  try {
+    const st = fh ? await fh.stat() : await stat(base).catch(none);
     if (!st?.isDirectory()) return null;
-    cur = new Folder(base, [], idOf(st), null);
-  }
+    cur = new Folder(base, [], idOf(st), fh);
+  } finally { if (!cur) await fh?.close().catch(() => {}); }
   for (const part of parts) {
     const next = await cur.child(part, { create, mode }).finally(() => cur.close());
     if (!next) return null;
@@ -128,13 +145,13 @@ const TREE_MAX_ENTRIES = 200_000;
 /**
  * Copies `name` of the folder `from` to the folder `to`: a file's bytes, a folder's tree, a link as the link it is.
  * Never reads or writes through a link, never waits on a pipe. What cannot be kept (a pipe, a file no one may read, past
- * the limits) goes to `left` as a path below `from`, and the rest is still copied.
+ * the limits) goes to `left` as a path below `from`, and the rest is still copied. `errors` gets why.
  * @param {Folder} from
  * @param {Folder} to
  * @param {string} name
  * @param {string[]} left
  */
-export async function copyTreeEntry(from, to, name, left, { rel = name, depth = 0, budget = { left: TREE_MAX_ENTRIES } } = {}) {
+export async function copyTreeEntry(from, to, name, left, { rel = name, depth = 0, budget = { left: TREE_MAX_ENTRIES }, errors = [] } = {}) {
   let src = null; let dst = null;
   try {
     if (depth > TREE_MAX_DEPTH) throw notReal(rel);
@@ -150,9 +167,9 @@ export async function copyTreeEntry(from, to, name, left, { rel = name, depth = 
     if (!dst) throw notReal(rel);
     for (const n of (await readdir(src.at())).sort()) {
       if ((budget.left -= 1) < 0) { left.push(`${rel}/${n} and what comes after it`); break; }
-      await copyTreeEntry(src, dst, n, left, { rel: `${rel}/${n}`, depth: depth + 1, budget });
+      await copyTreeEntry(src, dst, n, left, { rel: `${rel}/${n}`, depth: depth + 1, budget, errors });
     }
-  } catch { left.push(rel); } finally { await src?.close(); await dst?.close(); }
+  } catch (err) { left.push(rel); errors.push(err); } finally { await src?.close(); await dst?.close(); }
   return undefined;
 }
 
@@ -193,11 +210,13 @@ export async function removeTreeEntry(folder, name, depth = 0, rounds = { left: 
   if (!sub) { if (await lstat(folder.at(name)).catch(gone)) throw notReal(join(folder.path, name)); return; }
   let failed = null;
   const drop = (e) => removeTreeEntry(sub, e.name, depth + 1, rounds).catch((err) => { failed ??= err; });
+  // The listing said that it is no folder, and unlink follows no link. What does not go at once goes the long way.
+  const dropFile = (e) => (sub.fh || sub.same() ? unlink(sub.at(e.name)).catch(() => drop(e)) : drop(e));
   try {
     for (;;) {
-      const all = await readdir(sub.at(), { withFileTypes: true });
+      const all = await readdir(sub.at(), { withFileTypes: true }).catch((err) => { throw cannotOpen(sub.path, err); });
       const files = all.filter((e) => !e.isDirectory());
-      for (let i = 0; i < files.length; i += 16) await Promise.all(files.slice(i, i + 16).map(drop));   // a checkout holds many
+      for (let i = 0; i < files.length; i += 16) await Promise.all(files.slice(i, i + 16).map(dropFile));   // a checkout holds many
       for (const e of all) if (e.isDirectory()) await drop(e);                                          // one handle a level
       if (failed) throw failed;
       await still();

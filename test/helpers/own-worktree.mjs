@@ -45,8 +45,9 @@ export function moveAway(dir) {
  * `assertKept(why)`: the branch still has the commit, git still lists the folder, and the folder works once it is back.
  * @param {string} repo
  * @param {string} branch  a new branch, or one that exists already
+ * @param {{before?:(dir:string)=>void}} [opts] `before`: what they did in it before it went out of reach
  */
-export function worktreeOutOfReach(repo, branch) {
+export function worktreeOutOfReach(repo, branch, { before = () => {} } = {}) {
   const dir = join(realpathSync(tmpDir('own-worktree-')), 'theirs');
   const exists = spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo }).status === 0;
   git(repo, 'worktree', 'add', '-q', ...(exists ? [dir, branch] : ['-b', branch, dir]));
@@ -54,6 +55,7 @@ export function worktreeOutOfReach(repo, branch) {
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'their own work');
   const tip = git(dir, 'rev-parse', 'HEAD');
+  before(dir);
   const putBack = moveAway(dir);
   assert.equal(existsSync(dir), false);
   return {

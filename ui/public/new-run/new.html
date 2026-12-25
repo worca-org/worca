@@ -115,7 +115,7 @@
                 </div>
 
                 <!-- Workflow picker (Default + saved) and the engine that runs it, on one row: the
-                     workflow takes 60%, the engine 40%. app.js populates the workflows from GET
+                     workflow takes 60%, the engine 40%. workflow-picker.mjs populates the workflows from GET
                      /api/workflows. Choosing a workflow is a run decision, so it stays here; tuning its
                      agents is not, and lives in Advanced. Own line ABOVE the task source: the workflow
                      frames what the run does, the source only says how the task arrives. -->
@@ -128,7 +128,7 @@
                       </select>
                     </div>
                     <small class="hint" id="needsRepoNote" hidden>Some steps expect a code repository.</small>
-                    <!-- The Plan source with a workflow that writes its own plan: its refusal (app.js#refreshPlanRefusal). -->
+                    <!-- The Plan source with a workflow that writes its own plan: its refusal (task-source.mjs). -->
                     <small class="hint err" id="planWorkflowNote" hidden></small>
                   </div>
 
@@ -181,7 +181,7 @@
                     <small class="hint" id="exec-env-local-note" data-min-level="advanced" hidden></small>
                   </div>
                   <!-- Session groups (Task 62): how each session of the chosen workflow runs on this engine, one line per
-                       session (app.js#paintSessionNotes). Advanced and up, beside the Engine dropdown it depends on. -->
+                       session (run-engine.mjs). Advanced and up, beside the Engine dropdown it depends on. -->
                   <div class="rs-session-notes" id="engine-session-notes" data-min-level="advanced" hidden></div>
                 </div>
 
@@ -229,14 +229,14 @@
                       <input id="mdFile" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden />
                     </div>
                   </div>
-                  <!-- Plan (docs/runs.md "Build from a plan"): app.js mounts new-run/plan-pane.mjs here. -->
+                  <!-- Plan (docs/runs.md "Build from a plan"): task-source.mjs mounts plan-pane.mjs here. -->
                   <div id="plan-pane" class="source-pane hidden"></div>
                   <div id="plugin-source-pane" class="source-pane hidden"></div>
-                  <!-- #687: a started run takes its task with it; this puts it back (app.js#clearTask). -->
+                  <!-- #687: a started run takes its task with it; this puts it back (task.mjs). -->
                   <p id="reuse-task" class="reuse-task" hidden><button type="button" class="link-btn link-btn-sm" id="reuse-task-btn">Reuse last task</button></p>
                 </div>
 
-                <!-- Config-load failure hint; app.js#setConfigError paints/clears it.
+                <!-- Config-load failure hint; step-config.mjs#setConfigError paints/clears it.
                      Lives in the main column: it reports that the model catalog and
                      saved agent config could not be read, and Advanced never opens
                      itself, so inside it the message would go unseen. -->
@@ -244,7 +244,7 @@
 
                 <!-- Extra files belong WITH the task: they are more of the same
                      input, just as files. Selected files render as removable
-                     pills below the picker (app.js#renderExtrasPills). -->
+                     pills below the picker (task-files.mjs). -->
                 <div class="field field-compact">
                   <label>Extra files <span class="opt">(optional)</span></label>
                   <div class="file">
@@ -326,7 +326,7 @@
                 <div id="pipeline-config">
 
                   <!-- Agents accordion: one collapsed row per node, showing its
-                       EFFECTIVE model/effort. app.js#renderAgentRows fills it. The
+                       EFFECTIVE model/effort. agent-rows.mjs#renderAgentRows fills it. The
                        header names the workflow these agents come from — the picker
                        is no longer beside them. -->
                   <div class="agents-cfg" id="agents-config">
@@ -377,7 +377,7 @@
                     <small class="hint" id="noMemoryHint">No memory notes load and the agents write none. Use it to compare a run with and without memory.</small>
 
                     <!-- Guardrails picker (built-ins + named sets; the selection IS the
-                         run's policy, applied uniformly to every member). app.js populates
+                         run's policy, applied uniformly to every member). guardrail-picker.mjs populates
                          from GET /api/guardrails. Applies to Project and Workspace targets
                          alike. Default Permissive = no restrictions (legacy behavior). -->
                     <div class="field">
@@ -413,7 +413,7 @@
                 </div>
                 <input id="mock" type="checkbox" hidden />
 
-                <!-- Settings the current mode hides but this run still uses (app.js#paintHiddenSettings). -->
+                <!-- Settings the current mode hides but this run still uses (agent-rows.mjs). -->
                 <div class="level-hidden-note" id="level-hidden-note" hidden>
                   <span id="level-hidden-text"></span>
                   <button type="button" class="link-btn" id="level-hidden-show" data-mode-set=""></button>

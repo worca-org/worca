@@ -17,26 +17,20 @@ import { createModelDialog, freshAddList } from './model-dialog.mjs';
 import { addEngineLocks, createAddModelFlow } from './add-model-flow.mjs';
 import { createJobsController } from './jobs-controller.mjs';
 import { createProvidersController } from './providers-controller.mjs';
+import { focusTwin } from './focus-twin.mjs';
 import { reportStatus } from '../page-util.mjs';
+import { markFound, wentOn } from '../shell/jump-to.mjs';
 
 // The Catalogue's controls a draw makes anew. A repaint nobody asked for (the engines answer, another tab's
 // settings-changed, a window focus) hands the keyboard back to the same control, and the search its caret.
 const CAT_FOCUS_CLASSES = ['mv-search', 'mdl-source', 'filter-chip', 'mdl-show-all', 'mdl-grp-toggle', 'mdl-grp-more', 'mdl-row',
   'mdl-fix', 'mv-hide-builtin', 'mdl-side-close', 'mdl-act', 'mdl-act-more', 'mdl-copy-id', 'mdl-use'];
-/** What tells a control from its look-alikes: its group's harness and its own data-* keys (dataset compares only). */
-const catFocusSig = (n) => JSON.stringify([n.closest('.mdl-grp[data-engine]')?.dataset.engine || '', n.dataset.id || '',
-  n.dataset.filter || '', n.dataset.engine || '', n.dataset.row || '', n.dataset.act || '']);
-function catFocusTwins(host, cls, sig) {
-  return [...host.querySelectorAll('button, input, select')].filter((n) => n.classList.contains(cls) && catFocusSig(n) === sig);
-}
-function restoreCatalogueFocus(f) {
-  if (!f) return;
-  const twins = catFocusTwins(f.host, f.cls, f.sig);
-  const next = twins[Math.min(Math.max(f.nth, 0), twins.length - 1)];
-  if (!next || document.activeElement === next) return;
-  try { next.focus({ preventScroll: true }); } catch { /* jsdom */ }
-  if (f.caret) { try { next.setSelectionRange(f.caret[0], f.caret[1]); } catch { /* search inputs vary */ } }
-}
+/** What tells a control from its look-alikes: its class, its group's harness and its own data-* keys (dataset compares only). */
+const catFocusKey = (n) => {
+  const cls = CAT_FOCUS_CLASSES.find((c) => n.classList.contains(c));
+  return cls ? JSON.stringify([cls, n.closest('.mdl-grp[data-engine]')?.dataset.engine || '', n.dataset.id || '',
+    n.dataset.filter || '', n.dataset.engine || '', n.dataset.row || '', n.dataset.act || '']) : '';
+};
 
 /** Test reads "Testing…" with the spinner while it runs, then "Works" for BUTTON_DONE_MS, the look withButton
  *  paints (action-feedback.css keys on data-fb-state). Painted from `mvState.tests`, so a panel drawn anew mid-test
@@ -91,7 +85,7 @@ function providerRevealTarget(row) {
 
 export function createModelsView({ host: el, deps }) {
   const {
-    showView, JOBS_PART_OF, currentView, state, parseHash, views, returnAfterAdd, openSetup, testModelRow, markFound,
+    showView, JOBS_PART_OF, currentView, state, parseHash, views, returnAfterAdd, openSetup, testModelRow,
     confirmModal, refreshFreeDaily, testFlow, readyEngines, selectedProjectPath, loadConfig, loadRunDefaults,
     pageEscapeYields, hideInfoTip, loadSettings,
   } = deps;
@@ -139,7 +133,7 @@ export function createModelsView({ host: el, deps }) {
     host: el,
     deps: {
       syncRunEngine: (...a) => syncRunEngine(...a), addEngineLocks: (...a) => addEngineLocks(...a), currentModelsTab: (...a) => currentModelsTab(...a),
-      markFound: (...a) => markFound(...a), testModelRow: (...a) => testModelRow(...a), setDefaultRunEngine: (...a) => setDefaultRunEngine(...a),
+      testModelRow: (...a) => testModelRow(...a), setDefaultRunEngine: (...a) => setDefaultRunEngine(...a),
       get mvState() { return mvState; }, get JOBS_PART_OF() { return JOBS_PART_OF; },
     },
   });
@@ -249,19 +243,10 @@ export function createModelsView({ host: el, deps }) {
 
   /** readyEngines' waiter: one function, so the waiters' Set holds it once however often the list draws meanwhile. */
   function repaintCatalogue() { renderModelsViewBody(); }
-  /** The focused Catalogue control as { host, cls, sig, nth, caret }, or null when the focus is elsewhere. */
-  function catalogueFocus() {
-    const a = document.activeElement;
-    const host = !a || !a.classList ? null : el.modelsList?.contains(a) ? el.modelsList : el.modelPanelHost?.contains(a) ? el.modelPanelHost : null;
-    const cls = host && CAT_FOCUS_CLASSES.find((c) => a.classList.contains(c));
-    if (!cls) return null;
-    const sig = catFocusSig(a);
-    return { host, cls, sig, nth: catFocusTwins(host, cls, sig).indexOf(a), caret: cls === 'mv-search' ? [a.selectionStart, a.selectionEnd] : null };
-  }
 
   function renderModelsViewBody() {
     if (!el.modelsList) return;
-    const focus = catalogueFocus();
+    const refocus = [el.modelsList, el.modelPanelHost].map((host) => focusTwin(host, catFocusKey));
     const data = catalogueData();
     const vm = buildCatalogue(data, mvState.cat);
     // The tab's pill counts the listed models once the catalogue loaded; nothing before.
@@ -271,7 +256,7 @@ export function createModelsView({ host: el, deps }) {
     const { query, filter, source } = mvState.cat;
     el.modelsList.replaceChildren(renderCatalogue(vm, { doc: document, query, filter, source }));
     paintModelPanel(data);
-    restoreCatalogueFocus(focus);
+    for (const give of refocus) give();
     paintModelsTabs(modelsTabsNav, { active: modelsTabShown || 'catalogue', count: mvState.count });
   }
 
@@ -638,10 +623,10 @@ export function createModelsView({ host: el, deps }) {
   }
   // Show one Models tab: its panel, its lit tab, the head actions that belong to it; then the place `rest` names on it
   // (a catalogue row, a Jobs block, a provider row). The Catalogue and Providers draw from what is loaded; a Jobs show
-  // reads that tab (settings, /api/config and the readiness preflight), then reveals its block.
+  // reads that tab (settings, /api/config and the readiness preflight), then reveals its block. True: the row is revealed.
   function showModelsTab(tab, rest) {
     const section = views.find((v) => v.dataset.view === 'models');
-    if (!section) return;
+    if (!section) return false;
     for (const panel of section.querySelectorAll('.mdl-panel[data-tab]')) panel.hidden = panel.dataset.tab !== tab;
     paintModelsTabs(modelsTabsNav, { active: tab, count: mvState.count ?? null });
     for (const n of section.querySelectorAll('[data-tab-only]')) n.hidden = n.dataset.tabOnly !== tab;
@@ -652,20 +637,21 @@ export function createModelsView({ host: el, deps }) {
     if (tab !== 'catalogue' && (mvState.cat.open || el.modelPanelHost?.childElementCount)) closeModelPanel();
     if (tab === 'catalogue') {
       const id = modelParamId(rest);
-      if (!id) return;
       // A hop to a row inside the open page draws from the loaded catalogue (the narrowing that could hide it cleared).
-      openModelFromAddress(id, rest);
+      return !!id && openModelFromAddress(id, rest);
     } else if (tab === 'jobs') {
       // '<part>/<harness>' names the harness that owns what a link means (Settings' Run naming is Claude's helper job, its
       // Memory defragment the run engine's): show it first, as "Used by" does, else the default harness's card opens.
       const [part, owner = ''] = rest.split('/');
       if (MODEL_ENGINE_NAMES.includes(owner)) mvState.jobs.engine = owner;
-      // The block only while the address still names it: the read can land after the user moved on.
-      void loadJobs().then(() => { if (rest && currentModelsTab() === 'jobs' && parseModelsParam(parseHash()[1]).rest === rest) revealJobsPart(part); });
+      // The block only while the address still names it and nobody works elsewhere: the read can land after the user moved on.
+      const away = wentOn(document);
+      void loadJobs().then(() => { if (!away() && rest && currentModelsTab() === 'jobs' && parseModelsParam(parseHash()[1]).rest === rest) revealJobsPart(part); });
     } else if (tab === 'providers') {
       paintProvidersTab();
-      revealProviderRow(rest);
+      return revealProviderRow(rest);
     }
+    return false;
   }
   /** The page is on screen (or asked for again): the tab of the address, and on an entry a fresh read. */
   function showModelsPage(param, prevView) {
@@ -684,8 +670,12 @@ export function createModelsView({ host: el, deps }) {
         el.modelPanelHost?.replaceChildren();
       }
     }
-    showModelsTab(tab, rest);
+    const revealed = showModelsTab(tab, rest);
     if (entry) {
+      const modelId = tab === 'catalogue' ? modelParamId(rest) : '';
+      const harness = modelId && harnessOf(modelId);
+      const foldAtLink = mvState.cat.fold;
+      const away = wentOn(document);
       // The reveals below use the tab and rest of THIS route; revealModelCard and revealProviderRow check the live
       // address themselves, so a load that lands after the user moved on flashes nothing. A Jobs block's reveal
       // follows the tab's own read (showModelsTab).
@@ -694,13 +684,25 @@ export function createModelsView({ host: el, deps }) {
       // paints and reveals instead.
       const entrySeq = ++modelsEntrySeq;
       void loadModelsView().then(() => {
+        const elsewhere = away();
         if (entrySeq !== modelsEntrySeq) return;
         paintProvidersTab();
+        // A row that was there before the read is held through it (markFound); a second reveal would take the page back from
+        // a person who went on from there. Only a model that the read brought to another harness has its row elsewhere now,
+        // and only a Catalogue still as the link left it follows it there: nothing narrowed or folded, no other model open,
+        // and no focus on another control (the linked row had it, and was drawn away).
+        const { open, query, filter, source, fold } = mvState.cat;
+        const asLinked = open === modelId && !query && filter === 'all' && source === 'any' && fold === foldAtLink
+          && document.activeElement === document.body;
+        if (revealed && !(asLinked && harnessOf(modelId) !== harness)) return;
         // A reload or a search pick from another page on '#models/model/<id>' opens the panel once the catalogue is here
-        // (only while the address still names it).
-        const modelId = tab === 'catalogue' ? modelParamId(rest) : '';
-        if (modelId && currentModelsTab() === 'catalogue' && parseHash()[1] === rest) openModelFromAddress(modelId, rest);
-        if (tab === 'providers') revealProviderRow(rest);
+        // (only while the address still names it). A person who works elsewhere by now keeps the page, their focus and
+        // what they narrowed: the model opens beside it, unless they opened another one.
+        if (modelId && currentModelsTab() === 'catalogue' && parseHash()[1] === rest) {
+          if (!elsewhere) openModelFromAddress(modelId, rest);
+          else if (!mvState.cat.open) { mvState.cat.open = modelId; renderModelsViewBody(); }
+        }
+        if (tab === 'providers' && !elsewhere) revealProviderRow(rest);
       });
     }
   }
@@ -712,35 +714,41 @@ export function createModelsView({ host: el, deps }) {
     mvState.cat.source = 'any';
     mvState.justImported = null;
   }
+  /** The first harness group that holds the model, however the list is narrowed; undefined when none does. Built-ins carry no
+   *  `engine`, so it comes from the view model, not the model. */
+  function harnessOf(id) {
+    const lc = id.toLowerCase();
+    return buildCatalogue({ ...catalogueData(), justImported: null }, {}).groups
+      .find((g) => g.subs.some((s) => s.rows.some((r) => String(r.id).toLowerCase() === lc)))?.engine;
+  }
   // '#models/model/<id>' (a built-in too): every narrowing cleared, the first harness group holding the id unfolded, its
-  // side panel open; then the row is scrolled to, focused and highlighted. Built-ins carry no `engine`, so the group
-  // comes from the view model, not the model.
+  // side panel open; then the row is scrolled to, focused and highlighted.
   function openModelFromAddress(id, param) {
     showAllModels();
-    const lc = id.toLowerCase();
-    const g = buildCatalogue(catalogueData(), mvState.cat).groups
-      .find((x) => x.subs.some((s) => s.rows.some((r) => String(r.id).toLowerCase() === lc)));
-    if (g) mvState.cat.fold = { ...mvState.cat.fold, [g.engine]: false };
+    const harness = harnessOf(id);
+    if (harness) mvState.cat.fold = { ...mvState.cat.fold, [harness]: false };
     mvState.cat.open = id;
     if (mvState.data) renderModelsViewBody();
-    revealModelCard(id, param);
+    return revealModelCard(id, param);
   }
   // Still on that address once the catalogue painted: scroll to the row, focus it (the row is the button), highlight it.
+  // True: the row is there.
   function revealModelCard(id, param) {
-    if (currentView() !== 'models' || parseHash()[1] !== param || !el.modelsList) return;
-    const row = modelRowEl(id);
-    if (row) markFound(row, row);
+    if (currentView() !== 'models' || parseHash()[1] !== param || !el.modelsList || !modelRowEl(id)) return false;
+    markFound(() => modelRowEl(id), { field: (r) => r });
+    return true;
   }
   // '#models/providers/<copilot|openrouter|openai|anthropic|speech|images|sound>': the provider's row unfolded (never
   // folded) and highlighted, with its sign-in or key field focused, else its first field, else its first button. Only
-  // while the address still names that row: a stale reveal unfolds and marks nothing.
+  // while the address still names that row: a stale reveal unfolds and marks nothing. True: the row is there.
   function revealProviderRow(param) {
-    if (!param || currentModelsTab() !== 'providers' || parseModelsParam(parseHash()[1]).rest !== param || !el.providersList) return;
-    const row = [...el.providersList.querySelectorAll('.mv-pv-row[data-provider]')].find((n) => n.dataset.provider === param);
-    if (!row) return;
+    if (!param || currentModelsTab() !== 'providers' || parseModelsParam(parseHash()[1]).rest !== param || !el.providersList) return false;
+    const row = () => [...el.providersList.querySelectorAll('.mv-pv-row[data-provider]')].find((n) => n.dataset.provider === param);
+    if (!row()) return false;
     mvState.pvOpen[param] = true;
     toggleProviderRow(el.providersList, param, true);
-    markFound(row.closest('.mv-pv-card') || row, providerRevealTarget(row));
+    markFound(() => row()?.closest('.mv-pv-card') || row(), { field: () => providerRevealTarget(row()) });
+    return true;
   }
 
   /** The listeners of the page, put on once by app.js. */

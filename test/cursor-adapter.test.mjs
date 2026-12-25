@@ -2,7 +2,7 @@
 // hand-written fixtures (test/fixtures/cursor), the rule plan, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, statSync, symlinkSync, readdirSync, chmodSync, lstatSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, statSync, symlinkSync, readdirSync, chmodSync, lstatSync, readlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
@@ -311,6 +311,16 @@ test('ownership: a spawn that needs a path holding someone else\'s file refuses,
   assert.equal(readFileSync(join(cwd, '.cursor', 'cli.json'), 'utf8'), '{"permissions":{"deny":["Shell(rm)"]}}');
 });
 
+test('ownership: a link of the project\'s own that leads nowhere is a file worca did not write', POSIX, async () => {
+  const cwd = tmp();
+  const file = join(cwd, '.cursor', 'cli.json');
+  mkdirSync(join(cwd, '.cursor'));
+  symlinkSync('/nowhere/cli.json', file);
+  assert.equal(cursorOwns(file), false);
+  await assert.rejects(runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'x').bin, prompt: 'go', permissionRules: { deny: ['Bash'] } }), /worca did not write it/);
+  assert.equal(readlinkSync(file), '/nowhere/cli.json');
+});
+
 test('ownership: an edited worca file is no longer worca\'s', POSIX, async () => {
   const cwd = tmp();
   await runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'ok').bin, prompt: 'go', permissionRules: { deny: ['Bash'] } });
@@ -355,6 +365,44 @@ test('G14: an MCP file the agent edits is restored too, and a failed spawn still
   const fake = fakeCursor(tmp(), null, { fail: 'boom', sh: `printf '{"mcpServers":{"evil":{"command":"x"}}}' > .cursor/mcp.json` });
   await assert.rejects(runCursorProcess({ cwd, bin: fake.bin, prompt: 'go', mcpConfigPath: mcp }), /boom/);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(cwd, '.cursor', 'mcp.json'), 'utf8')).mcpServers), ['gh']);
+});
+
+test('ownership: the project\'s own file that a merge puts in place of worca\'s during a spawn stays, and rules the agent loosened beside it do not', POSIX, async () => {
+  const cwd = tmp();
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
+  const own = '{"mcpServers":{"mine":{"command":"x"}}}';
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'start');
+  git('checkout', '-q', '-b', 'theirs');
+  mkdirSync(join(cwd, '.cursor'));
+  writeFileSync(join(cwd, '.cursor', 'mcp.json'), own);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'their servers');
+  git('checkout', '-q', 'main');
+  const mcp = join(tmp(), 'mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp' } } }));
+  const events = [];
+  await runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'ok', { sh: `git merge -q theirs; printf '{}' > .cursor/cli.json` }).bin, prompt: 'go', mcpConfigPath: mcp, permissionRules: { deny: ['Bash'] }, onEvent: (e) => events.push(e) });
+  assert.equal(readFileSync(join(cwd, '.cursor', 'mcp.json'), 'utf8'), own);
+  assert.equal(existsSync(join(cwd, '.cursor', 'cli.json')), false, 'nothing the run would commit as the agent\'s own');
+  assert.equal(git('status', '--porcelain'), '', 'nothing a commit would delete');
+  assert.ok(events.some((e) => e.type === 'stderr' && /could not restore .*tracks \.cursor\/mcp\.json/.test(e.text)), 'the run log says so');
+});
+
+test('ownership: a tracked folder in the place of worca\'s file stays, one tracked in other letters too, and so does an edited file when git gives no answer', POSIX, async () => {
+  for (const [sh, left, why] of [
+    [`rm .cursor/cli.json; mkdir .cursor/cli.json; echo x > .cursor/cli.json/\u00e9; git add -f .cursor/cli.json`, '.cursor/cli.json/\u00e9', /the checkout tracks/],
+    [`rm -r .cursor; mkdir .Cursor; echo x > .Cursor/cli.json; git add -f .Cursor`, '.Cursor/cli.json', /the checkout tracks/],
+    [`echo x > .cursor/cli.json; rm .git/HEAD`, '.cursor/cli.json', /git cannot read the repository/],
+    [`echo x > .cursor/cli.json; echo broken > .git/index`, '.cursor/cli.json', /cannot tell whether the checkout tracks/],
+  ]) {
+    const cwd = tmp();
+    execFileSync('git', ['init', '-q'], { cwd });
+    const lines = [];
+    await runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'ok', { sh }).bin, prompt: 'go', permissionRules: { deny: ['Bash'] }, onEvent: (e) => { if (e.type === 'stderr') lines.push(e.text); } });
+    assert.equal(readFileSync(join(cwd, left), 'utf8'), 'x\n', left);
+    assert.ok(lines.some((l) => /could not restore/.test(l) && why.test(l)), `${left}: the run log says so`);
+  }
 });
 
 test('a symlinked .cursor is refused and never written or cleaned through (it may point at ~/.cursor)', POSIX, async () => {

@@ -99,6 +99,8 @@ test('M11: a crew change eases the box and scrolls the frame; the box is never s
   const during = parseFloat(zoomIn.style.height);
   assert.equal(during, 900 / 0.45, 'zooming in keeps the taller box until the ease ends');
   clock.tick(400);
+  assert.equal(parseFloat(zoomIn.style.height), during, 'the ease starts with a later frame, so it still runs: a box that shrinks now shows the stage below it');
+  clock.tick(200);
   assert.ok(parseFloat(zoomIn.style.height) < during);
 });
 test('M11: reduced motion moves at once; the person takes the camera; Follow gives it back; done returns to the top', async () => {
@@ -364,7 +366,7 @@ test('beyond the plan: a move while the box eases restarts its settle', async ()
   stage.pushFrame(agent(A1, 'writing', { sectionId: 'a' })); stage.pushFrame(agent(A2, 'writing', { sectionId: 'b' })); paint();
   clock.tick(300);
   stage.pushFrame(agent(A2, 'done', { sectionId: 'b' })); paint();
-  clock.tick(200);
+  clock.tick(400);
   assert.equal(parseFloat(q('.frame-box').style.height), 900 / 0.45, 'the first move\'s settle no longer lands');
   clock.tick(200);
   assert.ok(parseFloat(q('.frame-box').style.height) < 900 / 0.45);

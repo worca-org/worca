@@ -4,10 +4,12 @@
 // input again and only then mints the card. events.mjs hands the tool's result to the turn under the row's `hook`, and
 // turn.mjs builds the card from the row: a new kind takes no copy of that path.
 //
-// What a new kind brings itself, beside its row and its name in PATCHABLE_CARD_TYPES and chat-card-types.mjs: the tool
-// (tools.mjs, tool-deps.mjs, and run-events.mjs for a turn a run's end starts), its validator (turn.mjs's deps), what Apply does
-// (CARD_STEPS in ui/routes/chat/thread-cards.mjs), the words of its event (cardEventTexts in ui/server/ask-events.mjs) and its body
-// on the page (ui/public/chat/change-cards.mjs). Tests go over this table and fail for a kind that lacks one of them.
+// A new kind is its name (PROPOSAL_CARD_TYPES in src/shared/chat-card-types.mjs), its row here, and one row on each side:
+//   the server  ui/server/card-kinds.mjs: whether a chat app may answer it, the words the chat reads then, and what Apply does
+//   the page    ui/public/chat/change-cards.mjs: its words, its rows and its buttons
+// Everything that lists the kinds reads the name or a row. Tests go over this table and fail for a kind that lacks one of them.
+// Beside the rows it brings what it is made of: its tool (tools.mjs, tool-deps.mjs, the line the chat shows while it runs in
+// events.mjs labelForTool, and run-events.mjs for a turn a run's end starts) and its validator (turn.mjs's deps).
 //
 //   type         the card's type
 //   tools        the chat tools (without their server prefix) that propose it; with more than one, the hook gets the name
@@ -18,7 +20,9 @@
 //
 // The proxy has two rows: the settings and the switch that turns the feature on are checked by two validators.
 //
-// Zero imports: the browser-facing reducer and the store read this file, and neither may load a validator.
+// Nothing but the names is imported: the browser-facing reducer and the store read this file, and neither may load a
+// validator. That is why the words and the steps, which stand on the kinds' own modules, are a table of the server's.
+import { PROPOSAL_CARD_TYPES } from '../../shared/chat-card-types.mjs';
 
 const kind = (type, tools, hook, label, validateKey) => Object.freeze({ type, tools: Object.freeze(tools), hook, label, validateKey });
 
@@ -41,12 +45,12 @@ export const PROPOSAL_KINDS = Object.freeze([
 ]);
 
 /** The card types whose stored `card` a later patch may add to (store.mjs updateCardBlock): an outcome, an answer, a
- *  saved id. A list of its own, not the types the header names (src/shared/chat-card-types.mjs): `ship`, `route` and
- *  `req-change` are never patched, while `workflow`, `command`, `question` and `design-gate` are. A run card is not here,
- *  because its `card` never changes; a `progress` card takes a patch only when it follows a pull request fix run, which
- *  the store checks. */
+ *  saved id. Every settings card, and the others one by one: a list of its own, not the types the header names
+ *  (CARD_TYPES), as `ship`, `route` and `req-change` are never patched, while `workflow`, `command`, `question` and
+ *  `design-gate` are. A run card is not here, because its `card` never changes; a `progress` card takes a patch only when
+ *  it follows a pull request fix run, which the store checks. */
 export const PATCHABLE_CARD_TYPES = new Set([
-  'metrics', 'policy', 'away', 'schedule', 'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'proxy', 'environment', 'script-approval',
+  ...PROPOSAL_CARD_TYPES,
   'receipt', 'run-stop', 'pull-request', 'changes', 'sequence-stop', 'scope-switch', 'command', 'question', 'run-question',
   'workflow', 'canvas-edit', 'workflow-build', 'agent-draft', 'script-draft',
   'design-round', 'design-questions', 'design-sound', 'design-gate',

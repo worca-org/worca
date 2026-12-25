@@ -22,7 +22,7 @@ before(async () => {
   for (const [k, v] of Object.entries(env)) { prevEnv[k] = process.env[k]; process.env[k] = v; }
   server = await import('../ui/server.mjs');
   settings = await import('../src/core/settings.mjs');
-  ({ applySettingsPatch } = server);
+  ({ _testing: { ctx: { applySettingsPatch } } } = server);
 });
 
 after(() => {
@@ -110,8 +110,8 @@ const ALL = Object.entries(ROWS);
 async function framesOf(fn) {
   const types = [];
   const sock = { OPEN: 1, readyState: 1, send: (d) => types.push(JSON.parse(String(d)).type) };
-  server.sockets.add(sock);
-  try { await fn(); } finally { server.sockets.delete(sock); }
+  server._testing.ctx.sockets.add(sock);
+  try { await fn(); } finally { server._testing.ctx.sockets.delete(sock); }
   return types.filter((t) => t === 'settings-changed' || t === 'budget-changed');
 }
 /** The refusal of a save, as `{ field, message }`. A save that lands fails the row. */
@@ -226,7 +226,7 @@ test('a body naming no known key clears the Worca folder; a known or retired key
 
 test('a live run hears of an Away change once, after the save is complete', async (t) => {
   const heard = [];
-  server.runs.set('settings-table-run', { orch: { nightConfigChanged: () => heard.push(stored()) } });
+  server._testing.ctx.runs.set('settings-table-run', { orch: { nightConfigChanged: () => heard.push(stored()) } });
   try {
     await applySettingsPatch({ theme: 'dark' });
     assert.deepEqual(heard, []);
@@ -237,18 +237,18 @@ test('a live run hears of an Away change once, after the save is complete', asyn
     await applySettingsPatch({ nightModeToggle: 'off' });
     assert.equal(heard.length, 3);
     // A later write of the save fails: the Away change is on disk, so the run hears of it.
-    t.mock.method(server.SETTINGS_PATCH_ROWS.find((r) => r.key === 'enforceTags'), 'set', async () => { throw new Error('the disk is full'); });
+    t.mock.method(server._testing.ctx.SETTINGS_PATCH_ROWS.find((r) => r.key === 'enforceTags'), 'set', async () => { throw new Error('the disk is full'); });
     await assert.rejects(applySettingsPatch({ nightMode: { maxDecisions: 5 }, enforceTags: false, actions: { editor: 'e' } }), /the disk is full/);
     assert.equal(heard.length, 4);
     assert.equal(heard[3].nightMode.maxDecisions, 5);
     // One run that fails on it neither stops the others from hearing it nor fails the save.
-    const others = new Map(server.runs);
-    server.runs.clear();
-    server.runs.set('settings-table-broken', { orch: { nightConfigChanged: () => { throw new Error('this run is ending'); } } });
-    for (const [id, run] of others) server.runs.set(id, run);
-    try { await applySettingsPatch({ nightModeToggle: 'auto' }); } finally { server.runs.delete('settings-table-broken'); }
+    const others = new Map(server._testing.ctx.runs);
+    server._testing.ctx.runs.clear();
+    server._testing.ctx.runs.set('settings-table-broken', { orch: { nightConfigChanged: () => { throw new Error('this run is ending'); } } });
+    for (const [id, run] of others) server._testing.ctx.runs.set(id, run);
+    try { await applySettingsPatch({ nightModeToggle: 'auto' }); } finally { server._testing.ctx.runs.delete('settings-table-broken'); }
     assert.equal(heard.length, 5);
-  } finally { server.runs.delete('settings-table-run'); }
+  } finally { server._testing.ctx.runs.delete('settings-table-run'); }
 });
 
 test('what a save changes elsewhere follows it at once', async (t) => {
@@ -257,23 +257,23 @@ test('what a save changes elsewhere follows it at once', async (t) => {
     for (const [key, value] of [['namingModel', { model: other }], ['modelRoles', { claude: { quick: { model: other } } }]]) {
       store(FRESH);
       await applySettingsPatch({ smartNaming: null });
-      assert.notEqual((await server.namingPick()).model, other);
+      assert.notEqual((await server._testing.ctx.namingPick()).model, other);
       await applySettingsPatch({ [key]: value });
-      assert.equal((await server.namingPick()).model, other, key);
+      assert.equal((await server._testing.ctx.namingPick()).model, other, key);
     }
     store(FRESH);
-    assert.equal((await server.namingPick()).model, other, 'kept between saves');
+    assert.equal((await server._testing.ctx.namingPick()).model, other, 'kept between saves');
     await applySettingsPatch({ smartNaming: { trigger: 'manual' } });
-    assert.notEqual((await server.namingPick()).model, other, 'smartNaming');
+    assert.notEqual((await server._testing.ctx.namingPick()).model, other, 'smartNaming');
   });
   await t.test('the editor and terminal the Actions menu offers', async () => {
     await applySettingsPatch({ actions: { editor: 'first-editor' } });
-    assert.equal(server.builtins().editor.line, 'first-editor');
+    assert.equal(server._testing.ctx.builtins().editor.line, 'first-editor');
     await applySettingsPatch({ actions: { editor: 'second-editor' } });
-    assert.equal(server.builtins().editor.line, 'second-editor');
+    assert.equal(server._testing.ctx.builtins().editor.line, 'second-editor');
   });
   await t.test('whether this computer is kept awake', async (tt) => {
-    const counted = tt.mock.method(server.designBuilds, 'liveAgentCount', () => 0);
+    const counted = tt.mock.method(server._testing.ctx.designBuilds, 'liveAgentCount', () => 0);
     await applySettingsPatch({ keepAwake: true });
     assert.equal(counted.mock.callCount(), 1);
   });
@@ -295,7 +295,7 @@ test('USER_SETTINGS has one row per key, and each row reads back what it wrote',
 });
 
 test('the route has one row per setting, in the order they are saved', () => {
-  assert.deepEqual(server.SETTINGS_PATCH_ROWS.map((r) => r.key), settings.USER_SETTINGS.map((r) => r.key));
+  assert.deepEqual(server._testing.ctx.SETTINGS_PATCH_ROWS.map((r) => r.key), settings.USER_SETTINGS.map((r) => r.key));
 });
 
 test('every setting has a visible name for its refusal, and GET /api/settings answers it', async () => {

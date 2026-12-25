@@ -123,6 +123,9 @@ test('a member whose push fails is reported, the others still open; nothing chan
   assert.equal(out.ok, true);
   assert.deepEqual(out.prs.map((p) => [p.name, p.url]), [['api', null], ['web', 'https://github.com/o/web/pull/12']]);
   assert.match(out.prs[0].error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
+  // A member git told nothing about is reported too, not taken for one the run left alone.
+  stub([], { ahead: { api: 0, web: 0, docs: '' } });
+  assert.deepEqual(await server.automationDraftPr(runId), { ok: false, error: 'docs: the commits on worca-cc/fix-7-docs could not be counted' });
   // A run that changed no member opens nothing.
   stub([], { ahead: { api: 0, web: 0, docs: 0 } });
   const empty = await server.automationDraftPr(runId);

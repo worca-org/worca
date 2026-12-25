@@ -5,7 +5,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { isGemini, adaptGeminiChatBody, ExtraContentStore, GEMINI_SKIP_SIGNATURE } from '../src/core/bridge/gemini.mjs';
 import { toChatRequest } from '../src/core/bridge/translate/request.mjs';
 import { ChatStreamTranslator } from '../src/core/bridge/translate/stream.mjs';

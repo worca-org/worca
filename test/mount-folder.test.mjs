@@ -307,6 +307,22 @@ test('one entry that cannot go keeps no other one, and a tree many folders deep 
   assert.deepEqual(readdirSync(join(runs, 'r2')), [first]);
 });
 
+test('a folder with many files goes without several looks at each one, and what became a folder meanwhile goes too', POSIX, async () => {
+  const base = tree({ ...Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`runs/r1/a/${i}`, 'x'])), 'victim/keep': 'keep' });
+  symlinkSync(join(base, 'victim'), join(base, 'runs', 'r1', 'a', 'link'));
+  let looks = 0;
+  const count = async (real, ...a) => { looks++; return real(...a); };
+  const turn = async (real, p, ...a) => {
+    const list = await real(p, ...a);
+    if (list.length > 100) { rmSync(join(base, 'runs', 'r1', 'a', '7')); tree({ 'runs/r1/a/7/b': 'x' }, base); }
+    return list;
+  };
+  await withFs('node:fs/promises', 'readdir', turn, () => withFs('node:fs/promises', 'stat', count, () => withFs('node:fs/promises', 'lstat', count,
+    () => removeFolderTree(join(base, 'runs'), join(base, 'runs', 'r1')))));
+  assert.deepEqual([existsSync(join(base, 'runs', 'r1')), readdirSync(join(base, 'victim'))], [false, ['keep']]);
+  assert.ok(looks < 50, `${looks} looks for 101 files`);
+});
+
 test('a folder that a last write of an ending process fills again while it is removed goes too', POSIX, async () => {
   const base = tree({ 'runs/r1/a/f': 'x' });
   let late = 0;

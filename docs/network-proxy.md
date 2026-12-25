@@ -106,7 +106,7 @@ You can also set the same values by hand in `settings.json` under `networkProxy`
   A hand edit of `settings.json` is applied without a test: the file is yours.
 - A host that does not resolve leaves the running proxy in place; the save says why.
 - A `settings.json` that is not valid JSON, or is deleted, is ignored by running processes until
-  the next start. A valid file without a `networkProxy` key reads as off, and every running process
+  the next start. Saving over one that is not valid JSON is refused until you correct it. A valid file without a `networkProxy` key reads as off, and every running process
   goes direct.
 - "Saved. New connections use it now." covers new connections from Worca itself and new agent steps;
   an agent step that is already running keeps its route until it ends.
@@ -344,10 +344,27 @@ reads the status again. Check that the sidecar runs (`worca container logs`).
 user name, NT hash, never the password), with the same file guards, in
 `/worca/egress/proxy-login.json` on its own volume `egress-data`. Only the
 sidecar mounts that volume. The record also names the proxy it was saved for.
-A change of the proxy host or port deletes the login, so it never goes to
-another proxy. The lockout breaker ("proxy needs login") works as in the
-native install. A Basic or Digest login in the `.env` `HTTPS_PROXY` URL goes to
-the sidecar's environment only.
+A change of the proxy host or port, or turning the proxy off, deletes the login,
+so it never goes to another proxy. The lockout breaker ("proxy needs login")
+works as in the native install. A Basic or Digest login in the `.env`
+`HTTPS_PROXY` URL goes to the sidecar's environment only.
+
+**Editing `proxy-settings.json` by hand.** The sidecar reads the file once a
+second, and what stands there counts, without a restart, when it reads the same
+twice (three times for a file that is empty or gone). So a read that fails, or a
+file that is empty for a moment while an editor saves it, changes nothing. Save
+and Log in go by what the file says at that time. To put a login for another
+proxy in place by hand as well, copy `proxy-settings.json` first and then
+`proxy-login.json`: a login for another proxy than the one in the settings is
+deleted.
+
+While the file cannot be read (a missing comma), or names a proxy that cannot be
+used, its log and the status say why, the login is kept, and Save and Log in are
+refused. A running sidecar goes on with the last settings it could read, also
+after a logout or when the proxy rejects the login. One that starts then does not
+know them. It uses the proxy of the `.env`, and sends the login only if it was
+saved for that proxy. With no proxy there it connects to nothing, and each
+request gets a 502 with the reason, until you correct the file or move it away.
 
 **The sidecar's internal API.** Worca's box reaches it at
 `http://egress:3129` with the shared secret `WORCA_EGRESS_SECRET` (or

@@ -13,6 +13,7 @@ import { at, moment, pipeline } from './helpers/run-line-fixtures.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
+import { dueTime } from '../src/shared/format.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const openRunPage = runPageOn(app);
@@ -1206,7 +1207,7 @@ test('live, usage limit: Resume at keeps its node and its focus; the minute tick
     assert.equal(row.dataset.need, 'usage-limit');
     assert.match(needText(screen), /It resets at/);
     const resume = () => row.querySelector('.limit-resume');
-    assert.match(resume().textContent, /^Resume at \d\d:\d\d/);
+    assert.equal(resume().textContent, `Resume at ${dueTime(t0 + 125 * MIN)}`, 'late in the evening its day leads');
     assert.equal(resume().dataset.act, 'limit-resume');
     const mine = made.filter((m) => !before.has(m.id));
     assert.equal(mine.length, 1, 'one minute tick while the notice counts down');

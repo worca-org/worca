@@ -222,6 +222,8 @@ test('edge rows: restart, interruption, step named like its stage, no-stage work
       assert.equal(m.pr.word, 'Closed');
     } },
     { name: 'tomorrow', run: () => assert.equal(runModel({ ticket: { status: 'scheduled', runAt: '2026-10-19T03:00:00Z' } }, OPTS).line, 'Waiting · starts Mon 03:00') },
+    { name: 'tomorrow, on the page\'s own clock', run: () => assert.equal(runModel({ ticket: { status: 'scheduled', runAt: '2026-10-19T03:00:00Z' } },
+      { ...OPTS, at: (iso) => `<${iso}>` }).line, 'Waiting · starts <2026-10-19T03:00:00Z>') },
   ]);
 });
 

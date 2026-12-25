@@ -1,7 +1,7 @@
 // src/shared/flags/resolve.mjs — pure flag resolution (docs/feature-flags.md, D3). Browser-safe.
 // Order: WORCA_FLAGS (locks) > settings.json `flags` > the registry default. A retiring flag is
 // forced to its default. A flag is ON only when everything it `requires` is on (fail closed).
-import { FLAG_KEY_RE } from './registry.mjs';
+import { FLAG_KEY_RE, wasFlag } from './registry.mjs';
 
 /** WORCA_FLAGS="a,-b" → Map { a → true, b → false }. Blank tokens are skipped, a malformed token is
  *  reported through `warn(token, 'WORCA_FLAGS')`, and the last mention of a key wins. */
@@ -28,7 +28,7 @@ export function resolveFlags({ registry, env = '', stored = {}, warn = () => {} 
   const envMap = parseEnvFlags(env, { warn });
   for (const k of envMap.keys()) if (!byKey.has(k)) warn(k, 'WORCA_FLAGS');
   const st = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
-  for (const k of Object.keys(st)) if (!byKey.has(k)) warn(k, 'settings.json');
+  for (const k of Object.keys(st)) if (!byKey.has(k) && !wasFlag(k)) warn(k, 'settings.json');
   const out = {};
   for (const f of registry) {
     if (f.stage === 'retiring') out[f.key] = { self: f.default, source: 'default', locked: true };

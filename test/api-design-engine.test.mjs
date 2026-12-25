@@ -71,7 +71,7 @@ test('a design keeps its engine', async () => {
     assert.deepEqual([moved.status, moved.body.code, moved.body.engine], [409, 'engine-gated', 'codex'], 'a new design meets the new default');
     updateDesign(made.id, { engine: null });
     await assert.rejects(
-      mod.designBuilds.start({ designId: made.id, brief: 'x', by: 'local', allowUnguarded: true }),
+      mod._testing.ctx.designBuilds.start({ designId: made.id, brief: 'x', by: 'local', allowUnguarded: true }),
       (e) => e.status === 409 && e.code === 'engine-gated',
     );
     assert.equal(getDesign(made.id).engine, null, 'a refused start stores nothing');
@@ -102,8 +102,8 @@ test('M3 (L8.31): a bridged role model whose provider lost its key stops a new d
   try {
     // A paused build of a stored-claude design, made while every model could be reached.
     const made = (await post({ kind: 'web' })).body.design;
-    const { buildId } = await mod.designBuilds.start({ designId: made.id, brief: 'MOCK_SECTIONS=2 MOCK_FAIL_SECTION=hero', by: 'local' });
-    await mod.designBuilds.settled();
+    const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: made.id, brief: 'MOCK_SECTIONS=2 MOCK_FAIL_SECTION=hero', by: 'local' });
+    await mod._testing.ctx.designBuilds.settled();
     assert.equal(getBuild(buildId).status, 'paused');
     // Then the Claude lead and builder roles move to a bridged catalog model, and its provider loses its key.
     await settings.updateProvider('openai', { apiKey: 'sk-design-test', baseUrl: 'https://gateway.example.com/v1' });
@@ -117,9 +117,9 @@ test('M3 (L8.31): a bridged role model whose provider lost its key stops a new d
     assert.equal(await count(), before, 'no design is made');
     let rehydrated = 0;
     DesignBuild.rehydrate = (...a) => { rehydrated += 1; return rehydrate.apply(DesignBuild, a); };
-    assert.throws(() => mod.designBuilds.continueBuild({ designId: made.id, buildId, by: 'local' }),
+    assert.throws(() => mod._testing.ctx.designBuilds.continueBuild({ designId: made.id, buildId, by: 'local' }),
       (e) => e.status === 409 && e.code === 'engine-refused' && /openai/.test(e.message));
-    assert.deepEqual([rehydrated, mod.designBuilds.get(buildId), getBuild(buildId).status], [0, null, 'paused'], 'refused before any rehydrate');
+    assert.deepEqual([rehydrated, mod._testing.ctx.designBuilds.get(buildId), getBuild(buildId).status], [0, null, 'paused'], 'refused before any rehydrate');
   } finally {
     DesignBuild.rehydrate = rehydrate;
     await settings.setModelRoles({ claude: { deep: null, everyday: null } });
@@ -152,14 +152,14 @@ test('signed out + empty roles: Continue of a paused build refuses 409 model-rol
   try {
     // A paused build, made while Claude Code was signed in.
     const made = (await post({ kind: 'web' })).body.design;
-    const { buildId } = await mod.designBuilds.start({ designId: made.id, brief: 'MOCK_SECTIONS=2 MOCK_FAIL_SECTION=hero', by: 'local' });
-    await mod.designBuilds.settled();
+    const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: made.id, brief: 'MOCK_SECTIONS=2 MOCK_FAIL_SECTION=hero', by: 'local' });
+    await mod._testing.ctx.designBuilds.settled();
     assert.equal(getBuild(buildId).status, 'paused');
     _setRoleAuthForTests('signed-out');
     let rehydrated = 0;
     DesignBuild.rehydrate = (...a) => { rehydrated += 1; return rehydrate.apply(DesignBuild, a); };
-    assert.throws(() => mod.designBuilds.continueBuild({ designId: made.id, buildId, by: 'local' }),
+    assert.throws(() => mod._testing.ctx.designBuilds.continueBuild({ designId: made.id, buildId, by: 'local' }),
       (e) => e.status === 409 && e.code === 'model-role-unset' && /Design lead has no model/.test(e.message));
-    assert.deepEqual([rehydrated, mod.designBuilds.get(buildId), getBuild(buildId).status], [0, null, 'paused'], 'refused before any rehydrate');
+    assert.deepEqual([rehydrated, mod._testing.ctx.designBuilds.get(buildId), getBuild(buildId).status], [0, null, 'paused'], 'refused before any rehydrate');
   } finally { DesignBuild.rehydrate = rehydrate; _resetRoleAuthForTests(); }
 });

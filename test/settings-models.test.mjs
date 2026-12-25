@@ -235,3 +235,21 @@ test('cost reader: an invalid cost is dropped loudly, the rest of the entry surv
     ]);
   });
 });
+
+test('a damaged models value is named in the log by its place and its fault, never by what it holds', async (t) => {
+  const said = [];
+  t.mock.method(console, 'warn', (...a) => said.push(a.join(' ')));
+  await withSandbox(async (home) => {
+    await mkdir(join(home, '.worca-cc'), { recursive: true });
+    const key = 'k3y-0f-the-endpoint';
+    const read = async (models) => { said.length = 0; await writeFile(settingsFile(), JSON.stringify({ models })); return listGlobalModels().map((m) => m.id); };
+    assert.deepEqual(await read([{ id: 'ok' }, { lable: 'x', env: { ANTHROPIC_AUTH_TOKEN: key } }, key, [key], null]), ['ok']);
+    assert.deepEqual(said, [
+      '[worca] invalid models entry 2 of 5 in settings.json: its id is not a non-empty string; ignored',
+      ...[3, 4, 5].map((n) => `[worca] invalid models entry ${n} of 5 in settings.json: it is not an object; ignored`)]);
+    for (const [models, what] of [[{ id: 'one', upstream: { apiKey: key } }, 'a value of the type object'], [key, 'a value of the type string'], [null, 'null']]) {
+      assert.deepEqual(await read(models), []);
+      assert.deepEqual(said, [`[worca] invalid models in settings.json: ${what}, not a list; treating as empty`]);
+    }
+  });
+});

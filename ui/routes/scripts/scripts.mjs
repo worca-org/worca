@@ -3,13 +3,14 @@
 import { probePython, pythonRuntimeState } from '../../../src/core/graph/python-probe.mjs';
 import { SCRIPT_KEY_RE, createScript, deleteScript, duplicateScript, listScripts, readScript, updateScript, writeCases } from '../../../src/core/script-store.mjs';
 import { openRegularFile } from '../../../src/core/regular-file.mjs';
+import { streamHandle } from '../../../src/core/stream-handle.mjs';
 import { PORT_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import process from 'node:process';
 import { badRequest } from '../http.mjs';
 
 // The store's own codes: their text is shown, any other code gets a fixed line. The codes ARE the agent store's, so
 // agentErrorStatus maps them unchanged.
-const STORE_ERROR_CODES = new Set(['NOT_FOUND', 'BAD_REQUEST', 'PLUGIN', 'BUILTIN', 'DUPLICATE', 'REFERENCED']);
+const STORE_ERROR_CODES = new Set(['NOT_FOUND', 'BAD_REQUEST', 'PLUGIN', 'BUILTIN', 'DUPLICATE', 'REFERENCED', 'JSON_UNREADABLE']);
 
 export function register(app, ctx) {
 
@@ -92,13 +93,12 @@ app.get('/api/scripts/bench/:benchId/output/:port', async (req, res) => {
   // catch then reported as a missing output.
   let fh;
   try { fh = await openRegularFile(out.path); } catch { return res.status(404).json({ error: 'output not found' }); }
-  const { size } = await fh.stat();
-  if (!size) { await fh.close(); return res.type('text/plain; charset=utf-8').send(''); }
-  res.type('text/plain; charset=utf-8').set('Content-Length', String(size));
-  const stream = fh.createReadStream({ start: 0, end: size - 1 });
-  stream.on('error', () => { res.destroy(); });
-  res.on('close', () => stream.destroy());
-  stream.pipe(res);
+  let size = 0;
+  try { ({ size } = await fh.stat()); } finally { if (!size) await fh.close().catch(() => {}); }   // nothing will read it
+  res.type('text/plain; charset=utf-8');
+  if (!size) return res.send('');
+  res.set('Content-Length', String(size));
+  streamHandle(fh, res, { start: 0, end: size - 1 });
 });
 
 

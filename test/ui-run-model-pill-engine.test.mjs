@@ -1,30 +1,11 @@
 // test/ui-run-model-pill-engine.test.mjs — the run page's step pills show the model a node ran
 // with on the run's engine (cascading-settings-design.md §4.5): another engine's configured model
 // never ran, so it shows no pill (never a guess).
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-const trackDom = useDomRelease(afterEach);
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-
-async function boot() {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4319/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  window.fetch = () => Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: [] }) });
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  return { window };
-}
+const app = useSharedApp({ before, beforeEach, after });
 
 const STEPPER = { version: 2, steps: [], graph: { wires: [], nodes: [
   { id: 'n1', kind: 'agent', model: 'claude-opus-4-8', effort: 'max' },
@@ -32,8 +13,8 @@ const STEPPER = { version: 2, steps: [], graph: { wires: [], nodes: [
   { id: 'n3', kind: 'agent', model: 'my-proxy', effort: '' },
 ] } };
 
-test('stepModelByNode keeps only what the run\'s engine ran', async () => {
-  const { window } = await boot();
+test('stepModelByNode keeps only what the run\'s engine ran', () => {
+  const { window } = app;
   window.__np._setModels([
     { id: 'claude-opus-4-8', label: 'Opus 4.8', engine: 'claude' },
     { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex' },
@@ -43,8 +24,8 @@ test('stepModelByNode keeps only what the run\'s engine ran', async () => {
   assert.deepEqual(Object.keys(window.__np.stepModelByNode(STEPPER)), ['n1', 'n3'], 'no engine = a Claude run');
 });
 
-test('stepModelByNode marks a node that ran the model its run\'s own overlay set; its pill says "Picked for this run only"', async () => {
-  const { window } = await boot();
+test('stepModelByNode marks a node that ran the model its run\'s own overlay set; its pill says "Picked for this run only"', () => {
+  const { window } = app;
   window.__np._setModels([{ id: 'claude-opus-4-8', label: 'Opus 4.8', engine: 'claude' }]);
   const stepper = { ...STEPPER, runOverlay: { nodes: { n1: { model: 'CLAUDE-OPUS-4-8', effort: 'max' }, n3: { model: 'claude-haiku-4-5' } } } };
   const by = window.__np.stepModelByNode(stepper, 'claude');
@@ -59,8 +40,8 @@ test('stepModelByNode marks a node that ran the model its run\'s own overlay set
   assert.equal('perRun' in fanOnly.n1, false, 'an entry naming no model (fan-out only) leaves the model pill unmarked');
 });
 
-test('#1450: an empty node shows the observed model as the tool\'s pick, a Worca default says so, a mismatch titles "Asked for X, ran on Y"', async () => {
-  const { window } = await boot();
+test('#1450: an empty node shows the observed model as the tool\'s pick, a Worca default says so, a mismatch titles "Asked for X, ran on Y"', () => {
+  const { window } = app;
   window.__np._setModels([
     { id: 'claude-fable-5-2', label: 'Fable 5.2', engine: 'claude' },
     { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude' },
@@ -85,8 +66,8 @@ test('#1450: an empty node shows the observed model as the tool\'s pick, a Worca
   assert.equal(by.legacy, undefined, 'a pre-change node with nothing observed shows no pill');
 });
 
-test('a node pinned to another harness keeps its model; its pill names the harness', async () => {
-  const { window } = await boot();
+test('a node pinned to another harness keeps its model; its pill names the harness', () => {
+  const { window } = app;
   window.__np._setModels([{ id: 'claude-opus-4-8', label: 'Opus 4.8', engine: 'claude' }, { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex' }]);
   const stepper = { version: 2, steps: [], graph: { wires: [], nodes: [{ id: 'n1', kind: 'agent', model: 'claude-opus-4-8', effort: 'max' }, { id: 'n2', kind: 'agent', model: 'gpt-5.5', effort: 'low', engine: 'codex' }] } };
   const by = window.__np.stepModelByNode(stepper, 'claude');

@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { endsNow } from './helpers/reader-clock.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -324,6 +325,7 @@ async function detailNote(decisions) {
 // run's lastAction; the saved page reads it from the run this tab saw (hdPipelineRun), as the saved state has none.
 test('the row that needs you: "Stopped by <name>" on the live page and on the saved page of a run this tab saw stop', async () => {
   const stopRow = (doc, screen) => doc.querySelector(`${screen} .rd-sheet .rov-lead > .rov-need`);
+  const assertNow = (row, lead) => { const said = row.querySelector('.rov-need-text').textContent; assert.ok(endsNow(lead).includes(said), said); };
   const hello = (ctx, runId) => ctx.dispatch({ type: 'hello', runs: [{ runId, pipelineId: DETAIL_ROW.id, title: 'Fix it', projectDir: '/tmp/proj',
     status: 'running', kind: 'run', startedAt: DETAIL_ROW.startedAt }] });
   const stop = (ctx, runId, by) => {
@@ -340,7 +342,7 @@ test('the row that needs you: "Stopped by <name>" on the live page and on the sa
       await settle(ctx.window, 6);
       const row = stopRow(ctx.doc, '#run-detail');
       assert.equal(row.dataset.need, 'stopped');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by grace@example\.com\. Finished at \d\d:\d\d\.$/);
+      assertNow(row, 'Stopped by grace@example.com. Finished at');
     } },
     { name: 'saved: "Stopped by you." from the run this tab saw stop', run: async () => {
       const detail = detailOf({ status: 'stopped' });
@@ -359,7 +361,7 @@ test('the row that needs you: "Stopped by <name>" on the live page and on the sa
       await settle(ctx.window, 8);
       const row = stopRow(ctx.doc, '#hist-detail');
       assert.equal(row.dataset.need, 'stopped');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by you\. Finished at \d\d:\d\d\.$/);
+      assertNow(row, 'Stopped by you. Finished at');
     } },
   ]);
 });

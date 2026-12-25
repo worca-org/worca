@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { loadAgentRegistry, registryToSteps } from '../src/core/agent-registry.mjs';
+import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const tmpDirs = [];

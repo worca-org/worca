@@ -5,7 +5,7 @@ import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast, edit } from './helpers/feedback.mjs';
-import { pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
+import { pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { data } from './helpers/models-catalogue-fixture.mjs';
 
@@ -496,6 +496,29 @@ test('12. an OpenAI-compatible endpoint lists on Enter with its key in a header,
   assert.equal(listed().at(-1), 'GET /api/providers/openai/models?baseUrl=https%3A%2F%2Fgenerativelanguage.googleapis.com%2Fv1beta%2Fopenai');
 });
 
+test('12b. a key typed while the list is on its way is asked about, one the list was asked with is not', async () => {
+  for (const late of [false, true]) {
+    const gate = held();
+    const { window, doc } = await boot({ hash: 'models', arms: [
+      ['GET', '/api/providers/openai/models', () => gate.promise.then(() => ok({ server: 'llama', serverLabel: 'llama.cpp', baseUrl: 'http://box:8080/v1', warnings: [], models: [] }))],
+    ] });
+    await toProviderList(window, doc, 'openai');
+    edit(window, step2(doc).querySelector('.mimp-base'), 'http://box:8080/v1');
+    if (!late) edit(window, step2(doc).querySelector('.mimp-key'), 'sk-box');
+    press(window, step2(doc).querySelector('.mimp-list'));
+    await settle(2);
+    if (late) edit(window, step2(doc).querySelector('.mimp-key'), 'sk-late');
+    gate.release();
+    await settle();
+    assert.equal(step2(doc).querySelector('.mimp-key').value, late ? 'sk-late' : 'sk-box');
+    pressEscape(window);
+    await tick();
+    assert.deepEqual([!!discardPrompt(doc), shown(doc)], [late, late]);
+    if (late) discardChanges(doc);
+    await settle(2);
+  }
+});
+
 test('11. a provider row\'s Import opens step 2 on that provider and lists it', async () => {
   const { window, doc, calls } = await boot({ hash: 'models/providers', arms: [
     ['GET', '/api/providers/openai/models', ok({ server: 'openrouter', serverLabel: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', warnings: [], models: [] })],
@@ -863,6 +886,23 @@ test('13. "Show values" and a row\'s copy in a Duplicate read the SOURCE\'s stor
   press(window, token.querySelector('.mv-env-copy'));
   await settle();
   assert.ok(calls.includes('GET /api/models/gw-claude/env-value?key=ANTHROPIC_AUTH_TOKEN'), 'a row\'s copy asks the source');
+});
+
+test('13b. Values shown, and hidden again, are no change: Escape closes; a value typed over a shown one is one', async () => {
+  for (const [presses, typed] of [[1, false], [2, false], [1, true]]) {
+    const { window, doc } = await boot({ hash: 'models', arms: [
+      ['GET', '/api/models/gw-claude/env-value', ok({ env: RAW_GW })],
+      ['GET', '/api/models', () => ok(maskedGwModels())],
+    ] });
+    const reveal = async () => { press(window, form(doc).querySelector('.mv-env-reveal')); await settle(); };
+    await openAct(window, doc, 'gw-claude', 'duplicate');
+    for (let i = 0; i < presses; i += 1) await reveal();
+    assert.deepEqual(envRows(form(doc)), Object.entries(presses === 1 ? RAW_GW : MASKED_GW));
+    if (typed) { edit(window, form(doc).querySelector('.mv-env-val'), 'mine'); await reveal(); }
+    pressEscape(window);
+    assert.deepEqual([!!discardPrompt(doc), shown(doc)], [typed, typed], `${presses} presses`);
+    if (typed) keepEditing(doc);
+  }
 });
 
 // ── Share as plugin from the page head's More menu, in the modal (Task 6, slice 3) ───────────────────────────────────

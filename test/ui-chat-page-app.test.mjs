@@ -328,7 +328,7 @@ test('a run-question card in the real app: the run page\'s panel paints, and Sub
     pipelineId: '3f9a1c2e', pendingQuestion: PQ, pauseReason: null }], ask: [] });
   await settle();
   const build = chatCardBuilder('run-question');
-  assert.equal(typeof build, 'function', 'registered by app.js');
+  assert.equal(typeof build, 'function', 'registered by the Chat page');
   const block = { kind: 'card', id: 'card_0000000e', state: 'proposed', card: { type: 'run-question', run: '3f9a1c2e', runId: 'run-q1', questionId: 'q1',
     step: '', questionKind: 'clarify', summary: 'A question' } };
   const { el, dispose } = build(block, { doc, win: window, runStore: window.__np.askRunStore });

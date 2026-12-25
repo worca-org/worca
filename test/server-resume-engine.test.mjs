@@ -27,7 +27,7 @@ before(async () => {
   await addProject({ name: 'resumeengine-projC', path: projC });
 
   const mod = await import('../ui/server.mjs');
-  ({ app, runs } = mod);
+  ({ app, _testing: { ctx: { runs } } } = mod);
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

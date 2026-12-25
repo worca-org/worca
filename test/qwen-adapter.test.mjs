@@ -3,16 +3,20 @@
 // classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  buildQwenArgs, createQwenNormalizer, classifyQwenError, QWEN_SESSION_PREFIX, qwenRulePlan, qwenSystemSettings,
+  buildQwenArgs, createQwenNormalizer, classifyQwenError, qwenRulePlan, qwenSystemSettings,
   qwenCapabilities, qwenPreflight, runQwenProcess, QWEN_ASK_LOCKDOWN, QWEN_RESUME_NOT_FOUND_RE, qwenSignedIn,
   qwenEnvPrefixes, NO_MCP_SERVER,
 } from '../src/core/engines/qwen.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
+import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { fakeQwen, qwenReplyLines } from './helpers/fake-gemini-family.mjs';
+import { fakeGoose } from './helpers/fake-goose.mjs';
+import { fakeOpencode } from './helpers/fake-opencode.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/qwen/', import.meta.url);
@@ -233,6 +237,18 @@ test('resume: a qwen: session resumes it; one Qwen no longer knows starts fresh 
 test('an error result rejects with its errorClass', POSIX, async () => {
   const fake = fakeQwen(tmp(), null, { lines: frames('signed-out.jsonl'), exit: 1 });
   await assert.rejects(runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x' }), (err) => err.errorClass === 'auth');
+});
+
+test('a fake CLI prints the text it was given and runs nothing that stands in it (helper sanity)', POSIX, () => {
+  const text = 'Run `echo ran` or $(echo ran) in "$HOME", it\'s \\n one\nline and another';
+  const says = ({ bin }, ...args) => { const r = spawnSync(bin, args, { encoding: 'utf8', input: '' }); return [r.stdout, r.stderr]; };
+  assert.deepEqual(says(fakeQwen(tmp(), 'x', { resumeError: text }), '--resume'), ['', `${text}\n`]);
+  assert.deepEqual(says(fakeQwen(tmp(), 'x', { resumeStdout: text }), '--resume'), [`${text}\n`, '']);
+  assert.deepEqual(says(fakeQwen(tmp(), 'x', { loginStatus: { exit: 2, stderr: text } }), 'login', '--status'), ['', `${text}\n`]);
+  assert.deepEqual(says(fakeCursor(tmp(), 'x', { statusText: text }), 'status'), [`${text}\n`, '']);
+  assert.deepEqual(says(fakeGoose(tmp(), null, { lines: [], stderr: text })), ['', `${text}\n`]);
+  assert.deepEqual(says(fakeOpencode(tmp(), 'x', { providersText: text }), 'providers'), [`${text}\n`, '']);
+  assert.deepEqual(says(fakeOpencode(tmp(), 'x', { authText: text }), 'auth'), [`${text}\n`, '']);
 });
 
 test('fake reply lines are a valid run (helper sanity)', () => {

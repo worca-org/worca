@@ -1,6 +1,6 @@
 // ui/public/artifacts/office-lite.mjs — the simplified in-browser Office preview, used only when the server has no converter
 // (the PDF probe answered 501) and the caller opted in with deps.loadOfficeLite. The ONLY lazy entry of the office-* family:
-// stage.mjs never imports it, app.js loads it with one dynamic import. JSZip (and docx-preview, for .docx only) are
+// stage.mjs never imports it, run-page/open-artifact.mjs loads it with one dynamic import. JSZip (and docx-preview, for .docx only) are
 // vendored UMD scripts on same-origin /vendor routes, loaded on demand. It never throws: a refusal is the caller's info
 // view (with Download), a stale render never mounts, and every blob: URL a render made is revoked when it is replaced.
 import { OFFICE_LITE_LIMITS, officeLiteFormatFor } from '../../../src/shared/artifact-kinds.mjs';

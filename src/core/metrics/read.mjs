@@ -2,8 +2,8 @@
 // Team metrics read side (§4.9): fetch (rate-limited) → reset --hard → glob → parse → filter.
 import { readdir, readFile, lstat, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, sep, resolve } from 'node:path';
-import { listProjects } from '../projects.mjs';
+import { join, sep } from 'node:path';
+import { getProjectByFolder, listProjects } from '../projects.mjs';
 import { listWorkspaces, memberWorkMode, readWorkspace, WORKSPACE_KEY_RE } from '../workspaces.mjs';
 import {
   METRICS_DIR, REMOTE_REF, PROTECTION_HINT, ensureWorktree, fetchMetricsBranch, withSlugLock, worktreePath,
@@ -365,10 +365,8 @@ export async function listScopes({ discover = false } = {}) {
   const workspaces = await mapLimit(await listWorkspaces(), 4, (w) => workspaceMetricsStatus(w, { discover }));
   // A project that is some workspace's metrics home also carries THAT workspace's runs, and
   // its "Include my runs" switch governs them too — the Projects cell says so (`homeFor`).
-  const norm = (p) => (typeof p === 'string' && p ? resolve(p) : null);
-  for (const s of projects) {
-    s.homeFor = workspaces.filter((w) => w.home?.path && norm(w.home.path) === norm(s.path)).map((w) => w.name);
-  }
+  const homes = workspaces.map((w) => ({ name: w.name, key: getProjectByFolder(w.home?.path)?.key }));
+  for (const s of projects) s.homeFor = homes.filter((w) => w.key === s.key).map((w) => w.name);
   const scopes = {
     projects: projects.filter((s) => s.enabled && s.delegateState !== 'invalid' && !s.blocked)
       .map((s) => ({ id: `project:${s.key}`, label: s.slug, name: s.name, recordedIn: s.delegateState === 'ok' ? s.sinkSlug : null })),

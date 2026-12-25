@@ -3,9 +3,11 @@
 // testFingerprint.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshHomes, plain, put, disk, recordWrites } from './helpers/mcp-store-fixtures.mjs';
+import { readFileSync } from 'node:fs';
+import { freshHomes, plain, put, disk, recordWrites, file as storeFile, vaultOn, vaultOf } from './helpers/mcp-store-fixtures.mjs';
 import { readMcpStore, createSet, putMember, deleteMember, recordTest, testFingerprint } from '../src/core/mcp/store.mjs';
 import { validateMcpDefinition } from '../src/core/mcp/definitions.mjs';
+import { isVaultRef } from '../src/core/secrets/refs.mjs';
 
 freshHomes(after);
 const S = 'plugin:acme-tools/sentry';
@@ -119,14 +121,10 @@ test('a member marked pending by an interrupted write stays pending until its ne
 });
 
 // ── vault on (file-backed OS-store fake): secrets are vault references, bound to SERVERID/FIELDKEY ──────────
-const { readFileSync: vaultRead } = await import('node:fs');
-const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-const { file: storeFile, vaultOn, vaultOf } = await import('./helpers/mcp-store-fixtures.mjs');
-
 test('vault on: a secret is stored as a vault reference, $env verbatim, the echo keeps the reference, a re-save leaves one entry', () => vaultOn(async () => {
   await createSet('Billing');
   await putMember('billing', S, { values: { org: 'acme' }, secrets: { token: 'tok-vault-0001', key: { $env: 'MCP_SENTRY_KEY' } } }, { def });
-  const text = vaultRead(storeFile('secrets'), 'utf8');
+  const text = readFileSync(storeFile('secrets'), 'utf8');
   assert.ok(!text.includes('tok-vault-0001'));
   const sec = disk('secrets').sets.billing[S];
   assert.ok(isVaultRef(sec.token.value), sec.token.value);

@@ -125,6 +125,15 @@ test('the workflow is a text label with no select; the rows show the project con
   assert.equal(o.q('[data-ui="runsetup-go"]').disabled, false);
 });
 
+test('the project\'s picks per role fill the rows of the Default workflow only', async () => {
+  const config = async () => ({ config: { steps: { planner: { model: 'claude-opus-5-5', effort: 'high' } } }, models: MODELS });
+  for (const [workflowId, model, effort] of [['wf_default', 'claude-opus-5-5', 'high'], ['wf_g', '', '']]) {
+    const o = await open({ config, workflow: async () => ({ ...WF, id: workflowId }) }, { workflowId });
+    assert.deepEqual([o.q('[data-ui="model-n_plan"]').value, o.q('[data-ui="effort-n_plan"]').value], [model, effort], workflowId);
+    o.handle.close();
+  }
+});
+
 test('a workflow with no name shows its id', async () => {
   const o = await open({ workflow: async () => ({ ...WF, name: '' }) }, { workflowName: '' });
   assert.equal(o.q('[data-ui="runsetup-workflow"]').textContent, 'wf_g');

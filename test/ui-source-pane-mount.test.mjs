@@ -1,4 +1,4 @@
-// test/ui-source-pane-mount.test.mjs — app.js's mountPluginSourcePane error
+// test/ui-source-pane-mount.test.mjs — the New run form's mountPluginSourcePane error
 // path: a FAILED binding resolve (server unreachable mid project switch) must
 // tear down the previous scope's pane instead of leaving its task list and
 // resolved profile live — a submit would otherwise run the new project against

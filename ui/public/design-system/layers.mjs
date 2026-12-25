@@ -161,8 +161,8 @@ export function createSheet({ doc, win, onClose = () => {}, kind = 'viewer', sto
 }
 
 /** One dialog per opening (SM21): built here, appended to <body> by open(), removed by close(). No Close of its own (SM40).
- *  `stops`: modal-guard's. */
-export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind = 'decision', stops = () => false }) {
+ *  `stops`, `isDirty`: modal-guard's. */
+export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind = 'decision', stops = () => false, isDirty = null }) {
   const root = make(doc, 'div', 'viewer-modal mk-layer mk-dialog-host');
   root.id = 'mk-dialog-host';
   const panel = make(doc, 'section', 'mk-dialog');
@@ -214,11 +214,12 @@ export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind 
       shown = true;
       openDialog.set(doc, { layer, handOff });
       paintBusy();
-      guard = guardModal(root, { kind, close, busy, stops }).opened();
+      guard = guardModal(root, { close, busy, stops, ...(isDirty ? { isDirty } : {}) }).opened({ kind });
       focusIn(panel, null);
     },
     close,
     isOpen,
+    changed: () => !!guard && guard.changed(),   // for an `isDirty` that counts more than the controls
     setBusy(on) {
       busyOn = !!on;
       paintBusy();
@@ -229,10 +230,12 @@ export function createDialog({ doc, win, width = 'md', onClose = () => {}, kind 
       fill(body, parts.body);
       fill(foot, parts.foot);
     },
+    /** Another rule for the open dialog. What was typed before still counts, until markClean() says that it is used. */
     setKind(next) {
       if (KINDS.includes(next)) kind = next;
-      if (isOpen()) guard.opened({ kind, close, busy });
+      if (isOpen()) guard.rules({ kind });
     },
+    markClean() { guard?.markClean(); },
   };
   // Another dialog opens: this one leaves first, its onClose runs, focus does not move.
   function handOff() {

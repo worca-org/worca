@@ -20,7 +20,7 @@ export function mountMarketplace({ doc, win, deps }) {
   createInstalledTab({ doc, win, page, deps });                                       // the Installed tab and its row actions (P5)
   const marketplaces = createMarketplacesTab({ doc, win, deps, page });
   page.registerTab('marketplaces', marketplaces.spec);
-  page.provide('browse', browseAction(page, deps));
+  page.provide('browse', browseAction(page));
   page.provide('openPlugin', createInstallSheet({ doc, win, page, deps }).open);
   const manage = createManageSheet({ doc, win, page, deps });
   page.provide('openManage', (name, opts) => manage.open(name, opts));

@@ -5,14 +5,14 @@
 // channel between nodes (a file copied from another session's scratch tree, 6c9cf587) is on record
 // (E9). Best effort throughout: nothing here can fail an execution.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { appendRegularFile, readRegularTextSync } from '../regular-file.mjs';
 
 import { redactHead } from '../ask/redact.mjs';
-import { isWithin } from '../fs-scope.mjs';
+import { isWithin, ownSpellingsOf, spellingsOf } from '../fs-scope.mjs';
 import { worcaHome } from '../projects.mjs';
 
 /** One line per spawn attempt, in the pipeline directory. */
@@ -103,15 +103,14 @@ function pathsOfCall(call) {
 
 /** The files an execution owns wherever worca put them (a plan port lives in the project store):
  *  its bound inputs, allocated outputs, verdict and questions file. Exact paths only. */
-function ownedFiles(ctx) {
+function ownedFiles(ctx, asOurs) {
   const tokens = [...Object.values(ctx?.bindings || {}), ...Object.values(ctx?.outputs || {}), ctx?.verdict]
     .flatMap((t) => (Array.isArray(t) ? t : [t]));
   return new Set([...tokens.map((t) => t?.path), ctx?.questionsFile]
-    .filter((p) => typeof p === 'string' && p).map((p) => resolve(p)));
+    .filter((p) => typeof p === 'string' && p).map((p) => asOurs(resolve(p))));
 }
 
 const uniq = (list) => [...new Set(list.filter((p) => typeof p === 'string' && p).map((p) => resolve(p)))];
-const realOr = (p) => { try { return realpathSync(p); } catch { return p; } };
 /** `p`'s segments below `root`, or null when `p` is not inside it. */
 const segsUnder = (p, root) => (isWithin(p, root) && p !== root ? relative(root, p).split(sep) : null);
 
@@ -130,15 +129,23 @@ function safeWorcaHome() {
   try { return worcaHome(); } catch { return join(homedir(), '.worca-cc'); }
 }
 
+/** Rewrites a path in the Worca home to begin as worcaHome() gives it: a tool can report the home as it stands on the disk,
+ *  while somebody typed it in other letter case. Any other path stays as it is. */
+function homeAsGiven() {
+  const home = resolve(safeWorcaHome());
+  const all = spellingsOf(home);
+  return (p) => { const at = all.find((h) => isWithin(p, h)); return at ? join(home, relative(at, p)) : p; };
+}
+
 /** The places a classification needs, resolved once per watch. */
-function scopePlaces(ctx) {
+function scopePlaces(ctx, asOurs) {
   const pipelineDir = ctx?.runCtx?.pipelineDir || ctx?.pipelineDir;
-  const tmps = uniq(['/tmp', '/private/tmp', tmpdir(), realOr(tmpdir())]);
-  const claudeDirs = uniq([join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR]).map((d) => join(d, 'projects'));
-  const runRoot = typeof ctx?.runRoot === 'string' && ctx.runRoot ? resolve(ctx.runRoot) : null;
+  const tmps = uniq(['/tmp', '/private/tmp', ...spellingsOf(tmpdir())]);
+  const claudeDirs = uniq([join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR]).flatMap(spellingsOf).map((d) => join(d, 'projects'));
+  const runRoot = typeof ctx?.runRoot === 'string' && ctx.runRoot ? asOurs(resolve(ctx.runRoot)) : null;
   const runsDirs = uniq([runRoot && basename(dirname(runRoot)) === 'runs' ? dirname(runRoot) : null, join(safeWorcaHome(), 'runs')]);
   // <store>/<project>/pipelines/<this run>: the project's store dir holds this run's plan ports.
-  const pipe = typeof pipelineDir === 'string' && pipelineDir ? resolve(pipelineDir) : null;
+  const pipe = typeof pipelineDir === 'string' && pipelineDir ? asOurs(resolve(pipelineDir)) : null;
   const storeDir = pipe && basename(dirname(pipe)) === 'pipelines' ? dirname(dirname(pipe)) : null;
   return { tmps, claudeDirs, runRoot, runsDirs, pipe, storeDir, ids: runIds(ctx) };
 }
@@ -207,10 +214,12 @@ function ancestorsOf(paths) {
  */
 export function createScopeWatch(ctx) {
   const cwd = ctx?.runRoot || ctx?.projectDir || process.cwd();
+  const asOurs = homeAsGiven();
   const roots = [ctx?.projectDir, ctx?.runRoot, ctx?.pipelineDir, ctx?.runCtx?.pipelineDir, ctx?.memoryMount,
     ...(Array.isArray(ctx?.repos) ? ctx.repos.map((r) => r?.dir || r?.path) : [])]
-    .filter((r) => typeof r === 'string' && r).map((r) => resolve(r));
-  const owned = ownedFiles(ctx);
+    .filter((r) => typeof r === 'string' && r)
+    .flatMap(ownSpellingsOf).map(asOurs);   // not where a link in place of one leads
+  const owned = ownedFiles(ctx, asOurs);
   const seen = new Map();
   return {
     observe(e) {
@@ -219,7 +228,7 @@ export function createScopeWatch(ctx) {
         for (const { raw, fragment, listing } of pathsOfCall(c)) {
           if (seen.size >= MAX_SEEN) return;
           if (!isAbsolute(raw)) continue;
-          const p = resolve(cwd, raw);
+          const p = asOurs(resolve(cwd, raw));
           if (SYSTEM_PREFIXES.some((s) => p.startsWith(s))) continue;
           if (owned.has(p) || roots.some((r) => isWithin(p, r))) continue;
           const had = seen.get(p);
@@ -229,7 +238,7 @@ export function createScopeWatch(ctx) {
       }
     },
     result({ sessionId = null } = {}) {
-      const places = scopePlaces(ctx);
+      const places = scopePlaces(ctx, asOurs);
       const ancestors = ancestorsOf([...owned, ...roots]);
       const notable = [];
       const expected = [];

@@ -309,6 +309,10 @@ test('a branch whose config.json could not be fetched is never routed to (a mark
   assert.deepEqual([prefs.enabled, prefs.configKnown], [true, false]);
   const sink = await resolveProjectSink(mk, { discover: false });
   assert.deepEqual([sink.ok, sink.code], [false, 'CONFIG_UNKNOWN'], 'enabled:true + config:null must not read as "records locally"');
+  // The same when the branch arrives and git is then too slow to show the file.
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'show' ? { ok: false, code: -1, stdout: '', stderr: 'git timed out' } : teamGit.defaultGit(cwd, args, opts)));
+  prefs = await discoverProject(mk, { force: true });
+  assert.deepEqual([prefs.enabled, prefs.configKnown, prefs.lastDiscoveryError], [true, false, 'git timed out']);
   teamGit.setGit(teamGit.defaultGit);
   prefs = await discoverProject(mk, { force: true });              // same head: the unread config is fetched now
   assert.deepEqual([prefs.configKnown, prefs.config.delegateTo], [true, 'billing-api']);

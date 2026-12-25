@@ -212,14 +212,17 @@ export async function runSide(s, { browser, project, model, shots }) {
     const after = await page.isChecked('#prAutoDescribe'); const saved = (await api(s.base, '/api/settings')).autoGeneratePrDescription;
     return { ok: after === !before && saved === after, status: `prAutoDescribe ${before} → ${after}`, structure: await structure(page) };
   });
-  // labs: flagsDemo on shows its note, and it survives a reload (the switch is a div[role=switch]: a click PATCHes /api/flags)
+  // labs: the first flag that is off goes on, and stays on after a reload (the two sides can hold different flags; the
+  // switch is a div[role=switch]: a click PATCHes /api/flags)
   res.labs = await withPage(VIEWPORTS[0], async (page) => {
-    await go(page, '#settings/experimental'); await page.click('[data-flag-switch="flagsDemo"]');
-    await page.waitForSelector('#flags-demo-note', { state: 'visible', timeout: 10_000 }); await idle(page);
+    await go(page, '#settings/experimental');
+    const key = await page.getAttribute('[data-flag-switch][aria-checked="false"]', 'data-flag-switch');
+    const on = `[data-flag-switch="${key}"][aria-checked="true"]`;
+    await page.click(`[data-flag-switch="${key}"]`); await page.waitForSelector(on, { timeout: 10_000 }); await idle(page);
     await page.reload({ waitUntil: 'load' }); await go(page, '#settings/experimental');
-    const shown = await page.isVisible('#flags-demo-note');
+    const stays = await page.waitForSelector(on, { timeout: 10_000 }).then(() => true, () => false);
     await page.screenshot({ path: join(shots, `${s.name}-light-desktop-labs.png`) });
-    return { ok: shown, status: shown ? 'note shown' : 'note hidden', structure: await structure(page) };
+    return { ok: stays, status: `${stays ? 'on' : 'off'} after a reload`, structure: await structure(page) };
   });
   return res;
 }

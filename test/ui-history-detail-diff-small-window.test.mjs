@@ -6,7 +6,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  settle, ok, openDetail, click, diffResults, diffDetail, patchArm, detailOn, historyFetch,
+  settle, openDetail, click, diffResults, diffDetail, patchArm, detailOn, historyFetch,
 } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

@@ -26,9 +26,9 @@ import { parseBitbucketPrUrl } from '../shared/bitbucket-remote.mjs';
 import * as bbServerPr from './pr/bitbucket-server.mjs';
 import { parseBitbucketServerPrUrl } from '../shared/bitbucket-server-remote.mjs';
 import { readBitbucketServerCredentials, bitbucketServerHosts } from './bitbucket-server-credentials.mjs';
-import { gitAvailable, gitMissingResult } from './git-available.mjs';
+import { gitAvailable, gitMissingResult, notSeenBy } from './git-available.mjs';
 import { guardedGitEnv } from './git-guard.mjs';
-import { runGit, GIT_ENV_DROP } from './git-run.mjs';
+import { gaveNoAnswer, mustAnswer, runGit, GIT_ENV_DROP } from './git-run.mjs';
 import { limitTracking, limitBlocked, noteLimited, isRateLimitText, probeGhReset, RateLimitedError, _testing as limitsTesting } from './host-rate-limit.mjs';
 import { forgetPrStatus, _testing as prStatusTesting } from './pr-status-cache.mjs';
 export { parseRemoteUrl, remoteRepoSlug, sameRepo } from './forge.mjs';
@@ -223,11 +223,11 @@ const aheadCache = new Map();
  * per command whether a rename is one `R` row or a `D` plus an `A`.
  * @returns {Promise<Array<{status:string, path:string, from?:string}>>}
  */
-export async function diffNameStatus(projectDir, base, head, pathspecs = [], { env = null } = {}) {
+export async function diffNameStatus(projectDir, base, head, pathspecs = [], { env = null, onFail = null } = {}) {
   if (!projectDir || !base) return [];
   const args = ['-c', 'core.quotePath=false', 'diff', '--name-status', '-M', '-l0', base, ...(head ? [head] : []), '--', ...pathspecs];
   const r = await _run('git', args, { cwd: projectDir, timeout: DIFF_TIMEOUT_MS, ...(env ? { env } : {}) });
-  if (!r.ok) return [];
+  if (!r.ok) { onFail?.(r.stderr); return []; }
   const out = [];
   for (const line of r.stdout.split('\n')) {
     if (!line.trim()) continue;
@@ -339,8 +339,8 @@ export async function untrackedPatch(projectDir, relPath, { env = null } = {}) {
  * unresolved). The only trace is the blobs `add` hashes into the object store (unreferenced; gc drops them).
  * With `scratchObjects`, nothing at all is written to the repository.
  * Never throws.
- * @returns {Promise<{ok:true, file:string|null, bytes:number}|{ok:false, step:string, message:string}>}
- *   file null = nothing uncommitted.
+ * @returns {Promise<{ok:true, file:string|null, bytes:number, missed:string}|{ok:false, step:string, message:string}>}
+ *   file null = nothing uncommitted. `missed`: git's line about the first thing it could not look at (notSeenBy), else ''.
  */
 export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObjects = false } = {}) {
   if (!dir || !outFile) return { ok: false, step: 'path', message: 'dir and outFile are required' };
@@ -373,7 +373,7 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
     env.GIT_INDEX_FILE = join(tmp, 'index');
     let seeded = false;
     if (realPath) {
-      seeded = await copyRegularFile(isAbsolute(realPath) ? realPath : join(dir, realPath), env.GIT_INDEX_FILE)
+      seeded = await copyRegularFile(isAbsolute(realPath) ? realPath : join(dir, realPath), env.GIT_INDEX_FILE, { keepTime: true })
         .then(() => true, () => false);
     }
     if (!seeded) {
@@ -397,13 +397,13 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
       await rm(part, { force: true }).catch(() => {});
       return fail('diff', diff);
     }
-    const bytes = await stat(part).then((s) => s.size, () => 0);
+    const { size: bytes } = await stat(part);   // a disk that errors here is no "nothing uncommitted"
     if (!bytes) {
       await rm(part, { force: true }).catch(() => {});
-      return { ok: true, file: null, bytes: 0 };
+      return { ok: true, file: null, bytes: 0, missed: notSeenBy(add) };
     }
     await rename(part, outFile);
-    return { ok: true, file: outFile, bytes };
+    return { ok: true, file: outFile, bytes, missed: notSeenBy(add) };
   } catch (e) {
     return { ok: false, step: 'io', message: e?.message || String(e) };
   } finally {
@@ -544,12 +544,12 @@ async function readRefTips(projectDir) {
 }
 const refTipsInflight = new Map();   // refKey -> { stamp, promise }: the read running now
 
-export async function branchExists(projectDir, branch) {
+export async function branchExists(projectDir, branch, { must = false } = {}) {
   if (!projectDir || !branch) return false;
   const snap = await refSnapshot(projectDir);
   if (snap) return snap.has(`refs/heads/${branch}`);
   const r = await _run('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: projectDir });
-  return r.ok && !!r.stdout.trim();
+  return gaveNoAnswer(must ? mustAnswer(r, projectDir) : r, projectDir) ? null : r.ok && !!r.stdout.trim();   // null: git did not say, so nobody may act on "gone" (`must` throws its reason)
 }
 
 /** True iff the GitHub CLI is on PATH. Memoized (reset via _testing.reset()); `fresh` asks gh again and updates the memo. */

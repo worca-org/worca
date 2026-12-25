@@ -59,10 +59,10 @@ export const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async
 export const fail = (status, body) => Promise.resolve({ ok: false, status, json: async () => body });
 
 // Shapes mirror GET /api/pr/remotes.
-export const remote = (name, owner, url) => ({ name, fetchUrl: url, pushUrl: url, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
+export const remote = (name, owner) => ({ name, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
 // A run outside a chain: `chain` is just its source; `branches` are each remote's
 // remote-tracking branches (the server drops HEAD and the run's own branch only).
-export const REMOTES = { ok: true, remotes: [remote('origin', 'me', 'https://github.com/me/repo.git')],
+export const REMOTES = { ok: true, remotes: [remote('origin', 'me')],
   defaults: { pushRemote: 'origin', baseRemote: 'origin' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux', branches: { origin: ['feat/log-ux', 'main'] } };
 

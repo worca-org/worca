@@ -3,7 +3,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { addProject, getProjectByPath } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';

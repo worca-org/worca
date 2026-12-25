@@ -12,6 +12,7 @@ import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { blockedGitFile, gitPlace, readGitPointer } from './git-pointer.mjs';
 import { readRegularTextSync } from './regular-file.mjs';
 import { worcaHome } from './home.mjs';
+import { realOrNullSync } from './fs-scope.mjs';
 import { NO_ANSWER_MS, SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
 import { NO_PROJECT_KEY, isNoProjectKey, WORK_DIR_NAME } from '../shared/no-project.mjs';
 import { PROJECT_KEY_RE } from '../shared/project-key.mjs';
@@ -218,7 +219,8 @@ export function isNoProjectWorkDir(dir) {
   try { home = worcaHome(); } catch { return false; }               // node:test without WORCA_HOME: never a work folder
   const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
   if (same(runs, resolve(home, 'runs'))) return true;
-  try { return same(realpathSync(runs), realpathSync(resolve(home, 'runs'))); } catch { return false; }   // macOS /var ↔ /private/var
+  const [at, own] = [runs, resolve(home, 'runs')].map(realOrNullSync);
+  return !!at && !!own && same(at, own);   // macOS /var ↔ /private/var, and a home typed in other letter case
 }
 
 /** Workflow tests 3a (D42, D52): Worca's own copies of projects, one per project key. */
@@ -248,9 +250,8 @@ export function testCopyKeyOf(dir) {
   let root;
   try { root = testCopiesRoot(); } catch { return null; }                       // node:test without WORCA_HOME
   if (fold(parent) === fold(resolve(root))) return name;
-  // Round 7: the native realpath on Windows, so git's long path and an 8.3 short-name home read as the same folder.
-  const real = process.platform === 'win32' ? realpathSync.native : realpathSync;
-  try { return fold(real(parent)) === fold(real(root)) ? name : null; } catch { return null; }
+  const [at, own] = [parent, root].map(realOrNullSync);   // git's long path and an 8.3 short-name home (Windows) too
+  return at && own && fold(at) === fold(own) ? name : null;
 }
 
 /** P3: a pipelines row's project dir — its own work folder for the reserved key (lookup never called), else lookup(key).

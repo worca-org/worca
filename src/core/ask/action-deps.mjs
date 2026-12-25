@@ -6,11 +6,11 @@
 // (ui/server.mjs wires the real ones), so this module does no I/O of its own.
 import { receiptCard } from './receipt.mjs';
 import { RUN_SWITCH_OPTIONS } from '../../shared/away-mode/labels.mjs';
-import { ENDED_SET } from '../../shared/run-status.mjs';
+import { ENDED_SET, PARKED_SET } from '../../shared/run-status.mjs';
 import { redactHead } from './redact.mjs';
 import { parseJsonOr } from '../json-file.mjs';
 
-const SETTLED = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
+const SETTLED = new Set([...ENDED_SET, ...PARKED_SET]);
 const AWAY_WORDS = Object.freeze({ auto: 'Following away hours', here: "I'm back", on: "I'm away now", off: 'Paused' });
 const RUN_SWITCH_WORDS = Object.freeze(Object.fromEntries(RUN_SWITCH_OPTIONS.map((o) => [o.value, o.label])));
 const STATUS_WORDS = Object.freeze({ running: 'Running', paused: 'Paused', interrupted: 'Interrupted', pausing: 'Pausing', starting: 'Starting' });
@@ -77,7 +77,7 @@ export function createChatActionHost({
     if (kind === 'resume') {
       if (run.status !== 'paused' && run.status !== 'interrupted') return notice(`Could not resume ${run.title}: it is ${run.status || 'unknown'}`);
       let r;
-      // baseCheck: like every Resume button (app.js resumeBody) — a moved or missing base needs the user's say-so.
+      // baseCheck: like every Resume button (runs/run-control.mjs resumeBody) — a moved or missing base needs the user's say-so.
       try { r = await resumeRun(run.pipelineId, { by: actor, baseCheck: true }); }
       catch (err) { return notice(`Could not resume ${run.title}: ${msg(err)}${needsUser(err) ? '; press Resume on the run\'s card beside the chat to confirm.' : ''}`); }
       return applied(runReceipt('resume', run, run.status, 'running', r && r.runId));

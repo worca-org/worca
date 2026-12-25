@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { _resetForTests } from '../src/core/db.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -682,4 +683,31 @@ test('execution environment: GET has the raw values, POST saves and echoes them,
   await (await postJson({ execEnv: null, e2bMaxSandboxes: null, e2bMaxWaitMin: null })).json();
   const g2 = await getApi();
   assert.deepEqual([g2.execEnv, g2.e2bMaxSandboxes, g2.e2bMaxWaitMin], [null, null, null]);
+});
+
+test('a settings.json with a typing error: GET says why the page shows defaults, no route writes over it, and corrected it is all back', async () => {
+  const file = join(home, '.worca-cc', 'settings.json');
+  assert.equal((await postJson({ theme: 'dark' })).status, 200);
+  assert.equal('settingsProblem' in await getApi(), false);
+  const good = readFileSync(file, 'utf8');
+  const bad = good.replace(/\}\s*$/, ',}\n');
+  writeFileSync(file, bad);
+  const got = await getApi();
+  assert.match(got.settingsProblem, /settings\.json is not valid JSON \(line \d+, column \d+\)/);
+  assert.notEqual(got.theme, 'dark');
+  const save = await postJson({ enforceTags: true });
+  assert.equal(save.status, 400);
+  assert.match((await save.json()).error, /^Settings were not saved: .*settings\.json is not valid JSON.*does not write over it/);
+  const seen = await fetch(`${base}/api/onboarding`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: true }) });
+  assert.equal(seen.status, 400);
+  assert.match((await seen.json()).error, /settings\.json is not valid JSON/);
+  const flag = await fetch(`${base}/api/flags`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [FLAGS[0].key]: true }) });
+  assert.deepEqual([flag.status, (await flag.json()).code], [409, 'JSON_UNREADABLE']);
+  const project = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'p1', path: tmpDir('worca-setapi-project-') }) });
+  assert.equal(project.status, 200, 'a project is no setting: it is added');
+  assert.equal(readFileSync(file, 'utf8'), bad);
+  writeFileSync(file, good);
+  assert.equal((await getApi()).theme, 'dark');
+  assert.equal((await postJson({ enforceTags: true })).status, 200);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).theme, 'dark');
 });

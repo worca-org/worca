@@ -3,7 +3,7 @@
 // metrics card. Pure: every reader is injected (metrics-deps.mjs binds the real ones), so the MCP
 // child validates for the model's self-correction and the parent turn re-validates authoritatively
 // (the same split proposal.mjs makes for propose_run). Nothing here writes — applying a card is
-// the cards route's business (ui/routes/chat/thread-cards.mjs), behind the user's click.
+// the server's business (ui/server/card-kinds.mjs), behind the user's click.
 //
 // Why a card at all (docs/team-metrics.md "Chat"): enabling creates a branch on the team's
 // origin, attribution is a team decision made once, routing pushes marker branches to other

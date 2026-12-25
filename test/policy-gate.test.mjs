@@ -50,12 +50,12 @@ test('no policy: the fold is the local settings and nothing blocks', async () =>
 
 test('total cap: blocked once, acknowledged per window, then free; a reason can be required', async () => {
   clearLedger();
-  cachePolicy({ 'cost.totalLimitUsd': { kind: 'soft', value: 2, onBreach: 'pause', requireReason: true } });
+  cachePolicy({ 'cost.totalLimitUsd': { kind: 'soft', value: 2000, onBreach: 'pause', requireReason: true } });
   const { id } = await seedPipeline(proj, { title: 'spent', status: 'done' });
-  recordCostDelta({ pipelineId: id, amountUsd: 2.5, tsMs: Date.now() });
+  recordCostDelta({ pipelineId: id, amountUsd: 2500.5, tsMs: Date.now() });
   let g = await checkTeamTotalGate({ projectDir: proj });
   assert.equal(g.blocked, true); assert.equal(g.code, 'team_total'); assert.equal(g.policy.home, 'acme/gateway'); assert.equal(g.policy.requireReason, true);
-  assert.match(g.error, /team total cap reached \(\$2\.50 >= \$2\.00 this month, acme\/gateway\)/);
+  assert.match(g.error, /team total cap reached \(\$2,500\.50 >= \$2,000\.00 this month, acme\/gateway\)/);
   g = await checkTeamTotalGate({ projectDir: proj }, { pastTeamCap: true });
   assert.equal(g.blocked, true); assert.equal(g.code, 'reason_required');
   g = await checkTeamTotalGate({ projectDir: proj }, { pastTeamCap: true, reason: 'hotfix, agreed' });
@@ -84,18 +84,18 @@ test('total cap: onBreach warn and unattended runs never block; a tighter LOCAL 
 });
 
 test('pipeline cap at resume: blocked, then overridden with the reason persisted on the run', async () => {
-  cachePolicy({ 'cost.pipelineLimitUsd': { kind: 'soft', value: 10, onBreach: 'pause' } }, { acks: {} });
+  cachePolicy({ 'cost.pipelineLimitUsd': { kind: 'soft', value: 1000, onBreach: 'pause' } }, { acks: {} });
   const { id } = await seedPipeline(proj, { title: 'paused', status: 'paused' });
   const caps = await teamCapsForTarget({ projectDir: proj });
-  assert.equal(caps.pipeline.binding, 'team'); assert.equal(caps.pipeline.cap, 10);
+  assert.equal(caps.pipeline.binding, 'team'); assert.equal(caps.pipeline.cap, 1000);
   assert.equal(checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 4 }).blocked, false);
-  let g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 12 });
-  assert.equal(g.blocked, true); assert.equal(g.code, 'team_pipeline'); assert.match(g.error, /team cost cap reached \(\$12\.00 >= \$10\.00, acme\/gateway\)/);
-  g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 12, pastTeamCap: true, reason: 'demo' });
+  let g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 1200 });
+  assert.equal(g.blocked, true); assert.equal(g.code, 'team_pipeline'); assert.match(g.error, /team cost cap reached \(\$1,200\.00 >= \$1,000\.00, acme\/gateway\)/);
+  g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 1200, pastTeamCap: true, reason: 'demo' });
   assert.equal(g.blocked, false); assert.equal(g.overridden, true);
   const st = readPolicyState(id);
   assert.deepEqual(st.overrides, ['pipeline']); assert.equal(st.reason, 'demo'); assert.equal(st.home, 'acme/gateway'); assert.equal(st.sha, 'abc1234def');
-  g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 50 });
+  g = checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 1250 });
   assert.equal(g.blocked, false, 'the override persists on the run');
   // A default-kind team cap is the developer's own cap: never a team gate.
   cachePolicy({ 'cost.pipelineLimitUsd': { kind: 'default', value: 1 } }, { acks: {} });

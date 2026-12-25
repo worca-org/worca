@@ -68,13 +68,12 @@ stream.on('test:pass', note);
 stream.on('test:fail', note);
 // A top-level failure (a test, or the file itself when it throws at import); a failing `todo` keeps the run green.
 const failed = new Set();
-stream.on('test:fail', (ev) => {
-  if (!failuresOut || ev.nesting !== 0 || !ev.file || ev.todo) return;
-  const f = rel(ev.file);
+const noteFailed = (f) => {
   if (failed.has(f)) return;
   failed.add(f);
-  writeFileSync(failuresOut, JSON.stringify([...failed].sort()));
-});
+  if (failuresOut) writeFileSync(failuresOut, JSON.stringify([...failed].sort()));
+};
+stream.on('test:fail', (ev) => { if (ev.nesting === 0 && ev.file && !ev.todo) noteFailed(rel(ev.file)); });
 // A file's events reach this process only once the files ahead of it are reported, so their arrival
 // times say nothing; the durations do. Tail = the file's own run minus its top-level tests: any top-level
 // before/after hooks, plus work after them (an armed timer, a live child). Only a measureTails run reports it: under
@@ -113,6 +112,14 @@ stream.on('test:summary', (ev) => {
 trackProgress?.(stream, progress, { rel, isFileLevel });
 stream.compose(spec).pipe(process.stdout);
 stream.on('close', () => {
+  // A file's summary is the last thing it sends. Without it, tests may have run that nobody heard of (a failure among
+  // them still fails the file, by its exit code), so the counts of a green run would be wrong.
+  for (const f of completed) {
+    if (f in rootRun || failed.has(f)) continue;
+    console.error(`${f} ended before all its results arrived: tests may be missing above`);
+    process.exitCode = 1;
+    noteFailed(f);
+  }
   if (handlesDir) { try { rmSync(handlesDir, { recursive: true, force: true }); } catch { /* left for the suite's temp cleanup */ } }
   if (timingsOut) writeFileSync(timingsOut, JSON.stringify(Object.fromEntries(Object.entries({ ...perFile, ...wall }).map(([k, v]) => [k, Math.round(v * 100) / 100]))));
 });

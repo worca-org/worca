@@ -4,7 +4,7 @@
 // are injected (actions-deps.mjs binds the real ones), so the MCP child validates for the model's
 // self-correction and the parent turn re-validates authoritatively and mints the card — the
 // workspace-proposal.mjs split. Nothing here writes and nothing here runs: the card is applied by
-// the cards route (ui/routes/chat/thread-cards.mjs) behind the user's click, and an action still only ever starts from a
+// the server (ui/server/card-kinds.mjs) behind the user's click, and an action still only ever starts from a
 // person's Start button. Every command the card would store is shown on it word for word.
 import { normalizeProjectActions, normalizeAction, normalizeStacks, memberAliases } from '../actions/model.mjs';
 import { defDigest } from '../mcp/definitions.mjs';

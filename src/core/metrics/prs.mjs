@@ -21,6 +21,7 @@ import { listPullRequests } from '../pr/azure.mjs';
 import { readAzureCredentials } from '../azure-credentials.mjs';
 import { azurePrUrl, parseAzurePrUrl } from '../../shared/azure-remote.mjs';
 import { mapWithCap } from '../fanout.mjs';
+import { NO_ANSWER_MS } from '../git-available.mjs';
 import { listPullRequestsForBranches, mergedAt as bitbucketMergedAt } from '../pr/bitbucket.mjs';
 import { readBitbucketCredentials } from '../bitbucket-credentials.mjs';
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
@@ -48,7 +49,7 @@ function defaultRun(cmd, args, { timeout = 30_000 } = {}) {
     try {
       const env = stripAllForgesExcept('github', process.env);
       execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env }, (err, stdout, stderr) => {
-        resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || err?.message || ''), code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, missing: err?.code === 'ENOENT' });
+        resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || err?.message || ''), code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, missing: err?.code === 'ENOENT', killed: !!(err?.killed || err?.signal) });
       });
     } catch (err) { resolve({ ok: false, stdout: '', stderr: String(err?.message || err), code: -1, missing: err?.code === 'ENOENT' }); }
   });
@@ -130,13 +131,15 @@ export async function readPrEventsFromDir(dir) {
 
 // ---- gh ------------------------------------------------------------------------------------
 
-/** 'ok' | 'missing' (no gh on PATH) | 'unauthenticated'. Memoised for a few minutes. */
+/** 'ok' | 'missing' (no gh on PATH) | 'unauthenticated' | 'unanswered' (gh was too slow and ended: it asks GitHub; or it could not start, and `detail` says why).
+ *  Memoised for a few minutes, the last for one: each ask can hold the page for the whole time limit. */
 export async function ghStatus() {
   const now = _now();
-  if (_ghStatus && now - _ghStatus.at < GH_STATUS_TTL_MS) return _ghStatus;
+  if (_ghStatus && now - _ghStatus.at < (_ghStatus.state === 'unanswered' ? NO_ANSWER_MS : GH_STATUS_TTL_MS)) return _ghStatus;
   const r = await _run('gh', ['auth', 'status', '--hostname', 'github.com'], { timeout: 15_000 });
-  const state = r.ok ? 'ok' : r.missing ? 'missing' : 'unauthenticated';
-  _ghStatus = { state, detail: r.ok ? null : String(r.stderr || '').trim().split('\n')[0] || null, at: now };
+  const state = r.ok ? 'ok' : r.missing ? 'missing' : r.code === -1 ? 'unanswered' : 'unauthenticated';
+  const detail = r.ok ? null : r.killed ? '`gh auth status` gave no answer' : String(r.stderr || '').trim().split('\n')[0] || null;
+  _ghStatus = { state, detail, at: now };
   return _ghStatus;
 }
 
@@ -423,6 +426,7 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
     const gh = await ghStatus();
     status.gh = gh.state;
     status.ghDetail = gh.detail;
+    if (gh.state === 'unanswered') status.ghError = gh.detail;
     if (gh.state === 'ok') {
       const { results, error } = await lookupBranchesViaGh(ghNeed);
       status.ghError = error;

@@ -6,7 +6,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { writeFileSync, chmodSync } from 'node:fs';
 import { detectTools, buildInstruction, runGraphifyUpdate, _resetToolProbeCache } from '../src/core/preflight.mjs';

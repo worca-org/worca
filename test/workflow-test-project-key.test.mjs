@@ -37,7 +37,7 @@ before(async () => {
   await config.setHumanInLoop(real, false);
   artifacts = await import('../src/core/artifacts.mjs');
   server = await import('../ui/server.mjs');
-  settled = runSettled({ runs: server.runs, answerRun: server._testing.answerRun });
+  settled = runSettled({ runs: server._testing.ctx.runs, answerRun: server._testing.answerRun });
 });
 after(() => {
   delete process.env.WORCA_MOCK;

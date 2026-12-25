@@ -9,7 +9,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { gitMissingResult } from '../src/core/git-available.mjs';
+import { gitMissingResult, notSeenBy, unseenIn } from '../src/core/git-available.mjs';
 import { _testing as guard } from '../src/core/git-guard.mjs';
 import { runGit, GIT_ENV_DROP } from '../src/core/git-run.mjs';
 import { workInBase, _testing as inBase } from '../src/core/in-base.mjs';
@@ -105,6 +105,33 @@ test('the answer of a call that ends by itself', POSIX, async () => {
   ]);
 });
 
+test('git only warns about a folder it cannot open: an answer without what is in it is a failed call, whatever language the server runs in', POSIX, async () => {
+  const says = (why) => fakeGit(`echo "language $LANGUAGE"; echo "warning: could not open directory 'a: deep/': ${why}" >&2`);
+  await withEnv({ LANGUAGE: 'de' }, () => checkRows([
+    ['Too many open files', false], ['Too many open files in system', false], ['Input/output error', false],
+    ['No such file or directory', true], ['Not a directory', true],   // gone by now
+    ['Permission denied', true], ['Operation not permitted', true], ['File name too long', true], ['Filename too long', true],   // for good
+  ].map(([why, ok]) => ({ name: why, run: async () => {
+    const r = await says(why).run(['status', '--porcelain']);
+    assert.deepEqual([r.ok, r.code, r.stdout, r.stderr.includes(why)], [ok, 0, 'language en\n', true]);
+  } }))));
+  assert.equal(await withEnv({ LANGUAGE: 'de' }, async () => (await fakeGit('echo "$LANGUAGE"').run(['commit'], { hooks: true })).stdout), 'de\n', 'a hook of the person speaks their language');
+});
+
+test('notSeenBy: git\'s line about a folder or a tracked file that it could not look at; nothing for a file of its own, or for words that are not git\'s', () => {
+  const shut = 'could not open directory \'a: deep/\': Permission denied';
+  for (const [stderr, want] of [
+    [`warning: in the working copy of 'x', LF will be replaced by CRLF the next time Git touches it\nwarning: ${shut}\n`, shut],
+    ['src/a: b.txt: Permission denied\nsrc/c.txt: Permission denied\n', 'src/a: b.txt: Permission denied'],
+    ...['Operation not permitted', 'Input/output error', 'Stale file handle', 'Stale NFS file handle'].map((why) => [`src/a.txt: ${why}\n`, `src/a.txt: ${why}`]),
+    ['warning: unable to access \'.gitignore\': Permission denied\nwarning: unable to access \'/home/x/.config/git/ignore\': Permission denied\n', ''],
+    ['error: cannot lstat \'src/a.txt\': Permission denied\n', ''],
+    ['the filter says: Permission denied to read the news\n', ''],
+    ...['/opt/filter.sh', '../filter.sh', './filter.sh'].map((prog) => [`${prog} 'a.dat': ${prog}: Permission denied\nerror: external filter '${prog} %f' failed 126\n`, '']),
+    ['', ''], [undefined, ''],
+  ]) assert.deepEqual([notSeenBy({ stderr }), unseenIn({ stderr: '' }, { stderr })], [want, want ? { unseen: true } : {}], stderr);
+});
+
 test('a character split over two reads arrives whole, on both streams', POSIX, async () => {
   const g = fakeGit("printf 'caf\\303'; printf 'na\\303' >&2; sleep 0.2; printf '\\251.txt'; printf '\\257ve' >&2");
   const r = await g.run(['ls-files']);
@@ -169,6 +196,18 @@ test('a repository the guard refuses: the refusal is the answer and git does not
   assert.match(r.stderr, /will not run git in .*remote\.origin\.uploadpack/);
   assert.deepEqual(g.lines(), []);
   assert.equal((await g.run(['fetch'], { guard: false })).stdout, 'ran\n');
+});
+
+test('startSignal keeps a call from starting, and leaves one that runs alone', POSIX, async () => {
+  const stopped = fakeGit('echo done');
+  assert.deepEqual([(await stopped.run(['x'], { startSignal: AbortSignal.abort() })).ok, stopped.lines()], [false, []]);
+  const stop = new AbortController();
+  const held = fakeGit('until [ -e "$LOG.go" ]; do sleep 0.01; done; echo done');
+  const r = held.run(['x'], { startSignal: stop.signal });
+  assert.ok(await until(() => held.lines().includes('call x'), 10_000));
+  stop.abort();
+  writeFileSync(join(held.dir, 'log.go'), '');
+  assert.deepEqual([(await r).ok, (await r).stdout], [true, 'done\n']);
 });
 
 test('past the time limit', POSIX, async () => {

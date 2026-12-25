@@ -139,6 +139,18 @@ export const FLAGS = Object.freeze([
   }),
 ]);
 
+// The keys that were flags once: the feature is always on now, became a setting, or is gone. The settings.json of an
+// older Worca can still hold one, which is no typing error: nobody is told (resolve.mjs).
+/** Nothing reads what was stored for these any more: the next write of settings.json leaves them out. */
+export const REMOVED_FLAGS = Object.freeze([
+  'chatRunReplies', 'chatWidgets', 'chatsColumn', 'flagsDemo', 'proposedPerspectives', 'rail', 'runPresets', 'runTags',
+  'shapeFirst', 'shapeRequirements', 'shaperSmallRuns',
+]);
+/** What was stored for these is still read by a step at start (settings.mjs, automations.mjs), so a change of another flag must
+ *  leave them in settings.json. */
+export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'secretVault']);
+export const wasFlag = (key) => REMOVED_FLAGS.includes(key) || UPGRADED_FLAGS.includes(key);
+
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));
 /** The registry entry for `key`, or null. */
 export function flagByKey(key) { return BY_KEY.get(key) || null; }
@@ -190,7 +202,7 @@ export function registryProblems(list, { today } = {}) {
     }
     if (today && !Number.isNaN(review) && review < dayNum(today)) {
       p(`past its review date ${f.reviewBy}: graduate it (delete the flag and its uses), move it on a stage, `
-        + 'extend it (extendedOn + extendReason) or remove it');
+        + 'extend it (extendedOn + extendReason) or remove it. A key that goes is added to REMOVED_FLAGS or UPGRADED_FLAGS');
     }
     if (f.docs !== undefined && !(typeof f.docs === 'string' && /^docs\/[\w./-]+\.md$/.test(f.docs))) p('docs must be a docs/*.md path');
     for (const r of f.requires || []) {

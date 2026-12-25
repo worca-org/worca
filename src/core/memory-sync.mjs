@@ -10,7 +10,7 @@ import {
   GLOBAL_SCOPE, projectScope, scopeDir, listMemory, listMemoryDir, hashText,
   parseMemoryFile, writeMemory, removeMemory, snapshotScope, MemoryError, TEAM_MARKER_KEY, rolesOf,
 } from './memory-store.mjs';
-import { MEMORY_DEFRAG_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { MEMORY_DEFRAG_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { isNoProjectKey } from '../shared/no-project.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
 import { readRegularText } from './folder-copy.mjs';
@@ -46,6 +46,27 @@ export function memoryWorkPath(pipelineDir) { return join(pipelineDir, MEMORY_WO
 export const MEMORY_INJECTED_ENTRY = Object.freeze({ path: MEMORY_RULES_REL, kind: 'memory', source: null });
 
 export const baselineKey = (rel, name) => `${rel}/${name}.md`;
+/** The notes of `baseline` below `rel` that are gone from the mount `folder`, [{ key, name }]: the listing did not serve them
+ *  (`listed`: the keys it did) and nothing stands at their name, or the run emptied them (`emptied`). One that stands there
+ *  and could not be read (no permission, in use on Windows, a folder or a link at its name) is not gone, it is only said
+ *  through `warn`. `linkIsGone`: a note swapped for a link counts as gone too, for the caller that puts the note back and
+ *  leaves the deletion to a person. */
+export async function goneNotes(folder, rel, baseline, { listed, emptied = new Set(), linkIsGone = false, warn }) {
+  const missing = Object.keys(baseline).filter((key) => key.startsWith(`${rel}/`) && !listed.has(key));
+  if (!missing.length) return [];
+  let there, problem = null;
+  try { there = await readdir(folder.at(), { withFileTypes: true }); } catch (err) { problem = `cannot be listed (${err?.code || 'error'})`; }
+  if (problem || !(await folder.same())) {
+    warn(`memory: ${rel} ${problem || 'changed while it was listed'}; no note in it counts as deleted this time`);
+    return [];
+  }
+  return missing.filter((key) => {
+    const e = there.find((x) => `${rel}/${x.name}` === key);
+    if (!e || emptied.has(key) || (linkIsGone && e.isSymbolicLink())) return true;
+    warn(`memory: ${key} is there but could not be read; it does not count as deleted`);
+    return false;
+  }).map((key) => ({ key, name: key.slice(rel.length + 1).replace(/\.md$/, '') }));
+}
 const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 const MARKER_LINE_RE = new RegExp(`^${TEAM_MARKER_KEY}: [0-9a-f]{40}\\r?\\n`, 'm');   // a content hash: a user's own `team:` key stays content
 /** What a run's sync compares: a note's bytes WITHOUT team memory's tracked-copy line (`team: <hash>` in the frontmatter,
@@ -107,7 +128,7 @@ export const MEMORY_SCOPES = Object.freeze(['global', 'project']);
  */
 export function validateMemoryScope({ workflowId, memoryScope, isWorkspace = false } = {}) {
   const has = memoryScope !== undefined && memoryScope !== null && memoryScope !== '';
-  const defrag = workflowId === MEMORY_DEFRAG_WORKFLOW_ID;
+  const defrag = capabilitiesOf(workflowId).takesMemoryScope;
   if (has && !MEMORY_SCOPES.includes(memoryScope)) return 'memoryScope must be "global" or "project"';
   if (has && !defrag) return `memoryScope is only valid with the Memory defragment workflow (${MEMORY_DEFRAG_WORKFLOW_ID})`;
   if (defrag && !has) return 'the Memory defragment workflow needs memoryScope ("global" or "project")';
@@ -296,8 +317,9 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
     // older than the mount. Skip it with its baseline untouched — never mirror deletions. A dir swapped for a LINK, or
     // under one (the writable copy itself, `projects/`), is skipped the same way (C8: every folder from the mount down is
     // reached without following a link), so nothing is imported from where it points.
-    const folder = await openFolder(dirname(mount), [basename(mount), ...d.rel.split('/')]).catch(() => null);   // an fs error too
-    if (!folder) { warn(`memory: mount dir ${d.rel} is missing; skipped this sync (nothing deleted)`); continue; }
+    let why = 'is missing';
+    const folder = await openFolder(dirname(mount), [basename(mount), ...d.rel.split('/')]).catch((err) => { why = `could not be read (${err.code})`; });
+    if (!folder) { warn(`memory: mount dir ${d.rel} ${why}; skipped this sync (nothing deleted)`); continue; }
     try { await syncDir(d, folder); } finally { await folder.close(); }
   }
   return { baseline: next, added, modified, deleted, rejected, total: added.length + modified.length + deleted.length };
@@ -311,6 +333,7 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
       return;
     }
     const seen = new Set();
+    const emptied = new Set();
     for (const p of junk) {
       const name = p.split(/[\\/]/).pop().replace(/\.md$/i, '');
       const key = baselineKey(d.rel, name);
@@ -349,7 +372,7 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
       // renders a fence). Hand the key to the deletion pass: it mirrors the removal only
       // when the store copy is unchanged since the mount (spec §5 step 5), else keeps + warns.
       // A NEW empty file is simply ignored (the deletion pass sees no baseline for it).
-      if (!text.trim()) { seen.delete(key); continue; }
+      if (!text.trim()) { seen.delete(key); emptied.add(key); continue; }
       // The scope-full pre-check comes AFTER the read and the B19 arm: a file the run EMPTIED is a
       // deletion request, never a new file, so a full scope must not turn it into a rejection.
       if (!inStore && store.size >= (caps?.maxFilesPerScope ?? Infinity)) { reject(`scope is full (${caps.maxFilesPerScope} files)`); continue; }
@@ -381,9 +404,7 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
       store.set(e.name, h);
       (inStore ? modified : added).push({ scope: d.rel, name: e.name });
     }
-    for (const key of Object.keys(baseline)) {
-      if (!key.startsWith(`${d.rel}/`) || seen.has(key)) continue;
-      const name = key.slice(d.rel.length + 1).replace(/\.md$/, '');
+    for (const { key, name } of await goneNotes(folder, d.rel, baseline, { listed: seen, emptied, warn })) {
       if (!store.has(name)) { delete next[key]; continue; }                   // already gone from the store (or never accepted)
       const storeHash = storeHashOf(baseline[key]);
       if (storeHash === null) {                                               // the store never vouched for this key (P1 marker / invalid name)
@@ -435,7 +456,7 @@ export async function readFrozenSet(dir, { onError } = {}) {
     for (const e of entries) {
       const child = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        const sub = depth < FROZEN_MAX_DEPTH ? await folder.child(e.name) : null;
+        const sub = depth < FROZEN_MAX_DEPTH ? await folder.child(e.name).catch((err) => { onError?.(join(dir, child), err); return null; }) : null;
         try { if (sub) await walk(sub, child, depth + 1); } finally { await sub?.close(); }
         continue;
       }
@@ -448,9 +469,9 @@ export async function readFrozenSet(dir, { onError } = {}) {
         roles, alwaysOn: !roles.length && !meta.paths.length });
     }
   };
-  const top = await openFolder(dirname(dir), [basename(dir)]);
+  const top = await openFolder(dirname(dir), [basename(dir)]).catch((err) => { onError?.(dir, err); });
   if (top) { try { await walk(top, '', 0); } finally { await top.close(); } }
-  else if (await lstat(dir).catch(() => null)) onError?.(dir, notReal(dir));   // a missing set is an empty one
+  else if (top === null && await lstat(dir).catch(() => null)) onError?.(dir, notReal(dir));   // a missing set is an empty one
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 

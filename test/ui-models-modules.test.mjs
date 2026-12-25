@@ -75,10 +75,13 @@ test('the Jobs tab: a load a newer one overtook ends once the tab is drawn, so w
   await Promise.all([older, newer]);
   assert.equal(blockThere, true);
   assert.deepEqual([a.state.jobs.loaded, a.state.jobs.engine, b.state.jobs.loaded], [true, 'claude', false]);
+  const lit = () => [...page.document.querySelectorAll('.is-found')].map((n) => n.id);
+  assert.deepEqual(lit(), []);
   a.tab.revealJobsPart('roles');
-  assert.deepEqual(a.asked.filter(([n]) => n === 'markFound').map((x) => x[1].id), ['jobs-roles']);
+  assert.deepEqual([lit(), byId('jobs-roles').contains(page.document.activeElement)], [['jobs-roles'], true]);
+  byId('jobs-roles').classList.remove('is-found');
   a.tab.revealJobsPart('constructor');
-  assert.equal(a.asked.filter(([n]) => n === 'markFound').length, 1, 'a word that names no block reveals nothing');
+  assert.deepEqual(lit(), [], 'a word that names no block reveals nothing');
   a.tab.destroy();
 });
 
@@ -272,11 +275,11 @@ test('the Models page: one tab shows; the newest read wins; a lost one is said o
 test('the Models page: an address opens the model\'s panel; Escape closes it until destroy()', async () => {
   page.body(MODELS);
   Object.assign(page.answers, { 'GET /api/models': CATALOGUE, 'GET /api/providers': PROVIDERS });
-  const { go, view, asked } = modelsPage();
+  const { go, view } = modelsPage();
   view.wire();
   go('model/mine-1', 'new');
   await page.settle();
-  assert.deepEqual([view.mvState.cat.open, !!page.$('.mdl-side'), asked.filter(([n]) => n === 'markFound').length > 0], ['mine-1', true, true]);
+  assert.deepEqual([view.mvState.cat.open, !!page.$('.mdl-side'), page.$('.is-found')?.dataset.id], ['mine-1', true, 'mine-1']);
   const escape = () => page.document.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   const other = new page.window.KeyboardEvent('keydown', { key: 'a', bubbles: true });
   page.document.dispatchEvent(other);

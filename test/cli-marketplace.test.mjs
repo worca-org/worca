@@ -63,6 +63,27 @@ async function makeMarketRepo() {
   return dir;
 }
 
+test('a damaged list of marketplaces or plugins says so, instead of "none"', async () => {
+  const home = tmpDir('worca-cc-cli-mkt-');
+  created.push(home);
+  const root = join(home, '.worca-cc');
+  await mkdir(join(root, 'plugins'), { recursive: true });
+  for (const [file, ...calls] of [
+    [join(root, 'plugins', 'marketplaces.json'), ['marketplace', 'list'], ['marketplace', 'refresh'],
+      ['plugin', 'install', 'demo'], ['plugin', 'install', 'demo', '--marketplace', 'x']],
+    [join(root, 'plugins', 'plugins.lock.json'), ['plugin', 'list'], ['plugin', 'doctor'],
+      ...['doctor', 'update', 'reimport', 'install', 'purge'].map((verb) => ['plugin', verb, 'demo'])],
+  ]) {
+    await writeFile(file, '{"a":');
+    for (const args of calls) {
+      const r = await run(args, { home });
+      assert.equal(r.code, 1, `${args.join(' ')}: ${r.stdout}`);
+      assert.match(r.stderr, /(marketplaces|plugins\.lock)\.json is not valid JSON/, args.join(' '));
+      assert.equal(readFileSync(file, 'utf8'), '{"a":');
+    }
+  }
+});
+
 test('marketplace add/list/refresh/remove lifecycle; builtin seeded on first use', async () => {
   const home = tmpDir('worca-cc-cli-mkt-');
   created.push(home);

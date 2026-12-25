@@ -23,6 +23,8 @@ import { networkInterfaces } from 'node:os';
 import { createProxy, endToEndHeaders, normalizeHost, sendBody } from '../../egress-proxy.mjs';
 import { httpsProxyFor, withoutProxyLogin } from '../../env-proxy.mjs';
 import { classifyAddress } from '../../net-address.mjs';
+import { scrubGitText } from '../../git-text.mjs';
+import { lastWords } from '../../../shared/error-text.mjs';
 
 // Names that mean this machine or the container platform, refused before any lookup.
 const LOCAL_NAME = /^(localhost|.*\.localhost|(?:.*\.)?docker\.internal|host-gateway)$/i;
@@ -217,7 +219,8 @@ export class EgressRelay {
     child.on('close', (code) => {
       for (const s of this.conns.values()) s.destroy();
       this.conns.clear();
-      fail(new Error(`the sandbox network relay exited (${code ?? 'killed'}) before it was ready${err.trim() ? `: ${err.trim().split('\n').pop()}` : ''}`));
+      const why = scrubGitText(lastWords(err));
+      fail(new Error(`the sandbox network relay exited (${code ?? 'killed'}) before it was ready${why ? `: ${why}` : ''}`));
       if (this.child === child) this.child = null;
       if (!this._stopped) this.onExit(code);
     });

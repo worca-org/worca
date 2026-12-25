@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   fetchRemote, syncStatus, fastForward, fastForwardTo, ensureLocalBranch, syncBaseForRun, listBranches,
   remoteInfo, resolveSourceRef, incomingCommits, commitsBetween, isSafeBranchName, isSafeRemoteName,
-  classifyFetchError, scrubGitText, scrubGitTail, syncState, runSyncOptions, lastFetchedAt, fetchHeadUrls, syncRepo, readBlob, _testing,
+  classifyFetchError, scrubGitText, scrubGitTail, syncState, runSyncOptions, lastFetchedAt, fetchHeadUrls, syncRepo, readBlob, mergeBaseInto, startConflictMerge, _testing,
 } from '../src/core/git-sync.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
@@ -98,6 +98,7 @@ test('pure helpers: safe names, classifyFetchError, scrubGitText, syncState, fet
       assert.equal(classifyFetchError("fatal: '/gone/x.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists."), 'network');
       assert.equal(classifyFetchError("fatal: 'git@host:o/r.git' does not appear to be a git repository"), 'network');
       assert.equal(scrubGitText('https://u:secret@host/x ghp_abcdefghijklmnopqrstuv1234'), 'https://***@host/x <redacted>');
+      assert.equal(scrubGitText("fatal: unable to access 'https://u:p@ss@host/x': see https://help/@page"), "fatal: unable to access 'https://***@host/x': see https://help/@page", 'a raw @ in the password leaves no tail');
       assert.equal(syncState({ ok: true, hasLocal: true, hasRemote: true, ahead: 1, behind: 2 }), 'diverged');
     } },
   ]);
@@ -155,6 +156,49 @@ test('checked out here but git spells the path differently → merge --ff-only, 
   assert.ok(seen.includes('merge')); assert.ok(!seen.includes('update-ref'));
   assert.equal(g(a, 'rev-parse', 'dev'), g(a, 'rev-parse', 'origin/dev'));
   assert.equal(g(a, 'status', '--porcelain', '--untracked-files=no'), '');   // index + files moved with HEAD
+});
+
+test('a Stop that comes while a write is on its way to git: nothing moves, and none of the calls before it is taken for an answer', async () => {
+  const { a, push } = world();
+  await push('late.txt', 'late', 'late');
+  g(a, 'fetch', '-q', 'origin');
+  await push('t.txt', 'u1');
+  await fetchRemote(a);
+  const refs = () => g(a, 'for-each-ref', '--format=%(refname) %(objectname)');
+  const was = refs();
+  /** `fn(signal)` with a Stop right when git is asked for `write`: git-sync looked at the signal before that. */
+  const stopAt = async (write, fn) => {
+    const stop = new AbortController();
+    const asked = [];
+    _testing.setRunner((args, o) => { asked.push(args[0]); if (args[0] === write) stop.abort(); return _testing.defaultRun(args, o); });
+    await assert.rejects(fn(stop.signal), { name: 'AbortError' }, write);
+    assert.equal(asked.at(-1), write, `${write}: the last call`);
+    assert.equal(refs(), was, write);
+  };
+  await stopAt('branch', (signal) => ensureLocalBranch(a, { base: 'late', signal }));
+  await stopAt('merge', (signal) => fastForward(a, { base: 'dev', signal }));
+  g(a, 'checkout', '-q', '--detach');
+  await stopAt('update-ref', (signal) => fastForward(a, { base: 'dev', signal }));
+  _testing.setRunner((args, o) => { assert.notEqual(args[0], 'fetch'); return _testing.defaultRun(args, o); });
+  await assert.rejects(fetchRemote(a, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+});
+
+test('runs that wait for one fetch each get its answer, also when the run that started it is stopped meanwhile', async () => {
+  const { a } = world();
+  const first = new AbortController();
+  let fetches = 0, starter, waiter;
+  _testing.setRunner(async (args, o) => {
+    if (args[0] !== 'fetch') return _testing.defaultRun(args, o);
+    if (++fetches === 1) {   // a person's short fetch, that both runs wait for; it times out, and one of them starts the next
+      [starter, waiter] = [fetchRemote(a, { timeoutMs: 9000, signal: first.signal }), fetchRemote(a, { timeoutMs: 9000, signal: new AbortController().signal })];
+      await new Promise((done) => { setTimeout(done, 300); });
+      return { ok: false, stdout: '', stderr: '', code: -1, timedOut: true };
+    }
+    first.abort();
+    return { ok: false, stdout: '', stderr: 'fatal: Could not resolve host: x', code: 128 };
+  });
+  assert.equal((await fetchRemote(a, { timeoutMs: 1000 })).kind, 'timeout');
+  assert.deepEqual([(await starter).kind, (await waiter).kind, fetches], ['network', 'network', 2]);
 });
 
 test('update-ref guard: a branch checked out after status, or a failed worktree list, is in-use and the base never moves', async () => {
@@ -515,6 +559,72 @@ test('a lost update-ref compare-and-swap is diverged, with the counts re-read af
   _testing.setRunner(null);
 });
 
+test('a git that gives no answer is not read as "no remote" or "up to date"', async () => {
+  const { a, push } = await world();
+  await push('g.txt', 'two');
+  const head = g(a, 'rev-parse', 'dev');
+  const silent = (word) => _testing.setRunner((args, opts) => (args.includes(word)
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+
+  silent('get-url');
+  assert.deepEqual(await remoteInfo(a), { ok: false, kind: 'timeout', error: 'git remote get-url took too long' });
+  assert.equal((await syncBaseForRun(a, { base: 'dev' })).fetch.kind, 'timeout', 'the run is told, it does not read as a project without a remote');
+
+  _testing.reset();
+  await fetchRemote(a);
+  silent('--left-right');
+  const s = await syncStatus(a, { base: 'dev' });
+  assert.deepEqual([s.ok, s.state, s.uncompared, s.ahead, s.behind], [true, 'unknown', true, 0, 0]);
+  const ff = await fastForward(a, { base: 'dev' });
+  assert.deepEqual([ff.ok, ff.kind, ff.error], [false, 'failed', 'git could not compare dev with origin/dev']);
+  const r = await syncBaseForRun(a, { base: 'dev' });
+  assert.deepEqual([r.result, r.reason, r.to], ['skipped', 'uncompared', head]);
+  assert.match(r.log.at(-1), /could not compare dev with origin\/dev; starting from the local dev, which may be behind/);
+  assert.equal(g(a, 'rev-parse', 'dev'), head, 'nothing moved');
+  assert.deepEqual(await resolveSourceRef(a, 'dev', { fetch: false }), { ok: true, ref: 'dev', local: true, remoteOnly: false }, 'no counts, not 0');
+  const row = (await listBranches(a, { fresh: false })).branches.find((b) => b.name === 'dev');
+  assert.deepEqual([row.ahead, row.behind], [null, null]);
+  // The merge back of a run on its source branch has nothing to do with the remote: it goes on.
+  g(a, 'checkout', '-q', '--detach');
+  const to = g(a, 'commit-tree', 'dev^{tree}', '-p', 'dev', '-m', 'work');
+  assert.equal((await fastForwardTo(a, { base: 'dev', to })).ok, true);
+  assert.equal(g(a, 'rev-parse', 'dev'), to);
+});
+
+test('a branch git said nothing about is not a missing one', async () => {
+  const { a, push } = await world();
+  await push('g.txt', 'two');
+  await fetchRemote(a);
+  const head = g(a, 'rev-parse', 'dev');
+  const silent = (ref) => _testing.setRunner((args, opts) => (args.includes(`${ref}^{commit}`)
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  for (const ref of ['refs/heads/dev', 'refs/remotes/origin/dev']) {
+    silent(ref);
+    const s = await syncStatus(a, { base: 'dev' });
+    assert.deepEqual([s.ok, s.kind, /^git gave no answer in /.test(s.error)], [false, 'failed', true], ref);
+    const ff = await fastForward(a, { base: 'dev' });
+    assert.deepEqual([ff.ok, ff.kind, ff.uncompared], [false, 'failed', true], ref);
+    const r = await syncBaseForRun(a, { base: 'dev' });
+    assert.deepEqual([r.result, r.reason], ['skipped', 'uncompared'], ref);
+    assert.match(r.log.at(-1), /starting from the local dev, which may be behind/);
+  }
+  silent('refs/heads/dev');
+  const made = await ensureLocalBranch(a, { base: 'dev' });
+  assert.deepEqual([made.ok, made.kind, made.uncompared], [false, 'failed', true]);
+  silent('refs/remotes/origin/later');
+  assert.equal((await ensureLocalBranch(a, { base: 'later' })).kind, 'failed');
+  await assert.rejects(resolveSourceRef(a, 'later'), /^Error: git gave no answer in /);
+  _testing.reset();
+  assert.deepEqual([(await ensureLocalBranch(a, { base: 'later' })).kind, (await resolveSourceRef(a, 'later')).kind], ['missing', 'missing'], 'git\'s own no');
+  // The merge back moved the branch: a git that is silent about it afterwards has not said that it did not.
+  const to = g(a, 'commit-tree', 'dev^{tree}', '-p', 'dev', '-m', 'work');
+  let reads = 0;
+  _testing.setRunner((args, opts) => (args.includes('refs/heads/dev^{commit}') && ++reads > 1
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  const back = await fastForwardTo(a, { base: 'dev', to });
+  assert.deepEqual([back.ok, back.kind, g(a, 'rev-parse', 'dev') === to, head !== to], [false, 'failed', true, true]);
+});
+
 test('syncBaseForRun: a base that diverges during the fast-forward reports the re-read ahead count', async () => {
   const { a, push } = await world();
   g(a, 'checkout', '-q', '-b', 'other');
@@ -822,6 +932,72 @@ async function hiddenDeep() {
 /** Branches (any) that contain `sha`. */
 const holders = (dir, sha) => g(dir, 'branch', '-a', '--contains', sha).split('\n').map((l) => l.replace(/^[*+ ]+/, '').trim()).filter(Boolean);
 
+/** Runs `call` while git gives no answer to the calls `re` names, from the `nth` one on. */
+async function whileSilent(re, call, nth = 1) {
+  let seen = 0;
+  _testing.setRunner((args, opts) => (re.test(args.join(' ')) && ++seen >= nth
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  try { return await call(); } finally { _testing.setRunner(null); assert.ok(seen >= nth, `${re} was asked`); }
+}
+
+test('nothing moves, and nobody is blamed, while git does not say where a branch is checked out', async () => {
+  const { a, push } = await world();
+  await push('g.txt', 'two');
+  await fetchRemote(a);
+  g(a, 'checkout', '-q', '-b', 'feat');
+  const before = g(a, 'rev-parse', 'dev');
+  const to = g(a, 'commit-tree', 'dev^{tree}', '-p', 'dev', '-m', 'work');
+  const reads = [[/^worktree list/, 1], [/^worktree list/, 2], [/^symbolic-ref/, 1], [/^symbolic-ref/, 2]];
+  for (const [re, nth] of [...reads, [/^update-ref/, 1]]) {
+    const r = await whileSilent(re, () => fastForward(a, { base: 'dev' }), nth);
+    assert.deepEqual([r.ok, r.kind, r.uncompared, /^git (gave no answer|did not say)/.test(r.error)], [false, 'failed', true, true], `${re} ${nth}`);
+  }
+  for (const [re, nth] of [...reads, [/^merge-base/, 1], [/--git-common-dir/, 1], [/--git-common-dir/, 2], [/^update-ref/, 1]]) {
+    const r = await whileSilent(re, () => fastForwardTo(a, { base: 'dev', to }), nth);
+    assert.deepEqual([r.ok, r.kind, r.uncompared, /^git (gave no answer|did not say)/.test(r.error)], [false, 'failed', true, true], `${re} ${nth}`);
+  }
+  assert.equal(g(a, 'rev-parse', 'dev'), before);
+  g(a, 'update-ref', 'refs/remotes/origin/only', before);
+  const made = await whileSilent(/^branch --track/, () => ensureLocalBranch(a, { base: 'only' }));
+  assert.deepEqual([made.ok, made.uncompared, /^git gave no answer/.test(made.error)], [false, true, true]);
+  const run = await whileSilent(/^worktree list/, () => syncBaseForRun(a, { base: 'dev' }));
+  assert.deepEqual([run.result, run.reason], ['remote-start', 'failed']);
+  assert.match(run.log.at(-1), /not moving dev \(failed: git gave no answer in /);
+  // What was measured stays known without HEAD: a diverged base is still refused.
+  g(a, 'update-ref', 'refs/heads/dev', to);
+  const s = await whileSilent(/^symbolic-ref/, () => syncStatus(a, { base: 'dev' }));
+  assert.deepEqual([s.state, s.ahead, s.behind, s.detached], ['diverged', 1, 1, false]);
+  assert.equal((await whileSilent(/^symbolic-ref/, () => syncBaseForRun(a, { base: 'dev' }))).result, 'diverged');
+});
+
+test('a merge into a branch says that git gave no answer, not that the folder is on another branch', async () => {
+  const { a, push } = await world();
+  await push('g.txt', 'two');
+  await fetchRemote(a);
+  const baseSha = g(a, 'rev-parse', 'origin/dev');
+  g(a, 'checkout', '-q', '-b', 'feat'); g(a, 'commit', '-q', '--allow-empty', '-m', 'work');
+  const headSha = g(a, 'rev-parse', 'feat');
+  const merge = () => mergeBaseInto(a, { feature: 'feat', baseSha, headSha });
+  for (const call of [merge, () => startConflictMerge(a, { feature: 'feat', baseSha })]) {
+    const r = await whileSilent(/^symbolic-ref/, call);
+    assert.deepEqual([r.ok, r.uncompared, /^git gave no answer/.test(r.error)], [false, true, true]);
+  }
+  g(a, 'checkout', '-q', 'dev');
+  for (const [re, nth] of [[/^worktree list/, 2], [/^update-ref/, 1]]) {
+    const r = await whileSilent(re, merge, nth);
+    assert.deepEqual([r.ok, r.kind, r.uncompared], [false, 'failed', true], String(re));
+  }
+  assert.equal(g(a, 'rev-parse', 'feat'), headSha);
+});
+
+test('fastForwardTo: a rebase git does not tell about is not "no rebase"', async () => {
+  const { dir, to, before } = await hiddenDeep();
+  spawnSync('git', ['-C', dir, 'rebase', '-q', '-x', 'false', 'HEAD~1'], { encoding: 'utf8' });
+  const r = await whileSilent(/--git-common-dir/, () => fastForwardTo(dir, { base: 'dev', to }));
+  assert.deepEqual([r.ok, r.uncompared], [false, true]);
+  assert.equal(g(dir, 'rev-parse', 'refs/heads/dev'), before, 'dev did not move under the rebase');
+});
+
 test('fastForwardTo: a rebase of the base in progress (HEAD detached) → in-use; aborting it never orphans the run', async () => {
   const { dir, to, before } = await hiddenDeep();
   spawnSync('git', ['-C', dir, 'rebase', '-q', '-x', 'false', 'HEAD~1'], { encoding: 'utf8' });   // stops: rebase in progress
@@ -952,4 +1128,23 @@ test('readBlob: in a blobless clone a changed template is fetched lazily from th
   assert.equal(gone.ok, false, JSON.stringify(gone));
   renameSync(`${host}.away`, host);
   assert.deepEqual(await readBlob(clone, oid), { ok: true, text: '## New\n' });
+});
+
+test('a program\'s long output keeps what failed and why: the middle goes, then git\'s advice, and no credential stays', () => {
+  const npm = `Command failed: npm ci --omit=dev\n${'npm warn deprecated left-pad@1.0.0: use something else\n'.repeat(80)}`
+    + `npm error code E401\nnpm error the registry refused npm_${'a1B2'.repeat(9)} at https://bot:pw@npm.example/x\nnpm error A complete log of this run can be found in: /tmp/x.log`;
+  const said = scrubGitText(npm);
+  assert.ok(said.length <= 2000, `${said.length}`);
+  assert.match(said, /^Command failed: npm ci --omit=dev\n…\n/);
+  assert.ok(said.endsWith('npm error code E401\nnpm error the registry refused npm_*** at https://***@npm.example/x\nnpm error A complete log of this run can be found in: /tmp/x.log'), said.slice(-300));
+  assert.equal(scrubGitText(said), said, 'a second scrub changes nothing');
+  const line = scrubGitText(`start ${'x'.repeat(5000)} end`, 100);
+  assert.ok(line.length <= 100 && line.startsWith('start x') && line.endsWith('x end'), 'one long line keeps both ends too');
+
+  const push = "To ../origin.git\n ! [rejected]        feat -> feat (fetch first)\nerror: failed to push some refs to '../origin.git'";
+  const advice = '\nhint: Updates were rejected because the remote contains work that you do not\nhint: have locally.';
+  assert.equal(scrubGitTail(push + advice), push, 'the advice never stands in for the reason');
+  assert.equal(scrubGitText(push + advice), push + advice, 'a text that fits stays whole');
+  assert.equal(scrubGitText(push + advice, push.length), push, 'the advice goes before a word of the reason does');
+  assert.equal(scrubGitTail('hint: nothing but advice'), 'hint: nothing but advice');
 });

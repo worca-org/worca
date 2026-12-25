@@ -23,7 +23,7 @@ const ALLOWED = {
   'src/core/mcpjson-approval.mjs': [1, 'env from guardedGitEnvSync'],
   'src/core/run-context.mjs': [2, 'env from guardedGitEnvSync'],
   'src/core/engines/project-files.mjs': [1, 'git(): env from guardedGitEnvSync (the Cursor and Gemini CLI project files)'],
-  'src/core/exec-env/git-transfer.mjs': [2, 'git() and patchedText(): env from guardedGitEnv (patchedText also sets GIT_CEILING_DIRECTORIES: a scratch folder, no repository)'],
+  'src/core/exec-env/git-transfer.mjs': [1, 'git(): env from guardedGitEnv (inScratch adds to it: the same repository, a scratch work tree, no filter program)'],
   'src/core/repo-readiness/facts.mjs': [1, 'gitOut(): env from guardedGitEnv (the agent-readiness facts and fingerprint)'],
   'src/core/store.mjs': [2, 'plumbing: rev-parse --git-common-dir (sync, and primeGitFacts\' async one)'],
   'src/core/workspaces.mjs': [1, 'plumbing: rev-parse (isGitRepo; the scan launch check asks through workspace-import)'],
@@ -40,11 +40,12 @@ const ALLOWED = {
   'src/cli/container-mounts.mjs': [1, 'trackedFiles(): env from guardedGitEnv'],
 };
 
-// file → [count, why]: the runGit calls that skip the guard. Each is read-only plumbing that runs no program a repository
-// can name, for a caller that would take a refused config for an answer about the folder.
+// file → [count, why]: the runGit calls that skip the guard. Each is plumbing that runs no program a repository can name, for a
+// caller that would take a refused config for an answer about the folder, or that makes the call for each of many runs.
 const UNGUARDED = {
   'src/core/in-base.mjs': [1, 'for-each-ref / merge-base, with GIT_NO_LAZY_FETCH (a partial clone would run its ssh command to fetch a missing commit): a refusal would read as "not merged"'],
   'src/core/git-lock.mjs': [1, 'symbolic-ref / rev-parse: a refusal would leave a stale lock in place for good'],
+  'src/core/worktree-registry.mjs': [1, 'plainGit(): rev-parse of one full ref name (no object is read, so nothing is fetched), worktree list, and config --remove-section right after the guarded update-ref that deleted the branch'],
   'src/core/workspace-import.mjs': [1, 'rev-parse, no optional locks: a refusal would read as "not a git repository"'],
 };
 

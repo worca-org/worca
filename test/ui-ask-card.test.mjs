@@ -11,6 +11,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { held } from './helpers/fake-host.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -155,7 +156,7 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (app.js:5357-5386) restores the selection from
+  // renderProjectOptions (new-run/project-picker.mjs) restores the selection from
   // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
   // selected — with a cleared store selectedProjectPath() would be '' and the
   // page context would carry no projectDir. Seed the remembered name.
@@ -455,6 +456,20 @@ test('ui-ask-card: Open in Workflows over a canvas with unsaved edits asks first
   w.document.getElementById('confirm-cancel').click();
   await settle(w, 8);
   assert.equal(w.__gv().c.template().name, 'Mine unsaved');
+});
+
+test('ui-ask-card: Open in Workflows while a saved workflow is slow to come: that one does not take the canvas', async () => {
+  const [slow, release] = held({ ok: true, status: 200, json: async () => ({ ...WF_DEFAULT_TPL, id: 'wf_slow', name: 'Slow one' }) });
+  const cards = cardsApi([], [...AGENTS]);
+  const ctx = await boot({ extra: (url, opts) => (url.endsWith('/api/workflows/wf_slow') ? slow() : cards(url, opts)) });
+  const w = ctx.window;
+  w.location.hash = '#workflows/wf_slow'; await settle(w, 16);
+  await openCards(ctx, [{ kind: 'card', id: 'card_00000003', state: 'proposed', card: BUILD_CARD }]);
+  pressIn(w, 'card_00000003', 'Open in Workflows');
+  await settle(w, 24);
+  release();
+  await settle(w, 24);
+  assert.deepEqual([w.__gv().c.template().name, w.document.getElementById('confirm-modal').classList.contains('hidden')], ['Notes flow', true]);
 });
 
 test('ui-ask-card: a script draft saves through POST /api/scripts and its cases; Edit… opens each draft in its wizard', async () => {

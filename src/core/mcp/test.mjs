@@ -11,6 +11,8 @@ import { copyName } from './identity.mjs';
 import { materializeCopy, skipReasonText } from './registry.mjs';
 import { viewContext, setMembers, membershipKeys } from './views.mjs';
 import { createRedactor } from '../redact.mjs';
+import { streamTail } from '../ask/redact.mjs';
+import { crashLine } from '../../shared/error-text.mjs';
 import { agentSpawn, killAgentGroup } from '../agent-user.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
@@ -93,6 +95,7 @@ function childTransport(child, stderr, { ReadBuffer, serializeMessage }) {
           t.onmessage?.(msg);
         }
       });
+      child.stderr.setEncoding?.('utf8');   // a character that two chunks share stays one, or a secret with it is not known
       child.stderr.on('data', (c) => stderr.add(String(c)));
       // A server that stops reading (closed its stdin, or exited between two writes) fails the next write with EPIPE:
       // an 'error' nobody hears would end the worca server; here it ends the connection, with that reason.
@@ -125,8 +128,7 @@ export async function probe(entry, { platform = process.platform, env = process.
   timeoutMs = TEST_TIMEOUT_MS, kill = killProbe, redact = (s) => s } = {}) {
   const [{ Client }, { StreamableHTTPClientTransport }, { SSEClientTransport }, stdio] = await loadSdk();
   const client = new Client({ name: 'worca-test', version: '1.0.0' });
-  // The last 2000 characters of stderr, redacted BEFORE the cut: a cut inside a secret would leave a piece of it.
-  const stderr = { text: '', add(c) { this.text = redact(this.text + c).slice(-2000); } };
+  const stderr = streamTail(20_000, redact);   // long enough for a whole crash, whose message stands before its stack
   let child = null;
   let rejected = false;
   let transport;
@@ -172,10 +174,7 @@ export async function probe(entry, { platform = process.platform, env = process.
     return await Promise.race([work, timeout]);
   } catch (err) {
     if (rejected) throw Object.assign(new Error('token rejected'), { rejected: true });
-    // The line that says why: a Node crash ends with its stack and a "Node.js v…" trailer, so the last line naming an
-    // error wins, stack frames ("at …") passed over; else the last line.
-    const lines = stderr.text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('at '));
-    const last = lines.findLast((l) => /error/i.test(l)) ?? lines.at(-1);
+    const last = crashLine(stderr.text()).slice(-2000);
     // fetch's own message is a bare "fetch failed"; the reason (ENOTFOUND, ECONNREFUSED…) is its cause.
     const why = err.cause?.message && !err.message.includes(err.cause.message) ? `${err.message}: ${err.cause.message}` : err.message;
     throw new Error(last ? `${why}: ${last}` : why);

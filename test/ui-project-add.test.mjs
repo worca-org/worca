@@ -3,7 +3,8 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { styleRules } from './helpers/css-rules.mjs';
-import { discardChanges, discardPrompt } from './helpers/popups.mjs';
+import { discardChanges, discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { PROBE_DEBOUNCE_MS, defaultAddMode, filesLabel, detectModel } from '../ui/public/project-add.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } from '../src/shared/chat-source-branch.mjs';
 
@@ -128,6 +129,53 @@ test('Add project opens on New (canvas AddNew) — Name, Location from the dry r
   assert.deepEqual(calls.filter((c) => c.u.endsWith('/api/projects/create') && !c.body.dryRun).map((c) => c.body), [{ name: 'site', useGit: true }]);
   assert.equal($(doc, '#project-add-modal').classList.contains('hidden'), true);
   assert.ok([...doc.querySelectorAll('#projects-list .pl-item')].some((n) => n.dataset.name === 'site'));
+});
+
+test('New: a name typed and taken back is no change, though Location followed it; a name that stays is one', async () => {
+  const at = (b) => ({ displayPath: ['~/projects', b.name].filter(Boolean).join('/') });
+  const { window, doc } = await boot({ create: (b) => (b.name ? json(200, at(b)) : json(400, { error: 'a project name is required', ...at(b) })) });
+  await openAdd(window, doc); await settle();
+  type(window, $(doc, '#proj-add-name'), 'x'); await settle();
+  assert.equal($(doc, '#proj-add-location').value, '~/projects/x');
+  pressEscape(window);
+  assert.ok(discardPrompt(doc));
+  keepEditing(doc);
+  type(window, $(doc, '#proj-add-name'), ''); await settle();
+  assert.equal($(doc, '#proj-add-location').value, '~/projects');
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(doc), $(doc, '#project-add-modal').classList.contains('hidden')], [null, true]);
+});
+
+test('Add project: a look at another tab is no change, and what was typed or picked on a tab still asks from the next one', async () => {
+  const { window, doc } = await boot({ probe: (p) => json(200, PROBES[p]) });
+  const modal = $(doc, '#project-add-modal');
+  const tab = (mode) => click(window, $(doc, `#proj-add-tabs .md-tab[data-mode="${mode}"]`));
+  const field = (id) => $(doc, `#${id}`);
+  const pick = (id, v) => { field(id).value = v; field(id).dispatchEvent(new window.Event('change', { bubbles: true })); };
+  const rows = [
+    ['three tabs looked at', false, () => { tab('folder'); tab('clone'); tab('new'); tab('folder'); }],
+    ['Folder: a name typed and cleared', false, async () => { tab('folder'); type(window, field('proj-add-name'), 'x'); type(window, field('proj-add-name'), ''); await settle(); }],
+    ['Folder: a path typed and cleared, with the name it proposed', false, async () => {
+      tab('folder');
+      type(window, field('proj-add-path'), '/x/tax'); await settle();
+      assert.equal(field('proj-add-name').value, 'tax');
+      type(window, field('proj-add-path'), ''); await settle();
+    }],
+    ['a name typed on New and cleared on Folder', false, () => { type(window, field('proj-add-name'), 'x'); tab('folder'); type(window, field('proj-add-name'), ''); }],
+    ['Use git off on New, then Folder, which has its own default', false, () => { field('proj-add-git').click(); tab('folder'); }],
+    ['an address typed on Clone, then Folder', true, () => { tab('clone'); type(window, field('proj-clone-url'), 'https://x/y.git'); tab('folder'); }],
+    ['an address typed on Clone, then Folder and back', true, () => { tab('clone'); type(window, field('proj-clone-url'), 'https://x/y.git'); tab('folder'); tab('clone'); }],
+    ['a source branch picked on New, then Clone', true, () => { pick('proj-add-source-branch', 'fixed'); tab('clone'); }],
+  ];
+  await checkRows(rows.map(([name, asks, act]) => ({ name, run: async () => {
+    await openAdd(window, doc); await settle();
+    await act();
+    pressEscape(window);
+    const asked = !!discardPrompt(doc);
+    if (asked) discardChanges(doc);
+    await tick();
+    assert.deepEqual([asked, modal.classList.contains('hidden')], [asks, true]);
+  } })));
 });
 
 test('New: a refusal shows inside the dialog and disables Create; Use git re-checks and rides the create body', async () => {
@@ -266,6 +314,27 @@ test('onAdded follows a clone done from this dialog; a dialog closed while the c
   await cloneIt();
   recv({ type: 'clone-changed', job: { id: 'cln_00000002', state: 'done', project: { key: 'api-00000002', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
   assert.deepEqual(got, ['api-00000002']);
+});
+
+test('Escape while a clone runs: a look at another tab asks nothing, a path or a name that waits there asks from every tab', async () => {
+  const { window, doc } = await boot({ clone: () => json(202, { jobId: 'cln_00000001', job: { id: 'cln_00000001', state: 'running' } }) });
+  const modal = $(doc, '#project-add-modal');
+  const tab = (mode) => click(window, $(doc, `#proj-add-tabs .md-tab[data-mode="${mode}"]`));
+  const escape = () => { pressEscape(window); return [!!discardPrompt(doc), !modal.classList.contains('hidden')]; };
+  await window.__projects.addProjectFlow({ mode: 'clone' }); await tick();
+  type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
+  click(window, $(doc, '#proj-add-save')); await tick(); await tick();
+  tab('folder');
+  assert.deepEqual(escape(), [false, false], 'the clone goes on, and nothing else was typed');
+  for (const [mode, field, words] of [['folder', '#proj-add-path', '/x/tax'], ['new', '#proj-add-name', 'tax']]) {
+    await window.__projects.addProjectFlow({ mode }); await tick();
+    type(window, $(doc, field), words);
+    assert.deepEqual(escape(), [true, true], mode);
+    keepEditing(doc); await tick();
+    tab('clone');
+    assert.deepEqual(escape(), [true, true], `the running clone does not hide what waits on ${mode}`);
+    discardChanges(doc); await tick();
+  }
 });
 
 test('a dialog reopened while an earlier clone runs never reports that clone to the new opener', async () => {

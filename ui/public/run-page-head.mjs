@@ -1,6 +1,6 @@
 // ui/public/run-page-head.mjs — the aligned run and group page head (runs navigation, run 3): the group chip's word,
 // the status model without a second PR mention, the breadcrumb and the facts block. Pure DOM over the host's
-// ownerDocument; app.js and group-page.mjs own the data.
+// ownerDocument; run-page/ and group-page.mjs own the data.
 import { icon } from './icons.mjs';
 
 export const RUN_FACTS = Object.freeze([['project', 'Project'], ['branch', 'Branch'], ['group', 'Group']]);
@@ -53,7 +53,7 @@ export function paintCrumbs(nav, crumbs) {
     e.textContent = c.label;
     e.title = c.label;
     if (last) e.setAttribute('aria-current', 'page'); else if (c.href) e.setAttribute('href', c.href);
-    if (c.href === '#runs') e.dataset.crumb = 'runs';      // app.js routes it through goRunsList (no split restore)
+    if (c.href === '#runs') e.dataset.crumb = 'runs';      // run-page/live-page.mjs routes it through goRunsList (no split restore)
     kids.push(e);
   });
   nav.replaceChildren(...kids);

@@ -21,7 +21,7 @@ const check = (ok, what, detail = '') => proof.check(what, ok, detail);
 // ---- a home of the proof's own (settings there, the DB in its .worca-cc), the mock engine, the server in process.
 const home = await proof.tempDir('worca-rl-home-');
 const proj = await proof.tempDir('worca-rl-proj-');
-const { mod: { runs }, base, load } = await startProofServer({ home,
+const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });

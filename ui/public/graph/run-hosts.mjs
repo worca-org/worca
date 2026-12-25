@@ -3,7 +3,7 @@
 // The two run-graph HOSTS: `monitor` (the Workflow tab) and `card` (the chat run
 // card). One renderer (view.mjs) + one decor pass (run-decor.mjs) mounted with
 // per-host mode, zoom clamp, wheel policy and sizing. Nothing here knows about the
-// app's run model — app.js hands it a manifest + a decor bag and gets clicks back.
+// app's run model — run-page/run-graph.mjs hands it a manifest + a decor bag and gets clicks back.
 //
 // Measurement: `viewport` is a FUNCTION `() => ({left, top, width, height})`
 // (or null), handed VERBATIM to createGraphView; every size this module needs

@@ -293,7 +293,10 @@ test('Cancel and Esc close the composer without POSTing or leaving Details; Esc 
   ]);
 });
 
-test('comments render as cards under their row, stacked in creation order', async () => {
+test('comments render as cards under their row, stacked in creation order', async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  process.env.TZ = 'Asia/Tokyo';
   const ctx = await bootComments({ comments: [
     cmt({ id: 'dc_00000001', body: 'first' }),
     cmt({ id: 'dc_00000002', body: 'second', author: 'ask' }),
@@ -306,7 +309,7 @@ test('comments render as cards under their row, stacked in creation order', asyn
     'server order is preserved — no client re-sort');
   assert.deepEqual([...block.querySelectorAll('.hd-cmt-author')].map((n) => n.textContent), ['You', 'Worca']);
   assert.equal(block.querySelector('.hd-cmt-time').textContent, 'Aug 26, 2026');
-  assert.equal(block.querySelector('.hd-cmt-time').title, '2026-08-26 10:00', 'the exact stamp lives in the tooltip');
+  assert.equal(block.querySelector('.hd-cmt-time').title, '2026-08-26 19:00', 'the exact stamp lives in the tooltip, in the reader\'s own time');
   const del = doc.querySelector('.hd-dl-row[data-old="2"]');
   assert.equal(del.nextElementSibling.querySelector('.hd-cmt-body').textContent, 'on the deleted line',
     'the old-side anchor lands on the DELETED row, not the added one');

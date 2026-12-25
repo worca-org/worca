@@ -63,7 +63,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
-  ({ runs, schedulerTick } = mod);
+  ({ _testing: { ctx: { runs, schedulerTick } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
   srv = appServer(mod.app);
@@ -112,12 +112,12 @@ test('POST /api/run-sequences: 400 for one member, for a forward dependsOn, for 
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, 0, 'a refusal stores nothing');
 
   // The API's door answers like startRunHandler while the server drains (Δ4).
-  mod.DRAIN.on = true;
+  mod._testing.ctx.DRAIN.on = true;
   try {
     const r = await post('/api/run-sequences', { ...ok, members: three() });
     assert.equal(r.status, 503);
-    assert.deepEqual(await r.json(), mod.DRAIN_REFUSAL);
-  } finally { mod.DRAIN.on = false; }
+    assert.deepEqual(await r.json(), mod._testing.ctx.DRAIN_REFUSAL);
+  } finally { mod._testing.ctx.DRAIN.on = false; }
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, 0);
 
   const r = await post('/api/run-sequences', { ...ok, members: three() });
@@ -206,7 +206,7 @@ test("a member's ticket: run now, cancel and change from the Schedules routes an
 });
 
 test('M6: a create that throws after prepare leaves no staged folder, and a tick that throws after a create still answers 201', async () => {
-  const { runSequences } = mod;
+  const { _testing: { ctx: { runSequences } } } = mod;
   const { created } = await import('../ui/routes/runs/run-sequences.mjs');
   const seq = await import('../src/core/run-sequences.mjs');
   const { mkdirSync, writeFileSync, existsSync } = await import('node:fs');
@@ -405,7 +405,7 @@ test('chat flow C15, workflowTests on: the door checks the workflows\' live vers
 
 test('chat flow C15 (review focus 4): the one pull request does not open when the planning run ends; the sequence is not ended', async () => {
   const seqs = await import('../src/core/run-sequences.mjs');
-  const { runSequences } = mod;
+  const { _testing: { ctx: { runSequences } } } = mod;
   const { markTicketFired } = await import('../src/core/scheduler.mjs');
   const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
   const made = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'One PR later', projectKey: gitKey, projectDir: dir, sourceBranch: 'main',

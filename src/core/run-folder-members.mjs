@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { appendAudit, readPipelineExtras } from './runs/run-record.mjs';
 import { recordArtifact } from './runs/artifact-index.mjs';
-import { removeFolderTree } from './real-folder.mjs';
+import { mayBeThere, removeFolderTree } from './real-folder.mjs';
 import { gitPathOf } from './mount-folder.mjs';
 import { assembleResults, persistResults, buildPerProject, rollupSummary } from './results.mjs';
 import { WORK_DIR_NAME, NO_PROJECT_KEY } from '../shared/no-project.mjs';
@@ -239,10 +239,13 @@ export async function teardownFolderMember(host, key) {
   const pipelineDir = host.pipeline?.dir || null;
   // Only the run's own folder counts as the copy: a link swapped in at its path (or above) is never rescued from,
   // cleaned, scanned or kept — the run ends as if the copy were gone.
-  const exists = !!copyDir && !!(await folderCopyRoot(copyDir, { pipelineId: host.pipeline?.id, key }));
+  let unopened = null;                                        // why nobody could look at it: it is there, with the run's changes in it
+  const own = !!copyDir && !!(await folderCopyRoot(copyDir, { pipelineId: host.pipeline?.id, key }).catch((err) => { unopened = err.message; }));
+  const exists = own || !!unopened;
   if (!exists && copyDir && existsSync(copyDir)) await host._recordRunWarning(`the copy at ${copyDir} is not the run's own folder; its changes were not kept`);
-  if (exists) {
-    await host._rescueMounts(key, copyDir);
+  if (own) unopened = await host._rescueMounts(key, copyDir);
+  if (unopened) await host._recordRunWarning(`worca's own files were left in the run's copy: ${unopened}`);
+  else if (exists) {
     await host._removeMounts(key, copyDir);
     if (!host._folderRecord(key)?.changes) await host._finalizeFolderMember(key, files, { stage: true });
   }
@@ -250,7 +253,7 @@ export async function teardownFolderMember(host, key) {
   // Kept unless settled: a copy whose changes were never listed (every scan failed, or a teardown before the copy
   // was re-attached) stays under folder-apply; only discarded / applied, or no manifest (setup never finished), lets go.
   // P5 (S51): a read-only scan writes no Changes and keeps no copy — never pending, so the run root goes with rmGuarded.
-  const pending = !host._isWorkspaceScan() && exists && existsSync(files.manifest) && now.changes?.state !== 'discarded' && now.changes?.state !== 'applied';
+  const pending = !host._isWorkspaceScan() && exists && mayBeThere(files.manifest) && now.changes?.state !== 'discarded' && now.changes?.state !== 'applied';
   if (pending && !now.changes) await host._recordRunWarning(`changes could not be listed; the copy is kept at ${copyDir}`);
   if (!exists && now.changes?.state === 'pending') await host._settleFolderState(key, files, 'discarded');
   if (pending && now.changes && pipelineDir) {

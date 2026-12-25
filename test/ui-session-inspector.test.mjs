@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderSessionInspector } from '../ui/public/graph/inspector.mjs';
 
+// Before the first test: the runner closes a file once the tests it knows of are done, and would drop those below an await.
+const { open } = await import('./helpers/composer-shell.mjs');
+const { SESSION_SUBAGENTS_VERIFIED } = await import('../src/shared/engine-switch.mjs');
+const { SESSION_SHARED_SELECTABLE } = await import('../src/shared/graph/sessions.mjs');
+const { loopFixture } = await import('./helpers/graph-view-fixture.mjs');
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const spec = { sid: 's_aaaaaaaa', members: ['n_impl', 'n_review'], closure: ['n_impl', 'n_review'], flows: [], internalWires: [], entryWires: [], exitWires: [], crossingLoops: [],
   settings: { label: 'One session', mode: 'subagents', hostModel: null, hostEffort: null } };
@@ -35,10 +40,6 @@ test('One conversation is expert-only', () => {
 });
 
 // ── the composer side: inspectorFor routes {kind:'session'}; data-field and data-sess-* map to composer.sessions ──
-const { open } = await import('./helpers/composer-shell.mjs');
-const { SESSION_SUBAGENTS_VERIFIED } = await import('../src/shared/engine-switch.mjs');
-const { SESSION_SHARED_SELECTABLE } = await import('../src/shared/graph/sessions.mjs');
-const { loopFixture } = await import('./helpers/graph-view-fixture.mjs');
 const fire = (el, type) => el.dispatchEvent(new el.ownerDocument.defaultView.Event(type, { bubbles: true }));
 const clickEl = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const sidOf = (c, id) => c.template().nodes.find((n) => n.id === id).config.session;

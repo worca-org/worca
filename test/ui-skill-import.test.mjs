@@ -353,21 +353,23 @@ test('a hosted Worca: only Git URL and Paste; the summary counts only the findin
 test('Connectors › Skills: Import skill opens the modal (hosted: Git URL and Paste only); a finished import reloads the catalog', async () => {
   const boot = async (folderImports) => {
     const calls = [];
+    const nav = [];
     const modal = { opened: null, open(title, b, actions) { this.opened = { title, body: b, actions }; }, close() { this.opened = null; } };
     const api = async (method, path, b) => {
       calls.push([method, path, b]);
       if (path === '/api/skills') return { ok: true, status: 200, data: { newer: false, folderImports, skills: [] } };
       if (path === '/api/mcp/sets') return { ok: true, status: 200, data: { newer: false, sets: [] } };
+      if (path === '/api/mcp/sets/general') return { ok: true, status: 200, data: { set: { id: 'general', name: 'General', group: 'general', usedBy: [] }, members: [] } };
       if (path === '/api/skills/import/preview') return { ok: true, status: 200, data: { stage: STAGE, name: 'db-migrations', inspection: INS } };
       if (path === '/api/skills/import') return { ok: true, status: 200, data: { ok: true, id: 'skill:library:db-migrations' } };
       return { ok: true, status: 200, data: {} };
     };
     const host = doc.createElement('section');
     doc.body.replaceChildren(host);
-    const ctl = createMcpView({ host, api, navigate: () => {}, confirm: async () => true, modal, doc });
+    const ctl = createMcpView({ host, api, navigate: (h) => nav.push(h), confirm: async () => true, modal, doc });
     await ctl.show('skills');
     click(host.querySelector('[data-act="import-skill"]'));
-    return { calls, modal, host };
+    return { calls, modal, host, ctl, nav };
   };
   const hosted = await boot(false);
   assert.deepEqual([...hosted.modal.opened.body.querySelectorAll('[data-imp-src]')].map((b) => b.textContent), ['Git URL', 'Paste']);
@@ -379,4 +381,13 @@ test('Connectors › Skills: Import skill opens the modal (hosted: Git URL and P
   await settle();
   assert.equal(calls.filter(([m, p]) => m === 'GET' && p === '/api/skills').length, 2, 'the catalog is read again');
   assert.equal(host.querySelector('.form-msg').textContent, 'Imported db-migrations');
+  const left = await boot(true);
+  type(left.modal.opened.body.querySelector('[data-imp="path"]'), '/src/db-migrations');
+  await left.modal.opened.actions.find(([l]) => l === 'Preview')[2]();
+  const done = left.modal.opened.actions.find(([l]) => l === 'Import')[2]();
+  await left.ctl.show('sets/general');
+  await done;
+  await settle();
+  assert.deepEqual(left.nav, [], 'an import that ends once the person is on another view leaves them there');
+  assert.equal(left.calls.filter(([m, p]) => m === 'GET' && p === '/api/skills').length, 2, 'with the skills read again for its count');
 });

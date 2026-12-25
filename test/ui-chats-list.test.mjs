@@ -5,10 +5,12 @@ import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, 
   chatGroupRow, chatGroupMenuItems, CHAT_KINDS } from '../ui/public/chats-list.mjs';
 import { CHAT_BUSY, chatGroupBusyText } from '../src/shared/chat-busy.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const NOW = new Date(2026, 9, 25, 12, 0, 0).getTime();
 const HOUR = 3600e3;
+const ELEVEN = clockTime(NOW - HOUR);      // on this computer's own clock, 12 or 24 hours
 const thread = (id, o = {}) => ({ id, title: `Chat ${id}`, createdAt: new Date(NOW - 50 * HOUR).toISOString(),
   updatedAt: new Date(NOW - HOUR).toISOString(), totals: { costUsd: 0.4 }, scope: { projectKey: 'worka-1' }, ...o });
 const daysAgo = (d) => new Date(NOW - d * 24 * HOUR).toISOString();
@@ -52,11 +54,11 @@ test('Today starts at local midnight: a chat at 00:00 today is Today, one a mill
 test('row: state column and sub line; busy rows carry their reason', () => {
   const idle = chatRow(thread('a'), { scopeName: () => 'worka-cc', now: NOW });
   assert.equal(idle.model.icon, 'chat');
-  assert.equal(idle.model.line, 'worka-cc · $0.40 · 11:00');
+  assert.equal(idle.model.line, `worka-cc · $0.40 · ${ELEVEN}`);
   const live = chatRow(thread('b', { inFlight: true, totals: { costUsd: 1.84 } }), { scopeName: () => 'worka-cc', now: NOW });
   assert.equal(live.model.dot, 'green');
   assert.equal(live.busy, 'replying');
-  assert.equal(live.model.line, 'worka-cc · Replying · $1.84 · 11:00');
+  assert.equal(live.model.line, `worka-cc · Replying · $1.84 · ${ELEVEN}`);
   const needs = chatRow(thread('c', { waiting: true, trackingRuns: 1 }), { now: NOW });
   assert.equal(needs.model.symbol, 'question');
   assert.equal(needs.needs, true);
@@ -101,7 +103,7 @@ test('row: Replying and Running a command keep the green pulse; Following draws 
   ].map(([name, o, want]) => ({ name, run: () => {
     const r = chatRow(thread('b', o), { scopeName: () => 'worka-cc', now: NOW });
     assert.deepEqual(dotOf(r), want);
-    if (want.state === 'following') assert.equal(r.model.line, 'worka-cc · Following a run · $0.40 · 11:00', 'the sub line keeps its word');
+    if (want.state === 'following') assert.equal(r.model.line, `worka-cc · Following a run · $0.40 · ${ELEVEN}`, 'the sub line keeps its word');
   } })));
 });
 

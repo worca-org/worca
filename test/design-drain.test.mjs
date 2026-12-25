@@ -28,7 +28,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 });
 after(async () => {
-  if (mod?.designBuilds) { mod.designBuilds.pauseAll(); await mod.designBuilds.settled(); }
+  if (mod?._testing.ctx.designBuilds) { mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled(); }
   if (srv) {
     srv.closeAllConnections?.();
     await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500).unref())]);
@@ -50,15 +50,15 @@ function waitFor(pred, timeoutMs = 4000) {
 
 test('a drain pauses live builds, waits for their agents, and refuses new starts', async () => {
   const d = createDesign({ kind: 'web', title: 'T', engine: 'claude' }, { by: 'local' });
-  const { buildId } = await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=2 MOCK_HANG_SECTION=hero', by: 'local' });
-  await waitFor(() => mod.designBuilds.get(buildId)?.status === 'building' && mod.designBuilds.liveAgentCount() > 0);
+  const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=2 MOCK_HANG_SECTION=hero', by: 'local' });
+  await waitFor(() => mod._testing.ctx.designBuilds.get(buildId)?.status === 'building' && mod._testing.ctx.designBuilds.liveAgentCount() > 0);
   // The first pause throws: the drain logs it, and the next 200 ms poll pauses the build. Without pauseNow's own
   // try/catch the drain would reject here.
-  mod.designBuilds.pauseAll = function () { delete this.pauseAll; throw new Error('pause boom'); };
-  await mod.drainServer({ timeoutMs: 5000 });
-  assert.equal(Object.hasOwn(mod.designBuilds, 'pauseAll'), false, 'the throwing pause ran');
-  assert.equal(mod.designBuilds.liveAgentCount(), 0);
-  await mod.designBuilds.settled();
+  mod._testing.ctx.designBuilds.pauseAll = function () { delete this.pauseAll; throw new Error('pause boom'); };
+  await mod._testing.ctx.drainServer({ timeoutMs: 5000 });
+  assert.equal(Object.hasOwn(mod._testing.ctx.designBuilds, 'pauseAll'), false, 'the throwing pause ran');
+  assert.equal(mod._testing.ctx.designBuilds.liveAgentCount(), 0);
+  await mod._testing.ctx.designBuilds.settled();
   assert.deepEqual([getBuild(buildId).status, getBuild(buildId).reason], ['paused', 'drain']);
-  await assert.rejects(mod.designBuilds.start({ designId: d.id, brief: 'x', by: 'local' }), (e) => e.status === 503);
+  await assert.rejects(mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'x', by: 'local' }), (e) => e.status === 503);
 });

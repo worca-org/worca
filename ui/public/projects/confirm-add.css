@@ -16,9 +16,9 @@
 .pb-status.ok{color:var(--green-ink);}
 .pb-status.err{color:var(--red-ink);}
 .pb-row.added{opacity:.65;}
-.confirm-message{margin:4px 0 18px;color:var(--ink-2);font-size:var(--fs-body);line-height:1.5;white-space:pre-line;}
+.confirm-message{margin:4px 0 18px;color:var(--ink-2);font-size:var(--fs-body);line-height:1.5;white-space:pre-line;overflow-wrap:anywhere;}   /* a path can be longer than the dialog is wide */
 .confirm-message.err{color:var(--red-ink);}
-.confirm-message strong{color:var(--ink);font-weight:600;overflow-wrap:anywhere;}   /* the variable parts of a message (a branch, a command): confirmModal parts */
+.confirm-message strong{color:var(--ink);font-weight:600;}   /* the variable parts of a message (a branch, a command): confirmModal parts */
 .confirm-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:14px;}
 .gv-import-scripts p{margin:0 0 12px;color:var(--ink-2);font-size:13px;}
 .gv-import-script-h{font-size:12px;font-weight:700;margin:10px 0 4px;}

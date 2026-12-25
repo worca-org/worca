@@ -17,6 +17,7 @@ import {
 import { firedWorkflowRefusal, leavesNoPlansRefusal, memberRequest } from './run-sequence-prepare.mjs';
 import { SEQUENCE_REFUSALS, requestOf } from './run-sequence-verbs.mjs';
 import { workflowPlanRefusal } from '../shared/plan-input.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
 import { proseHead } from './ask/redact.mjs';
 
 /** The most build runs a growth adds: the sequence's limit (SEQUENCE_LIMITS.max, 20), less its planning run. A literal:
@@ -104,7 +105,7 @@ export async function growWorkflowRefusal(workflowId, deps) {
 export async function planningWorkflowRefusal(workflowId, deps) {
   const d = depsOf(deps);
   if (!d.leavesPlans) return null;
-  const id = typeof workflowId === 'string' && workflowId.trim() ? workflowId.trim() : 'wf_default';
+  const id = typeof workflowId === 'string' && workflowId.trim() ? workflowId.trim() : DEFAULT_WORKFLOW_ID;
   const r = await runnableTemplate(id, d);
   if (r.error) return r.error;
   return (await d.leavesPlans(r.tpl)) ? null : leavesNoPlansRefusal(r.tpl, id);

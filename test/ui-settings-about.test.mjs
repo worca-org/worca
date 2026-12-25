@@ -8,6 +8,7 @@
 // loads with are in test/ui-settings-about-first-load.test.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
 import { JSDOM } from 'jsdom';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { paintAboutInto, paintVersionStatusInto, paintUpdateMarkerInto } from '../ui/public/about-links.mjs';
@@ -58,12 +59,12 @@ const uSource = { ...uEligible, canUpdate: false, reason: 'source', message: 'Ru
 const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
 /** The server. `version`: (url) => the GET /api/app/version answer, null for a refusal. `update`: the GET /api/app/update
  *  answer. `calls` gets { url, method, body } of every settings, version, update and health request. */
-const server = ({ version = () => null, update = uEligible, lost = false, calls = [] } = {}) => (u, init) => {
+const server = ({ version = () => null, update = uEligible, lost = false, scheduled = [], calls = [] } = {}) => (u, init) => {
   const method = init.method || 'GET';
   if (/\/api\/(app\/|health|settings)/.test(u)) calls.push({ url: u, method, body: init.body });
   if (u.includes('/api/health')) return json({ name: '@worca/app', startedAt: 'boot-a' });
   if (u.includes('/api/app/update/versions')) return json({ current: PAINTED_VERSION, distTags: { latest: '10.0.0', rc: null }, versions: [] });
-  if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled: [] });
+  if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled });
   if (u.includes('/api/app/update/dismiss')) return json({ ok: true });
   if (u.includes('/api/app/update') && method === 'POST' && lost) return Promise.reject(new TypeError('Failed to fetch'));
   if (u.includes('/api/app/update') && method === 'POST') return json({ ok: true, target: '10.0.0', autoRestart: true, startCommand: 'worca ui' }, 202);
@@ -396,8 +397,21 @@ test('an update whose answer is lost says that it may have started', async () =>
   assert.match(lastToast(window.document).title, /Could not reach Worca\. The update may have started/);
 });
 
+test('the confirm pane names the day of each waiting start, also of one that has passed', async () => {
+  const starts = [-26, 26, 9 * 24].map((h) => new Date(Date.now() + h * 3_600_000).toISOString());
+  const { $, openSettings, tick } = await boot({ version: vOutdated, update: uEligible, scheduled: starts.map((runAt) => ({ runAt })) });
+  await openSettings(); await tick(); await tick();
+  $('#aboutUpdateGo').click();
+  await tick(); await tick();
+  const says = starts.map((runAt) => clockTime(runAt, { now: Date.now() }));
+  for (const s of says) assert.match(s, /^[A-Z][a-z]{2} /);
+  assert.match(says[2], /^[A-Z][a-z]{2} \d+(, \d{4})? \d/, 'further off than a weekday can tell');
+  assert.equal($('#updateConfirmSched').textContent, `3 scheduled starts (${says.join(' · ')}) wait until Worca is back.`);
+});
+
 test('Update to → confirm pane with "No runs are active."; Update & restart POSTs {version} once', async (t) => {
-  const { $, openSettings, tick, calls } = await boot({ version: vOutdated, update: uEligible });
+  const runAt = new Date(Date.now() + 26 * 3_600_000).toISOString();
+  const { $, openSettings, tick, calls } = await boot({ version: vOutdated, update: uEligible, scheduled: [{ runAt }] });
   await openSettings(); await tick(); await tick();
   $('#aboutUpdateGo').click();
   await tick(); await tick();
@@ -405,6 +419,7 @@ test('Update to → confirm pane with "No runs are active."; Update & restart PO
   assert.equal($('#update-modal [data-pane="confirm"]').hidden, false);
   assert.equal($('#update-modal [data-pane="pick"]').hidden, true);
   assert.equal($('#updateConfirmRuns').textContent, 'No runs are active.');
+  assert.equal($('#updateConfirmSched').textContent, `1 scheduled start (${clockTime(runAt, { now: Date.now() })}) waits until Worca is back.`);
   assert.equal($('#updateConfirmGo').disabled, false);
   t.after(() => { $('#update-overlay').classList.add('hidden'); app.document.body.classList.remove('worca-updating'); });
   $('#updateConfirmGo').click();

@@ -43,7 +43,7 @@ export async function worktreeTree(git, dir, excludes = []) {
   try {
     // A copy keeps git's stat cache, so only files that changed are hashed again. No index yet: git starts empty.
     // An agent can write in this folder: the copy never goes through a link (it would lie here for the agent to read).
-    await copyRegularFile(realPath, tmp).catch((err) => { if (err?.code !== 'ENOENT') throw err; });
+    await copyRegularFile(realPath, tmp, { keepTime: true }).catch((err) => { if (err?.code !== 'ENOENT') throw err; });
     const env = { GIT_INDEX_FILE: tmp };
     const add = await git(excludes.length ? ['add', '-A', '--', '.', ...excludes] : ['add', '-A'], { env });
     if (!add.ok) return null;

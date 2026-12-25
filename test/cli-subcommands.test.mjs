@@ -149,6 +149,20 @@ test('duplicate add exits 1 with stderr message', async () => {
   assert.match(r.stderr, /already exists/);
 });
 
+test('add without a name, when another project has the folder\'s name: says how to give one; not for a folder that is registered itself', async () => {
+  const home = await freshHome();
+  const [first, second] = [join(await freshProj(), 'shop'), join(await freshProj(), 'shop')];
+  for (const dir of [first, second]) mkdirSync(dir);
+  assert.equal((await run(['add'], { home, cwd: first })).code, 0);
+  const taken = 'worca: a project named "shop" already exists';
+  const refused = async (args, cwd) => { const r = await run(['add', ...args], { home, cwd }); assert.equal(r.code, 1); return r.stderr.trim(); };
+  assert.equal(await refused([], second), `${taken}; pick another name: \`worca add <name>\``);
+  assert.equal(await refused(['--path', second], first), `${taken}; pick another name: \`worca add <name> --path ${JSON.stringify(second)}\``);
+  assert.equal(await refused([], first), taken);
+  assert.equal(await refused(['shop'], second), taken, 'a name that was typed');
+  assert.equal((await run(['add', 'shop-2'], { home, cwd: second })).code, 0);
+});
+
 test('list prints the empty hint, then shows entries and marks missing ones', async () => {
   const home = await freshHome(); // one home: list, add ghost, list
   await checkRows([

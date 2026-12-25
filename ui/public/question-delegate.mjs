@@ -1,5 +1,5 @@
 // ui/public/question-delegate.mjs — the one click delegate for a run's inline question (Known bug 7): the chat run
-// card and the group page bind it on their question host; the run page keeps app.js onRdDelegatedClick. Workflow
+// card and the group page bind it on their question host; the run page keeps run-page/live-page.mjs onRdDelegatedClick. Workflow
 // panels and the plan / outline bodies bind their own buttons, so they are skipped here.
 import { askRendererFor, askKindOf } from './ask/registry.mjs';
 

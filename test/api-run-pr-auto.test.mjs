@@ -53,7 +53,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -151,7 +151,7 @@ test('a schedule stores an explicit pr in its request, and a ticket without one 
   assert.equal('prAuto' in t.request, false, 'nothing is resolved before it fires');
   K.writeProjectSettings({ projectDir }, { 'pr.open': 'ready' });
   try {
-    await mod.schedulerTick({ now: Date.parse(t.runAt) + 2000 });
+    await mod._testing.ctx.schedulerTick({ now: Date.parse(t.runAt) + 2000 });
     const e = runs.get(t.id);
     assert.ok(e, 'the ticket fired as a run');
     while (!e.orch.getState().id) await new Promise((x) => setTimeout(x, 20));

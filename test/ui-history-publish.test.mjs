@@ -67,7 +67,7 @@ const detail = (over = {}) => ({
   results: null, overview: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [], auditMarkdown: '',
 });
 const member = (over = {}) => ({ memberKey: null, name: null, branch: FEATURE, remote: null, state: 'unpublished', published: null, ...over });
-const remote = (name, owner) => ({ name, fetchUrl: `https://github.com/${owner}/repo.git`, pushUrl: '', host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
+const remote = (name, owner) => ({ name, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
 const REMOTES = { ok: true, remotes: [remote('origin', 'me'), remote('upstream', 'up')],
   defaults: { pushRemote: 'upstream', baseRemote: 'upstream' }, remembered: { pushRemote: 'upstream', baseRemote: 'upstream' },
   chain: [], defaultBase: null, branches: {} };
@@ -203,6 +203,34 @@ test('workspace: one row per member with a branch; each ticked member is pushed 
   assert.deepEqual(posts(ctx).map((c) => JSON.parse(c.opts.body).memberKey), ['api-1', 'web-2']);
 });
 
+test('Publish, one push refused: the remote picked for that branch is still a change, that of a pushed branch is not', async () => {
+  for (const [refusedToo, asks] of [[false, false], [true, true]]) {
+    const ctx = await bootPublish({
+      rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })],
+      det: detail({ target: 'workspace' }),
+      hash: `history/${WKS_KEY}/${ID}`,
+      status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' })],
+      post: ({ memberKey }) => (memberKey === 'web-2' ? fail(500, { error: 'denied' }) : ok({ ok: true, remote: 'origin', branch: 'worca-cc/a', sha: 'a', upToDate: false })),
+    });
+    const w = ctx.window;
+    const modal = q(w, '#publish-modal');
+    click(w, q(w, '#hist-detail .hd-publish'));
+    await settle(w);
+    const pickRemote = (key) => {
+      const sel = modal.querySelector(`.publish-repo[data-member-key="${key}"] select`);
+      sel.value = 'origin';
+      sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    };
+    pickRemote('api-1');
+    if (refusedToo) pickRemote('web-2');
+    click(w, q(w, '#publish-modal .publish-ok'));
+    await settle(w, 12);
+    assert.match(modal.querySelector('.publish-repo[data-member-key="web-2"] .publish-status').textContent, /denied/);
+    pressEscape(w);
+    assert.deepEqual([!!discardPrompt(w.document), !modal.classList.contains('hidden')], [asks, asks]);
+  }
+});
+
 test('the Publish dialog is a form: a backdrop click keeps it and its picks; Escape asks once a pick changed; Cancel closes at once', async () => {
   const ctx = await bootPublish({
     rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })],
@@ -219,9 +247,9 @@ test('the Publish dialog is a form: a backdrop click keeps it and its picks; Esc
   assert.equal(modal.classList.contains('hidden'), true, 'Escape closes an untouched dialog');
   click(w, q(w, '#hist-detail .hd-publish'));
   await settle(w);
+  const tick = (box, on) => { box.checked = on; box.dispatchEvent(new w.Event('change', { bubbles: true })); };
   const pick = modal.querySelectorAll('.publish-pick')[1];
-  pick.checked = false;
-  pick.dispatchEvent(new w.Event('change'));
+  tick(pick, false);
   backdropClick(w, modal);
   assert.equal(modal.classList.contains('hidden'), false, 'never on a backdrop click');
   assert.equal(modal.querySelectorAll('.publish-pick')[1].checked, false, 'the pick is kept');
@@ -230,6 +258,12 @@ test('the Publish dialog is a form: a backdrop click keeps it and its picks; Esc
   keepEditing(w.document);
   await settle(w, 2);
   assert.equal(modal.classList.contains('hidden'), false);
+  tick(pick, true);
+  pressEscape(w);
+  assert.deepEqual([discardPrompt(w.document), modal.classList.contains('hidden')], [null, true], 'ticked again: nothing is changed');
+  click(w, q(w, '#hist-detail .hd-publish'));
+  await settle(w);
+  tick(modal.querySelectorAll('.publish-pick')[1], false);
   click(w, q(w, '#publish-modal .publish-cancel'));
   assert.equal(modal.classList.contains('hidden'), true, 'Cancel closes at once');
   assert.equal(discardPrompt(w.document), null, 'Cancel never asks');

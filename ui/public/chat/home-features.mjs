@@ -13,6 +13,7 @@ import { homeIcon } from './home-icons.mjs';
 import { KIND_ICONS } from '../design/library.mjs';
 import { createDesignsGrid } from '../design/designs-grid.mjs';
 import { DEFAULT_HOME_PINS, visiblePins } from '../../../src/shared/home-pins.mjs';
+import { MEMORY_DEFRAG_WORKFLOW_NAME } from '../../../src/shared/workflow-capabilities.mjs';
 import { h as make } from '../dom.mjs';
 
 export const FEATURE_TABS = Object.freeze(['build', 'review', 'design', 'automate']);
@@ -20,10 +21,6 @@ export const FEATURE_TAB_LABELS = Object.freeze({ build: 'Build', review: 'Revie
 export const FEATURE_TAB_KEY = 'worca-cc.chat.featureTab';
 /** `'1'` while Your designs is open; anything else (or a storage that throws) is closed. */
 export const DESIGNS_OPEN_KEY = 'worca-cc.chat.designsOpen';
-/** The built-in workflow's name (src/core/graph/builtin-workflows.mjs MEMORY_DEFRAG_WORKFLOW_NAME). */
-export const MEMORY_DEFRAG_NAME = 'Memory defragment';
-/** Built-in workflow ids (src/core/graph/builtin-workflows.mjs). */
-export const BUILTIN_WORKFLOW_IDS = Object.freeze(['wf_default', 'wf_lean_build', 'wf_memory_defrag']);
 export const PICKER_MAX = 8;
 
 export const STARTER_PROMPTS = Object.freeze({
@@ -118,7 +115,7 @@ export function moreActionItems({ level = 'expert', flags = {}, pins = [...DEFAU
   items.push({ label: 'Readiness check', onSelect: () => { if (deps.readinessCheck) deps.readinessCheck(); } });
   items.push({ label: 'Tidy memory', onSelect: () => {
     deps.setIntent('run');
-    deps.prefill(project ? `Run ${MEMORY_DEFRAG_NAME} on ${project}` : `Run ${MEMORY_DEFRAG_NAME}`);
+    deps.prefill(project ? `Run ${MEMORY_DEFRAG_WORKFLOW_NAME} on ${project}` : `Run ${MEMORY_DEFRAG_WORKFLOW_NAME}`);
   } });
   for (const id of Object.keys(MORE_LEVEL)) {
     if (!levelShows(level, MORE_LEVEL[id])) continue;

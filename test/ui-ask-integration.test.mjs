@@ -80,7 +80,7 @@ async function boot({ url = 'http://localhost:4317/' } = {}) {
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (app.js:5357-5386) restores the selection from
+  // renderProjectOptions (new-run/project-picker.mjs) restores the selection from
   // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
   // selected — with a cleared store selectedProjectPath() would be '' and the
   // page context would carry no projectDir. Seed the remembered name.
@@ -247,7 +247,7 @@ test('ui-ask-integration P4: the scope menu\'s Add project… opens the Add proj
   const btn = doc.querySelector('[data-ask-scope-btn]');
   const names = () => [...doc.querySelectorAll('.ask-pop-scope .ask-scope-item .ask-model-name')].map((n) => n.textContent);
   btn.click(); await settle(window, 6);
-  assert.deepEqual(names(), ['No project', 'Team', 'Add project…'], 'the boot fixture: no keyed project, one workspace; app.js set chatDeps.openAddProject');
+  assert.deepEqual(names(), ['No project', 'Team', 'Add project…'], 'the boot fixture: no keyed project, one workspace; the Chat page set chatDeps.openAddProject');
   btn.click(); await settle(window);
   FIX.projects = [{ key: 'demo-00000001', name: 'Demo', path: '/repos/demo', exists: true, vcs: 'none' }];
   recv({ type: 'projects-changed', action: 'created' });

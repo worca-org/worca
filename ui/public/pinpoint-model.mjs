@@ -1,6 +1,6 @@
 // pinpoint-model.mjs — pure helpers for Pinpoint (#669): act on selected text in the chat, run artifacts and the
 // Diff tab. DOM-free on purpose (pattern: comment-thread.mjs) so node:test covers them without jsdom;
-// pinpoint.mjs (the toolbar and popovers), ask-panel.mjs (the quote chip) and app.js import them.
+// pinpoint.mjs (the toolbar and popovers), ask-panel.mjs (the quote chip) and run-page/open-artifact.mjs import them.
 import { DIRECTION_MAX_CHARS } from '../../src/shared/run-limits.mjs';
 
 /**

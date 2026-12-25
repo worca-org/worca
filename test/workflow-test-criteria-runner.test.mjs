@@ -4,7 +4,6 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { _resetForTests, prepare, getDb } from '../src/core/db.mjs';
 import { judgeCallUsd, sideCheckPlan, checkUsdOf, criteriaPlanOf, reasonOfCriterion, needsCriteriaJudging } from '../src/core/workflow-tests/criteria-read.mjs';
 import { estimateOf } from '../src/shared/workflow-tests/compare.mjs';

@@ -239,7 +239,7 @@ app.post('/api/mcp/projects/:key/mcpjson/approve', async (req, res) => {
     await approveCommittedMcp(p.path, names);
     res.json(await committedMcpStatus(p.path));
   } catch (err) {
-    sendMapped(res, err, { UNKNOWN_SERVER: 400, LOCAL_TRACKED: 409, LOCAL_INVALID: 409, LOCAL_LINKED: 409 }[err?.code] || 500, { code: err?.code });
+    sendMapped(res, err, { UNKNOWN_SERVER: 400, LOCAL_TRACKED: 409, LOCAL_INVALID: 409, LOCAL_LINKED: 409, JSON_UNREADABLE: 409 }[err?.code] || 500, { code: err?.code });
   }
 });
 

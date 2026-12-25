@@ -16,6 +16,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { whenText } from '../src/core/ask/schedule-spec.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _stopToolProbes } from '../src/core/preflight.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -62,8 +63,8 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  mod._testing.ctx.runs.clear();
   _stopToolProbes(); // a stopped run's preflight `pip show` probe would hold the process seconds after the last test
   if (srv) {
     await Promise.race([
@@ -160,7 +161,7 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       assert.equal(block.state, 'scheduled');
       assert.equal(block.runId, runId);
       // The ticket fires: a one-off card is this one run's, so it becomes `started` (a series card below never does).
-      const tick = await mod.schedulerTick({ now: at + 1000 });
+      const tick = await mod._testing.ctx.schedulerTick({ now: at + 1000 });
       assert.ok(tick.fired.includes(runId), JSON.stringify(tick));
       block = (await blocksOf(t.id)).find((b) => b.id === cards[0].id);
       assert.equal(block.state, 'started');
@@ -193,7 +194,7 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const { listRunLinks } = await import('../src/core/ask/store.mjs');
       const scheduleItem = async () => (await (await fetch(`${base}/api/schedules/${out.scheduleId}`)).json()).item;
       const cardFollows = async (runId) => {
-        assert.ok(mod.runs.get(runId), 'the run entry is live under the ticket id');
+        assert.ok(mod._testing.ctx.runs.get(runId), 'the run entry is live under the ticket id');
         assert.ok(listRunLinks(t.id).some((l) => l.runId === runId && l.cardId === card.id), 'the run is linked to the thread through the card');
         block = (await blocksOf(t.id)).find((b) => b.id === card.id);
         assert.equal(block.state, 'scheduled', 'the card still follows the series');
@@ -214,9 +215,9 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       assert.notEqual(first, second, 'two occurrences, two runs');
       // The timed occurrence: it fires too, and the card's next time moves on to the one after it.
       const dueAt = (await scheduleItem()).nextRunAt;
-      const tick = await mod.schedulerTick({ now: Date.parse(dueAt) + 1000 });
+      const tick = await mod._testing.ctx.schedulerTick({ now: Date.parse(dueAt) + 1000 });
       // Only this series' tickets count: another row's ticket may be due by then as well.
-      const fired = tick.fired.filter((id) => mod.runs.get(id)?.scheduleId === out.scheduleId);
+      const fired = tick.fired.filter((id) => mod._testing.ctx.runs.get(id)?.scheduleId === out.scheduleId);
       assert.equal(fired.length, 1, JSON.stringify(tick));
       const timed = fired[0];
       await cardFollows(timed);
@@ -237,13 +238,13 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       assert.ok(Date.parse(skipped.nextRunAt) > Date.parse(resumed.nextRunAt), 'skip next moved on');
       assert.equal(await cardTime(), skipped.nextRunAt, 'and so did the card');
       // A failed occurrence is a failed run, not a failed card: the series still has a next run.
-      mod.runs.get(second).orch.emit('error', { message: 'boom' });
+      mod._testing.ctx.runs.get(second).orch.emit('error', { message: 'boom' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'scheduled', 'one failed occurrence does not end the series card');
       // A resumed occurrence is a new orchestrator whose follower resumeRun re-attaches from the link row alone — the
       // same call, with nothing but thread, run and card. The card decides at fail time, so this one stays scheduled too.
-      mod.attachAskFollower(mod.runs.get(first).orch, { threadId: t.id, runId: first, cardId: card.id });
-      mod.runs.get(first).orch.emit('error', { message: 'boom after a resume' });
+      mod._testing.ctx.attachAskFollower(mod._testing.ctx.runs.get(first).orch, { threadId: t.id, runId: first, cardId: card.id });
+      mod._testing.ctx.runs.get(first).orch.emit('error', { message: 'boom after a resume' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'scheduled', 'a failed resumed occurrence does not end the series card either');
       assert.equal(block.scheduleId, out.scheduleId);
@@ -266,12 +267,12 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'started');
       assert.equal(block.runId, runB);
-      mod.runs.get(timed).orch.emit('error', { message: 'the occurrence failed after its series went' });
+      mod._testing.ctx.runs.get(timed).orch.emit('error', { message: 'the occurrence failed after its series went' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'started', 'the other run\'s card is left alone');
       assert.equal(block.runId, runB);
       // Run B's own error still fails its card.
-      mod.runs.get(runB).orch.emit('error', { message: 'run B failed' });
+      mod._testing.ctx.runs.get(runB).orch.emit('error', { message: 'run B failed' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'failed');
       assert.equal(block.error, 'run B failed');
@@ -290,11 +291,11 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       for (let i = 0; i < 2; i++) {
         const r = await (await post(`/api/schedules/${scheduleId}/run-now`, {})).json();
         assert.equal(r.status, 'fired', `Run now ${i + 1} started: ${r.failReason}`);
-        assert.ok(mod.runs.get(r.runId), 'and is live');
+        assert.ok(mod._testing.ctx.runs.get(r.runId), 'and is live');
       }
       // The timed occurrence comes due while those runs are live: skipped, not failed.
       const dueAt = (await item()).nextRunAt;
-      const tick = await mod.schedulerTick({ now: Date.parse(dueAt) + 1000 });
+      const tick = await mod._testing.ctx.schedulerTick({ now: Date.parse(dueAt) + 1000 });
       const mine = async (ids) => {
         const out = [];
         for (const id of ids) if ((await (await fetch(`${base}/api/schedules/${id}`)).json()).item?.scheduleId === scheduleId) out.push(id);
@@ -409,7 +410,9 @@ test('the real tool bundle: list, get, preview, pause / resume / skip, mark read
   assert.equal(list.timeZone, 'Europe/Berlin', 'times come in the zone the browser reported');
   const row = list.schedules.find((x) => x.id === made.scheduleId);
   assert.equal(row.sentence, 'Every Monday at 09:00');
-  assert.match(row.nextRun.when, /^Mon [A-Z][a-z]{2} \d{1,2}, 09:00$/);
+  const inBerlin = (opts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', ...opts }).format(Date.parse(row.nextRun.at));
+  assert.deepEqual([inBerlin({ weekday: 'long' }), inBerlin({ timeStyle: 'short' })], ['Monday', '09:00']);
+  assert.equal(row.nextRun.when, whenText(Date.parse(row.nextRun.at), 'Europe/Berlin', Date.now()), 'the year too when that Monday is in the next one');
   assert.equal(row.request.workflowId, 'wf_default');
   assert.deepEqual((await tools.call('list_schedules', { projectKey: 'nope-00000000' })).schedules, [], 'another scope is empty');
 
@@ -508,5 +511,5 @@ test('"schedule a fix for bug MOCK-7 with auto": the card\'s task is the tracker
   assert.equal(stored.workflowId, 'wf_auto');
   const now = await (await post(`/api/schedules/${runId}/run-now`, {})).json();
   assert.equal(now.status, 'fired', 'the source probe at start found the task and the run started');
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
 });

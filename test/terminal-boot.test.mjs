@@ -26,7 +26,8 @@ after(async () => {
 
 let bootMaintenance, checkoutRun, listCheckouts, setActionsSettings;
 before(async () => {
-  ({ bootMaintenance } = await import('../ui/server.mjs'));
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(ctx));
   ({ checkoutRun, listCheckouts } = await import('../src/core/checkout.mjs'));
   ({ setActionsSettings } = await import('../src/core/settings.mjs'));
 });

@@ -32,9 +32,10 @@
 /* --red-ink-strong, not --red-ink: --red-ink on --red-bg is 3.9:1; the hover also deepens the text to stay over 4.5:1. */
 .btn-danger{background:var(--red-bg);border-color:transparent;color:var(--red-ink-strong);}
 .btn-danger:hover:not(:disabled){background-color:var(--danger-hover);color:color-mix(in srgb,var(--red-ink-strong) 80%,var(--ink));}
-/* Two states. .btn-quiet.is-danger keeps its red on hover. .btn.is-picked is a button that holds a pick (Any day while a
-   day is picked): the house's pressed look, as a pressed filter chip (--field fill, an ink edge, ink text, 600). Solid
-   ink stays the primary's. They follow .btn-quiet and .btn-danger, so equal specificity goes to them. */
+/* Two states. .btn-quiet.is-danger keeps its red on hover. .btn.is-picked is a button that holds a pick or a mode (Any
+   day while a day is picked, Design's Point at the page): the house's pressed look, as a pressed filter chip (--field
+   fill, an ink edge, ink text, 600). Solid ink stays the primary's. They follow .btn-quiet and .btn-danger, so equal
+   specificity goes to them. */
 .btn-quiet.is-danger{color:var(--red-ink-strong);}
 .btn-quiet.is-danger:hover:not(:disabled){color:var(--red-ink-strong);}
 .btn.is-picked{background:var(--field);border-color:var(--ink);color:var(--ink);font-weight:600;}
@@ -83,7 +84,7 @@
 .form-msg.ok{color:var(--green-ink);}
 .form-msg.err{color:var(--red-ink);}
 /* saved, but with a caveat the user must act on (agent-port edit stranding a
-   saved pipeline — app.js saveAgentEdit reads PUT /api/agents/:key `warnings`). */
+   saved pipeline — workflows/agents-page.mjs saveAgentEdit reads PUT /api/agents/:key `warnings`). */
 .form-msg.warn{color:var(--amber-ink);}
 /* #555 D8: a failed Settings GET, above the tabs at every UI level. */
 .settings-load-msg{margin:0 0 14px;max-width:760px;}
@@ -103,6 +104,8 @@
 .menu-item.is-danger:hover:not(:disabled){background:var(--red-bg);}
 /* A gated danger item (Archive behind a local copy or kept work) reads disabled, as any other disabled item. */
 .menu-item.is-danger:is(:disabled,[aria-disabled="true"]){color:var(--ink-3);}
+/* A radio row's ✓ is a fill behind a mask (openMenu's rows draw it), and forced colours leave no fill of ours. */
+@media (forced-colors:active){.menu button.menu-item[role="menuitemradio"][aria-checked="true"]::before{background:ButtonText;}}
 .menu-sep{height:1px;margin:4px 6px;background:var(--line);}
 .menu-h{padding:8px 9px 4px;color:var(--ink-2);font-size:var(--fs-meta);font-weight:600;}
 

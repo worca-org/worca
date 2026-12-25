@@ -1,6 +1,6 @@
 // ui/public/diff-open-editor.mjs — the Diff tab's open-in-editor controls, shared by History's Diff tab and the
 // live run page's (docs/runs.md, docs/actions.md "Built-ins"). Which control a run's Actions model allows, the
-// tooltip texts, the line a file opens at, and the two buttons. The fetches live in app.js (openInEditor).
+// tooltip texts, the line a file opens at, and the two buttons. The fetches live in run-page/actions-tab.mjs (openInEditor).
 import { icon } from './icons.mjs';
 import { feedbackIcon } from './feedback.mjs';
 

@@ -4,7 +4,7 @@ import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
 import { listModels } from '../../../src/core/config.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
-import { PR_FIX_WORKFLOW_ID } from '../../../src/core/graph/builtin-workflows.mjs';
+import { DEFAULT_WORKFLOW_ID, PR_FIX_WORKFLOW_ID, capabilitiesOf } from '../../../src/core/graph/builtin-workflows.mjs';
 import { exportWorkflowToMarketplace } from '../../../src/core/marketplace-publish.mjs';
 import { defragWorkflowView, resolveDefragModel } from '../../../src/core/memory-defrag-model.mjs';
 import { HELPER_ENGINES } from '../../../src/core/model-env.mjs';
@@ -88,7 +88,7 @@ app.get('/api/workflows/:id', async (req, res) => {
     const wf = await assertRunnableWorkflow(req.params.id, { checkGraph: false, use });
     // Settings › Memory: the built-in reads with the pair every defragment run will use, so New
     // pipeline's agent rows and an Ask card's lane show — and lock — it (memory-defrag-model.mjs).
-    if (wf && wf.id === MEMORY_DEFRAG_WORKFLOW_ID) {
+    if (wf && capabilitiesOf(wf.id).takesMemoryScope) {
       const engine = ENGINE_NAMES.includes(req.query.engine) ? req.query.engine : 'claude';
       // An engine with no helper slots (Cursor): no stored pair, the defrag runs on that engine's default.
       if (!HELPER_ENGINES.includes(engine)) return res.json(defragWorkflowView(wf, null));
@@ -213,7 +213,7 @@ app.patch('/api/workflows/:id/defaults', async (req, res) => {
 app.delete('/api/workflows/:id', async (req, res) => {
   const id = req.params.id;
   // The built-in default is not in the user store and must never be deleted.
-  if (id === 'wf_default') return badRequest(res, 'the default workflow cannot be deleted');
+  if (id === DEFAULT_WORKFLOW_ID) return badRequest(res, 'the default workflow cannot be deleted');
   if (id === LEAN_WORKFLOW_ID) return badRequest(res, 'the Lean workflow cannot be deleted');
   if (id === MEMORY_DEFRAG_WORKFLOW_ID) return badRequest(res, 'the Memory defragment workflow cannot be deleted');
   if (id === PR_FIX_WORKFLOW_ID) return badRequest(res, 'the PR fix workflow cannot be deleted');

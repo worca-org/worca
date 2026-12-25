@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, rm, mkdir, writeFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { dirname } from 'node:path';
 import {
   settingsFile, listGlobalModels, addGlobalModel, updateGlobalModel,
   providerConfig, allProviders, updateProvider, providerSecretSet, resolveProviderSecret,

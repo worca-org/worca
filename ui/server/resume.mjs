@@ -77,8 +77,8 @@ async function resumeBaseCheck(row, { workspace, projectDir }) {
       if (!st.ok) return null;
       if (!st.hasLocal && !st.hasRemote) {
         // Not a branch at all (a tag, or another remote's 'upstream/dev', both accepted by isValidSourceRef):
-        // nothing to measure. Only a source that resolves nowhere is "missing".
-        if (await isValidSourceRef(dir, b.source)) return null;
+        // nothing to measure. Only a source that resolves nowhere is "missing", not one git said nothing about.
+        if (await isValidSourceRef(dir, b.source).catch(() => true)) return null;
         return { projectKey: key, base: b.source, remote, exists: false, onRemote: false, movedBy: null, stale: !f.ok };
       }
       // Measure from the remote tip recorded at start when there is one: with sync off or a failed

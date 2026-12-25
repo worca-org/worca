@@ -173,6 +173,23 @@ test('createDialog: decision closes on the scrim, form never; busy holds Escape,
   assert.deepEqual([d3.isOpen(), events, doc.activeElement === opener], [false, ['dialog', 'dialog', 'dialog'], true]);
 });
 
+test('createDialog: a new kind keeps what was typed so far, markClean lets it go', () => {
+  const { doc, win } = setup();
+  for (const used of [false, true]) {
+    const input = doc.createElement('input');
+    const d = createDialog({ doc, win, kind: 'form' }); d.replace({ body: [input] }); d.open(doc.getElementById('opener'));
+    input.value = 'typed'; input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    d.setKind('decision');
+    d.setKind('form');
+    if (used) d.markClean();
+    esc(doc);
+    const ask = doc.querySelector('dialog.discard-modal');
+    assert.deepEqual([d.isOpen(), !!ask], [!used, !used]);
+    ask?.querySelector('.discard-keep').click();
+    d.close();
+  }
+});
+
 test('style.css: the 600px right sheet; z-order sheet 50 < dialog 52 < menus over a layer 58 < #confirm-modal 60; solid red in a dialog', () => {
   for (const re of [/\.mk-sheet\{position:absolute;top:0;right:0;bottom:0;width:min\(600px,100%\);/,
     /\.mk-dialog \.btn-danger\{background:var\(--red-ink-strong\);color:var\(--panel\);\}/, /\.mk-sheet:focus,\.mk-dialog:focus\{outline:none;\}/,

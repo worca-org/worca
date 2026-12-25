@@ -17,6 +17,7 @@ import { issueList } from './detail-head.mjs';
 import { hdCheckoutFor, hdRetainedFor, memberNamesOf } from './retained-work.mjs';
 import { paintRunSkills } from '../run-page/live-tabs.mjs';
 import { HD_TAB_ICONS } from '../run-page/detail-tabs.mjs';
+import { isDisplayableArtifact } from '../run-page/open-artifact.mjs';
 import { gitOnlyResults } from './diff-tab.mjs';
 
 function hdClarifyCount(data) {
@@ -152,7 +153,7 @@ async function askHistoryLoadText(record, askId, index) {
 export function createSavedTabs({ deps }) {
   const {
     hdMarkdown, buildHdMemory, buildHdTask, buildHdDiff, buildHdActions, hdChangesOf, buildChangesTab,
-    buildMemberChanges, hdFolderMembers, memberChangesTotal, isDisplayableArtifact, buildHdArtifacts, initDetailTabs,
+    buildMemberChanges, hdFolderMembers, memberChangesTotal, buildHdArtifacts, initDetailTabs,
     hdCurrentRecord, detailTabsOf, hdRunOf, bindMarkdownReady, pageMarkdown, personShown, personLabel,
     paintAwayAnswers, historyRunUrl, loadLiveLogs,
   } = deps;

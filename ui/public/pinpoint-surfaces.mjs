@@ -1,6 +1,7 @@
 // pinpoint-surfaces.mjs — Pinpoint (#669) on the run artifact viewer and the Diff tab: the providers pinpoint.mjs calls,
 // the artifact's pending-changes tray (Disagree / Note / Use this, numbered, highlighted, with margin markers) and the
-// diff's quoted-comment highlights and fix-run tray. app.js hands in what only it knows (the run, the routes, the chat).
+// diff's quoted-comment highlights and fix-run tray. The caller (run-page/open-artifact.mjs, history/diff-tab.mjs)
+// hands in what only it knows (the run, the routes, the chat).
 import { iconSvg } from './icons.mjs';
 import { paintHighlight } from './pinpoint.mjs';
 import {

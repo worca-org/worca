@@ -9,12 +9,20 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { delimiter, dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withDiskError } from './helpers/fs-gate.mjs';
 import { canonicalProjectRoot, primeGitFacts, projectKey, _resetCanonicalRootCache } from '../src/core/store.mjs';
 import { isGitRepo, _isGitRepoTesting } from '../src/core/workspaces.mjs';
 import { blockedGitFile } from '../src/core/git-pointer.mjs';
 import { guardedGitEnv, guardedGitEnvSync, _testing as guardTesting } from '../src/core/git-guard.mjs';
+import { branchHolder, branchTip } from '../src/core/worktree-registry.mjs';
 import { assembleRunContext, tracksPath } from '../src/core/run-context.mjs';
+import { createWorktree, isValidSourceRef, listLocalBranches, resolveDefaultBranch } from '../src/core/worktree.mjs';
+import { worktreePathForBranch } from '../src/core/worktree-registry.mjs';
+import { freeBranchCheckout } from '../src/core/checkout.mjs';
 import { onlyOnThisBranch } from '../src/core/runs/branch-keep.mjs';
+import { settleLandedMergeBack } from '../src/core/runs/run-state.mjs';
+import { branchExists } from '../src/core/git-info.mjs';
+import { openWorkspaceRepoLook } from '../src/core/auto/repo-look.mjs';
 import { runGraphifyUpdate } from '../src/core/preflight.mjs';
 import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -139,6 +147,8 @@ test('a branch git said nothing about is kept, a graph is not built where the re
     assert.deepEqual([r.ok, r.timedOut, /^git gave no answer/.test(r.stderr)], [false, false, true]);
     assert.throws(() => writeProjectFiles('cursor', dir, { '.cursor/cli.json': '{}' }), /git cannot read the repository around/);
   });
+  git(dir, 'update-ref', 'refs/heads/own', git(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'only here'));
+  assert.equal(await withDiskError((p) => p === dir, () => onlyOnThisBranch(dir, 'own')), true, 'nor does a disk that errors say that there is no repository');
   // In a folder of the repository: a line for the wrong place would leave the file in every commit.
   await withoutAnswer(() => assert.throws(() => writeProjectFiles('cursor', join(dir, 'pkg'), { '.cursor/cli.json': '{}' }), /git gave no answer in /),
     ['config', '--is-inside-work-tree', 'ls-files']);
@@ -146,6 +156,46 @@ test('a branch git said nothing about is kept, a graph is not built where the re
   assert.equal(git(dir, 'status', '--porcelain'), '');
   assert.equal(await onlyOnThisBranch(dir, 'gone'), false);
   assert.equal(existsSync(join(dir, 'graphify-out')), false);
+});
+
+test('the list of branches and a start branch are not "none" and "unknown": a branch that is there would be taken for a new one', POSIX, async () => {
+  const dir = repo();
+  git(dir, 'branch', 'feat');
+  await withoutAnswer(async () => {
+    await assert.rejects(listLocalBranches(dir), /^Error: git gave no answer in .*: it was ended$/);
+    await assert.rejects(isValidSourceRef(dir, 'feat'), /git gave no answer in /);
+    assert.equal(await resolveDefaultBranch(dir), 'main');
+    assert.equal(await branchExists(dir, 'feat'), null);
+    const said = [];
+    assert.equal(await openWorkspaceRepoLook([{ projectKey: 'k', projectDir: dir }], tmpDir('worca-no-answer-look-'), { log: (m) => said.push(m) }), null);
+    assert.match(said.join('\n'), /^repo look: k could not be checked \(git gave no answer in /);
+    const notMerged = { merged: false, members: [{ projectKey: 'k', source: 'main', branch: 'feat', merged: false }] };
+    assert.equal((await settleLandedMergeBack(notMerged, dir, 'feat', 'main')).merged, false, 'work on a branch git said nothing about has not landed');
+    assert.deepEqual([await listLocalBranches(join(dir, 'gone')), await isValidSourceRef(join(dir, 'gone'), 'feat')], [[], false], 'a folder that is gone has none');
+  });
+  forget();
+  assert.deepEqual([await branchExists(dir, 'feat'), await branchExists(dir, 'gone')], [true, false]);
+  assert.deepEqual([await listLocalBranches(dir), await isValidSourceRef(dir, 'feat'), await isValidSourceRef(dir, 'nope')], [['feat', 'main'], true, false]);
+  assert.deepEqual(await listLocalBranches(tmpDir('worca-no-answer-plain-')), []);
+});
+
+test('who has a branch checked out: silence is not "nobody", and a new worktree leaves the refusal to git', POSIX, async () => {
+  const dir = repo();
+  const base = realpathSync(tmpDir('worca-no-answer-wt-'));
+  const held = join(base, 'held');
+  git(dir, 'worktree', 'add', '-q', '-b', 'feat', held);
+  git(dir, 'branch', 'free');
+  const allButTheList = ['config', 'rev-parse', 'for-each-ref', 'add', 'symbolic-ref', 'read-tree', 'ls-files', 'cat-file', 'hook'];
+  const make = (branch) => createWorktree({ projectDir: dir, pipelineId: 'p1', sourceBranch: 'main', featureBranch: branch, baseDir: base, checkoutName: branch });
+  await withoutAnswer(async () => {
+    await assert.rejects(worktreePathForBranch(dir, 'feat'), { code: 'NO_ANSWER' });
+    await assert.rejects(freeBranchCheckout({ projectDir: dir, branch: 'feat' }), { code: 'NO_ANSWER' });
+    await make('free');
+    await assert.rejects(make('feat'));
+  }, allButTheList);
+  forget();
+  assert.deepEqual([git(join(base, 'free'), 'branch', '--show-current'), existsSync(join(base, 'feat'))], ['free', false]);
+  assert.deepEqual([await worktreePathForBranch(dir, 'feat'), await worktreePathForBranch(dir, 'nope')], [held, null]);
 });
 
 test('a pipe at a file git opens is seen before git is started: nobody waits for it', POSIX, async () => {
@@ -163,6 +213,8 @@ test('a pipe at a file git opens is seen before git is started: nobody waits for
       assert.equal(await primeGitFacts(dir), null);
       try { guardedGitEnvSync(dir); } catch (err) { sync = err; }
       await assert.rejects(guardedGitEnv(dir), { code: 'GIT_CONFIG_UNREADABLE', message: /is not a file$/ });
+      assert.equal(await branchTip(dir, 'main'), null, 'no answer, not a branch that is gone');
+      await assert.rejects(branchHolder(dir, 'main'), /git could not say/);
     });
     assert.deepEqual([sync?.code, calls], ['GIT_CONFIG_UNREADABLE', []], name);
   }

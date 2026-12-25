@@ -135,7 +135,7 @@ const ASK_HTML = {
 };
 const ASK_KINDS = Object.keys(ASK_HTML);
 /** Both mounts of one kind in one document: the chat's — the run question card (chat/run-question-card.mjs) with the
- *  kind's body, painted as app.js chatPaintQuestion → renderQpanel does (data-kind stamped) — and the Runs page's
+ *  kind's body, painted as chat/run-controls.mjs chatPaintQuestion → renderQpanel does (data-kind stamped) — and the Runs page's
  *  (index.html's `.rd-glance > .rd-questions`). `qbody`: the chat's other question hosts' markup instead (the old run
  *  card's, chat/question.mjs's and design/chat.mjs's: the heading, then a `.chat-rc-qbody` holding the panel). */
 function askMounts(kind, { qbody = false } = {}) {
@@ -320,7 +320,7 @@ test('the run question card: a question with its own registered renderer paints 
   const snap = { source: 'live', runId: 'r1', pipelineId: 'p1', status: 'running', pendingQuestion: pq, run: { status: 'running', pendingQuestion: pq } };
   const store = { get: (id) => (id === 'r1' ? snap : null), byPipeline: (pid) => (pid === 'p1' ? snap : null), subscribe: () => () => {} };
   const sent = [];
-  // app.js chatPaintQuestion → renderQpanel: askRendererFor(askKindOf(pq)).render(panel, pq).
+  // chat/run-controls.mjs chatPaintQuestion → renderQpanel: askRendererFor(askKindOf(pq)).render(panel, pq).
   const controls = {
     paintQuestion(ref, host) {
       const panel = host.querySelector('.qpanel');

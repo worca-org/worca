@@ -97,7 +97,7 @@ export function budgetRefusalDetail(b) {
   const days = Math.floor(b.msUntilReset / 86400000);
   const hours = Math.floor((b.msUntilReset % 86400000) / 3600000);
   const periodWord = b.resetPeriod === 'weekly' ? 'week' : 'month';
-  return `${fmtUsd(b.windowSpendUsd, { round: 'fixed' })} of $${b.totalLimitUsd.toFixed(2)} spent this ${periodWord}; `
+  return `${fmtUsd(b.windowSpendUsd, { round: 'fixed' })} of ${fmtUsd(b.totalLimitUsd, { round: 'fixed' })} spent this ${periodWord}; `
     + `resets ${when} (in ${days}d ${hours}h)`;
 }
 

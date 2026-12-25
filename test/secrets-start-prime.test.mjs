@@ -12,7 +12,8 @@ const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
 const { fileURLToPath } = await import('node:url');
-const { peekKey, readFakeCalls, writeFakeState } = await import('./helpers/os-store-fake.mjs');
+const { loadBudget } = await import('./helpers/load-budget.mjs');
+const { HUNG_STORE, hungBudget, peekKey, readFakeCalls, writeFakeState } = await import('./helpers/os-store-fake.mjs');
 const { secretFiles, secretSlots, seedLiterals } = await import('./helpers/secret-literals.mjs');
 const { tmpDir } = await import('./helpers/tmp.mjs');
 
@@ -171,13 +172,13 @@ function sandbox({ literals = true, fake = { state: 'available' } } = {}) {
   writeFakeState(state, fake);
   if (literals) seedLiterals({ home, worca });
   const env = { ...process.env, HOME: home, USERPROFILE: home, WORCA_HOME: home, NODE_TEST_CONTEXT: 'child-v8',
-    WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state, WORCA_TEST_STORE_TIMEOUT_MS: '300' };
+    WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state };
   delete env.WORCA_HOST_PID;
   const files = Object.values(secretFiles(home, worca));
   const bytes = () => files.map((f) => (existsSync(f) ? readFileSync(f, 'hex') : null));
-  const run = (args) => {
+  const run = (args, extraEnv = {}) => {
     const t0 = Date.now();
-    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...args], { cwd: REPO, env, encoding: 'utf8', timeout: 60_000 });
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...args], { cwd: REPO, env: { ...env, ...extraEnv }, encoding: 'utf8', timeout: 60_000 });
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     return { ...r, ms: Date.now() - t0 };
   };
@@ -224,12 +225,12 @@ test('a store that never answers or only hangs the write: the start ends within 
     const before = sb.bytes();
     const script = "const { startSecretVault } = await import('./src/core/secrets/flag.mjs'); const t0 = Date.now();"
       + " const r = await startSecretVault({ reason: 'start', deployment: 'local' }); console.log(JSON.stringify({ r, ms: Date.now() - t0 })); process.exit(0);";
-    const out = JSON.parse(sb.run(['--input-type=module', '-e', script]).stdout.trim().split('\n').pop());
-    assert.ok(out.ms < 300 + 250 + 1500, `${name}: ${out.ms} ms`);
+    const out = JSON.parse(sb.run(['--input-type=module', '-e', script], HUNG_STORE).stdout.trim().split('\n').pop());
+    assert.ok(out.ms < hungBudget(300 + 250 + 1500), `${name}: ${out.ms} ms`);
     assert.notEqual(out.r.state, 'done', name);
     assert.deepEqual(sb.bytes(), before, name);
     assert.equal(existsSync(sb.vaultFile), false, name);
-    sb.run([CHILD, 'save-plain', '--value', 'plain-while-hung-1']);
+    sb.run([CHILD, 'save-plain', '--value', 'plain-while-hung-1'], HUNG_STORE);
     assert.ok(readFileSync(secretFiles(sb.home, sb.worca).settings, 'utf8').includes('plain-while-hung-1'), name);
     writeFakeState(sb.state, { state: 'available' });
     assert.equal(sb.start().state, 'done', name);
@@ -244,8 +245,8 @@ test('with a vault file and a store that never answers, the start still ends wit
   writeFakeState(sb.state, { state: 'never-answers' });
   const script = "const { startSecretVault } = await import('./src/core/secrets/flag.mjs'); const t0 = Date.now();"
     + " await startSecretVault({ reason: 'start', deployment: 'local' }); console.log(Date.now() - t0); process.exit(0);";
-  const ms = Number(sb.run(['--input-type=module', '-e', script]).stdout.trim().split('\n').pop());
-  assert.ok(ms < 300 + 250 + 1500, `${ms} ms`);
+  const ms = Number(sb.run(['--input-type=module', '-e', script], HUNG_STORE).stdout.trim().split('\n').pop());
+  assert.ok(ms < hungBudget(300 + 250 + 1500), `${ms} ms`);
   assert.deepEqual(sb.bytes(), before);
 });
 
@@ -258,15 +259,20 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
   const LIMIT = 4000;
   const env = { ...sb.env, PORT: '0', WORCA_TEST_STORE_TIMEOUT_MS: String(LIMIT), WORCA_MOCK: '1' };
   delete env.WORCA_ALLOWED_HOSTS;
-  const t0 = Date.now();
+  const asked = readFakeCalls(sb.state).length;
+  const spawnedAt = Date.now();
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'ui/server.mjs'], { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     let out = '';
     child.stdout.on('data', (b) => { out += b; });
     child.stderr.on('data', (b) => { out += b; });
+    // The store's part is timed from the first question to it: loading the server comes before and takes long on a busy machine.
+    assert.ok(await waitFor(() => readFakeCalls(sb.state).length > asked, 60_000), out);
+    const t0 = Date.now();
     assert.ok(await waitFor(() => out.includes('[worca-ui] listening on'), 30_000), out);
-    // One limit plus the server's own start; a second wait on the store would add another LIMIT.
-    assert.ok(Date.now() - t0 < LIMIT * 2, `listening after ${Date.now() - t0} ms\n${out}`);
+    // One limit plus the rest of the server's start; a second wait on the store would add another LIMIT.
+    assert.ok(Date.now() - t0 < LIMIT * 1.75, `listening after ${Date.now() - t0} ms\n${out}`);
+    assert.ok(Date.now() - spawnedAt < loadBudget(LIMIT * 2), `listening ${Date.now() - spawnedAt} ms after the spawn\n${out}`);
     assert.match(out, /did not answer in time/);
   } finally { child.kill(); }
 });

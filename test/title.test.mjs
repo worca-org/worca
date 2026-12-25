@@ -3,8 +3,6 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizeTitle, clipTitle, capTitleWords, TITLE_MAX_WORDS, generateTitle, isRefusalTitle } from '../src/core/title.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { CODEX_DEFAULT_MODEL } from '../src/core/engines/codex.mjs';
 import { tmpDir } from './helpers/tmp.mjs';

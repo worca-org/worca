@@ -17,7 +17,6 @@ import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { RESERVED_WORKFLOW_IDS as COMPOSER_RESERVED } from '../ui/public/graph/composer.mjs';
-import { BUILTIN_WORKFLOW_IDS } from '../ui/public/chat/home-features.mjs';
 
 useTempHome(after);
 
@@ -64,7 +63,6 @@ test('on a fresh home it reads, runs and resolves, and the planner lanes resolve
 test('reserved: never a row, a "Lean" save keeps its own id, delete and defaults are refused', async () => {
   assert.equal(isReservedWorkflowId(LEAN_WORKFLOW_ID), true);
   assert.ok(COMPOSER_RESERVED.has(LEAN_WORKFLOW_ID), 'the composer opens it read-only');
-  assert.ok(BUILTIN_WORKFLOW_IDS.includes(LEAN_WORKFLOW_ID));
   assert.equal((await writeGraphWorkflow({ name: 'Lean', nodes: [], wires: [] })).id, 'wf_lean', 'no name slugs onto the built-in');
   assert.equal((await writeGraphWorkflow({ id: LEAN_WORKFLOW_ID, name: 'Mine', nodes: [], wires: [] })).id, 'wf_mine');
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get(LEAN_WORKFLOW_ID).n, 0);

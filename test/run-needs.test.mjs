@@ -216,6 +216,7 @@ test('case 14 network: Waiting for the network, until the time the page formatte
   const n = runNeed({ status: 'running', network: { host: 'api.anthropic.com', until: '14:40' } });
   assert.deepEqual([n.id, n.icon, n.text, n.actions], ['network', 'live',
     'Waiting for the network. api.anthropic.com is unreachable; Worca retries the step by itself until 14:40.', []]);
+  assert.match(runNeed({ status: 'running', network: { host: 'h', until: '02:40 p.m.' } }).text, / until 02:40 p\.m\.$/, 'one full stop');
 });
 
 test('case 15 away: Away mode\'s answers, with See the answers', async () => {
@@ -524,6 +525,7 @@ test('failed, stopped: Open logs carries logsLevel; no step reads The run failed
   assert.equal(runNeed({ status: 'error', end: { step: 'Plan' } }).text, 'Plan failed.');
   assert.equal(runNeed({ status: 'stopped' }).text, 'Stopped.');
   assert.equal(runNeed({ status: 'stopped', end: { at: '09:05' } }).text, 'Stopped. Finished at 09:05.');
+  assert.equal(runNeed({ status: 'stopped', end: { at: '09:05 a.m.' } }).text, 'Stopped. Finished at 09:05 a.m.');
 });
 
 test('a merged or closed pull request, and a workspace run, raise no PR case', async () => {

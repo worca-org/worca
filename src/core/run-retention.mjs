@@ -19,7 +19,7 @@ import { appendAuditById } from './runs/run-record.mjs';
 import { cameBackFor, folderApplyRetainFor, openCopiesOf, unharvestedWorkFor } from './runs/run-state.mjs';
 import { onlyOnThisBranch } from './runs/branch-keep.mjs';
 import { archivePipeline } from './pipeline-delete.mjs';
-import { uncommittedCheckoutsOf, withRunLock } from './checkout.mjs';
+import { cannotTellText, uncommittedCheckoutsOf, withRunLock } from './checkout.mjs';
 import { ENDED } from '../shared/run-status.mjs';
 
 const MAX_PER_SWEEP = 50;   // archives per sweep: one sweep never holds the server for long; the next one carries on
@@ -100,8 +100,9 @@ async function whyKept(row) {
   // Its folder was moved away, or its disk is not there: only a person can say that its changes may go.
   if (openCopiesOf(full).some(([, br]) => br.changes?.state === 'pending') && !existsSync(join(worcaHome(), 'runs', full.id))) return 'its copy with changes nobody applied cannot be found now';
   if (unharvestedWorkFor(full)) return 'its files are only in the run\'s own folder';
-  const [dirty] = await uncommittedCheckoutsOf(full);
-  if (dirty) return `uncommitted work in ${dirty}`;
+  const untold = new Set();
+  const [dirty] = await uncommittedCheckoutsOf(full, { untold });
+  if (dirty) return untold.has(dirty) ? cannotTellText(dirty) : `uncommitted work in ${dirty}`;
   const scope = scopeOf(row);
   const { state } = (await readPipelineByKey(scope.workspaceKey ? `workspaces/${scope.workspaceKey}` : scope.key, row.id)) || {};
   for (const [dir, feature] of keptBranches(state)) if (await onlyOnThisBranch(dir, feature)) return `branch ${feature} has commits on no other branch`;

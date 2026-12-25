@@ -59,8 +59,8 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -229,4 +229,32 @@ test('a failing apply fails the card with the error, still runs the event turn, 
       assert.equal(stored.card.type, 'metrics');
     } },
   ]);
+});
+
+test('a refused push fails the card with the reason, also when the remote printed a lot before it, and no login it echoes', async () => {
+  const { appendMessage } = await import('../src/core/ask/store.mjs');
+  const { _testing: teamGit } = await import('../src/core/team-branch.mjs');
+  const refused = `remote: every push needs a review: https://bot:q0pw@git.example.test/rules\n${'remote: checking the branch rules\n'.repeat(100)}To github.com:acme/demo.git\n ! [remote rejected] x -> worca-metrics (pre-receive hook declined)\n`;
+  spawnSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/demo.git'], { cwd: projectDir });
+  teamGit.setGit(async (cwd, args, opts) => {
+    if (args[0] === 'ls-remote') return { ok: true, code: 0, stdout: '', stderr: '' };
+    return args[0] === 'push' ? { ok: false, code: 1, stdout: '', stderr: refused } : teamGit.defaultGit(cwd, args, opts);
+  });
+  try {
+    const t = await newThread();
+    const id = 'card_00ab0001';
+    appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed',
+      card: { type: 'metrics', kind: 'enable', projectKey, projectName: 'demo', mode: 'here' } }] });
+    const { block } = await (await post(`/api/ask/threads/${t.id}/cards/${id}`, { state: 'applied' })).json();
+    assert.equal(block.state, 'failed', JSON.stringify(block));
+    const { result } = block.card;
+    assert.equal(result.code, 'PUSH_REJECTED');
+    assert.match(result.stderr, /\(pre-receive hook declined\)\s*$/);
+    assert.equal(result.error, 'remote: every push needs a review: https://***@git.example.test/rules');
+    assert.doesNotMatch(JSON.stringify(block), /q0pw/);
+    await waitForAsync(async () => eventReply(t.id, 0).catch(() => null));
+  } finally {
+    teamGit.reset();
+    spawnSync('git', ['remote', 'remove', 'origin'], { cwd: projectDir });
+  }
 });

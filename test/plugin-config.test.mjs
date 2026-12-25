@@ -3,9 +3,11 @@
 // markers, shallow-merge state, atomic writes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { statSync, readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { statSync, readFileSync, readdirSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { fakeVault } from './helpers/vault-on.mjs';
 import { pluginDataDir } from '../src/core/plugins-lock.mjs';
 
 import {
@@ -14,6 +16,7 @@ import {
   readTicketUpdates, writeTicketUpdates,
 } from '../src/core/plugin-config.mjs';
 import { purgePluginData } from '../src/core/plugin-store.mjs';
+import { isVaultRef, newVaultRef } from '../src/core/secrets/refs.mjs';
 
 useTempHome(after);
 
@@ -253,12 +256,8 @@ test("ticket updates: purge removes the file with the plugin's data", async () =
 });
 
 // ── vault on: secrets are vault references bound to NAME/PROFILE/KEY, resolved on read ─────────────────────
-const { mkdtempSync: vTmp, rmSync: vRm } = await import('node:fs');
-const { tmpdir: vTmpdir } = await import('node:os');
-const { fakeVault } = await import('./helpers/vault-on.mjs');
-const { isVaultRef, newVaultRef } = await import('../src/core/secrets/refs.mjs');
-const VDIR = vTmp(join(vTmpdir(), 'worca-plugin-vault-'));
-after(() => vRm(VDIR, { recursive: true, force: true }));
+const VDIR = mkdtempSync(join(tmpdir(), 'worca-plugin-vault-'));
+after(() => rmSync(VDIR, { recursive: true, force: true }));
 const { vaultOn, vaultOf } = fakeVault(VDIR);
 const VP = 'vault-plugin';
 const secretsText = (name) => readFileSync(join(pluginDataDir(name), 'secrets.json'), 'utf8');
@@ -281,6 +280,16 @@ test('vault on: a secret is a vault reference, read back by readPluginConfig, ma
   const next = bucket(VP).token;
   assert.ok(isVaultRef(next) && next !== ref);
   assert.deepEqual((await pluginEntries(`${VP}/`)).map((e) => e.ref), [next], 'the replaced entry was released');
+}));
+
+test('vault on: a save that a damaged config.json refuses puts nothing in the vault', () => vaultOn(async () => {
+  const [name, file] = ['damaged-plugin', join(pluginDataDir('damaged-plugin'), 'config.json')];
+  await writePluginConfig(name, SCHEMA, { token: 'ghp-vault-0003', repo: 'acme/api' });
+  const [good, held] = [readFileSync(file, 'utf8'), await pluginEntries(`${name}/`)];
+  writeFileSync(file, good.slice(0, -4));
+  await assert.rejects(writePluginConfig(name, SCHEMA, { token: 'ghp-vault-0004' }), { code: 'JSON_UNREADABLE' });
+  assert.deepEqual(await pluginEntries(`${name}/`), held);
+  writeFileSync(file, good);
 }));
 
 test('vault on: a {$env} secret is stored verbatim with no entry and reads process.env', () => vaultOn(async () => {

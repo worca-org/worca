@@ -6,7 +6,7 @@
 // errorClass:null (D9) so classifyError can never read "timed out" as network.
 import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -28,6 +28,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 // ambient flag (a developer shell, a smoke run's leftovers) must not leak in (v2 R9).
 delete process.env.WORCA_MOCK;
 delete process.env.ORCH_MOCK;
+const PROBE = await probePython();
+const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 
 const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
@@ -644,8 +646,6 @@ test('…and the bound never outlives the FRAME: a 250 KiB frame survives a host
 });
 
 // ── the python runtime (workbench spec §7) ────────────────────────────────────
-const PROBE = await probePython();
-const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 
 /** A python sidecar with its program written next to it; `file` is absolute, as the registry stamps it. */
 function pyScript(source, over = {}) {

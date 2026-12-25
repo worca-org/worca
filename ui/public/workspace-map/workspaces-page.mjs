@@ -13,6 +13,7 @@ import { createScanModels } from './scan-models.mjs';
 import { CHEVRON_RIGHT_SVG } from '../projects/projects-page.mjs';
 import { PD_TAB_ICONS, scheduleDependentsNote } from '../projects/project-page.mjs';
 import { $, cssEscape, histEmpty, holdAnim, reportStatus } from '../page-util.mjs';
+import { LAST_WORKSPACE_KEY } from '../new-run/run-target.mjs';
 
 export function buildWorkspaceRow(w, known) {
   const item = document.createElement('div');
@@ -200,9 +201,9 @@ export function createWorkspacesView({ host: el, deps }) {
     for (const w of state.workspaces) if (w && w.rescan && w.rescan.runId) trackWsRescan(w.id, w.rescan);
     // Stale selection guard: a remembered workspace id not in the fetched list is
     // cleared, and we fall back to project target.
-    const remembered = localStorage.getItem(deps.LAST_WORKSPACE_KEY) || '';
+    const remembered = localStorage.getItem(LAST_WORKSPACE_KEY) || '';
     if (remembered && !state.workspaces.some((w) => w && w.id === remembered)) {
-      localStorage.removeItem(deps.LAST_WORKSPACE_KEY);
+      localStorage.removeItem(LAST_WORKSPACE_KEY);
       if (state.selectedWorkspaceId === remembered) state.selectedWorkspaceId = '';
       if (state.runTarget === 'workspace') setRunTarget('project');
     }
@@ -439,7 +440,7 @@ export function createWorkspacesView({ host: el, deps }) {
         deps.gs.status = { ...deps.gs.status, workspaceGuideSeen: false, ...(wasSeen ? { guidesSeen: { ...deps.gs.status.guidesSeen, workspaces: true } } : {}) };
       }
       if (state.selectedWorkspaceId === w.id) state.selectedWorkspaceId = '';
-      if (localStorage.getItem(deps.LAST_WORKSPACE_KEY) === w.id) localStorage.removeItem(deps.LAST_WORKSPACE_KEY);
+      if (localStorage.getItem(LAST_WORKSPACE_KEY) === w.id) localStorage.removeItem(LAST_WORKSPACE_KEY);
       const warnings = Array.isArray(data.warnings) ? data.warnings : [];
       renderWorkspaces();
       // The list entry (showView) clears the message line on the way in: route first, note after.

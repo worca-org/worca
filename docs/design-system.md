@@ -210,6 +210,25 @@ their ⌄, ⋯ and checkbox are `tabindex="-1"`.
 Motion shows a change of state and never decorates: short fades, no slide, bounce, count-up, spinner or skeleton, and
 nothing that runs without a state change; under reduced motion it stops. The named exceptions are the away screensaver (it starts after the idle time chosen in Settings › Appearance (off by default) and is off under reduced motion) and the Design stage (› Design stage exceptions), and the run page's status line (`.rl-`: its bubble glides any distance, drops and rises with an overshoot, its running bubble pulses and its lit task cell breathes; all of it is off under reduced motion). The cells beside a chat breathe too: a `work` cell (`.chat-cell[data-state="work"]`, the checks of a run's card in the widget column, the conversation's strip) fades to half and back while that check runs, and stands still under reduced motion. The Schedules page's running mark (`.sx-live-dot`, › Schedules page) sends out a halo while the run it marks works, and stands still under reduced motion.
 
+### Times of day
+A page tells a time of day on its reader's own clock, 12 or 24 hours by their language. What the time is decides how it is told:
+
+| The time | Helper | Reads |
+|---|---|---|
+| When a run started, finished or was stopped, a limit's reset or a resume that is over, an answer on a group's page | `whenLabel` (`ui/public/runs-list.mjs`) | `17:45` today, `Thu, 02:00` this week, `Sep 12, 14:05` before |
+| The start of a run that waits, also one that has passed | `clockTime` with `now` (`src/shared/format.mjs`) | `17:45` today, else the day leads: `Fri 03:00`, more than six days off its date: `Sep 12 14:05`, `Jan 2, 2027 03:00` in another year |
+| A reset or a deadline that is to come | `dueTime` (`src/shared/format.mjs`) | the same; a deadline that is over stands alone: a bare weekday reads as the day to come |
+| A time inside one run, beside the run's own date (its finish, a session's, an answer's) | `clockTime` | `17:45` |
+
+The weekday is in English, as the page. A sentence that ends with a time takes its full stop from `stopAfter`
+(`src/shared/text.mjs`): `06:00 p.m.` brings one.
+
+These keep 24 hours for everyone: a rule's hours, which are typed that way (`02:00`), with all that is worked out from them (the
+next starts in New run, in the schedule dialogs, on Schedules, in the search and on the chat's schedule cards; Away mode's
+hours), log lines and stamps (`stamp`), the scales of charts, words the server writes, which knows no reader, and a limit whose day turns in UTC, which says so
+(`00:00 UTC`). The start of a run that already waits is that run's: its row, its group and the update question tell it on the
+reader's clock. The samples in this guide are written with 24 hours.
+
 ### Where a rule lives (checked)
 `/style.css` is the part files of `ui/public/parts.json`, joined in that order on every page. Of two rules of equal weight
 the later file wins everywhere, not only on its own feature's page. So a shared class (`.hint`, `.kind-chip`, `.act-spin`)
@@ -242,8 +261,9 @@ one-primary rule still see the main action. A tone has two states of its own: he
 has a hover look. Feature CSS may place a pill (flex, `min-width`, margin), not paint it: no height, padding, corner,
 colour or weight of its own.
 Two states. `.btn-quiet.is-danger` is a quiet button in `--red-ink-strong` that stays red on hover. `.btn.is-picked` is a
-button that holds a pick (the Any day button while a day is picked). It wears the house's pressed look, as a pressed filter
-chip does: `--field` fill, an ink edge, ink text, 600. Solid ink stays the primary's. The Needs you cards' buttons are plain
+button that holds a pick or a mode (the Any day button while a day is picked, Design's Point at the page while it waits for a
+click). It wears the house's pressed look, as a pressed filter chip does: `--field` fill, an ink edge, ink text, 600. Solid
+ink stays the primary's. The Needs you cards' buttons are plain
 pills (`.btn.btn-pill`, one `.btn-primary`): there is no tone for a button on an amber card.
 Add a variant, size, shape or tone to the library itself, never to a feature's CSS: the CSS in `design-system/`, the
 component's entry in `tools/kit/registry.mjs`, this section and a test, in one change (the `worca-ui` skill lists them).
@@ -339,8 +359,10 @@ and a `role="switch"` element that carries `.on` / `aria-checked`. Labels are 13
 "Never" / "No away hours" / "Only between" opt-out or opt-in next to a field, or is a one-time consent. Known drift: the
 extension sidebar's own settings checkbox (`.wx-settings-check`) keeps its native look until the sidebar run.
 ### Checkbox and radio (checked)
-A checked checkbox and a checked radio fill `--ink`, never green; the tick is the page colour (`--tick`, `--tick-dash`).
-A disabled checked box fills `--seq`. A selected option row (`.opt-row`, `.chip-select label`) takes the `--field` fill and
+A checked checkbox and a checked radio fill `--ink`, never green; the tick is the page colour (`--tick`, `--tick-dash`), and a
+radio is an ink ring and an ink dot with 3.5px of `--panel` between (a row's drawn radio too, `.tg-radio`); with forced
+colours both fill with `Highlight`, a half-checked box too.
+A disabled checked box fills `--seq`, and `GrayText` with forced colours. A selected option row (`.opt-row`, `.chip-select label`) takes the `--field` fill and
 an ink border.
 Requirements' pressed toggles are the one green on/off: a pressed Confirm on an assumption (`.req-confirm`) takes a green
 outline and green text, and a Files for the run chip that goes with the run (`.req-fpick.on`) a green outline and a check
@@ -687,7 +709,7 @@ One menu skin. The box is `.menu`: 4px padding, `--menu`, 1px `--line`, `--r-md`
 label, host, className })` (`ui/public/workflows/menu.mjs`) emits it, and its items take `danger`. With `host` the menu
 is appended inside it (a `.btn-split.mini`) and placed by its CSS; a `{ switch: true }` item is a `menuitemcheckbox`
 switch row (help line, `.switch`) whose toggle keeps the menu open. A radio row (`menuitemradio`) is one grid: a 12px ✓
-slot first (painted only when picked), the label, then the count or kind chip at the right edge in tabular figures, so
+slot first (painted only when picked, in `ButtonText` with forced colours), the label, then the count or kind chip at the right edge in tabular figures, so
 every label starts and every number ends at one x; a count of 0 is `--ink-3`. A radio row with an `icon` (the run
 page's "More" menu) has the 16px icon between the ✓ slot and the label. A `{ segmented: true, label, options,
 value, onSelect }` item is a `.menu-h` head over one full-width `.seg` (role group of `menuitemradio`): ←/→ move inside
@@ -836,7 +858,8 @@ The track is hidden with fewer than 2 moments, in a window 760px wide or less, w
 52px from the conversation's left edge (the track's 10px inset, the 30px tick and a 12px gap), and when it would be
 under 48px tall. A hidden track does not answer `[` and `]`. The side column, a design's chat and the Workflows chat
 have none.
-A new card type goes into `MOMENT_CARD_TYPES` or `NOT_MOMENT_CARD_TYPES` (`moments.mjs`); a test fails until it does.
+A settings card (`PROPOSAL_CARD_TYPES`, `src/shared/chat-card-types.mjs`) is a moment by its name. Any other new card type
+goes into `MOMENT_CARD_TYPES` or `NOT_MOMENT_CARD_TYPES` (`moments.mjs`); a test fails until it does.
 ### Chat widgets
 A chat's widgets are square cards beside the conversation (`ui/public/chat/widgets-column.mjs`, `ui/public/chat/widget-card.mjs`,
 `ui/public/chat/chat-widgets.css`), on for every chat. The column is `aside.chat-widgets` (named

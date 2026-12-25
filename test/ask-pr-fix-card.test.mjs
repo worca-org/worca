@@ -20,7 +20,7 @@ before(async () => {
   base = `127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
@@ -35,7 +35,7 @@ async function liveFix(title = 'Fix PR #7 feedback') {
   const dir = tmpDir('worca-cc-prfix-'); tmpDirs.push(dir);
   const orch = new EventEmitter(); orch.getState = () => ({ title });
   const entry = { id: `fix-run-${++n}`, orch, projectDir: dir, title, status: 'starting', startedAt: new Date().toISOString(), events: [], pendingQuestion: null };
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(entry.id, entry);
   return entry;
 }
 const started = (runId, prUrl = GH, over = {}) => ({ phase: 'started', watch: { prUrl, pipelineId: 'orig0001', memberKey: '' }, runId,

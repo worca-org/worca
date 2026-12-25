@@ -6,7 +6,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, existsSync, readFileSync, rmSync, mkdirSync, renameSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, delimiter } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -353,6 +353,58 @@ test('dirty checked-out dev: remote start (dirty), the dirty file stays in the p
   assert.equal(readFileSync(join(w.a, 'seed.txt'), 'utf8'), 'seed\nuncommitted\n');
 });
 
+test('a git that could not compare the branches: the run starts from the local base, and its Sync log warns', { timeout: 60000 }, async () => {
+  const w = world();
+  teammate(w, ['up.txt']);
+  const local = sha(w.a, 'dev');
+  gitSync.setRunner((args, o) => (args.includes('--left-right') ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSync.defaultRun(args, o)));
+  const orch = orchFor(w, { sync: on(w.key) });
+  const said = [];
+  orch.on('log', (e) => said.push(e));
+  const res = await orch.run();
+  assert.equal(res.status, 'done', JSON.stringify(res));
+  assert.deepEqual([orch.getState().branch.sync.reason, orch.getState().checkpointRef], ['uncompared', local]);
+  assert.ok(said.some((e) => e.level === 'warn' && /could not compare dev with origin\/dev/.test(e.text)), 'a warning');
+});
+
+test('a git that is silent before the sync: asked once more, and a run that cannot sync ends, since a resume would start it unsynced', { timeout: 120000, skip: process.platform === 'win32' && 'a sh script stands in for git' }, async (t) => {
+  const bin = tmpDir('rhs-silent-git-');
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; });
+  const run = async (asks, { always = false, diverged = false, sync = on } = {}) => {
+    const w = world();
+    const remote = teammate(w, ['up.txt']);
+    if (diverged) localCommit(w.a, 'mine.txt');
+    writeFileSync(join(bin, 'silent'), '');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$*" in ${asks}) ${always ? '' : `rm "${join(bin, 'silent')}" 2>/dev/null && `}kill -9 $$;; esac
+exec "${real}" "$@"
+`, { mode: 0o755 });
+    const orch = orchFor(w, { branch: { source: 'dev' }, ...(sync && { sync: sync(w.key) }) });
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    let res;
+    try { res = await orch.run(); } finally { process.env.PATH = path; }
+    if (!always) assert.equal(existsSync(join(bin, 'silent')), false, `${asks} was asked`);
+    return { status: res.status, error: res.error, sync: orch.getState().branch?.sync?.result, onRemote: orch.getState().checkpointRef === remote };
+  };
+  const known = '"rev-parse --verify --quiet dev^{commit}"';
+  const list = '"for-each-ref --format=%(refname:short) refs/heads/"';
+  const top = '"rev-parse --show-toplevel"';
+  const head = '"rev-parse HEAD"';
+  for (const asks of [known, list, top, head]) {
+    assert.deepEqual(await run(asks), { status: 'done', error: undefined, sync: 'fast-forwarded', onRemote: true }, asks);
+    const never = await run(asks, { always: true });
+    assert.deepEqual([never.status, /git gave no answer in .*\. Start the run again\.$/.test(never.error)], ['error', true], JSON.stringify(never));
+  }
+  for (const asks of [known, top, head]) {
+    const apart = await run(asks, { diverged: true });
+    assert.deepEqual([apart.status, /dev has diverged from origin\/dev/.test(apart.error), apart.sync], ['error', true, 'diverged'], JSON.stringify(apart));
+  }
+  // Nothing to sync: a resume does the same as the start, so that is a pause as before.
+  assert.equal((await run(top, { always: true, sync: null })).status, 'paused');
+});
+
 test('remote-only source (sync off): a local tracking branch is created and the diff base moves to it', { timeout: 60000 }, async () => {
   const w = world();
   const tip = teammate(w, ['new1.txt', 'new2.txt'], 'feat/new');
@@ -364,6 +416,9 @@ test('remote-only source (sync off): a local tracking branch is created and the 
   assert.equal(git(w.a, ['rev-parse', '--abbrev-ref', 'feat/new@{upstream}']), 'origin/feat/new');
   const st = orch.getState();
   assert.equal(st.branch.source, 'feat/new');
+  // A git that gives no answer has not said that the branch is missing: the setup stops, it does not go on without it.
+  gitSync.setRunner((args, o) => (args.includes('refs/heads/feat/new^{commit}') ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSync.defaultRun(args, o)));
+  await assert.rejects(orchFor(w)._ensureLocalSource({ projectKey: w.key, projectDir: w.a }, 'feat/new'), /^Error: git gave no answer in /);
   assert.equal(st.checkpointRef, tip);
   assert.doesNotMatch(diffText(res.pipelineDir), /new1\.txt|new2\.txt/);
 });

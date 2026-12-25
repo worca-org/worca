@@ -222,8 +222,9 @@ else (often your own checkout), the branch folder is a **detached** copy of its 
 commits made there are not on the branch. Worca never deletes the branch. These folders follow **Keep
 checkouts** (Settings › Runs › Actions): with `never` a clean folder goes when its last terminal closes;
 otherwise it stays until `DELETE /api/projects/<key>/terminal/worktrees` removes it. **Max checkouts**
-caps how many stay. A folder with uncommitted changes, or a detached copy holding commits no branch,
-remote or tag reaches, is never removed automatically; the DELETE needs `force: true` for it.
+caps how many stay. A folder with uncommitted changes or with a folder in it that git may not open, or a
+detached copy holding commits no branch, remote or tag reaches, is never removed automatically; the DELETE
+needs `force: true` for it. Make such a folder accessible first: nobody can delete what is in it.
 
 ## Sessions
 

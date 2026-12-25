@@ -2,7 +2,8 @@
 // frames on one hand-driven `now`, in ms from 0. Every member is a plain closure, so a rig can hand them out
 // unbound (`setTimer: clock.set`, `win.setTimeout = clock.set`, `performance.now = () => clock.now`).
 //
-//   set(fn, ms, ...args) -> id    a timer due at now + ms (a bad or negative ms is 0)
+//   set(fn, ms, ...args) -> id    a timer due at now + ms (a bad or negative ms is 0; one past 2^31 - 1, Infinity
+//                                 too, is 1, as for a real timer)
 //   clear(id)                     drops a timer
 //   raf(fn) -> id                 queues an animation-frame callback
 //   cancelRaf(id)                 drops a queued callback
@@ -15,6 +16,7 @@
 //   pending() -> number           timers plus queued frames
 
 const RUNAWAY = 100000;
+const MAX_DELAY = 2 ** 31 - 1;
 
 /** @returns {{ set: Function, clear: Function, raf: Function, cancelRaf: Function, readonly now: number,
  *   tick: (ms?: number) => void, jump: (ms?: number) => void, frame: () => void, pending: () => number }} */
@@ -26,7 +28,8 @@ export function fakeClock() {
 
   const set = (fn, ms, ...args) => {
     const id = nextId++;
-    timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, args });
+    const wait = Math.max(0, Number(ms) || 0);
+    timers.set(id, { at: now + (wait > MAX_DELAY ? 1 : wait), fn, args });
     return id;
   };
   const clear = (id) => { timers.delete(id); };

@@ -2,7 +2,8 @@
 // - The four folders (src/core/shape, src/shared/shape, ui/public/shape, ui/routes/shape) are gone.
 // - No file under src, ui or agents imports a path with /shape/. Import statements only: a comment may still name
 //   the old path (src/core/requirements/save.mjs, the ui/public/ask/* headers).
-// - The words wf_shape and shaperSmallRuns are only in src/core/migrations/old-shaper.mjs, the v116 ladder step's literals.
+// - The word wf_shape is only in src/core/migrations/old-shaper.mjs, the v116 ladder step's literals, and shaperSmallRuns only in
+//   the list of removed flags (an old settings.json can still hold it).
 // - No doc links docs/shape-it-first.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +16,6 @@ const FOLDERS = ['src/core/shape', 'src/shared/shape', 'ui/public/shape', 'ui/ro
 const IMPORT_RE = /\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(?\s*['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]/g;
 const CODE = /\.(mjs|cjs|js)$/;
 const TEXT = /\.(mjs|cjs|js|json|css|html|md)$/;
-const WORDS = /\bwf_shape|shaperSmallRuns/;
 
 const posix = (p) => p.split(path.sep).join('/');
 const rel = (abs) => posix(path.relative(ROOT, abs));
@@ -44,9 +44,11 @@ test('no file under src, ui or agents imports a path with /shape/', () => {
   assert.deepEqual(hits, []);
 });
 
-test('the words wf_shape and shaperSmallRuns are only in src/core/migrations/old-shaper.mjs', () => {
-  const files = under(['src', 'ui', 'agents'], TEXT).filter((abs) => WORDS.test(readFileSync(abs, 'utf8'))).map(rel);
-  assert.deepEqual(files, ['src/core/migrations/old-shaper.mjs']);
+test('the words wf_shape and shaperSmallRuns each have one place left', () => {
+  const texts = under(['src', 'ui', 'agents'], TEXT).map((abs) => [rel(abs), readFileSync(abs, 'utf8')]);
+  const having = (word) => texts.filter(([, text]) => word.test(text)).map(([file]) => file);
+  assert.deepEqual(having(/\bwf_shape/), ['src/core/migrations/old-shaper.mjs']);
+  assert.deepEqual(having(/shaperSmallRuns/), ['src/shared/flags/registry.mjs']);
 });
 
 test('no doc links docs/shape-it-first.md', () => {

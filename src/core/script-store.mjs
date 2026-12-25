@@ -22,6 +22,7 @@ import { AGENT_KEY_RE } from './agent-store.mjs';
 import { listWorkflows } from './workflows.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
+import { assertNothingAt, readJsonToChange } from './json-store.mjs';
 import { normalizeScriptMeta, validateScriptMetaV2, RESERVED_SCRIPT_KEYS, hasParamsPort } from '../shared/graph/script-meta.mjs';
 import { normalizeCases } from '../shared/graph/script-cases.mjs';
 import { AWAIT_PORT, PARAMS_PORT } from '../shared/graph/constants.mjs';   // the synthesized gate port and the opt-in params port are wirable
@@ -284,7 +285,8 @@ export function assertKeyAllowed(key) {
   }
 }
 
-/** BUILTIN / DUPLICATE / PLUGIN for a key that must be FREE (create, duplicate). */
+/** BUILTIN / DUPLICATE / PLUGIN for a key that must be FREE (create, duplicate); JSON_UNREADABLE for a script of the
+ *  person's with a mistake in its sidecar: the registry leaves it out, and its files must not be taken for free. */
 function assertKeyFree(key) {
   const all = everyScriptKey();
   // macOS and Windows filesystems are case-INSENSITIVE (§10): `lint` and `Lint`
@@ -307,6 +309,7 @@ function assertKeyFree(key) {
   if (pick(loadAgentRegistry(), key)) {
     throw err(`"${key}" is an agent key; scripts and agents share one namespace, so pick another key`, 'DUPLICATE');
   }
+  assertNothingAt(join(userScriptsDir(), `${key}.meta.json`), { beside: `the other ${key}.* files` });
 }
 
 /** NOT_FOUND / BUILTIN / PLUGIN for a key that must be WRITABLE (update, delete). */
@@ -391,8 +394,12 @@ function staleScriptRefs(workflows, key, meta) {
   return hits;
 }
 
+/** Throws while the cases file is there and cannot be read (json-store.mjs): read as no cases, the next write would lose them. */
+const assertCasesReadable = (dir, key) => readJsonToChange(join(dir, casesFileFor(key)), { holds: (v) => Array.isArray(v.cases ?? []) });
+
 /** The user's cases for `key`, whole; an empty list removes the file. Called under the key's lock. */
 async function writeCasesFile(dir, key, cases) {
+  assertCasesReadable(dir, key);
   const path = join(dir, casesFileFor(key));
   if (cases.length) await writeAtomic(path, JSON.stringify({ version: 1, cases }, null, 2) + '\n');
   else await removeFile(path);
@@ -403,6 +410,7 @@ async function writeCasesFile(dir, key, cases) {
 async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
   const dir = requireUserDir();
   await mkdir(dir, { recursive: true });
+  if (cases) assertCasesReadable(dir, key);   // before the program is written
   if (files.def) await writeAtomic(join(dir, files.def), files.source);
   if (files.win32) await writeAtomic(join(dir, files.win32), files.sourceWin32);
   if (cases) await writeCasesFile(dir, key, cases);

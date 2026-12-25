@@ -17,6 +17,8 @@ import { WebSocket } from 'ws';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { leaveWhileOpening } from './helpers/early-leave.mjs';
+import { watchOpens } from './helpers/fs-gate.mjs';
 
 let homeDir, srv, base, wsBase, runs, prevHome, bootMaintenance, benchRoot;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -50,8 +52,8 @@ export default async function ({ params, outputs }) {
     verdict: { filename: 'echo-{cycle}.json' },
   }));
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
-  bootMaintenance = mod.bootMaintenance;
+  runs = mod._testing.ctx.runs;
+  ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx));
   ({ benchRoot } = await import('../src/core/script-bench.mjs'));
   // Listen on the MODULE's server: that is the one the WebSocketServer is
   // attached to (path:'/ws'); a fresh http.createServer(app) would 404 on /ws.
@@ -172,6 +174,39 @@ test('the output route STREAMS the file: a 2 GiB output is 200 + Content-Length,
   const first = await reader.read();
   assert.ok(first.value && first.value.length > 0, 'the first chunk arrives without buffering the file');
   await reader.cancel();
+});
+
+test('the output route: a person who leaves while the file opens leaves no open file behind', async () => {
+  const { benchId } = await (await post('/api/scripts/bench', { key: 'echoes', params: { tag: 'left' } })).json();
+  await waitFor(() => ['done', 'error'].includes(runs.get(benchId).status));
+  const file = runs.get(benchId).result.outputs.log.path;
+  assert.deepEqual(await leaveWhileOpening(srv, `/api/scripts/bench/${benchId}/output/log`, (f) => f === file), { opened: 1, leftOpen: 0 });
+});
+
+test('the output route closes a file it cannot size, and one that is empty', async () => {
+  const { benchId } = await (await post('/api/scripts/bench', { key: 'echoes', params: { tag: 'size' } })).json();
+  await waitFor(() => ['done', 'error'].includes(runs.get(benchId).status));
+  const url = `${base}/api/scripts/bench/${benchId}/output/log`;
+  const file = runs.get(benchId).result.outputs.log.path;
+  let sized = false;
+  const files = watchOpens((f) => f === file, (fh) => {
+    const stat = fh.stat.bind(fh);
+    let looks = 0;   // the first is the open's own check
+    fh.stat = async () => {
+      if (!sized && (looks += 1) > 1) throw Object.assign(new Error('EIO: i/o error, fstat'), { code: 'EIO' });
+      return stat();
+    };
+  });
+  try {
+    assert.equal((await fetch(url)).status, 500);
+    sized = true;
+    await writeFile(file, '');
+    const empty = await fetch(url);
+    assert.equal(empty.status, 200);
+    assert.match(empty.headers.get('content-type') || '', /text\/plain/);
+    assert.equal(await empty.text(), '');
+    assert.deepEqual([files.opened, files.leftOpen], [2, 0]);
+  } finally { await files.stop(); }
 });
 
 test('POST /api/scripts/bench: a bad key shape is 404; an unknown key is a WS error, not an HTTP one', async () => {

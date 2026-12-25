@@ -10,7 +10,7 @@ import { mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cmdProxy } from '../src/cli/proxy.mjs';
-import { readProxyLogin, markLoginRejected, proxyLoginReads, PROXY_LOGIN_FILE } from '../src/core/proxy-credentials.mjs';
+import { readProxyLogin, markLoginRejected, PROXY_LOGIN_FILE } from '../src/core/proxy-credentials.mjs';
 import { startEgressPolicy } from '../src/core/egress-policy.mjs';
 import { ntHash } from '../src/core/ntlm.mjs';
 import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
@@ -143,6 +143,15 @@ test('worca proxy status works with the proxy off and says so', async () => {
   assert.match(lines.join('\n'), /State: off: Worca connects directly/);
   assert.equal(lines[0], 'Corporate proxy: proxy.acme.example:8080 (no login, from settings)');
   assert.doesNotMatch(lines.join('\n'), /undefined/);
+});
+
+test('worca proxy status with no proxy at all, or one that cannot be used, on or off', async () => {
+  for (const networkProxy of [undefined, { enabled: false }, { enabled: true }, { enabled: true, upstream: 'ftp://x' }, { upstream: 'ftp://x' }]) {
+    const lines = [];
+    await cmdProxy(['status'], { out: (s) => lines.push(s), fail: () => {}, env: {}, settings: () => ({ networkProxy }) });
+    assert.equal(lines[0], 'Corporate proxy: none in use', JSON.stringify(networkProxy));
+    assert.doesNotMatch(lines.join('\n'), /undefined/);
+  }
 });
 
 test('login and test work with the proxy off', async (t) => {

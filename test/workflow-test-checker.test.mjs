@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _resetForTests, prepare } from '../src/core/db.mjs';
 import * as store from '../src/core/workflow-tests/store.mjs';

@@ -171,7 +171,7 @@ test('hide set: JS-built surfaces and requests', async () => {
         const host = w.document.createElement('div');
         w.document.body.replaceChildren(host);
         const view = createSchedulesView({ host, msgEl: w.document.createElement('p'),
-          deps: { confirmModal: async () => true, targetLabel: () => 'Project · shop', workflowLabel: () => 'Default', gitOn: () => git } });
+          deps: { confirmModal: async () => true, workflowLabel: () => 'Default', gitOn: () => git } });
         try {
           await view.load();
           host.querySelector('.sx-row[data-key="t:t1"] .sx-row-btn').click();
@@ -282,7 +282,7 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
         const host = w.document.createElement('div');
         w.document.body.replaceChildren(host);
         const view = createSchedulesView({ host, msgEl: w.document.createElement('p'),
-          deps: { confirmModal: async () => true, targetLabel: () => 'Project · shop', workflowLabel: () => 'Default', gitOn: () => git } });
+          deps: { confirmModal: async () => true, workflowLabel: () => 'Default', gitOn: () => git } });
         try {
           await view.load();
           host.querySelector('.sx-row[data-key="t:t2"] .sx-row-btn').click();

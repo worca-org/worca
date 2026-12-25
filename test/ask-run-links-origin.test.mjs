@@ -58,8 +58,8 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  await stopAndSettle(mod.runs).catch(() => {});
-  mod.runs.clear();
+  await stopAndSettle(mod._testing.ctx.runs).catch(() => {});
+  mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -121,7 +121,7 @@ test("a card's Start links with origin card; track_run links with track; a later
     assert.equal(link.origin, 'card', 'the card\'s Start says where the link came from');
 
     // track_run on the same (live) run: the link row is patched, never re-made, so it keeps `card`.
-    await waitFor(() => mod.runs.get(runId)?.pipelineId);
+    await waitFor(() => mod._testing.ctx.runs.get(runId)?.pipelineId);
     const again = mod._testing.askTrackRun(thread.id, { id: runId }, null);
     assert.equal(again.ok, true);
     assert.deepEqual(listRunLinks(thread.id).map((l) => [l.runId, l.origin]), [[runId, 'card']]);
@@ -131,7 +131,7 @@ test("a card's Start links with origin card; track_run links with track; a later
     assert.equal(mod._testing.askTrackRun(thread.id, { id: oldId }, null).ok, true);
     assert.equal(listRunLinks(thread.id).find((l) => l.runId === oldId).origin, 'track');
   } finally {
-    await stopAndSettle(mod.runs, (e) => e.id === runId);
+    await stopAndSettle(mod._testing.ctx.runs, (e) => e.id === runId);
   }
 });
 

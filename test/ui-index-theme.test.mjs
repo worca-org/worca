@@ -45,7 +45,7 @@ let home, srv, base, prev;
 before(async () => {
   home = tmpDir('worca-cc-indextheme-');
   prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME };
-  process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
+  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = home;
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -70,7 +70,9 @@ test('GET /, /index, /index.html (any case) and an SPA path serve the shell in t
     // 'wasm-unsafe-eval' lets voice mode's onnxruntime compile its WebAssembly; it allows no JS eval.
     assert.equal(r.headers.get('content-security-policy'), "script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'", p);
     assert.equal(r.headers.get('x-frame-options'), 'DENY', p);
-    assert.match(await r.text(), /<html lang="en" data-theme="system"( data-level="(simple|advanced|expert)")?( data-flags="[^"]*")?( data-git="(on|off)")?>/, p);   // + the interface mode (docs/ui-levels.md)
+    const html = await r.text();
+    assert.match(html, /<html lang="en" data-theme="system"( data-level="(simple|advanced|expert)")?( data-flags="[^"]*")?( data-git="(on|off)")?>/, p);   // + the interface mode (docs/ui-levels.md)
+    assert.doesNotMatch(html, /fetch-ahead/, `${p}: a Worca on this machine names no modules to fetch ahead`);
   }
   try {
     assert.equal((await postJson({ theme: 'dark' })).status, 200);

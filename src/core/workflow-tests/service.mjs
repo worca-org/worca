@@ -2,7 +2,7 @@
 // The Tests pages' read models (plans/workflow-tests-part2-plan.md Task 9): the overview (boards 1, 19), a past run as an
 // example (board 3, D29), the plan of a test (board 4), its progress (board 20), the compare (board 5) and one example
 // side by side (board 6). Writes go through store.mjs and runner.mjs.
-import { join, basename } from 'node:path';
+import { basename } from 'node:path';
 import { getDb, prepare } from '../db.mjs';
 import { isSafeWorkflowId } from '../workflows.mjs';
 import { isReservedWorkflowId } from '../graph/builtin-workflows.mjs';
@@ -19,7 +19,7 @@ import { readProjectActions } from '../config.mjs';
 import { workModeOfRow } from '../project-kind.mjs';
 import { diffGraphs } from '../../shared/graph/diff-graphs.mjs';
 import { basicsList } from '../../shared/workflow-tests/checks.mjs';
-import { ENDED_SET } from '../../shared/run-status.mjs';
+import { ENDED, ENDED_SET, sqlStatuses } from '../../shared/run-status.mjs';
 import { useLabel, testTitle, latestTitle, compareModel, TRIES_AT_ONCE } from '../../shared/workflow-tests/compare.mjs';
 import { loadScriptRegistry } from '../script-registry.mjs';
 import * as store from './store.mjs';
@@ -331,7 +331,7 @@ export async function recentRuns(workflowId, { limit = 10, projects = null } = {
   getDb();
   const list = projects || await listProjects();
   const rows = prepare(`SELECT id, title, prompt, status, started_at, project_key, target, branch, workspace_meta FROM pipelines
-      WHERE is_test IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND status IN ('done', 'stopped', 'error') AND ${templateIdSql} = ?
+      WHERE is_test IS NULL AND archived_at IS NULL AND deleted_at IS NULL AND status IN (${sqlStatuses(ENDED)}) AND ${templateIdSql} = ?
       ORDER BY started_at DESC LIMIT ?`).all(workflowId, limit);
   const first = new Map();
   const asExample = new Map(store.listExamples(workflowId).filter((e) => e.from && e.from.pipelineId).map((e) => [e.from.pipelineId, e.name]));   // F25

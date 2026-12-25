@@ -75,8 +75,10 @@ export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs =
   for (;;) {
     try {
       const fh = await open(file, 'wx', mode);
-      await fh.writeFile(body());
-      await fh.close();
+      try { await fh.writeFile(body()).finally(() => fh.close()); } catch (err) {
+        await rm(file, { force: true }).catch(() => {});   // a full disk: the empty file is ours, and would lock everyone out until it counts as stale
+        throw err;
+      }
       const ours = async () => {
         try { return JSON.parse(await readFile(file, 'utf8')).token === token; } catch { return false; }
       };

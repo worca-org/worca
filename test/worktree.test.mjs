@@ -2,11 +2,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, realpath } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 
 import { writeFile as fsWriteFile } from 'node:fs/promises';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { posix } from './helpers/posix-path.mjs';
 
 import {
@@ -36,8 +36,10 @@ import { branchWorktreeRoot } from '../src/core/terminal/paths.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
-import { isRegistered, worktreeOutOfReach, moveAway } from './helpers/own-worktree.mjs';
+import { patchFs, withUnopenable } from './helpers/fs-gate.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
+import { agentWorktree, isRegistered, worktreeOutOfReach, moveAway } from './helpers/own-worktree.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 
 const created = [];
@@ -325,7 +327,7 @@ test('a worktree of the person whose folder is out of reach keeps its branch, it
   } })));
 });
 
-test('forgetGoneWorktrees: only a folder that is gone, by its path or its branch, however the path is spelled', async () => {
+test('forgetGoneWorktrees: only a folder that is gone, by its path or its branch, however the path is spelled; a locked one never', async () => {
   const repo = await freshRepo();
   const base = await realpath(tmpDir('wt-forget-'));
   const add = (name, at = join(base, 'real')) => { spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', name, join(at, name)]); return join(at, name); };
@@ -338,10 +340,9 @@ test('forgetGoneWorktrees: only a folder that is gone, by its path or its branch
   await forgetGoneWorktrees(repo);
   await forgetGoneWorktrees(repo, { dir: there, branch: 'there' });
   await forgetGoneWorktrees(repo, { dir: join(base, 'real') });
-  await forgetGoneWorktrees(repo, { dir: locked });
-  await forgetGoneWorktrees(repo, { branch: 'theirs' });
+  await forgetGoneWorktrees(repo, { dir: locked, branch: 'locked' });
   const kept = () => [there, byDir, byBranch, byLink, locked, theirs].map((dir) => isRegistered(repo, dir));
-  assert.deepEqual(kept(), [true, true, true, true, true, true], 'nothing named, one that is there, a folder above, a locked one, by its branch one in no folder of Worca\'s');
+  assert.deepEqual(kept(), [true, true, true, true, true, true], 'nothing named, one that is there, a folder above, a locked one');
   assert.ok(existsSync(join(there, 'README.md')));
 
   await forgetGoneWorktrees(repo, { dir: byDir });
@@ -350,6 +351,125 @@ test('forgetGoneWorktrees: only a folder that is gone, by its path or its branch
   assert.deepEqual(kept(), [true, false, false, true, true, true]);
   await forgetGoneWorktrees(repo, { dir: join(base, 'link', 'by-link') });
   assert.deepEqual(kept(), [true, false, false, false, true, true]);
+  await forgetGoneWorktrees(repo, { branch: 'theirs' });
+  assert.deepEqual(kept(), [true, false, false, false, true, false]);
+});
+
+test('forgetGoneWorktrees by its branch, a worktree in no folder of Worca\'s: only one that was deleted by hand, not one whose disk is away', async () => {
+  const g = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const onAnotherDisk = (which) => (at) => patchFs('stat', (real) => async (p, ...a) => {
+    const st = await real(p, ...a);
+    if (which(String(p), at)) st.dev += 1;
+    return st;
+  });
+  const alone = ({ dir, disk }) => { for (const d of [dir, join(disk, 'other')]) rmSync(d, { recursive: true }); };
+  await checkRows([
+    { name: 'deleted, beside other folders', gone: true },
+    { name: 'in a repository that keeps its refs in one table, where git can', gone: true, before: ({ repo }) => { g(repo, 'refs', 'migrate', '--ref-format=reftable'); } },
+    { name: 'locked: git\'s own way to say that its disk comes and goes', make: ({ repo, dir }) => { g(repo, 'worktree', 'lock', dir); } },
+    { name: 'in the middle of a rebase: only the entry has their edits', make: ({ dir }) => {
+      g(dir, 'commit', '-q', '--allow-empty', '-m', 'one');
+      assert.notEqual(g(dir, 'rebase', '-q', '--exec', 'false', 'HEAD~1').status, 0);
+    } },
+    { name: 'in the middle of a merge', make: ({ dir }) => {
+      const other = g(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'other').stdout.trim();
+      assert.equal(g(dir, 'merge', '-q', '--no-ff', '--no-commit', other).status, 0);
+    } },
+    { name: 'a cherry-pick with a conflict', make: ({ dir }) => {
+      const pick = (text) => { writeFileSync(join(dir, 'README.md'), text); g(dir, 'commit', '-qam', text); return g(dir, 'rev-parse', 'HEAD').stdout.trim(); };
+      const theirs = pick('one\n');
+      g(dir, 'reset', '-q', '--hard', 'HEAD~1');
+      pick('two\n');
+      assert.notEqual(g(dir, 'cherry-pick', theirs).status, 0);
+    } },
+    { name: 'a commit in a submodule of it: only the entry has that repository', make: async ({ dir }) => {
+      assert.equal(g(dir, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', await freshRepo(), 'lib').status, 0);
+      g(dir, 'commit', '-qm', 'lib');
+      assert.equal(g(join(dir, 'lib'), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'only here').status, 0);
+    } },
+    { name: 'a bisect that has no commit yet', make: ({ dir }) => { assert.equal(g(dir, 'bisect', 'start').status, 0); } },
+    { name: 'renamed beside its old place: it still names its entry', away: ({ disk, dir }) => renameSync(dir, join(disk, 'renamed')) },
+    { name: 'something is left at its path', away: ({ dir }) => { rmSync(dir, { recursive: true }); mkdirSync(dir); writeFileSync(join(dir, 'server.log'), 'x\n'); } },
+    { name: 'renamed, with a .git that is a link', away: ({ disk, dir }) => {
+      renameSync(join(dir, '.git'), join(dir, 'git-file'));
+      symlinkSync('git-file', join(dir, '.git'));
+      renameSync(dir, join(disk, 'renamed'));
+    } },
+    { name: 'only another disk stands beside it, as where disks go', hold: ({ disk }) => patchFs('lstat', (real) => async (p, ...a) => {
+      const st = await real(p, ...a);
+      if (String(p) === join(disk, 'other')) st.dev += 1;
+      return st;
+    }) },
+    { name: 'only a hidden file stands beside it, as the one that macOS leaves where a disk goes', away: ({ disk, dir }) => {
+      alone({ disk, dir });
+      writeFileSync(join(disk, '.DS_Store'), 'x');
+    } },
+    { name: 'only a link stands beside it, as the one to the start disk in /Volumes', away: ({ disk, dir }) => {
+      alone({ disk, dir });
+      symlinkSync(realpathSync(tmpDir('wt-start-disk-')), join(disk, 'start disk'), 'junction');
+    } },
+    { name: 'the repository is on another disk than all that is there, as in a box that shows one project',
+      hold: onAnotherDisk((p) => p.endsWith(join('.git', 'worktrees', 'theirs'))) },
+    { name: 'the folder it stood in is on another disk than the repository', hold: onAnotherDisk((p, { disk }) => p === disk) },
+    { name: 'the folder it stood in is empty, as where a disk goes', away: ({ disk }) => { rmSync(disk, { recursive: true }); mkdirSync(disk); } },
+    { name: 'the folder it stood in was moved, and a link to another folder is at its place', away: ({ disk }) => {
+      renameSync(disk, `${disk} moved`);
+      const another = realpathSync(tmpDir('wt-another-'));
+      mkdirSync(join(another, 'other'));
+      symlinkSync(another, disk, 'junction');
+    } },
+    { name: 'the folder it stood in is gone too', away: ({ disk }) => { rmSync(disk, { recursive: true }); } },
+    { name: 'the folder it stood in cannot be listed', hold: ({ disk }) => patchFs('readdir', (real) => async (p, ...a) => {
+      if (String(p) === disk) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      return real(p, ...a);
+    }) },
+    { name: 'a file that nobody can look at stands there', hold: ({ dir }) => patchFs('lstat', (real) => async (p, ...a) => {
+      if (String(p) === dir) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return real(p, ...a);
+    }) },
+    { name: 'the only one in a folder of the project', gone: true, inProject: '.worktrees', away: alone },
+    { name: 'the only one in a folder of the project, with a hidden file beside it', gone: true, inProject: '.worktrees', away: (at) => {
+      alone(at);
+      writeFileSync(join(at.disk, '.DS_Store'), 'x');
+    } },
+    { name: 'the only one in a folder of the project, deleted with the folders above it', gone: true, inProject: join('.claude', 'worktrees'),
+      away: ({ disk }) => rmSync(dirname(disk), { recursive: true }) },
+    { name: 'a folder of the project that is another disk', inProject: '.worktrees', away: alone, hold: onAnotherDisk((p, { disk }) => p === disk) },
+    { name: 'a folder of the project that has only a link in it', inProject: '.worktrees', away: ({ disk, dir }) => {
+      alone({ disk, dir });
+      symlinkSync(realpathSync(tmpDir('wt-start-disk-')), join(disk, 'start disk'), 'junction');
+    } },
+    { name: 'the folder of the project it stood in was renamed', inProject: '.worktrees', away: ({ disk }) => renameSync(disk, join(dirname(disk), 'trees')) },
+    { name: 'a folder above it was renamed and moved up', inProject: join('.claude', 'worktrees'), away: ({ repo, disk }) => renameSync(disk, join(repo, 'trees')) },
+    { name: 'moved up into the project, out of a folder with something else in it', inProject: '.worktrees', away: ({ repo, dir }) => renameSync(dir, join(repo, 'moved')) },
+    { name: 'moved up into the project, its .git naming the entry by a relative path', inProject: '.worktrees', away: ({ repo, dir }) => {
+      const entry = readFileSync(join(dir, '.git'), 'utf8').slice('gitdir: '.length).trim();
+      writeFileSync(join(dir, '.git'), `gitdir: ${relative(dir, realpathSync(entry))}\n`);
+      renameSync(dir, join(repo, 'moved'));
+    } },
+    { name: 'a folder of the project that is a link now, as to a disk that is away', inProject: '.worktrees', away: ({ disk }) => {
+      rmSync(disk, { recursive: true });
+      symlinkSync(realpathSync(tmpDir('wt-start-disk-')), disk, 'junction');
+    } },
+    { name: 'the only one in a project that has nothing but hidden files', gone: true, inProject: '.worktrees', away: ({ repo, dir, disk }) => {
+      alone({ dir, disk });
+      rmSync(join(repo, 'README.md'));
+    } },
+  ].map(({ name, gone = false, inProject, before = () => {}, make = () => {}, away = ({ dir }) => rmSync(dir, { recursive: true }), hold }) => ({ name, run: async () => {
+    const repo = await freshRepo();
+    const disk = inProject ? join(realpathSync(repo), inProject) : join(await realpath(tmpDir('wt-theirs-')), 'disk');
+    const dir = join(disk, 'theirs');
+    mkdirSync(join(disk, 'other'), { recursive: true });
+    before({ repo });
+    assert.equal(g(repo, 'worktree', 'add', '-q', '-b', 'feat/theirs', dir).status, 0);
+    await make({ repo, dir });
+    away({ repo, disk, dir });
+    const restore = hold?.({ disk, dir });
+    try { await forgetGoneWorktrees(repo, { branch: 'feat/theirs', among: [] }); } finally { restore?.(); }
+    assert.equal(isRegistered(repo, dir), !gone);
+    assert.equal(!!freedBranchDir(join(realpathSync(repo), '.git'), 'feat/theirs'), gone, 'noted for Archive, for they may have moved it');
+    if (gone) assert.equal((await createWorktree({ projectDir: repo, pipelineId: 'next', sourceBranch: 'main', featureBranch: 'feat/theirs' })).reusedExisting, true);
+  } })));
 });
 
 test('forgetGoneWorktrees: an empty folder at the path, folders above it gone too, a rebase it was in the middle of, a disk that cannot answer', async () => {
@@ -403,24 +523,22 @@ test('forgetGoneWorktrees: an empty folder at the path, folders above it gone to
       try { await forgetGoneWorktrees(repo, { dir, branch: 'sick' }); } finally { restore(); }
       assert.equal(isRegistered(repo, dir), true);
     } },
-    { name: 'the disk its folder and Worca\'s runs are on is away', run: async () => {
+    { name: 'the disk its folder and Worca\'s runs are on is away', run: () => withEnv({ WORCA_HOME: tmpDir('wt-gone-home-') }, async () => {   // its own: other test files write into the shared one
       const { repo, base } = await place();
       const runs = join(worcaHome(), 'runs');
       mkdirSync(join(base, 'disk', 'runs'), { recursive: true });
       mkdirSync(worcaHome(), { recursive: true });
       symlinkSync(join(base, 'disk', 'runs'), runs, process.platform === 'win32' ? 'junction' : undefined);
-      try {
-        const dir = add(repo, join(base, 'disk', 'runs', 'r1', 'repos', 'm'), 'on-disk');
-        renameSync(join(base, 'disk'), join(base, 'away'));
-        for (const by of [{ dir }, { branch: 'on-disk' }, { dir, removed: true }]) await forgetGoneWorktrees(repo, by);
-        await removingWorktreesIn(join(runs, 'r1'), [repo], async () => {});
-        assert.equal(isRegistered(repo, dir), true, 'nothing can be said of what stands there');
-        renameSync(join(base, 'away'), join(base, 'disk'));
-        rmSync(dir, { recursive: true });
-        await forgetGoneWorktrees(repo, { branch: 'on-disk' });
-        assert.equal(isRegistered(repo, dir), false, 'the disk is back, the folder is gone');
-      } finally { rmSync(runs, { force: true }); }
-    } },
+      const dir = add(repo, join(base, 'disk', 'runs', 'r1', 'repos', 'm'), 'on-disk');
+      renameSync(join(base, 'disk'), join(base, 'away'));
+      for (const by of [{ dir }, { branch: 'on-disk' }, { dir, removed: true }]) await forgetGoneWorktrees(repo, by);
+      await removingWorktreesIn(join(runs, 'r1'), [repo], async () => {});
+      assert.equal(isRegistered(repo, dir), true, 'nothing can be said of what stands there');
+      renameSync(join(base, 'away'), join(base, 'disk'));
+      rmSync(dir, { recursive: true });
+      await forgetGoneWorktrees(repo, { branch: 'on-disk' });
+      assert.equal(isRegistered(repo, dir), false, 'the disk is back, the folder is gone');
+    }) },
     { name: 'one entry is damaged: the others are looked at', run: async () => {
       const { repo, base } = await place();
       const [bad, dir] = ['aaa', 'zzz'].map((n) => add(repo, join(base, n), n));
@@ -894,12 +1012,12 @@ exit $e
       for (let nth = 1; nth < 40; nth++) {
         const repo = await freshRepo(); const other = await otherProject(); const dir = dirOf(repo, 'late');
         let seen = 0; let done = false;
-        const restore = patchFs('lstat', (lstat) => async (p, ...a) => {
-          const st = await lstat(p, ...a);
+        const looked = (p, st) => {
           if (p === dir && !done && ++seen === nth) { done = true; swap(dir, other.dir); }
           return st;
-        });
-        const err = await createWorktree({ projectDir: repo, pipelineId: 'late', sourceBranch: 'main', featureBranch: 'worca-cc/late' }).then(() => null, (e) => e).finally(restore);
+        };
+        const undo = [patchFs('lstat', (lstat) => async (p, ...a) => looked(p, await lstat(p, ...a))), patchFs('lstatSync', (lstat) => (p, ...a) => looked(p, lstat(p, ...a)))];
+        const err = await createWorktree({ projectDir: repo, pipelineId: 'late', sourceBranch: 'main', featureBranch: 'worca-cc/late' }).then(() => null, (e) => e).finally(() => undo.forEach((f) => f()));
         other.assertKept(`after look ${nth}`);
         if (!done) break;
         if (err) assert.ok(refused(dir)(err), err.message);
@@ -1070,6 +1188,48 @@ test('deleteBranchIfAt: keeps a branch that a rebase or a bisect goes back to, i
   } }))));
 });
 
+test('deleteBranchIfAt: keeps the branch while the repository\'s worktrees, or a file that says what one goes back to, cannot be read', async () => {
+  const repo = realpathSync(await freshRepo());
+  const dir = join(repo, '.wt-busy');
+  spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'worca-cc/busy', dir]);
+  for (const args of [['commit', '-q', '--allow-empty', '-m', 'one'], ['rebase', '-q', '--exec', 'false', 'HEAD~1']]) spawnSync('git', ['-C', dir, ...args]);
+  const ask = () => deleteBranchIfAt({ projectDir: repo, branch: 'worca-cc/busy', sha: revParse(repo, 'refs/heads/worca-cc/busy') });
+  const [entry] = readdirSync(join(repo, '.git', 'worktrees'));
+  for (const name of ['worktrees', entry, 'gitdir', 'rebase-merge', 'head-name']) {
+    const res = await withUnopenable((n) => n === name, ask);
+    assert.deepEqual([res.deleted, res.reason], [false, 'unknown-holder'], `${name} cannot be opened`);
+  }
+  assert.ok((await listLocalBranches(repo)).includes('worca-cc/busy'));
+});
+
+test('removingWorktreesIn: the entry of a worktree that is gone cannot be read for a moment: the others are still taken out', async () => {
+  const repo = realpathSync(await freshRepo());
+  const root = await realpath(tmpDir('wt-entries-'));
+  const other = agentWorktree(repo, join(root, 'bb'), 'agent/bb');
+  agentWorktree(repo, join(root, 'aa'), 'agent/aa');
+  rmSync(join(root, 'aa'), { recursive: true });
+  let reads = 0;
+  const counted = (at, fn) => { reads = 0; return withUnopenable((n) => n === 'gitdir' && ++reads === at, fn); };
+  await counted(Infinity, () => forgetGoneWorktrees(repo, { dir: join(repo, 'none') }));   // reads each entry once, for the list
+  await counted(reads + 1, () => removingWorktreesIn(root, [repo], () => rm(other.dir, { recursive: true })));
+  other.assertForgotten('it was read');
+});
+
+test('a folder that cannot be opened: removeWorktree says so and leaves everything, and a half-made worktree stays registered', async () => {
+  const repo = realpathSync(await freshRepo());
+  const runs = join(realpathSync(tmpDir('wt-unopened-')), 'runs', 'r1');
+  const { worktreeDir, branch } = await createWorktree({ projectDir: repo, pipelineId: 'r1', sourceBranch: 'main', featureBranch: 'worca-cc/unopened', baseDir: join(runs, 'repos'), checkoutName: 'key' });
+  writeFileSync(join(worktreeDir, 'work.txt'), 'not committed');
+  const res = await withUnopenable((n) => n === 'repos', () => removeWorktree({ projectDir: repo, worktreeDir, branch: null, force: true }));
+  assert.deepEqual([res.ok, res.steps[0].stderr], [false, `${join(runs, 'repos')} cannot be opened (EMFILE)`]);
+  assert.deepEqual([readFileSync(join(worktreeDir, 'work.txt'), 'utf8'), isRegistered(repo, worktreeDir)], ['not committed', true]);
+  const entry = readdirSync(join(repo, '.git', 'worktrees'))[0];
+  rmSync(join(repo, '.git', 'worktrees', entry, 'index'));
+  await withUnopenable((n) => n === 'repos', () => forgetHalfMade(repo, worktreeDir));
+  assert.ok(isRegistered(repo, worktreeDir), 'nobody could look at what stands there');
+  assert.ok((await listLocalBranches(repo)).includes(branch));
+});
+
 test('deleteBranchIfAt: `keep` has the last word, and the branch\'s settings in the repository go with it', async () => {
   const repo = await freshRepo();
   const sha = revParse(repo, 'main');
@@ -1081,6 +1241,21 @@ test('deleteBranchIfAt: `keep` has the last word, and the branch\'s settings in 
   assert.equal(settings().length, 2);
   assert.deepEqual(await deleteBranchIfAt({ ...args, keep: async () => null }), { deleted: true });
   assert.deepEqual(settings(), ['branch.worca-cc/other.remote origin']);
+});
+
+test('deleteBranchIfAt: the repository\'s config file is written only for a branch that has settings, whatever its name', async () => {
+  const names = ['worca-cc/plain', 'Worca-cc/Mixed.Case', 'worca-cc/caf\u00e9', ...(process.platform === 'win32' ? [] : ['worca-cc/say"hi"'])];
+  await checkRows(names.flatMap((branch) => [true, false].map((has) => ({ name: `${branch}, ${has ? 'with' : 'without'} settings`, run: async () => {
+    const repo = await freshRepo();
+    const g = (...a) => { const r = spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    g('branch', branch); g('config', 'branch.main.remote', 'origin');
+    if (has) g('config', `branch.${branch}.remote`, 'origin');
+    const inode = () => lstatSync(join(repo, '.git', 'config'), { bigint: true }).ino;
+    const before = inode();
+    assert.deepEqual(await deleteBranchIfAt({ projectDir: repo, branch, sha: revParse(repo, 'main') }), { deleted: true });
+    assert.equal(g('config', '--local', '--get-regexp', '^branch\\.'), 'branch.main.remote origin');
+    if (branch === 'worca-cc/plain') assert.equal(inode() === before, !has, 'git puts a new file in the place of the old one');
+  } }))));
 });
 
 test('deleteBranchIfAt: missing branch, unknown base and option-shaped input are refused, never thrown', async () => {
@@ -1213,7 +1388,7 @@ test('commitOf / isAncestor / defaultBranchRef give up when git is slower than t
 
 // ── Conflict runs: git's own auto-merge as the diff base ─────────────────────────────────────
 import { autoMergeBase, newestBaseIn, diffLineCount, pinDiffBase, dropDiffBaseRefs, DIFF_BASE_REF_PREFIX } from '../src/core/worktree.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 /** main with base.txt + shared.txt, a `dev` side that moves on and edits shared.txt, a `feat` side that
  *  edits shared.txt the other way: merging dev into feat conflicts on shared.txt only. */
@@ -1424,6 +1599,39 @@ test('removingWorktreesIn: a worktree an agent made in the run folder stays regi
   } finally { rmSync(runs, { force: true }); }
 });
 
+test('gitCommonDir: the folder git itself names, and git is not started for a usual checkout', async () => {
+  const repo = realpathSync(await freshRepo());
+  const other = realpathSync(await freshRepo());
+  const base = realpathSync(tmpDir('wt-common-'));
+  const g = (dir, ...a) => { const r = spawnSync('git', ['-c', 'protocol.file.allow=always', ...a], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  mkdirSync(join(repo, 'a', 'b'), { recursive: true });
+  mkdirSync(join(repo, 'odd', '.git'), { recursive: true });
+  g(repo, 'worktree', 'add', '-q', '-b', 'linked', join(base, 'linked'));
+  g(repo, 'submodule', 'add', '-q', other, 'sub');
+  g(base, 'clone', '-q', '--bare', repo, 'bare');
+  mkdirSync(join(base, 'none'));
+  if (process.platform !== 'win32') symlinkSync(join(repo, 'a'), join(base, 'link'));
+  await checkRows([
+    { name: 'the project folder', dir: repo, quiet: true },
+    { name: 'a folder in it', dir: join(repo, 'a', 'b'), quiet: true },
+    { name: 'a linked worktree', dir: join(base, 'linked'), quiet: true },
+    { name: 'a submodule', dir: join(repo, 'sub'), quiet: true },
+    ...(process.platform === 'win32' ? [] : [{ name: 'a link to a folder of the project', dir: join(base, 'link', 'b'), quiet: true }]),
+    { name: 'a folder with a `.git` folder that is no repository', dir: join(repo, 'odd') },
+    { name: 'a bare repository', dir: join(base, 'bare') },
+    { name: 'a folder in a bare repository', dir: join(base, 'bare', 'refs') },
+    { name: 'another repository named by the environment', dir: repo, gitEnv: { ...process.env, GIT_DIR: join(other, '.git') } },
+  ].map(({ name, dir, quiet = false, gitEnv = null }) => ({ name, run: async () => {
+    const said = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: dir, encoding: 'utf8', env: gitEnv || process.env }).stdout.trim();
+    let got;
+    const calls = await gitCalls(async () => { got = await gitCommonDir(dir, { gitEnv }); });
+    assert.equal(got, realpathSync.native(resolve(realpathSync(dir), said)));
+    if (quiet) assert.deepEqual(calls, []);
+  } })));
+  assert.equal(await gitCommonDir(join(base, 'none')), null, 'no repository');
+  assert.equal(await gitCommonDir(join(base, 'not-there')), null);
+});
+
 test('forgetHalfMade: only the entry of a worktree that git had put no files in, and not the one of what stands there now', async () => {
   await checkRows([
     { name: 'half made, and gone', add: ['--no-checkout'], then: (dir) => rmSync(dir, { recursive: true }), stays: false },
@@ -1572,4 +1780,123 @@ test('forgetGoneWorktrees: the checkout of a person stays registered while the d
   assert.equal(isRegistered(repo, dir), true, 'its branch could not be noted');
   await forgetGoneWorktrees(repo, { dir });
   assert.deepEqual([isRegistered(repo, dir), freedBranchDir(await gitCommonDir(repo), 'nodb')], [false, dir]);
+});
+
+test('a worktree an agent made by a path in another spelling goes with the run root it is in, and frees its branch; one beside the root stays', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('wt-typed-');
+  await checkRows(typed.map(({ how, path }, i) => ({ name: how, run: async () => {
+    const repo = await freshRepo();
+    const root = join(disk, 'runs', `r${i}`);
+    const add = (dir, branch) => { assert.equal(spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', branch, dir]).status, 0); return dir; };
+    const as = (dir) => join(path, dir.slice(disk.length));
+    const free = (branch) => spawnSync('git', ['-C', repo, 'branch', '-D', branch]).status === 0;
+    add(as(join(root, 'scratch', 'stands')), 'agent-stands');
+    rmSync(add(as(join(root, 'scratch', 'deleted')), 'agent-deleted'), { recursive: true });
+    const beside = add(as(join(disk, 'runs', `r${i}-2`, 'theirs')), 'theirs');
+    rmSync(beside, { recursive: true });
+    await removingWorktreesIn(root, [repo], async () => rmSync(root, { recursive: true, force: true }));
+    assert.deepEqual(['agent-stands', 'agent-deleted', 'theirs'].map(free), [true, true, false]);
+  } })));
+});
+
+test('a gone checkout in a Worca home typed in another spelling frees its branch, and its folder, also through a link to that home', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('wt-typed-gone-');
+  await checkRows(typed.map(({ how, path }, i) => ({ name: how, run: async () => {
+    const repo = await freshRepo();
+    const add = (dir, ...args) => { assert.equal(spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', ...args, dir]).status, 0); return dir; };
+    const link = join(dirname(disk), `link-${i}`); symlinkSync(path, link);
+    const at = (home, name) => join(home, '.worca-cc', 'runs', `r${i}`, name);
+    for (const name of ['branch', 'folder', 'among']) rmSync(add(at(path, name), '-b', name), { recursive: true });
+    const half = add(at(link, 'half'), '--detach');
+    rmSync(join(repo, '.git', 'worktrees', 'half', 'index')); rmSync(half, { recursive: true });
+    await withEnv({ WORCA_HOME: disk }, async () => {
+      await forgetGoneWorktrees(repo, { branch: 'branch' });
+      await forgetGoneWorktrees(repo, { branch: 'among', among: [at(link, 'among')] });
+    });
+    await forgetGoneWorktrees(repo, { dir: at(link, 'folder') });
+    await forgetHalfMade(repo, half);
+    assert.deepEqual(readdirSync(join(repo, '.git')).includes('worktrees') ? readdirSync(join(repo, '.git', 'worktrees')) : [], []);
+  } })));
+});
+
+test('a worktree that is nowhere near Worca\'s folders is not looked at on the disk: it can be on one that does not answer', async (t) => {
+  const repo = await freshRepo();
+  const theirs = join(tmpDir('wt-elsewhere-'), 'theirs');
+  assert.equal(spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', theirs]).status, 0);
+  const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+  await removingWorktreesIn(join(tmpDir('wt-elsewhere-root-'), 'r1'), [repo], async () => {});
+  await forgetGoneWorktrees(repo, { branch: 'no-such' });
+  assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => p.includes('wt-elsewhere-') && p.endsWith('theirs')), []);
+});
+
+test('a link put above a person\'s worktree after it was made does not make it one of the run\'s: it stays registered, and so does its branch', POSIX, async () => {
+  const home = tmpDir('wt-relinked-');
+  await withEnv({ WORCA_HOME: home }, async () => {
+    const repo = await freshRepo(); const g = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+    const root = join(worcaHome(), 'runs', 'r1'); mkdirSync(join(root, 'x'), { recursive: true });
+    const mine = join(repo, '.worktrees', 'mine');
+    assert.equal(g('worktree', 'add', '-q', '-b', 'feat', mine).status, 0);
+    renameSync(join(repo, '.worktrees'), join(repo, '.aside')); symlinkSync(join(root, 'x'), join(repo, '.worktrees'));
+    await forgetGoneWorktrees(repo, { branch: 'feat' });
+    await removingWorktreesIn(root, [repo], async () => rmSync(root, { recursive: true, force: true }));
+    assert.notEqual(g('branch', '-D', 'feat').status, 0);
+    rmSync(join(repo, '.worktrees')); renameSync(join(repo, '.aside'), join(repo, '.worktrees'));
+    assert.equal(spawnSync('git', ['-C', mine, 'status', '--short']).status, 0, 'their folder works again');
+  });
+});
+
+test('a link an agent put in place of its checkout: the worktree it made in there is forgotten with it, and frees its branch', POSIX, async () => {
+  await checkRows([['the project', (repo) => repo], ['the folder above it', (repo) => dirname(repo)], ['nowhere', (repo) => join(repo, 'no-such')]].map(([name, target], i) => ({ name, run: async () => {
+    const repo = await freshRepo();
+    const at = join(tmpDir('wt-link-root-'), 'checkout');
+    assert.equal(spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', `sub${i}`, join(at, 'sub')]).status, 0);
+    rmSync(at, { recursive: true }); symlinkSync(target(repo), at);
+    await removingWorktreesIn(at, [repo], async () => unlinkSync(at));
+    assert.deepEqual([spawnSync('git', ['-C', repo, 'branch', '-D', `sub${i}`]).status, existsSync(join(repo, '.git'))], [0, true]);
+  } })));
+});
+
+test('removingWorktreesIn: git is not asked in a project folder inside the root, however either path is spelled', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('wt-typed-own-');
+  for (const { how, path } of typed) {
+    const repo = await freshRepo();
+    const work = join(disk, 'runs', 'r1', 'work');
+    mkdirSync(dirname(work), { recursive: true });
+    renameSync(repo, work);
+    const gone = join(path, 'runs', 'r1', 'task');
+    assert.equal(spawnSync('git', ['-C', work, 'worktree', 'add', '-q', '--detach', gone]).status, 0);
+    rmSync(gone, { recursive: true });
+    await removingWorktreesIn(join(disk, 'runs', 'r1'), [join(path, 'runs', 'r1', 'work')], async () => {});
+    assert.equal(readdirSync(join(work, '.git', 'worktrees')).length, 1, `${how}: its repository was left alone`);
+    rmSync(join(disk, 'runs'), { recursive: true });
+  }
+});
+
+test('a worktree in the project, made by a path in another letter case and then moved out, keeps its branch and what is staged in it', {
+  skip: RESPELLED.skip || (process.platform === 'win32' && 'letter case never counts there: it is a worktree in the project like any other'),
+}, async (t) => {
+  const { disk, typed } = respelledTmpDir('wt-typed-moved-');
+  const as = typed.find(({ path }) => path.toLowerCase() === disk.toLowerCase())?.path;
+  if (!as) { t.skip('letter case counts on this disk'); return; }
+  const repo = join(disk, 'repo'); renameSync(await freshRepo(), repo);
+  const g = (cwd, ...args) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  const dir = join(as, 'repo', '.worktrees', 'theirs'); const moved = join(tmpDir('wt-moved-out-'), 'theirs');
+  assert.equal(g(repo, 'worktree', 'add', '-q', '-b', 'theirs', dir).status, 0);
+  writeFileSync(join(dir, 'staged.txt'), 'x\n'); assert.equal(g(dir, 'add', 'staged.txt').status, 0);
+  renameSync(dir, moved);
+  await forgetGoneWorktrees(repo, { branch: 'theirs' });
+  assert.notEqual(g(repo, 'branch', '-D', 'theirs').status, 0);
+  assert.equal(g(moved, 'diff', '--cached', '--name-only').stdout, 'staged.txt\n');
+});
+
+test('the checkout of a branch terminal stays registered when git has its path in another spelling', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('wt-typed-terminal-');
+  await checkRows(typed.map(({ how, path }, i) => ({ name: how, run: async () => withEnv({ WORCA_HOME: path }, async () => {
+    const repo = await freshRepo();
+    const dir = join(branchWorktreeRoot(worcaHome()), 'p', `br${i}`);
+    assert.equal(spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', `br${i}`, dir]).status, 0);
+    rmSync(dir, { recursive: true });
+    await removingWorktreesIn(join(disk, '.worca-cc'), [repo], async () => {});
+    assert.notEqual(spawnSync('git', ['-C', repo, 'branch', '-D', `br${i}`]).status, 0, 'a person may have moved it');
+  }) })));
 });

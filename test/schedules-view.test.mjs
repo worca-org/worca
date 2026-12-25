@@ -38,7 +38,7 @@ function view(deps = {}) {
   const headlineEl = document.createElement('h1');
   const msgEl = document.createElement('p');
   document.body.replaceChildren(headlineEl, host, msgEl);
-  const v = createSchedulesView({ host, headlineEl, msgEl, deps: { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '', ...deps } });
+  const v = createSchedulesView({ host, headlineEl, msgEl, deps: { confirmModal: async () => true, workflowLabel: () => '', ...deps } });
   return { v, host, msgEl };
 }
 
@@ -198,7 +198,7 @@ test('#1706: the three Run now buttons (waiting row, series row, missed notice) 
   const feed = [{ id: 1, kind: 'missed', severity: 'problem', scope: 'schedule', scheduleId: null, ticketId: 't_missed', pipelineId: null, projectDir: '/p',
     title: 'Missed', message: 'was due while worca was off.', unread: true, readAt: null, resolvedAt: null, createdAt: new Date().toISOString() }];
   serve({ list: { schedules: [SERIES], tickets: [SOON, WEEK, missed] }, feed, unread: 1 });
-  const { v, host } = view({ labelResumeTarget: () => 'x' });
+  const { v, host } = view();
   try {
     await v.load();
     const named = (root, text) => [...root.querySelectorAll('button')].filter((b) => b.textContent === text);

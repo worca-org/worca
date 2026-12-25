@@ -340,7 +340,7 @@ export function openScheduleDialog({
     const modal = h('div', { id: 'schedule-dialog', class: 'viewer-modal sx-ns-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sx-ns-title' }, card);
 
     // ── state -> DOM (fields) ────────────────────────────────────────────────
-    atIn.value = st.at; dateIn.value = st.date; dateTimeIn.value = st.time;
+    atIn.value = st.at; dateIn.value = st.date; dateTimeIn.value = st.time; tzIn.value = tz;
     timesIn.value = st.times; stepIn.value = String(st.stepN); betweenIn.checked = st.between; fromIn.value = st.from; toIn.value = st.to;
     failIn.value = String(st.maxFailures); untilIn.value = st.until; countIn.value = String(st.count);
     if (branchIn) branchIn.checked = st.branch;
@@ -399,7 +399,7 @@ export function openScheduleDialog({
         if (answer.failed) { st.optsList = []; st.optsError = 'The list of runs could not be loaded.'; }
         else st.optsList = answer.list;
         pickDefault();
-        paint();
+        guard.fill(() => { paintOptions(); paint(); });         // drawn also while another kind is picked: showing them later adds no field
       });
     }
     const ensureOptions = () => { if (st.optsFor !== targetKey()) load(); };
@@ -683,7 +683,9 @@ export function openScheduleDialog({
     paint();
     // A form: a backdrop click never closes it; Escape closes it untouched and asks once something changed (the run
     // list it loads later is not a change). Cancel and Close discard at once. Nothing closes it while a submit is out.
-    guard = guardModal(modal, { kind: 'form', close: () => finish(null), busy: () => st.busy }).opened();
+    const subAtOpen = st.sub;   // once a day or more often: a button and no field, so the guard does not see it
+    guard = guardModal(modal, { kind: 'form', close: () => finish(null), busy: () => st.busy,
+      isDirty: () => guard.changed() || (isRepeat() && st.sub !== subAtOpen) }).opened();
     ((taskIn && !taskIn.hidden ? taskIn : null) || scopeRow?.querySelector('[aria-pressed="true"]')
       || presetBox.querySelector('[aria-pressed="true"]'))?.focus();
   });

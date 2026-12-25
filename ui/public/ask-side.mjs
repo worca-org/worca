@@ -1,8 +1,8 @@
 // ui/public/ask-side.mjs — Ask worca beside the page: the side column's controller (aside#ask-side under the top bar,
 // beside main.main). It shows and hides the column (the person's choice is remembered across pages and reloads; a page
 // without the column hides it without forgetting), sizes it (360-680px from its left edge, remembered), plays the
-// 320 ms slide, and answers the rail question app.js asks (railCollapsed). The chat itself is app.js's: onShow moves
-// the ONE Ask panel in (told whether the header button asked), onHide closes it. Where the column covers the page
+// 320 ms slide, and answers the rail question app.js asks (railCollapsed). The chat itself is chat/side-column.mjs's: onShow
+// moves the ONE Ask panel in (told whether the header button asked), onHide closes it. Where the column covers the page
 // (<= 1080px), uncover() steps it aside for a page the chat itself opened (a run card, a link).
 
 export const SIDE_MIN = 360;

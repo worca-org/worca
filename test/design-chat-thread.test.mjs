@@ -9,9 +9,12 @@ import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 
 const { call, mod, openWs, waitFrame } = await bootDesignChat(after);
 // After the boot, so these open the boot's WORCA_HOME.
-const { designIdForThread } = await import('../src/core/design/chat-thread.mjs');
-const { getDesign } = await import('../src/core/design/store.mjs');
+const cht = await import('../src/core/design/chat-thread.mjs');
+const dstore = await import('../src/core/design/store.mjs');
+const askStore = await import('../src/core/ask/store.mjs');
 const { getDb } = await import('../src/core/db.mjs');
+const { createDesignThread, designIdForThread } = cht;
+const { getDesign } = dstore;
 test('POST /api/design makes an untitled plain chat its design points at: its first message titles it', async () => {
   const r = await call('POST', '/api/design', { kind: 'web', title: 'ShipRadar' });
   assert.equal(r.status, 201);
@@ -49,8 +52,6 @@ test('a design total is builds plus chat', async () => {
 });
 
 // Guards the rows above leave open (mutation check).
-const { createDesignThread } = await import('../src/core/design/chat-thread.mjs');
-
 test('a Design-button design renamed before its chat has a title names the chat too, so the title call changes nothing', async () => {
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'First' })).body;
   assert.equal((await call('PATCH', `/api/design/${d.design.id}`, { title: 'Picked' })).status, 200);
@@ -102,9 +103,6 @@ test('POST /api/ask/threads mode design: another person\'s design reads 404', as
 });
 
 // Several designs per chat (v110): the active design, the chat's list, a tool's target, the per-chat open build.
-const cht = await import('../src/core/design/chat-thread.mjs');
-const dstore = await import('../src/core/design/store.mjs');
-const askStore = await import('../src/core/ask/store.mjs');
 const seedChat = () => askStore.createThread({ title: 'several' });
 const seedDesign = (threadId, title, createdAt, kind = 'web') => {
   const d = dstore.createDesign({ kind, title, threadId });

@@ -3,9 +3,11 @@
 // assignments.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshHomes, plain, put, disk, recordWrites } from './helpers/mcp-store-fixtures.mjs';
-import { readMcpStore, createSet, renameSet, deleteSet, duplicateSet, setProjectAssignment } from '../src/core/mcp/store.mjs';
+import { freshHomes, plain, put, disk, recordWrites, vaultOn, vaultOf } from './helpers/mcp-store-fixtures.mjs';
+import { readMcpStore, createSet, renameSet, deleteSet, duplicateSet, putMember, setProjectAssignment } from '../src/core/mcp/store.mjs';
+import { validateMcpDefinition } from '../src/core/mcp/definitions.mjs';
 import { teamRecord } from '../src/core/mcp/identity.mjs';
+import { isVaultRef } from '../src/core/secrets/refs.mjs';
 
 freshHomes(after);
 const TEAM = 'team-acme-platform-9333';
@@ -115,10 +117,6 @@ test('a Duplicate that crashed after writing secrets: its orphan secrets never a
 });
 
 // ── vault on: deleteSet releases its entries; duplicateSet copies into fresh entries ─────────────────────────
-const { vaultOn, vaultOf } = await import('./helpers/mcp-store-fixtures.mjs');
-const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-const { putMember } = await import('../src/core/mcp/store.mjs');
-const { validateMcpDefinition } = await import('../src/core/mcp/definitions.mjs');
 const VDEF = validateMcpDefinition({ type: 'http', url: 'https://mcp.x.dev/mcp', headers: { Authorization: { field: 'token', prefix: 'Bearer ' } },
   fields: [{ key: 'token', secret: true, required: true }] }, { name: 'sentry', source: 'plugin' }).def;
 const VS = 'plugin:acme-tools/sentry';

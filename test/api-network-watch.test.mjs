@@ -40,7 +40,7 @@ before(async () => {
   process.env.WORCA_NETWORK_WAIT = '1';
   delete process.env.WORCA_NETWORK_WAIT_MAX_MS;   // the 4 h default
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
   srv = appServer(mod.app);

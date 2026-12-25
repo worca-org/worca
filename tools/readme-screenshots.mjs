@@ -336,7 +336,7 @@ const REPOS = {
 };
 
 // ---- the server, in-process on SERVER_PORT (the exported `server`: the UI's WebSocket rides it) ----
-const { server, runs, _testing: { terminals } } = await import(new URL('../ui/server.mjs', import.meta.url).href);
+const { server, _testing: { terminals, ctx: { runs } } } = await import(new URL('../ui/server.mjs', import.meta.url).href);
 srv = server; terms = terminals;
 await new Promise((r, j) => { srv.once('error', j); srv.listen(SERVER_PORT, '127.0.0.1', r); });
 const base = `http://127.0.0.1:${SERVER_PORT}`;

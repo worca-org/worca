@@ -118,11 +118,11 @@ test('run path refuses when total-blocked: exit 1, message names limit + reset +
 });
 
 test('resume: the per-run cap refuses without the flag; --ignore-cost-cap sets the override only once the run starts', async () => {
-  await runCli(['config', 'set', 'pipelineCostLimitUsd', '1']);
-  const { id, projectDir } = await seedPausedPipeline({ totalCostUsd: 2 });
+  await runCli(['config', 'set', 'pipelineCostLimitUsd', '1000']);
+  const { id, projectDir } = await seedPausedPipeline({ totalCostUsd: 2000 });
   let r = await runCli(['resume', id, '--mock', '--yes']);
   assert.equal(r.code, 1, `stdout: ${r.stdout}\nstderr: ${r.stderr}`);
-  assert.match(r.stderr, /pipeline cost limit reached: \$2\.00 spent >= \$1\.00 cap/);
+  assert.match(r.stderr, /pipeline cost limit reached: \$2,000\.00 spent >= \$1,000\.00 cap/);
   assert.match(r.stderr, /--ignore-cost-cap/);
   for (const word of ['--ignore-cost-cap=false', '--ignore-cost-cap=0', '--ignore-cost-cap=']) {
     r = await runCli(['resume', id, word, '--mock', '--yes']);
@@ -141,7 +141,7 @@ test('resume: the per-run cap refuses without the flag; --ignore-cost-cap sets t
   assert.match(r.stderr, /worktree missing/);
   assert.equal(readOverride(id), 0, 'a missing worktree must not arm the override');
   // With the worktree present every CLI gate passes and the run starts: the override is armed.
-  const ok = await seedPausedPipeline({ totalCostUsd: 2, worktreeExists: true });
+  const ok = await seedPausedPipeline({ totalCostUsd: 2000, worktreeExists: true });
   r = await runCli(['resume', ok.id, '--ignore-cost-cap', '--mock', '--yes'], ok.projectDir);
   assert.doesNotMatch(r.stderr, /worktree missing/);
   assert.equal(readOverride(ok.id), 1, `stderr: ${r.stderr}`);

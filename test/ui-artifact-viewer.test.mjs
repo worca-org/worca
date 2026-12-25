@@ -9,6 +9,7 @@ import {
   previewKindFor, parseDelimited, midTruncate, formatBytes, baseName, displayPath, CSV_MAX_ROWS,
 } from '../ui/public/artifacts/common.mjs';
 import { renderPreview } from '../ui/public/artifacts/preview.mjs';
+import { openArtifactViewer } from '../ui/public/artifacts/viewer.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const mountIn = () => new JSDOM('<!doctype html><body><div class="artifact-view" id="m"></div></body>',
@@ -143,8 +144,6 @@ test('previewKindFor: a bare file name a language knows (Makefile) is no extensi
 });
 
 // ── the modal (artifacts/viewer.mjs) ─────────────────────────────────────────
-const { openArtifactViewer } = await import('../ui/public/artifacts/viewer.mjs');
-
 const URLS = { text: (rel) => `/t?rel=${encodeURIComponent(rel)}`, raw: (rel) => `/raw/${rel}`, download: (rel) => `/raw/${rel}?download=1` };
 /** A page with an opener button; `respond(url, method)` → {status, body} | null (null = 200 {}); may be async. */
 function page(respond = () => null) {

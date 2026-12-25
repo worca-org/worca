@@ -41,6 +41,7 @@ worca resume <pipelineId>
 worca runs
 worca runs --status paused
 worca runs <pipelineId>    # one run in detail (any unique prefix; --json for machines)
+# a paused run says why in the app's words, "paused (cost limit)"; --json keeps the code (cost_pipeline)
 
 # read a run's live log from the terminal; -f follows (Ctrl-C detaches, the run continues)
 worca logs <pipelineId>
@@ -104,7 +105,8 @@ worca flags on smartRunNaming   # a Labs feature, off by default
   `plugin`, `marketplace`, `models`, `config`, `flags`, `metrics`, `policy`, `memory team`, `container`, `broker`,
   `proxy`, `exec-env`, `e2b`, `secrets`, `setup`, `extension`, `readiness`, `doctor` and `version`.
 - `worca container up --hardened` starts the [Hardened box](hardened-box.md), and `worca container status`
-  then prints its posture report.
+  then prints its posture report. `container` and `readiness` take a value as `--option value` or `--option=value`. A
+  switch such as `--hardened` takes none.
 - `exec-env spec` shows, sets or clears a project's environment spec. See
   [Project environment spec](environment-spec.md).
 - `exec-env list|status|build` lists the execution environments, shows a project's builds as the running server sees

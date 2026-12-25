@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { guardModal, dialogOpen, focusables, trapTab, trapTabKey, openModal, DISCARD_MESSAGE } from '../ui/public/modal-guard.mjs';
+import { guardModal, dialogOpen, typedSince, focusables, trapTab, trapTabKey, openModal, DISCARD_MESSAGE } from '../ui/public/modal-guard.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -145,6 +145,56 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       assert.equal(discardPrompt(p.doc), null);
       assert.equal(isOpen(p.modal), false);
     } })),
+    { name: 'fill(): what a load brings is no change, and what the person changed before it stays theirs until they put it back', run: () => {
+      const late = (p) => p.g.fill(() => p.modal.querySelector('.card').insertAdjacentHTML('beforeend', '<select><option>a</option></select>'));
+      for (const before of ['', 'mine']) {
+        const p = page();
+        type(p.window, p.field, before);
+        late(p);
+        if (before) {
+          pressEscape(p.window);
+          assert.ok(discardPrompt(p.doc), 'the load does not hide the words');
+          keepEditing(p.doc);
+        } else type(p.window, p.field, 'later');
+        type(p.window, p.field, '');
+        pressEscape(p.window);
+        assert.deepEqual([discardPrompt(p.doc), isOpen(p.modal)], [null, false], `put back, typed ${before ? 'before' : 'after'} the load`);
+      }
+    } },
+    { name: 'fill() while what a pressed button brings is still on its way: that stays a change', run: () => {
+      const p = page();
+      p.modal.querySelector('.b').click();
+      p.g.fill(() => {});
+      p.field.value = 'drafted';
+      pressEscape(p.window);
+      assert.ok(discardPrompt(p.doc) && isOpen(p.modal));
+    } },
+    { name: 'fill() that sets a sent row aside takes what was changed in it along, and nothing else', run: () => {
+      for (const alsoElsewhere of [false, true]) {
+        const p = page();
+        p.modal.querySelector('.card').insertAdjacentHTML('beforeend', '<div class="row"><input class="base" type="text" value="main"></div>');
+        p.g.markClean();
+        const row = p.modal.querySelector('.row');
+        type(p.window, row.querySelector('.base'), 'dev');
+        if (alsoElsewhere) type(p.window, p.field, 'mine');
+        p.g.fill(() => { row.dataset.dirtyIgnore = ''; });
+        pressEscape(p.window);
+        assert.deepEqual([!!discardPrompt(p.doc), isOpen(p.modal)], [alsoElsewhere, alsoElsewhere]);
+      }
+    } },
+    { name: 'fill() that draws the person\'s own field anew, or lands after a row they added: it asks', run: () => {
+      const a = page();
+      type(a.window, a.field, 'mine');
+      a.g.fill(() => { a.field.outerHTML = '<input class="f" type="text" value="mine">'; });
+      const b = page();
+      b.modal.querySelector('.b').addEventListener('click', () => b.modal.querySelector('.card').append(b.doc.createElement('input')));
+      b.modal.querySelector('.b').click();
+      b.g.fill(() => { b.field.value = 'loaded'; });
+      for (const p of [a, b]) {
+        pressEscape(p.window);
+        assert.ok(discardPrompt(p.doc) && isOpen(p.modal));
+      }
+    } },
     { name: 'a pick on a select, and a button that adds a field, are changes', run: () => {
       const a = page();
       a.modal.querySelector('.card').insertAdjacentHTML('beforeend', '<select><option>a</option><option>b</option></select>');
@@ -532,6 +582,37 @@ test('openModal: shows, takes the baseline, focuses, traps Tab on the document a
       keepEditing(p.doc);
       await tick();
       assert.equal(under.guard.isTop(), true);
+    } },
+  ]);
+});
+
+test('typedSince: only a pop-up shown after the click, and changed, keeps a late one away', async () => {
+  await checkRows([
+    { name: 'the pop-up the click came from, changed before or after it, does not', run: () => {
+      const { window, doc, field } = page();
+      type(window, field, 'before');
+      const typed = typedSince(doc);
+      type(window, field, 'after');
+      assert.equal(typed(), false);
+    } },
+    { name: 'one shown since then does once something is typed in it, and no more when it is closed', run: () => {
+      const { window, doc, add } = page();
+      const typed = typedSince(doc);
+      const late = add('m2');
+      guardModal(late).opened();
+      assert.equal(typed(), false, 'nothing typed: the late one may take its place');
+      type(window, late.querySelector('.f'), 'kept');
+      assert.equal(typed(), true);
+      late.classList.add('hidden');
+      assert.equal(typed(), false);
+    } },
+    { name: 'the same shell shown anew with another form counts as shown since then', run: () => {
+      const { window, doc, modal, g } = page();
+      const typed = typedSince(doc);
+      modal.querySelector('.card').innerHTML = '<input class="f" type="text" value="another form">';
+      g.opened();
+      type(window, modal.querySelector('.f'), 'kept');
+      assert.equal(typed(), true);
     } },
   ]);
 });

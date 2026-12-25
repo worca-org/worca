@@ -8,30 +8,11 @@ import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { okClarifier, outsOf } from './helpers/orchestrator-runners.mjs';
+import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
 const okVerifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' });
-
-/** A producer that emits a session id, asks for a pause ONCE, then hangs until aborted. */
-function pausingOnce(getOrch, seen) {
-  return async (ctx) => {
-    ctx.onEvent({ type: 'session', sessionId: `sess-${ctx.executionId}` });
-    if (seen.paused) {
-      seen.resumed.push({ executionId: ctx.executionId, resume: ctx.resumeSessionId || null });
-      return { outputs: outsOf(ctx), verdict: null, summary: 'ok' };
-    }
-    seen.paused = true;
-    seen.executionId = ctx.executionId;
-    queueMicrotask(() => getOrch().pause());
-    return new Promise((_r, rej) => {
-      const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-      if (ctx.signal.aborted) onAbort();
-      else ctx.signal.addEventListener('abort', onAbort, { once: true });
-    });
-  };
-}
 
 test('a v2 run pauses mid-execution and resumes from the frozen snapshot', { timeout: 120000 }, async () => {
   const dir = gitDir('gresume');

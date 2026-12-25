@@ -2,7 +2,8 @@
 // Design P5 Task 8: a design-round receipt follows its build's `design-build` frames with no AI. Live frames flip
 // nothing, a pause reads `paused` with its facts, a terminal frame writes the facts once, a frame seen before the card
 // exists lands once it is posted, and at boot each open receipt takes its build row's state. The last test imports
-// ui/server.mjs (no listen): the frame wiring and the boot sweep's row mapping are two lines there, pinned in the app.
+// ui/server.mjs (no listen): the frame wiring there and the boot sweep's row mapping (ui/server/boot-maintenance.mjs)
+// are one line each, pinned in the app.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -144,7 +145,7 @@ test('in the real app: a design-build frame lands on its receipt, and boot recon
   updateDesign(d1.id, { version: 3 });
   const b1 = createBuild({ designId: d1.id, kind: 'first', brief: 'b' });
   card(t1, 'card_00000001', b1.id);
-  mod.designBuilds._broadcast({ type: 'design-build', designId: d1.id, buildId: b1.id, seq: 1, ts: 1, status: 'done', round: 1, kind: 'first', reason: null, waiting: 0, stats: { agentsTotal: 3, costUsd: 1.5, estimatedUsd: 0.25, costKnown: true, elapsedMs: 9000 } });
+  mod._testing.ctx.designBuilds._broadcast({ type: 'design-build', designId: d1.id, buildId: b1.id, seq: 1, ts: 1, status: 'done', round: 1, kind: 'first', reason: null, waiting: 0, stats: { agentsTotal: 3, costUsd: 1.5, estimatedUsd: 0.25, costKnown: true, elapsedMs: 9000 } });
   const s1 = at(t1, 'card_00000001');
   assert.deepEqual([s1.state, s1.card.version, s1.card.costUsd, s1.card.agents], ['done', 3, 1.75, 3]);
   updateBuild(b1.id, { status: 'done' });
@@ -157,7 +158,7 @@ test('in the real app: a design-build frame lands on its receipt, and boot recon
   card(t2, 'card_00000003', b3.id);
   card(t2, 'card_00000004', 'b_ffffffffffff');
   card(t2, 'card_00000005', b3.id, 'done');
-  await mod.bootMaintenance();
+  await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   assert.deepEqual([at(t1, 'card_00000002').state, at(t2, 'card_00000003').state, at(t2, 'card_00000004').state, at(t2, 'card_00000005').state],
     ['interrupted', 'paused', 'interrupted', 'done'], 'no row reads interrupted; a paused row stays paused');
 });

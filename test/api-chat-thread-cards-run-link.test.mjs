@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

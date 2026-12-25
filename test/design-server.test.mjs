@@ -39,7 +39,7 @@ before(async () => {
 });
 after(async () => {
   for (const c of clients) c.ws.terminate();
-  if (mod?.designBuilds) { mod.designBuilds.pauseAll(); await mod.designBuilds.settled(); }
+  if (mod?._testing.ctx.designBuilds) { mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled(); }
   if (srv) {
     srv.closeAllConnections?.();
     await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500).unref())]);
@@ -71,15 +71,15 @@ const applyDelta = (text, s) => text.slice(0, s.at) + s.text + text.slice(s.at +
 const quiet = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Ends a build that hangs on the mock: a drain-style pause, then Stop on the paused row (L2.34). */
 async function endHung(buildId) {
-  mod.designBuilds.pauseAll(); await mod.designBuilds.settled();
-  await mod.designBuilds.stopBuild(buildId); await mod.designBuilds.settled();
+  mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.stopBuild(buildId); await mod._testing.ctx.designBuilds.settled();
 }
 
 test('hello lists open builds; an idle server says []', async () => {
   const a = connect(); const hello = await waitFor(() => a.msgs.find((m) => m.type === 'hello'));
   assert.deepEqual(hello.design, []);
   const d = mk();
-  const { buildId } = await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'local' });
+  const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'local' });
   try {
     const b = connect(); const h2 = await waitFor(() => b.msgs.find((m) => m.type === 'hello'));
     assert.deepEqual(h2.design.map((x) => x.buildId), [buildId]);
@@ -94,8 +94,8 @@ test('hello lists open builds; an idle server says []', async () => {
 test('frames reach a socket with common fields and rising seq', async () => {
   const a = connect(); await waitFor(() => a.msgs.find((m) => m.type === 'hello'));
   const d = mk();
-  await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=2', by: 'local' });
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=2', by: 'local' });
+  await mod._testing.ctx.designBuilds.settled();
   // The last frame is sent in the turn that settles; the socket reads it in a later one.
   await waitFor(() => a.msgs.some((m) => m.type === 'design-build' && m.designId === d.id && m.status === 'done'));
   const f = a.msgs.filter((m) => m.type?.startsWith('design-'));
@@ -112,7 +112,7 @@ test('a client that loses a delta re-subscribes and converges', async () => {
   const P = 'sections/hero/index.html';
   // MOCK_REWORK: hero's rework Edit always sends two deltas (the deleting splice, then the insert), so dropping the
   // first is a real gap at any pace. A first build's Write lands inside one 120 ms batch at pace 2: one delta, no gap.
-  const { buildId } = await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_REWORK=hero', by: 'local' });
+  const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_REWORK=hero', by: 'local' });
   const docs = new Map(); let dropped = false; let resubscribed = 0; let sawSnapshot = false;
   // A small client, the C-5 contract: rev gap means re-subscribe; a snapshot resets text and rev.
   const pump = () => {
@@ -127,7 +127,7 @@ test('a client that loses a delta re-subscribes and converges', async () => {
       docs.set(m.path, { rev: m.rev, text: applyDelta(cur.text, m.splice) });
     }
   };
-  while (mod.designBuilds.get(buildId)) { pump(); await new Promise((r) => setTimeout(r, 5)); }
+  while (mod._testing.ctx.designBuilds.get(buildId)) { pump(); await new Promise((r) => setTimeout(r, 5)); }
   await waitFor(() => { pump(); return sawSnapshot; });
   assert.ok(dropped && resubscribed >= 1, 'design-file frames heal the text anyway, so sawSnapshot is what proves the subscribe reply');
   assert.equal(docs.get(P).text, readFileSync(join(sectionDir(d.id, 'hero'), 'index.html'), 'utf8'));
@@ -136,8 +136,8 @@ test('a client that loses a delta re-subscribes and converges', async () => {
 test('subscribe to a finished build answers from rows; to an unknown one, nothing', async () => {
   const a = connect(); await waitFor(() => a.msgs.find((m) => m.type === 'hello'));
   const d = mk();
-  const { buildId } = await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1', by: 'local' });
-  await mod.designBuilds.settled();
+  const { buildId } = await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1', by: 'local' });
+  await mod._testing.ctx.designBuilds.settled();
   await waitFor(() => a.msgs.some((m) => m.type === 'design-build' && m.buildId === buildId && m.status === 'done'));
   a.ws.send(JSON.stringify({ type: 'subscribe', designBuildId: buildId }));
   const snap = await waitFor(() => a.msgs.find((m) => m.type === 'design-snapshot' && m.buildId === buildId));
@@ -154,8 +154,8 @@ test('subscribe to a finished build answers from rows; to an unknown one, nothin
 
   // A build whose lead failed has no plan: the row snapshot carries canvas null, and the server keeps answering.
   const d2 = mk();
-  const { buildId: failed } = await mod.designBuilds.start({ designId: d2.id, brief: 'MOCK_FAIL_LEAD', by: 'local' });
-  await mod.designBuilds.settled();
+  const { buildId: failed } = await mod._testing.ctx.designBuilds.start({ designId: d2.id, brief: 'MOCK_FAIL_LEAD', by: 'local' });
+  await mod._testing.ctx.designBuilds.settled();
   assert.equal(getBuild(failed).status, 'error');
   a.ws.send(JSON.stringify({ type: 'subscribe', designBuildId: failed }));
   const s2 = await waitFor(() => a.msgs.find((m) => m.type === 'design-snapshot' && m.buildId === failed));
@@ -171,7 +171,7 @@ test('hello and subscribe follow the viewer', async () => {
   let buildId = null;
   try {
     const d = createDesign({ kind: 'web', title: 'Alice', engine: 'claude' }, { by: 'a@x.io' });
-    ({ buildId } = await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'a@x.io' }));
+    ({ buildId } = await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'a@x.io' }));
     const bob = connect({ headers: { 'x-test-user': 'b@x.io' } });
     const alice = connect({ headers: { 'x-test-user': 'a@x.io' } });
     const hb = await waitFor(() => bob.msgs.find((m) => m.type === 'hello'));
@@ -194,12 +194,12 @@ test('hello and subscribe follow the viewer', async () => {
 });
 
 test('design-delta stays out of ring buffers and the Runs list', async () => {
-  const before = mod.runs.size;
+  const before = mod._testing.ctx.runs.size;
   const d = mk();
-  await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1', by: 'local' });
-  await mod.designBuilds.settled();
-  assert.equal(mod.runs.size, before);
-  assert.ok([...mod.runs.values()].every((e) => !(e.events || []).some((ev) => String(ev.type).startsWith('design-'))));
+  await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1', by: 'local' });
+  await mod._testing.ctx.designBuilds.settled();
+  assert.equal(mod._testing.ctx.runs.size, before);
+  assert.ok([...mod._testing.ctx.runs.values()].every((e) => !(e.events || []).some((ev) => String(ev.type).startsWith('design-'))));
   const fresh = connect(); const h = await waitFor(() => fresh.msgs.find((m) => m.type === 'hello'));
   assert.ok(h.runs.every((r) => !r.designId));
   await new Promise((r) => setTimeout(r, 50));
@@ -208,12 +208,12 @@ test('design-delta stays out of ring buffers and the Runs list', async () => {
 
 test('frames follow the owner, design-restored included; an extension socket gets none', () => {
   const d = createDesign({ kind: 'web', title: 'T', engine: 'claude' }, { by: 'a@x.io' });
-  const mkSock = (extra) => { const got = []; const ws = { readyState: 1, OPEN: 1, send: (t) => got.push(t), ...extra }; mod.sockets.add(ws); return { ws, got }; };
+  const mkSock = (extra) => { const got = []; const ws = { readyState: 1, OPEN: 1, send: (t) => got.push(t), ...extra }; mod._testing.ctx.sockets.add(ws); return { ws, got }; };
   const [alice, bob, ext] = [mkSock({ worcaViewer: 'a@x.io' }), mkSock({ worcaViewer: 'b@x.io' }), mkSock({ worcaExtension: {} })];
-  mod.broadcast({ type: 'design-build', designId: d.id, buildId: 'b', seq: 1, ts: 1 });
-  mod.broadcast({ type: 'design-restored', designId: d.id, version: 2, restoredFrom: 1, ts: 1 });
+  mod._testing.ctx.broadcast({ type: 'design-build', designId: d.id, buildId: 'b', seq: 1, ts: 1 });
+  mod._testing.ctx.broadcast({ type: 'design-restored', designId: d.id, version: 2, restoredFrom: 1, ts: 1 });
   assert.deepEqual([alice.got.length, bob.got.length, ext.got.length], [2, 0, 0]);
-  for (const s of [alice, bob, ext]) mod.sockets.delete(s.ws);
+  for (const s of [alice, bob, ext]) mod._testing.ctx.sockets.delete(s.ws);
 });
 
 test('keep awake counts live build agents; the call-site options stay wired', () => {
@@ -221,7 +221,7 @@ test('keep awake counts live build agents; the call-site options stay wired', ()
   assert.match(src, /countWorking\(runs\.values\(\)\) \+ designBuilds\.liveAgentCount\(\)/);
   for (const re of [/onLiveChange: \(\) => syncKeepAwake\(\)/, /caps: designCaps\(\{ deployment: DEPLOYMENT \}\)/,
     /personOf: \(by\) => \(by && by !== 'local' && \(identityCheck \|\| process\.env\.WORCA_IDENTITY_HEADER\) \? by : null\)/,
-    /isLive: \(id\) => !!designBuilds\.get\(id\)/]) assert.match(src, re);
+    /isLive: \(id\) => !!ctx\.designBuilds\.get\(id\)/]) assert.match(src, re);
   // P6 review M5: a thumbnail whose turn comes during a restore or a hand-off draws nothing.
   assert.match(src, /createThumbs\(\{ notify: broadcast, held: \(id\) => designBuilds\.restoring\(id\) \|\| designBuilds\.starting\(id\) \}\)/);
 });
@@ -230,8 +230,8 @@ test('a registry that throws never reaches the socket handlers', async () => {
   // server.mjs has no uncaughtException handler: without the try/catch around hello and subscribe, these end the
   // test process. The registry is a class instance, so an own property shadows the method until it is deleted.
   const asked = [];
-  mod.designBuilds.live = () => { throw new Error('live boom'); };
-  mod.designBuilds.snapshotFor = (id) => { asked.push(id); throw new Error('snapshot boom'); };
+  mod._testing.ctx.designBuilds.live = () => { throw new Error('live boom'); };
+  mod._testing.ctx.designBuilds.snapshotFor = (id) => { asked.push(id); throw new Error('snapshot boom'); };
   try {
     const a = connect(); const hello = await waitFor(() => a.msgs.find((m) => m.type === 'hello'));
     assert.deepEqual(hello.design, []);
@@ -244,8 +244,8 @@ test('a registry that throws never reaches the socket handlers', async () => {
     assert.equal(a.ws.readyState, WebSocket.OPEN);
     assert.equal((await fetch(`${httpBase}/api/design`)).status, 200, 'the server still answers');
   } finally {
-    delete mod.designBuilds.live;
-    delete mod.designBuilds.snapshotFor;
+    delete mod._testing.ctx.designBuilds.live;
+    delete mod._testing.ctx.designBuilds.snapshotFor;
   }
 });
 
@@ -254,22 +254,22 @@ test('boot marks a build a dead server left live', async () => {
   const b = createBuild({ designId: d.id, kind: 'first', brief: 'x' }, { by: 'local' });
   // A build this server runs now is live, not dead: isLive keeps the sweep off it.
   const d2 = mk();
-  const { buildId: running } = await mod.designBuilds.start({ designId: d2.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'local' });
+  const { buildId: running } = await mod._testing.ctx.designBuilds.start({ designId: d2.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: 'local' });
   try {
     // A sweep that throws is logged; boot goes on (isLive runs outside recoverDesignBuilds' per-row try).
-    mod.designBuilds.get = () => { throw new Error('get boom'); };
+    mod._testing.ctx.designBuilds.get = () => { throw new Error('get boom'); };
     try {
-      const s0 = await mod.bootMaintenance();
+      const s0 = await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
       assert.equal(s0.recoveredDesignBuilds, undefined);
       assert.equal(getBuild(b.id).status, 'planning');
     } finally {
-      delete mod.designBuilds.get;
+      delete mod._testing.ctx.designBuilds.get;
     }
-    const s = await mod.bootMaintenance();
+    const s = await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
     assert.ok(s.recoveredDesignBuilds >= 1, 'an earlier test left nothing open, but do not depend on it');
     assert.deepEqual([getBuild(b.id).status, getBuild(b.id).reason], ['interrupted', 'restart']);
     assert.equal(getBuild(running).status, 'planning', 'the running build is left alone');
-    assert.ok(mod.designBuilds.get(running));
+    assert.ok(mod._testing.ctx.designBuilds.get(running));
   } finally {
     await endHung(running);
   }

@@ -30,7 +30,7 @@ before(async () => {
   delete process.env.WORCA_BROKER_URL;
   closeDbForTests();
   mod = await import('../ui/server.mjs');
-  wake = { ...mod.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
+  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
   settings = await import('../src/core/settings.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -44,7 +44,7 @@ before(async () => {
 after(async () => {
   await idle();
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -94,7 +94,7 @@ function setup({ origin = 'card', card = CARD, context = null, follow = true, th
   orch.answer = () => true;
   const entry = { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: 'Plan team accounts', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, projectDir: homeDir };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   if (follow) mod._testing.attachAskFollower(orch, { threadId: thread.id, runId, cardId });
   const ask = (q) => { entry.pendingQuestion = q; orch.emit('question', q); };
   return { thread, pid, runId, cardId, orch, entry, ask };
@@ -239,7 +239,7 @@ test('two events of one run while a reply runs: one turn after it, with the newe
     await tick();
     s.ask(PQ('q2', { questions: [{ id: 'q', question: 'And the billing page?' }] }));
     await tick();
-    assert.equal(mod.askDeferred.get(s.thread.id)?.length, 1, 'one starter waits for the chat');
+    assert.equal(mod._testing.ctx.askDeferred.get(s.thread.id)?.length, 1, 'one starter waits for the chat');
   } finally { release(); }
   await mod._testing.drainAskDeferred(s.thread.id);
   await idle();
@@ -486,7 +486,7 @@ test('M1: the starter checks again after its awaits: a turn started meanwhile de
   try {
     r = await p;
     assert.equal(r.deferred, true, JSON.stringify(r));
-    assert.equal(mod.askDeferred.get(s.thread.id)?.length, 1, 'it waits for the chat');
+    assert.equal(mod._testing.ctx.askDeferred.get(s.thread.id)?.length, 1, 'it waits for the chat');
   } finally { release(); }
   await mod._testing.drainAskDeferred(s.thread.id);
   await idle();
@@ -521,7 +521,7 @@ test('M1: a start refused 409 turn in flight waits for the chat instead of dropp
     const s = setup({ follow: false });
     const r = await wake.startRunEventTurn(s.thread.id, endedEv(s), { origin: 'card' });
     assert.deepEqual(r, { ok: true, deferred: true });
-    assert.equal(mod.askDeferred.get(s.thread.id)?.length, 1);
+    assert.equal(mod._testing.ctx.askDeferred.get(s.thread.id)?.length, 1);
     await mod._testing.drainAskDeferred(s.thread.id);
     assert.equal(calls, 2, 'started once the chat was free');
     assert.deepEqual(couldNot(s.thread.id), []);
@@ -760,7 +760,7 @@ test('M1: a starter that finds the chat busy after its awaits does not call star
     second = await wake.startRunEventTurn(q.thread.id, { ...endedEv(q), status: 'failed', message: 'newer' }, { origin: 'card' });
     assert.deepEqual(second, { deferred: true });
     assert.deepEqual(await first, { skipped: true }, 'the older starter leaves it to the newer wake');
-    assert.equal(mod.askDeferred.get(q.thread.id)?.length, 1);
+    assert.equal(mod._testing.ctx.askDeferred.get(q.thread.id)?.length, 1);
   } finally { release(); }
   await mod._testing.drainAskDeferred(q.thread.id);
   await idle();

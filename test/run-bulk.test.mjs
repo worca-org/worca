@@ -1,7 +1,7 @@
 // test/run-bulk.test.mjs — which runs Stop / Archive / Delete apply to (spec §3.2), and the server runner
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bulkVerdict, planBulk, bulkConfirm } from '../src/shared/run-bulk.mjs';
+import { bulkVerdict, planBulk, bulkConfirm, heldConfirm, leftAloneText, leftBehindText } from '../src/shared/run-bulk.mjs';
 import { runBulk } from '../src/core/run-bulk.mjs';
 
 const T = (id, state, extra = {}) => ({ id, title: id, state, ...extra });
@@ -124,6 +124,36 @@ test('runBulk: what an archive could not take away is said with the run', async 
     archive: async (t) => (t.id === 'p1' ? { ok: true, warnings: ['kept worca-cc/x: it has moved'] } : { ok: true, warnings: [] }) };
   const r = await runBulk({ action: 'archive', targets: [{ pipelineId: 'p1' }, { pipelineId: 'p2' }] }, deps);
   assert.deepEqual(r.done, [{ id: 'p1', title: 'p1', warnings: ['kept worca-cc/x: it has moved'] }, { id: 'p2', title: 'p2' }]);
+});
+
+test('runBulk: a run that was left alone comes with what it would lose, for the page to ask about', async () => {
+  const deps = { ...fakeDeps([], []), resolve: (t) => ({ ...t, id: t.pipelineId, title: t.pipelineId, state: 'ready', status: 'done' }),
+    archive: async (t) => { throw Object.assign(new Error(`${t.id} stays`), t.id === 'p1' ? { lost: ['uncommitted'] } : { code: 'RUNNING' }); } };
+  const r = await runBulk({ action: 'archive', targets: [{ pipelineId: 'p1' }, { pipelineId: 'p2' }] }, deps);
+  assert.deepEqual([r.done, r.skipped], [[], [{ id: 'p1', title: 'p1', reason: 'p1 stays', lost: ['uncommitted'] }, { id: 'p2', title: 'p2', reason: 'p2 stays' }]]);
+});
+
+test('the second question names each run that was left alone with what it has, and opens on Cancel', () => {
+  const held = ['Fix login', 'Add page', 'Tidy', 'Docs'].map((title, i) => ({ id: `p${i}`, title, reason: `it has uncommitted changes in /r/${i}` }));
+  assert.deepEqual(heldConfirm('archive', held.slice(0, 1), 2), { title: 'Archive 1 more run?', confirmLabel: 'Archive', danger: true, focus: 'cancel',
+    message: '2 runs are archived. 1 run has or may have work that is nowhere else. It is deleted for good:\nFix login: it has uncommitted changes in /r/0' });
+  const all = heldConfirm('delete', held);
+  assert.equal(all.title, 'Delete 4 runs?');
+  assert.equal(all.message, '4 runs have or may have work that is nowhere else. It is deleted for good:\nFix login: it has uncommitted changes in /r/0\nAdd page: it has uncommitted changes in /r/1\nTidy: it has uncommitted changes in /r/2\nDocs: it has uncommitted changes in /r/3');
+});
+
+test('a toast about many runs stays short: three names, no folder, and how many more', () => {
+  const many = (n, more) => Array.from({ length: n }, (_, i) => ({ title: `R${i + 1}`, ...more(i) }));
+  const held = many(20, (i) => ({ reason: `it has uncommitted changes in /r/${i}`, lost: ['uncommitted'] }));
+  assert.equal(leftAloneText(held), 'Skipped 20: R1, R2, R3 and 17 more (work that may be nowhere else).');
+  assert.equal(leftAloneText([...held.slice(0, 2), { title: 'Live', reason: 'it is running' }]), 'Skipped 3: R1, R2 (work that may be nowhere else), Live (it is running).');
+  assert.equal(leftAloneText(many(5, (i) => ({ reason: `why ${i + 1}` }))), 'Skipped 5: R1 (why 1), R2 (why 2), R3 (why 3) and 2 more.');
+  const left = many(5, () => ({ warnings: ['kept a: x', 'kept b: y'] }));
+  const of = (n) => `R${n}: kept a: x. R${n}: kept b: y.`;
+  assert.equal(leftBehindText([{ title: 'Clean' }, ...left]), `${of(1)} ${of(2)} ${of(3)} Something was left in place for R4, R5 too.`);
+  assert.match(leftBehindText(many(20, () => ({ warnings: ['kept a: x'] }))), / Something was left in place for R4, R5, R6 and 14 more too\.$/);
+  assert.equal(leftBehindText(left.slice(0, 3)), `${of(1)} ${of(2)} ${of(3)}`);
+  assert.equal(leftBehindText([{ title: 'Clean' }]), '');
 });
 
 test('runBulk: a plain Run-after chain arrives with its members inline and its waiting members are cancelled too', async () => {

@@ -58,7 +58,9 @@ import { RUN_START_MODES } from '../shared/chat-run-start.mjs';
 import { mkdir } from 'node:fs/promises';
 import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
-import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, chmodSync, readdirSync } from 'node:fs';
+import { readJsonFileSync } from './json-file.mjs';
+import { jsonFileProblem, readJsonToChange } from './json-store.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { join, resolve, dirname } from 'node:path';
 import { availableParallelism } from 'node:os';
@@ -80,6 +82,7 @@ import { engineLabel, ENGINE_NAMES, pinsSubagentModel } from '../shared/engine-s
 import { validateNightPatch, NIGHT_TOGGLES } from './night/config.mjs';
 import { normalizeDomainList, normalizeDomainPattern, domainError, DOMAIN_LIST_MAX, RESERVED_KEY_VAR } from './web-allowlist.mjs';
 import { normaliseDimensions } from '../shared/tag-dimensions.mjs';
+import { REMOVED_FLAGS, wasFlag } from '../shared/flags/registry.mjs';
 import { isGuideAreaId } from '../shared/how-it-works/areas.mjs';
 import { isExecEnvName, execEnvNames } from './exec-env/index.mjs';
 import { DEFAULT_E2B_MAX_SANDBOXES, DEFAULT_E2B_MAX_WAIT_MIN } from './exec-env/e2b-config.mjs';
@@ -93,12 +96,22 @@ export { defaultRoot, settingsFile, getWorcaRoot, homeGuarded };
 
 /** Read settings synchronously. Missing/corrupt/non-object -> {}. Never throws. */
 export function readSettings() {
-  try {
-    const data = JSON.parse(readFileSync(settingsFile(), 'utf8'));
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  } catch {
-    return {};
-  }
+  return readJsonFileSync(settingsFile(), {}, { accept: 'record' });
+}
+
+/** Models that are no list, or providers that are no object, read as none: the next one saved would replace what stands there. */
+const HOLDS = { holds: (s) => (!Array.isArray(s.models ?? []) ? 'has "models" that are no list' : isObj(s.providers ?? {}) || 'has "providers" that are no object') };
+/** readSettings() for a setter, and for whoever changes something for good by what the file says: one that is there and
+ *  cannot be read throws (json-store.mjs). */
+export const settingsToChange = () => readJsonToChange(settingsFile(), HOLDS);
+
+/** Why settings.json, though there, cannot be used, or null. Until it is corrected, what cannot be read is its default. */
+export const settingsProblem = () => jsonFileProblem(settingsFile(), HOLDS);
+
+/** The line a server start and a CLI command begin with when settings.json cannot be used. */
+export function warnSettingsProblem() {
+  const problem = settingsProblem();
+  if (problem) console.error(`[worca] ${problem}. Until then nothing is saved in it, and Worca goes by its defaults for what it cannot read`);
 }
 
 export const DEFAULT_RUN_ROOT_MODE = 'detached'; // Phase-5 flip landed; WORCA_RUN_ROOT=legacy is the §10 rollback
@@ -125,27 +138,23 @@ function expandTilde(p) {
  * Atomically persist the whole settings object (temp+rename), pre-creating the
  * fixed bootstrap dir the settings file lives in. Every setter below funnels
  * through here, so they all share one write shape and one atomicity guarantee.
- * Callers pass the object they got from readSettings() with their own key
+ * Callers pass the object they got from settingsToChange() with their own key
  * added/deleted — that read-modify-write is what makes unknown keys survive
  * (no migration, no key loss; §5.1 storage note).
  * The body is synchronous on purpose: a setter that awaits nothing between its
- * readSettings() and this call reads, merges and commits in one run of the event
+ * settingsToChange() and this call reads, merges and commits in one run of the event
  * loop, so two setters saved at the same moment can never drop each other's change.
  * `beforeRename` is writeJsonAtomic's last check (a swap's stale-file check); `release: false` skips the release of
  * dropped references (export's restore: the vault and its entries go as a whole).
+ * @throws {UnreadableJsonError} the file is there and cannot be read
  */
 async function persistSettings(settings, { beforeRename, release = true } = {}) {
   refuseRealHomeWrite(settingsFile());
-  // The vault references the file holds now, read synchronously (still nothing awaited before the write). Parsed only
-  // when the text holds one, so a file without references costs one read and no parse.
-  let before = [];
-  try {
-    const old = readFileSync(settingsFile(), 'utf8');
-    if (release && old.includes('worca:vault:v1:')) before = settingsSecretRefs(JSON.parse(old));
-  } catch { /* none (ENOENT), or unreadable: nothing to release */ }
-  mkdirSync(dirname(settingsFile()), { recursive: true }); // bootstrap dir
+  // The vault references the file holds now, read synchronously (still nothing awaited before the write).
+  const before = settingsSecretRefs(settingsToChange());
+  dropFlags(settings, REMOVED_FLAGS);
   writeJsonAtomic(settingsFile(), settings, { mode: 0o600, beforeRename });   // owner-only: it holds provider keys
-  if (before.length) await releaseDroppedSettingsRefs(refsDropped(before, settingsSecretRefs(settings)));
+  if (release && before.length) await releaseDroppedSettingsRefs(refsDropped(before, settingsSecretRefs(settings)));
 }
 
 /**
@@ -182,7 +191,7 @@ export function tightenSettingsFileMode({ platform = process.platform, chmod = c
   if (homeGuarded()) return { changed: false, reason: 'missing' };
   const file = settingsFile();
   let changed = false;
-  const tighten = (p) => { if (stat(p).mode & 0o077) { chmod(p, 0o600); changed = true; } };
+  const tighten = (p) => { const st = stat(p); if (st.isFile() && st.mode & 0o077) { chmod(p, 0o600); changed = true; } };   // a folder made 0600 could not be opened again
   let missing = false;
   try {
     try { tighten(file); } catch (err) {
@@ -208,7 +217,7 @@ export function tightenSettingsFileMode({ platform = process.platform, chmod = c
 
 /** Setup apply (D20): set or delete whole top-level keys in ONE read and ONE persistSettings. `undefined` deletes. */
 export async function writeSettingsKeys(values) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   for (const [k, v] of Object.entries(values)) { if (v === undefined) delete settings[k]; else settings[k] = v; }
   await persistSettings(settings);
   return Object.keys(values);
@@ -232,7 +241,7 @@ export async function setWorcaRoot(input) {
       throw new Error('path is not a directory');
     }
   }
-  (await rootGuard(base))(readSettings());   // before the mkdir: a refusal leaves no folder behind
+  (await rootGuard(base))(settingsToChange());   // before the mkdir: a refusal leaves no folder behind
 
   if (base) {
     try {
@@ -244,7 +253,7 @@ export async function setWorcaRoot(input) {
 
   const assertKept = await rootGuard(base);
   // Read after the last await: the check and the write see the same file.
-  const settings = readSettings();
+  const settings = settingsToChange();
   assertKept(settings);
   if (base) settings.root = base; else delete settings.root;
   await persistSettings(settings);
@@ -372,7 +381,7 @@ export function projectsRootSource() {
  */
 export async function setProjectsRoot(input) {
   const raw = typeof input === 'string' ? input.trim() : '';
-  const settings = readSettings();
+  const settings = settingsToChange();
 
   if (!raw) {
     delete settings.projectsRoot; // reset to default
@@ -586,7 +595,7 @@ function assertModelPairInput(key, input, models) {
  *  so the health thresholds and every other memory key survive. A block left empty is removed. */
 export async function setMemoryDefragModel(input, { models = null } = {}) {
   const pair = assertMemoryDefragModelInput(input, models);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const memory = isObj(settings.memory) ? { ...settings.memory } : {};
   const defrag = isObj(memory.defrag) ? { ...memory.defrag } : {};
   delete defrag.model;
@@ -692,7 +701,7 @@ export function assertWorkspaceScanInput(input, models = null, { allowNullScan =
 export async function setWorkspaceScanModels(input, { models = null } = {}) {
   const checked = assertWorkspaceScanInput(input, models);
   const { allowUnguardedEngine: _consent, ...pick } = checked || {};   // Settings never stores consent (D8)
-  const settings = readSettings();
+  const settings = settingsToChange();
   const ws = isObj(settings.workspaces) ? { ...settings.workspaces } : {};
   if (checked) ws.scan = pick; else delete ws.scan;
   if (Object.keys(ws).length) settings.workspaces = ws; else delete settings.workspaces;
@@ -719,7 +728,7 @@ export function skillMount(scope) {
 
 /** Write (or, on '' / null / undefined input, delete) a numeric cap key. */
 async function setByteCap(key, input, fallback) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === '' || input === null || input === undefined) {
     delete settings[key];                       // reset to the built-in default
   } else if (isByteCap(input)) {
@@ -741,7 +750,7 @@ export const setContextMaxBytesTotal = (input) =>
 
 /** @throws {Error} unless `input` is 'copy' | 'symlink' (or empty, which resets). */
 export async function setSkillMount(input) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === '' || input === null || input === undefined) {
     delete settings.skillMount;                 // reset to 'copy'
   } else if (SKILL_MOUNTS.includes(input)) {
@@ -884,7 +893,7 @@ export function assertAskLimitInputs(inputs = {}) {
 
 export async function setAskMaxTurns(input) {
   assertAskMaxTurnsInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (isClearInput(input)) delete settings.askMaxTurns;
   else settings.askMaxTurns = input;
   await persistSettings(settings);
@@ -893,7 +902,7 @@ export async function setAskMaxTurns(input) {
 
 export async function setAskMaxBudgetUsd(input) {
   assertAskMaxBudgetInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === '' || input === undefined) delete settings.askMaxBudgetUsd;
   else settings.askMaxBudgetUsd = input;          // a number, or the literal null (no cap)
   await persistSettings(settings);
@@ -967,7 +976,7 @@ export function askWebStoreShape(next) {
 
 /** Stores exactly what the user saved; `null` clears the key (back to "unset" = off). */
 export async function setAskWeb(input) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === null) { delete settings.askWeb; await persistSettings(settings); return { askWeb: askWeb() }; }
   settings.askWeb = askWebStoreShape(assertAskWebInput(input));
   await persistSettings(settings);
@@ -1025,7 +1034,7 @@ export function nextSmartNaming(current, input) {
 
 /** `null` deletes the block; otherwise the validated keys merge over the stored block and keys equal to the default are dropped. */
 export async function setSmartNaming(input) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   const next = nextSmartNaming(settings.smartNaming, input);
   if (next !== undefined) settings.smartNaming = next; else delete settings.smartNaming;
   await persistSettings(settings);
@@ -1054,7 +1063,7 @@ export function nightModeSettings() {
 /** Merge a patch into settings.nightMode. `null` clears the whole block; a key listed in
  *  `patch.__unset` (array of field names) is removed so the team value applies again. */
 export async function setNightMode(patch) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (patch === null) { delete settings.nightMode; return persistSettings(settings); }
   const { __unset = [], ...rest } = patch || {};
   const clean = validateNightPatch(rest, { level: 'user' });
@@ -1085,7 +1094,7 @@ export function assertNightModeToggleInput(v) {
 
 export async function setNightModeToggle(v, { now = Date.now() } = {}) {
   assertNightModeToggleInput(v);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (v === 'auto' || v === 'here') delete settings.nightModeToggle; else settings.nightModeToggle = v;
   if (v === 'here') settings.nightModeHereSince = new Date(now).toISOString(); else delete settings.nightModeHereSince;
   return persistSettings(settings);
@@ -1111,14 +1120,7 @@ export function awayPeopleFile() {
   return join(dirname(settingsFile()), 'away-people.json');
 }
 
-function readAwayPeople() {
-  try {
-    const data = JSON.parse(readFileSync(awayPeopleFile(), 'utf8'));
-    return isObj(data) ? data : {};
-  } catch {
-    return {};
-  }
-}
+const readAwayPeople = () => readJsonFileSync(awayPeopleFile(), {}, { accept: 'record' });
 
 /** This person's own { toggle, hereSince } (hereSince in ms or null), or null when per-person
  *  Away mode is off, the person is nobody in particular, or they never set it. */
@@ -1151,7 +1153,7 @@ export async function setPersonNightModeToggle(person, v, { now = Date.now() } =
   const k = awayPersonKey(person);
   if (!awayPerPerson() || !k) return false;
   refuseRealHomeWrite(awayPeopleFile());
-  const all = readAwayPeople();
+  const all = readJsonToChange(awayPeopleFile());
   all[k] = { toggle: v === 'here' ? 'auto' : v, ...(v === 'here' ? { hereSince: new Date(now).toISOString() } : {}) };
   writeJsonAtomic(awayPeopleFile(), all, { mode: 0o600 });
   return true;
@@ -1174,7 +1176,7 @@ export function nextUsdCap(key, input) { assertUsdCapInput(key, input); return i
 /** Write (or clear) a USD cap key. @throws {Error} unless positive finite number (or empty). */
 async function setUsdCap(key, input) {
   const v = nextUsdCap(key, input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (v === undefined) delete settings[key];  // reset to unlimited
   else settings[key] = v;
   await persistSettings(settings);
@@ -1268,7 +1270,7 @@ export async function setChatPrefs(patch = {}) {
   const hasRunStart = Object.prototype.hasOwnProperty.call(patch, 'runStart');
   if (hasRunStart && !RUN_START_MODES.includes(patch.runStart)) throw new Error('chat runStart must be "auto" or "ask"');
   if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch') || Object.prototype.hasOwnProperty.call(patch, 'sourceBranchFixed')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const cur = settings.chat && typeof settings.chat === 'object' ? settings.chat : {};
   settings.chat = {
     ...cur,
@@ -1295,7 +1297,7 @@ export function nextCostLimitResetPeriod(input) { assertResetPeriodInput(input);
 /** @throws {Error} unless `input` is 'weekly' | 'monthly' (or empty, which resets). */
 export async function setCostLimitResetPeriod(input) {
   const v = nextCostLimitResetPeriod(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (v === undefined) delete settings.costLimitResetPeriod;  // reset to 'monthly'
   else settings.costLimitResetPeriod = v;
   await persistSettings(settings);
@@ -1331,7 +1333,7 @@ export function assertPythonPathInput(input) {
 
 export async function setPythonPath(input) {
   assertPythonPathInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (isClearInput(input)) delete settings.pythonPath;
   else settings.pythonPath = input.trim();
   await persistSettings(settings);
@@ -1387,7 +1389,7 @@ export function assertActionsInput(patch) {
 
 export async function setActionsSettings(patch = {}) {
   assertActionsInput(patch);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const next = { ...(settings.actions && typeof settings.actions === 'object' ? settings.actions : {}) };
   for (const [k, v] of Object.entries(patch)) {
     if (!(k in DEFAULT_ACTIONS_SETTINGS)) continue;
@@ -1525,7 +1527,7 @@ function makeEngineMap(key, assert, { answersWritten = false } = {}) {
   };
   const write = async (input) => {
     const patch = assert(input);
-    const settings = readSettings();
+    const settings = settingsToChange();
     const v = nextEngineMap(settings[key], patch);
     if (v === undefined) delete settings[key]; else settings[key] = v;
     await persistSettings(settings);
@@ -1575,7 +1577,7 @@ export function assertRequirementsInterviewInput(input) {
 }
 export async function setRequirementsInterview(input) {
   const value = assertRequirementsInterviewInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (value === null) delete settings.requirementsInterview; else settings.requirementsInterview = value;
   await persistSettings(settings);
   return { requirementsInterview: requirementsInterviewSetting() ?? null };
@@ -1587,7 +1589,7 @@ export function assertAskEngineInput(input) {
 }
 export async function setAskEngineSetting(input) {
   const value = assertAskEngineInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (value === null) delete settings.askEngine; else settings.askEngine = value;
   await persistSettings(settings);
   return { askEngine: askEngineSetting() ?? null };
@@ -1609,7 +1611,7 @@ export function nextAskModels(current, patch) {
 }
 export async function setAskModels(input) {
   const patch = assertAskModelsInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const v = nextAskModels(settings.askModels, patch);
   if (v === undefined) delete settings.askModels; else settings.askModels = v;
   await persistSettings(settings);
@@ -1652,7 +1654,7 @@ export function assertRunEngineInput(input) {
 export function nextRunEngine(input) { const v = assertRunEngineInput(input); return v === null ? undefined : v; }
 export async function setRunEngineSetting(input) {
   const value = nextRunEngine(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (value === undefined) delete settings.runEngine; else settings.runEngine = value;
   await persistSettings(settings);
   return { runEngine: runEngineSetting() ?? null };
@@ -1673,7 +1675,7 @@ export function assertExecEnvInput(input) {
 }
 export async function setExecEnvSetting(input) {
   const value = assertExecEnvInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (value === null) delete settings.execEnv; else settings.execEnv = value;
   await persistSettings(settings);
   return { execEnv: execEnvSetting() ?? null };
@@ -1719,7 +1721,7 @@ export function assertE2bIntInput(key, input) {
 }
 export async function setE2bIntSetting(key, input) {
   const value = assertE2bIntInput(key, input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (value === null) delete settings[key]; else settings[key] = value;
   await persistSettings(settings);
   return { [key]: e2bIntSettingRaw(key) };
@@ -1749,7 +1751,7 @@ export function assertDockerSandboxInput(input) {
 }
 export async function setDockerSandboxSetting(input) {
   const value = assertDockerSandboxInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (value === null) delete settings.dockerSandbox; else settings.dockerSandbox = value;
   await persistSettings(settings);
   return { dockerSandbox: dockerSandboxSettingRaw() };
@@ -1901,7 +1903,7 @@ export function assertTitleModelInput(input) {
 
 export async function setTitleModel(input) {
   assertTitleModelInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (isClearInput(input)) delete settings.titleModel;
   else settings.titleModel = input.trim();
   await persistSettings(settings);
@@ -1924,7 +1926,7 @@ export function assertHideBuiltinModelsInput(input) {
 
 export async function setHideBuiltinModels(input) {
   assertHideBuiltinModelsInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === DEFAULT_HIDE_BUILTIN_MODELS) delete settings.hideBuiltinModels;
   else settings.hideBuiltinModels = input;
   // The developer has now made their own choice, even when it is the default: a team-policy
@@ -1969,7 +1971,7 @@ export function assertHideBuiltinEnginesInput(input) {
 /** Merges per harness: `true` stores, `false` deletes; an invalid stored value is replaced. */
 export async function setHideBuiltinEngines(input) {
   assertHideBuiltinEnginesInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const on = new Set(Object.keys(storedHideEngines(settings.hideBuiltinEngines) || {}));
   for (const [engine, hide] of Object.entries(input)) { if (hide) on.add(engine); else on.delete(engine); }
   if (on.size) settings.hideBuiltinEngines = hideEnginesMap(on); else delete settings.hideBuiltinEngines;
@@ -2003,7 +2005,7 @@ export function assertThemeInput(input) {
 
 export async function setTheme(input) {
   assertThemeInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (isClearInput(input) || input === DEFAULT_THEME) delete settings.theme;
   else settings.theme = input;
   await persistSettings(settings);
@@ -2051,7 +2053,7 @@ export function assertScreensaverInput(input) {
 
 export async function setScreensaver(input) {
   assertScreensaverInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (isClearInput(input)) delete settings.screensaver;
   else {
     const next = { ...screensaverSettings(settings), ...input };
@@ -2136,7 +2138,7 @@ export function assertSecondOpinionModelInput(input, models = null) {
 
 export async function setSecondOpinionModel(input, { models = null } = {}) {
   const pair = assertSecondOpinionModelInput(input, models);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (pair === null) delete settings.secondOpinionModel;
   else settings.secondOpinionModel = pair.effort ? pair : { model: pair.model };
   await persistSettings(settings);
@@ -2196,7 +2198,7 @@ export function keepAwakeEnabled(settings = readSettings()) {
 
 export async function setKeepAwake(input) {
   assertKeepAwakeInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === DEFAULT_KEEP_AWAKE) delete settings.keepAwake;
   else settings.keepAwake = input;
   await persistSettings(settings);
@@ -2205,13 +2207,10 @@ export async function setKeepAwake(input) {
 
 /** The graduated flag keepAwake becomes the keepAwake setting. Pure: {changed, settings}. */
 export function migrateLegacyKeepAwakeFlag(settings) {
-  const s = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
-  const flags = s.flags && typeof s.flags === 'object' && !Array.isArray(s.flags) ? s.flags : null;
-  if (!flags || !Object.prototype.hasOwnProperty.call(flags, 'keepAwake')) return { changed: false, settings: s };
-  const { keepAwake: was, ...restFlags } = flags;
+  const s = plainObject(settings) ?? {};
   const next = { ...s };
-  if (Object.keys(restFlags).length) next.flags = restFlags; else delete next.flags;
-  if (was === false && !isBool(next.keepAwake)) next.keepAwake = false;
+  if (!dropFlags(next, ['keepAwake'])) return { changed: false, settings: s };
+  if (s.flags.keepAwake === false && !isBool(next.keepAwake)) next.keepAwake = false;
   return { changed: true, settings: next };
 }
 
@@ -2237,23 +2236,23 @@ export function secretVaultSettingOn(settings = readSettings()) {
   return !(s.flags && s.flags.secretVault === false);
 }
 
-/** `flags` without secretVault, removing an emptied `flags`. Changes `settings` in place. */
-function dropSecretVaultFlag(settings) {
+/** `flags` without `keys`, removing an emptied `flags`. Changes `settings` in place; false when none of them is stored. */
+function dropFlags(settings, keys) {
   const flags = plainObject(settings.flags);
-  if (!flags || !Object.prototype.hasOwnProperty.call(flags, 'secretVault')) return false;
-  const { secretVault: _was, ...rest } = flags;
-  if (Object.keys(rest).length) settings.flags = rest; else delete settings.flags;
+  if (!flags || !keys.some((k) => Object.hasOwn(flags, k))) return false;
+  const rest = Object.entries(flags).filter(([k]) => !keys.includes(k));
+  if (rest.length) settings.flags = Object.fromEntries(rest); else delete settings.flags;
   return true;
 }
 
 /** @throws {Error} unless `input` is a boolean. */
 export async function setSecretVaultEnabled(input) {
   if (!isBool(input)) throw new Error('secretVault.enabled must be true or false');
-  const settings = readSettings();
+  const settings = settingsToChange();
   const { enabled: _enabled, ...rest } = plainObject(settings.secretVault) ?? {};
   const next = input ? rest : { ...rest, enabled: false };
   if (Object.keys(next).length) settings.secretVault = next; else delete settings.secretVault;
-  dropSecretVaultFlag(settings);   // an old false must not answer again after Turn on
+  dropFlags(settings, ['secretVault']);   // an old false must not answer again after Turn on
   await persistSettings(settings);
   return { secretVaultEnabled: secretVaultSettingOn() };
 }
@@ -2263,7 +2262,7 @@ export function migrateLegacySecretVaultFlag(settings) {
   const s = plainObject(settings) ?? {};
   const was = plainObject(s.flags)?.secretVault;
   const next = { ...s };
-  if (!dropSecretVaultFlag(next)) return { changed: false, settings: s };
+  if (!dropFlags(next, ['secretVault'])) return { changed: false, settings: s };
   const own = plainObject(next.secretVault) ?? {};
   if (was === false && !isBool(own.enabled)) next.secretVault = { ...own, enabled: false };
   return { changed: true, settings: next };
@@ -2288,7 +2287,7 @@ export function chatLinksInPanel(settings = readSettings()) {
 }
 export async function setChatLinksInPanel(input) {
   assertChatLinksInPanelInput(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (input === DEFAULT_CHAT_LINKS_IN_PANEL) delete settings.chatLinksInPanel;
   else settings.chatLinksInPanel = input;
   await persistSettings(settings);
@@ -2439,15 +2438,16 @@ export function listGlobalModels() {
   const raw = readSettings().models;
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    console.warn(`[worca] invalid models ${JSON.stringify(raw)}; treating as empty`);
+    // Never the value, here and below: an entry holds the keys of its endpoint.
+    console.warn(`[worca] invalid models in settings.json: ${raw === null ? 'null' : `a value of the type ${typeof raw}`}, not a list; treating as empty`);
     return [];
   }
   const out = [];
   const seen = new Set();
-  for (const entry of raw) {
+  for (const [i, entry] of raw.entries()) {
     const m = sanitizeGlobalModel(entry);
     if (!m) {
-      console.warn(`[worca] invalid models entry ${JSON.stringify(entry)}; ignored`);
+      console.warn(`[worca] invalid models entry ${i + 1} of ${raw.length} in settings.json: ${isObj(entry) ? 'its id is not a non-empty string' : 'it is not an object'}; ignored`);
       continue;
     }
     const key = m.id.toLowerCase();
@@ -2615,9 +2615,9 @@ export async function addGlobalModel({ id, label, efforts, env, cost, upstream, 
     const copiedEnv = new Set(copied?.env ?? []);
     ({ patch: sealed, recheck } = await sealPatch(sealed, (path) => modelLeaf(path, undefined, {
       env: (k) => copiedEnv.has(k), apiKey: !!copied?.apiKey,
-    }), { before: () => duplicate(rawModels(readSettings())) }));
+    }), { before: () => duplicate(rawModels(settingsToChange())) }));
   }
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   const models = rawModels(settings);
   duplicate(models);
@@ -2641,7 +2641,7 @@ export async function updateGlobalModel(id, input = {}, { dryRun = false } = {})
   if (dryRun) return applyGlobalModelUpdate(id, input, { dryRun });
   assertTestSettingsAccess();
   const vid = assertModelId(id);
-  const models = rawModels(readSettings());
+  const models = rawModels(settingsToChange());
   const stored = models[findModelIndex(models, vid)];
   const { patch, recheck } = await sealPatch({ env: input?.env, upstream: input?.upstream }, (path) => modelLeaf(path, stored), {
     before: () => applyGlobalModelUpdate(id, input, { dryRun: true }),   // a refused patch vaults nothing
@@ -2649,11 +2649,11 @@ export async function updateGlobalModel(id, input = {}, { dryRun = false } = {})
   return applyGlobalModelUpdate(id, { ...input, env: patch.env, upstream: patch.upstream }, { recheck });
 }
 
-/** updateGlobalModel's validation, merge and write: synchronous from its readSettings() to its persistSettings(). */
+/** updateGlobalModel's validation, merge and write: synchronous from its read to its persistSettings(). */
 async function applyGlobalModelUpdate(id, { label, efforts, env, cost, upstream, engine } = {}, { dryRun = false, recheck = NO_RECHECK } = {}) {
   assertTestSettingsAccess();
   const vid = assertModelId(id);
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   const models = rawModels(settings);
   const idx = findModelIndex(models, vid);
@@ -2710,7 +2710,7 @@ async function applyGlobalModelUpdate(id, { label, efforts, env, cost, upstream,
 export async function removeGlobalModel(id) {
   assertTestSettingsAccess();
   const vid = assertModelId(id);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const models = rawModels(settings);
   const idx = findModelIndex(models, vid);
   if (idx === -1) throw new Error(`unknown model id ${JSON.stringify(vid)}`);
@@ -2856,6 +2856,7 @@ export async function sealSecrets(items, { before } = {}) {
   if (!items.length) return { values, recheck: NO_RECHECK };
   const { secretVaultEnabled } = await import('./secrets/flag.mjs');
   if (!secretVaultEnabled()) return { values, recheck: NO_RECHECK };
+  settingsToChange();   // nothing is vaulted for a save that a damaged file refuses
   if (before) await before();
   const m = await import('./secrets/settings-vault.mjs');
   const r = await m.sealSettingsSecrets(items);
@@ -3136,12 +3137,12 @@ export async function updateProvider(name, patch = {}, { dryRun = false, expectC
   };
   let recheck = NO_RECHECK;
   if (!dryRun) {
-    const block = valueAt(readSettings(), ['providers', name]);
+    const block = valueAt(settingsToChange(), ['providers', name]);
     ({ patch, recheck } = await sealPatch(patch, ([k]) => ({
       field: PROVIDER_SECRET_KEYS[name].includes(k) ? settingsSecretField('providers', name, k) : null, current: valueAt(block, [k]),
-    }), { before: () => commitCheck(readSettings()) }));
+    }), { before: () => commitCheck(settingsToChange()) }));
   }
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   commitCheck(settings);
   if (dryRun) return { ...providerDefaults(name), ...sanitizeProvider(name, mergeProviderBlock(settings.providers, name, patch)) };
@@ -3232,12 +3233,12 @@ export async function updateSpeech(patch = {}) {
       if (why) throw new Error(`${kind}: ${why}`);
     }
   }
-  const stored = valueAt(readSettings(), ['providers', 'speech']);
+  const stored = valueAt(settingsToChange(), ['providers', 'speech']);
   let recheck;
   ({ patch, recheck } = await sealPatch(patch, ([kind, k]) => ({
     field: k === 'apiKey' ? settingsSecretField('providers', 'speech', kind, k) : null, current: valueAt(stored, [kind, k]),
   })));
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   const all = speechObj(settings.providers) ? settings.providers : {};
   const cur = speechObj(all.speech) ? { ...all.speech } : {};
@@ -3331,7 +3332,7 @@ export async function updateImages(patch = {}) {
   }
   let recheck;
   ({ patch, recheck } = await sealProviderBlock('images', patch));
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   const all = isObj(settings.providers) ? settings.providers : {};
   const stored = isObj(all.images) ? all.images : {};
@@ -3403,7 +3404,7 @@ export async function updateSound(patch = {}) {
   }
   let recheck;
   ({ patch, recheck } = await sealProviderBlock('sound', patch));
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   const all = isObj(settings.providers) ? settings.providers : {};
   const next = isObj(all.sound) ? { ...all.sound } : {};
@@ -3499,7 +3500,7 @@ export async function updateOpenRouter(patch = {}, { dryRun = false } = {}) {
   }
   let recheck = NO_RECHECK;
   if (!dryRun) ({ patch, recheck } = await sealProviderBlock('openrouter', patch));
-  const settings = readSettings();
+  const settings = settingsToChange();
   recheck(settings);
   const all = isObj(settings.providers) ? settings.providers : {};
   const next = isObj(all.openrouter) ? { ...all.openrouter } : {};
@@ -3562,7 +3563,7 @@ export function nextUiLevel(input) { assertUiLevelInput(input); return isClearIn
 /** Persist the mode. Every valid value is stored (there is no fixed default to elide); a clear deletes the key. */
 export async function setUiLevel(input) {
   const v = nextUiLevel(input);
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (v === undefined) delete settings.uiLevel;
   else settings.uiLevel = v;
   await persistSettings(settings);
@@ -3581,28 +3582,29 @@ function warnFlagOnce(path, value) {
   console.warn(`[worca] ignoring settings.json ${path} = ${JSON.stringify(value)} (want true or false)`);
 }
 
-/** The STORED flag map: boolean entries only. Unknown KEYS pass through (the resolver warns about them).
+/** The STORED flag map: boolean entries only (all of them for a change, so any can be cleared). Unknown KEYS pass through
+ *  (the resolver warns about them).
  *  Under node:test it reads {} unless the test sandboxes HOME and opts in (homeGuarded): a developer's
- *  own flags must never change what a test renders. */
-export function storedFlags() {
+ *  own flags must never change what a test renders. `toChange` as in settingsToChange(). */
+export function storedFlags({ toChange = false } = {}) {
   if (homeGuarded()) return {};
-  const v = readSettings().flags;
+  const v = (toChange ? settingsToChange() : readSettings()).flags;
   if (v === undefined) return {};
   if (!isObj(v)) { warnFlagOnce('flags', v); return {}; }
-  const out = {};
-  for (const [k, b] of Object.entries(v)) {
-    if (typeof b === 'boolean') out[k] = b; else warnFlagOnce(`flags.${k}`, b);
-  }
-  return out;
+  return Object.fromEntries(Object.entries(v).filter(([k, b]) => {
+    if (toChange || typeof b === 'boolean') return true;
+    if (!wasFlag(k)) warnFlagOnce(`flags.${k}`, b);
+    return false;
+  }));
 }
 
-/** Persist the whole stored flag map; the caller has already dropped defaults and unknown keys. Empty ⇒ the key goes. */
+/** Persist the whole stored flag map; the caller (flags.mjs) has already dropped what does not belong in it. Empty ⇒ the key goes. */
 export async function writeStoredFlags(map) {
   if (homeGuarded()) {
     throw new Error('feature-flag write under the node:test runner; sandbox HOME/USERPROFILE '
       + 'and set WORCA_TEST_ALLOW_HOME_FALLBACK=1 (tests must never touch the real ~/.worca-cc)');
   }
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (isObj(map) && Object.keys(map).length) settings.flags = { ...map };
   else delete settings.flags;
   await persistSettings(settings);
@@ -3632,14 +3634,14 @@ function storedGuidesSeen(raw) {
   return Object.fromEntries(Object.entries(raw).filter(([k, v]) => isGuideAreaId(k) && v === true));
 }
 
-export function onboardingPrefs() {
-  const o = readSettings().onboarding;
-  const obj = isObj(o) ? o : {};
+const onboardingIn = ({ onboarding }) => {
+  const obj = isObj(onboarding) ? onboarding : {};
   return {
     ...Object.fromEntries(ONBOARDING_FLAGS.map((k) => [k, obj[k] === true])),
     guidesSeen: storedGuidesSeen(obj.guidesSeen),
   };
-}
+};
+export function onboardingPrefs() { return onboardingIn(readSettings()); }
 
 /** @throws {Error} unless every present key is a known flag holding a boolean, or a valid guidesSeen / guidesReset. */
 export function assertOnboardingPrefsInput(patch) {
@@ -3668,8 +3670,8 @@ export function isSeenOnlyPatch(patch) {
 /** Merge `patch` over the stored prefs (validated whole first); a store with every flag false and no guide seen drops the key. */
 export async function setOnboardingPrefs(patch = {}) {
   assertOnboardingPrefsInput(patch);
-  const { onboarding: _previous, ...rest } = readSettings();
-  const current = onboardingPrefs();
+  const { onboarding, ...rest } = settingsToChange();
+  const current = onboardingIn({ onboarding });
   const reset = patch.guidesReset === true;
   const base = reset ? { ...current, workspaceGuideSeen: false, guidesSeen: {} } : current;
   const flags = { ...base };
@@ -3732,7 +3734,7 @@ export async function setScheduleDefaults(patch = {}) {
   assertScheduleDefaultsInput(patch);
   const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
   const clear = (v) => v === '' || v === null || v === undefined;
-  const settings = readSettings();
+  const settings = settingsToChange();
   const put = (key, v) => { if (clear(v)) delete settings[key]; else settings[key] = v; };
   if (has('graceMin')) put('scheduleGraceMin', patch.graceMin);
   if (has('ifMissed')) put('scheduleIfMissed', patch.ifMissed);
@@ -3759,7 +3761,7 @@ export function chatHomePinsFor(person) {
 export async function setChatHomePinsFor(person, list) {
   const { pins, errors } = normalizePins(list);
   if (errors.length) throw Object.assign(new Error(errors[0]), { code: 'BAD_HOME_PINS' });
-  const settings = readSettings();
+  const settings = settingsToChange();
   const map = pinsMap(settings);
   map[pinsPersonKey(person)] = pins;
   settings.chatHomePins = map;
@@ -3777,7 +3779,7 @@ export function userTagDimensions() {
 export async function setUserTagDimensions(list) {
   const { dims, errors } = normaliseDimensions(list ?? []);
   if (errors.length) throw Object.assign(new Error(errors[0]), { code: 'BAD_TAG_DIMENSIONS' });
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (dims.length) settings.tagDimensions = dims; else delete settings.tagDimensions;
   await persistSettings(settings);
   return userTagDimensions();
@@ -3792,7 +3794,7 @@ export function userEnforceTags() {
 /** true/false; false removes the key. Throws { code: 'BAD_ENFORCE_TAGS' } before any write. */
 export async function setUserEnforceTags(v) {
   if (typeof v !== 'boolean') throw Object.assign(new Error('enforceTags must be true or false'), { code: 'BAD_ENFORCE_TAGS' });
-  const settings = readSettings();
+  const settings = settingsToChange();
   if (v) settings.enforceTags = true; else delete settings.enforceTags;
   await persistSettings(settings);
   return userEnforceTags();
@@ -3838,7 +3840,7 @@ export function nextSyncSettings(current, patch) {
   return Object.keys(next).length ? next : undefined;
 }
 export async function setSyncDefaults(patch) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   const v = nextSyncSettings(settings.sync, patch);
   if (v === undefined) delete settings.sync; else settings.sync = v;
   await persistSettings(settings);
@@ -3885,7 +3887,7 @@ export function nextNetworkWait(current, patch) {
   return Object.keys(next).length ? next : undefined;
 }
 export async function setNetworkWait(patch) {
-  const settings = readSettings();
+  const settings = settingsToChange();
   const v = nextNetworkWait(settings.networkWait, patch);
   if (v === undefined) delete settings.networkWait; else settings.networkWait = v;
   await persistSettings(settings);
@@ -3939,7 +3941,7 @@ export function testWorkerCap() {
 
 export async function setRunLimits(patch) {
   assertRunLimitsInput(patch);
-  const settings = readSettings();
+  const settings = settingsToChange();
   const next = patch === null || patch === '' ? {} : { ...(isObj(settings.runLimits) ? settings.runLimits : {}) };
   if (isObj(patch)) for (const [k, v] of Object.entries(patch)) { if (v === null) delete next[k]; else next[k] = v; }
   if (Object.keys(next).length) settings.runLimits = next; else delete settings.runLimits;
@@ -3971,14 +3973,11 @@ export function networkProxyEnabled(settings = readSettings()) {
 
 /** D6: the Labs flag that became networkProxy.enabled. Pure: {changed, settings}. */
 export function migrateLegacyProxyFlag(settings) {
-  const s = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
-  const flags = s.flags && typeof s.flags === 'object' && !Array.isArray(s.flags) ? s.flags : null;
-  if (!flags || !Object.prototype.hasOwnProperty.call(flags, 'corporateProxy')) return { changed: false, settings: s };
-  const { corporateProxy: was, ...restFlags } = flags;
+  const s = plainObject(settings) ?? {};
   const next = { ...s };
-  if (Object.keys(restFlags).length) next.flags = restFlags; else delete next.flags;
+  if (!dropFlags(next, ['corporateProxy'])) return { changed: false, settings: s };
   const np = next.networkProxy && typeof next.networkProxy === 'object' ? next.networkProxy : {};
-  if (was === true && typeof np.enabled !== 'boolean') next.networkProxy = { ...np, enabled: true };
+  if (s.flags.corporateProxy === true && typeof np.enabled !== 'boolean') next.networkProxy = { ...np, enabled: true };
   return { changed: true, settings: next };
 }
 
@@ -4009,10 +4008,7 @@ export function watchSettingsFile(onChange, { intervalMs = 1000 } = {}) {
 /** readSettings() for watchers: null when the file is missing or is not a JSON object, so a tick
  *  mid-write, a broken hand edit or a deleted file never reads as "proxy off" (R-sec-5). */
 export function readSettingsStrict() {
-  try {
-    const d = JSON.parse(readFileSync(settingsFile(), 'utf8'));
-    return d && typeof d === 'object' && !Array.isArray(d) ? d : null;
-  } catch { return null; }
+  return readJsonFileSync(settingsFile(), null, { accept: 'record' });
 }
 
 /** "host:port" or "http://host:port" -> "http://host:port"; throws on userinfo or another scheme. */
@@ -4066,19 +4062,19 @@ export function mergeNetworkProxy(current, patch) {
 
 /** What setNetworkProxy(patch) would store, without writing (the chat card's validator). Throws like it. */
 export function previewNetworkProxy(patch) {
-  assertNetworkProxyInput(patch);
-  return mergeNetworkProxy(networkProxySettings(), patch);
+  return nextNetworkProxy(networkProxySettings(), patch) ?? {};
 }
 
-/** setNetworkProxy's merge, pure (previewNetworkProxy validates). undefined = delete. */
-export function nextNetworkProxy(patch) {
-  const next = previewNetworkProxy(patch);
+/** setNetworkProxy's checks and merge, pure. undefined = delete. */
+export function nextNetworkProxy(current, patch) {
+  assertNetworkProxyInput(patch);
+  const next = mergeNetworkProxy(isObj(current) ? current : {}, patch);
   return Object.keys(next).length ? next : undefined;
 }
 
 export async function setNetworkProxy(patch) {
-  const next = nextNetworkProxy(patch);
-  const settings = readSettings();
+  const settings = settingsToChange();
+  const next = nextNetworkProxy(settings.networkProxy, patch);
   if (next !== undefined) settings.networkProxy = next; else delete settings.networkProxy;
   await persistSettings(settings);
   return networkProxySettings();

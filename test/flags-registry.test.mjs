@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { checkRows } from './helpers/rows.mjs';
-import { FLAGS, FLAG_KEY_RE, FLAG_REVIEW_DAYS, flagByKey, registryProblems } from '../src/shared/flags/registry.mjs';
+import { FLAGS, FLAG_KEY_RE, FLAG_REVIEW_DAYS, REMOVED_FLAGS, UPGRADED_FLAGS, flagByKey, registryProblems } from '../src/shared/flags/registry.mjs';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const ok = { key: 'someFlag', title: 'T', description: 'D', stage: 'experimental', default: false,
@@ -23,9 +23,15 @@ test('the real registry has no problems today, is frozen and every docs page exi
     if (f.docs) assert.ok(existsSync(fileURLToPath(new URL(`../${f.docs}`, import.meta.url))), `${f.key}: ${f.docs} exists`);
   }
   assert.equal(flagByKey('nope'), null);
-  // Graduated: these features are always on (Keep awake is a setting now; Chat replies to runs keeps its Settings › Chat
-  // switch), so their flags are gone.
-  for (const key of ['shapeFirst', 'runPresets', 'runTags', 'keepAwake', 'chatWidgets', 'chatRunReplies', 'secretVault', 'gitAutomations']) assert.equal(flagByKey(key), null, key);
+});
+
+test('a key that was a flag once is listed once, and is none now', () => {
+  const gone = [...REMOVED_FLAGS, ...UPGRADED_FLAGS];
+  assert.equal(new Set(gone).size, gone.length);
+  for (const key of gone) {
+    assert.match(key, FLAG_KEY_RE);
+    assert.equal(flagByKey(key), null, `${key} is a flag again: take it out of the list`);
+  }
 });
 
 test('the real registry still has no problems on 2027-01-10: no review date runs out before then', () => {

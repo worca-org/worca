@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { runFolderHosting } from '../src/core/preflight-host.mjs';
+import { RESPELLED, respelledTmpDir } from './helpers/tmp.mjs';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worca-host-')));
 const home = path.join(tmp, '.worca-cc');
@@ -34,4 +35,14 @@ test('own clones and Claude worktrees are not run folders', () => {
   assert.equal(runFolderHosting(path.join(tmp, 'worca-cc'), home), null);
   assert.equal(runFolderHosting(path.join(tmp, 'worca-cc', '.claude', 'worktrees', 'x'), home), null);
   assert.equal(runFolderHosting(path.join(home, 'runs-old', 'x'), home), null);
+});
+
+test('a run folder is caught when the start folder or the Worca home is typed in another spelling', RESPELLED, () => {
+  const { disk, typed } = respelledTmpDir('worca-host-typed-');
+  const run = (top) => path.join(top, '.worca-cc', 'runs', 'b91270e6');
+  fs.mkdirSync(path.join(run(disk), 'repos', 'worca-cc'), { recursive: true });
+  for (const { how, path: top } of typed) {
+    assert.equal(runFolderHosting(path.join(run(disk), 'repos', 'worca-cc'), path.join(top, '.worca-cc')), run(disk), how);
+    assert.equal(runFolderHosting(path.join(run(top), 'repos', 'worca-cc'), path.join(disk, '.worca-cc')), run(disk), how);
+  }
 });

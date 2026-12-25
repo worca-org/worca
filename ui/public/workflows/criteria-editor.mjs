@@ -169,7 +169,7 @@ export function openLikedDialog({ doc, win, tries = [], onFile, onTry }) {
   for (const t of tries) { const o = el(doc, 'option', '', t.label); o.value = String(t.id); pick.append(o); }
   const wrap = el(doc, 'div', 'select-wrap');
   wrap.append(pick);
-  return testDialog({ doc, win, title: 'A result you liked', confirmLabel: 'Keep it',
+  return testDialog({ doc, win, kind: 'form', title: 'A result you liked', confirmLabel: 'Keep it',
     body: [field(doc, 'Upload a file', file, { id: file.id, hint: 'A text file, at most 2 MB.' }),
       ...(tries.length ? [field(doc, "Or use a try's result", wrap, { id: pick.id })] : [])],
     onConfirm: async () => {

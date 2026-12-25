@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fakeClock } from './helpers/design-clock.mjs';
-import { DID, build } from './helpers/design-stage-frames.mjs';
+import { DID } from './helpers/design-stage-frames.mjs';
 import { mountDesignView } from '../ui/public/design/view.mjs';
 
 const trackDom = useDomRelease(afterEach);

@@ -7,6 +7,9 @@ import { lastToast } from './helpers/feedback.mjs';
 import { checkRows as checkEachRow } from './helpers/rows.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
+import { endsAt } from './helpers/reader-clock.mjs';
+import { clockTime } from '../src/shared/format.mjs';
+import { stopAfter } from '../src/shared/text.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 
 // The Running detail screen's body: live pipeline graph, banners, question panel.
@@ -435,14 +438,14 @@ test('the gate and recovery bodies render on the detail page too (D6)', async ()
 });
 
 test('waiting for the network: a hello paints the row naming the host; a state frame with networkWait null clears it', async () => {
-  const until = new Date(Date.now() + 3_600_000).toISOString();
+  const until = new Date(Date.now() + 26 * 3_600_000).toISOString();   // another day: the end names it
   const nw = { node: 'implementer', host: 'api.anthropic.com', since: new Date().toISOString(), until };
   const { window, recv } = await openDetail({ run: { networkWait: nw } });
   const row = needRow(window);
   assert.equal(row.dataset.need, 'network', 'the row renders from the first hello (makeRun keeps networkWait)');
-  const hhmm = new Date(until).toTimeString().slice(0, 5);
+  const hhmm = clockTime(until, { now: Date.now() });
   assert.equal(row.querySelector('.rov-need-text').textContent,
-    `Waiting for the network. api.anthropic.com is unreachable; Worca retries the step by itself until ${hhmm}.`);
+    `Waiting for the network. api.anthropic.com is unreachable; Worca retries the step by itself until ${hhmm}${stopAfter(hhmm)}`);
   recv({ type: 'state', runId: ID, status: 'running', steps: [], networkWait: null });
   await settle(window);
   assert.notEqual(needRow(window).dataset.need, 'network', 'the network is back: no such row');
@@ -849,12 +852,15 @@ test('a run that finishes while its page is open keeps the page, goes terminal, 
       const { window } = ctx;
       click(window, tabOf(window, 'overview'));
       await settle(window);
-      frame(ctx, { type: 'done', runId: R1, status: 'stopped' });
+      const { now } = Date;
+      const finished = now();
+      Date.now = () => finished;
+      try { frame(ctx, { type: 'done', runId: R1, status: 'stopped' }); } finally { Date.now = now; }
       await settle(window, 6);
-      // The row's case 8 says it: the finish this tab saw as 24-hour HH:MM, and no step chip.
+      // The row's case 8 says it: the finish this tab saw, and no step chip.
       const row = secOf(window, 'overview').querySelector('.rov-lead > .rov-need');
       assert.equal(row.dataset.need, 'stopped');
-      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped\. Finished at \d\d:\d\d\.$/);
+      assert.equal(row.querySelector('.rov-need-text').textContent, endsAt('Stopped. Finished at', finished));
       assert.equal(secOf(window, 'overview').querySelector('.rd-ov-chip, .rd-ov-state'), null, 'no state banner, no chip');
     } },
   ]);
@@ -912,7 +918,7 @@ test('opening a finished run goes straight to its saved run (glance or tab); wit
       });
       go(ctx.window, `running/${R3}`);
       await settle(ctx.window, 6);
-      // onError (app.js) routes straight to finishRun(r, 'error').
+      // onError (runs/run-events.mjs) routes straight to finishRun(r, 'error').
       frame(ctx, { type: 'error', runId: R3 });
       await settle(ctx.window, 6);
       assert.equal(ctx.window.location.hash, `#running/${R3}`, 'no pipelineId: nothing to hand over to');
@@ -1109,6 +1115,7 @@ test('Details is a route: the run route opens Overview with the card; a Now row 
 });
 
 test('a finished run: its headline, the facts, what to check, Create pull request', async () => {
+  const { whenLabel } = await import('../ui/public/runs-list.mjs');
   const results = {
     summary: { filesNew: 1, filesChanged: 1, filesDeleted: 0, linesAdded: 12, linesRemoved: 3, blockingIssues: 1, nitpicks: 0 },
     newFiles: [{ path: 'src/limiter.js', status: 'A', added: 10, removed: 0 }],
@@ -1148,7 +1155,7 @@ test('a finished run: its headline, the facts, what to check, Create pull reques
   const filesLink = rd.querySelector('.rov-lead .rov-num[data-num="changes"] > dd > a.rov-num-link');
   assert.equal(filesLink.dataset.text, '2 files');
   assert.match(filesLink.getAttribute('href'), /\/details\/diff$/, 'F-22: the Changes numeral opens the diff');
-  assert.match(rd.querySelector('.rd-clock') ? rd.querySelector('.rd-clock').textContent : 'started 00:00', /^started (\d{2}:\d{2}|[A-Z][a-z]{2}(, \d{2}:\d{2}| \d+, \d{2}:\d{2}))/, 'F-9: the Runs list time style');
+  assert.equal(rd.querySelector('.rd-clock').textContent, `started ${whenLabel('2026-08-19T10:00:00Z')}`, 'F-9: the Runs list time style');
   const result = rd.querySelector('.rd-result');
   assert.equal(result.hidden, false);
   assert.equal(result.querySelector('.issues'), null, 'the things to check live in Overview only');
@@ -2386,7 +2393,7 @@ test('needle (e), live: a stopped run has one Archive, in ⋯; confirming archiv
   doc.querySelector('#confirm-ok').click();
   await settle(ctx.window, 6);
   assert.equal(ctx.calls.filter((c) => c.opts.method === 'DELETE' && new RegExp(`/api/runs/${P1}\\?`).test(c.url)).length, 1);
-  assert.equal(lastToast(doc).title, 'Run archived');
+  assert.deepEqual([lastToast(doc).title, lastToast(doc).tone], ['Run archived', 'ok']);
   assert.equal(ctx.window.location.hash, '#runs');
   assert.equal(doc.querySelector('#run-shell').classList.contains('detail-open'), false);
 });

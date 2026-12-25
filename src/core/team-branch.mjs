@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
+import { realOnDisk } from './fs-scope.mjs';
 import { worcaHome, listProjects } from './projects.mjs';
 import { projectKey, canonicalProjectRoot } from './store.mjs';
 import { listWorkspaces } from './workspaces.mjs';
@@ -15,10 +16,11 @@ import { parseRemoteUrl } from './git-info.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripHostCredentials } from './host-credentials.mjs';
 import { gitAvailable, gitMissingResult, GIT_MISSING } from './git-available.mjs';
 import { guardedGitEnv, guardedWorktreeAdd } from './git-guard.mjs';
-import { GIT_ENV_DROP } from './git-run.mjs';
+import { GIT_ENV_DROP, gaveNoAnswer } from './git-run.mjs';
+import { scrubGitText } from './git-text.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
 import { withLock } from './metrics/lock.mjs';
-import { firstLine } from '../shared/error-text.mjs';
+import { gitReasonLine } from '../shared/error-text.mjs';
 
 // ---- git ----------------------------------------------------------------------
 const NETWORK_GIT = new Set(['fetch', 'push', 'ls-remote', 'clone', 'pull']);
@@ -102,10 +104,22 @@ async function defaultGit(cwd, args, { timeoutMs = 60_000, env = null } = {}) {
 let _worktreeAddImpl = guardedWorktreeAdd;
 let _gitImpl = defaultGit;
 
+/** What git answered, its words masked before anyone keeps or shows them: git quotes the token of an
+ *  `https://<token>@host/…` origin when the host refuses it, and a remote's own lines can echo a login. */
+const masked = (r) => ({ ...r, stderr: scrubGitText(r.stderr, Infinity) });
+
 /** One git call on a team branch: worca's own credential for the network, none otherwise.
  *  @returns {Promise<{ok:boolean, code:number, stdout:string, stderr:string}>} */
-export function runTeamGit(cwd, args, opts) {
-  return gitAvailable() ? _gitImpl(cwd, args, opts) : Promise.resolve(gitMissingResult());
+export async function runTeamGit(cwd, args, opts) {
+  return gitAvailable() ? masked(await _gitImpl(cwd, args, opts)) : gitMissingResult();
+}
+
+/** A file of a fetched team branch (`spec` is `<ref>:<path>`), in the words of git-free/team-branch.mjs readBranchFile:
+ *  `text` null when the branch has none, `{ ok: false }` when git gave no answer, which must not read as "no file". */
+export async function showTeamFile(dir, spec) {
+  const r = await runTeamGit(dir, ['show', spec], { timeoutMs: 10_000 });
+  if (gaveNoAnswer(r, dir)) return { ok: false, stderr: r.stderr.trim() || 'git gave no answer' };
+  return { ok: true, text: r.ok ? r.stdout : null };
 }
 
 // ---- fetch ----------------------------------------------------------------------
@@ -149,7 +163,7 @@ async function addBranchWorktree(projectDir, dir, ref) {
     await forgetTeamWorktree(projectDir, dir);
     r = await add();
   }
-  return r.ok ? null : r.stderr;
+  return r.ok ? null : masked(r).stderr;   // a partial clone fetches files here, so origin can refuse here too
 }
 
 export async function removeWorktreeDir(dir, projectDir) {
@@ -158,8 +172,8 @@ export async function removeWorktreeDir(dir, projectDir) {
   if (projectDir) await forgetTeamWorktree(projectDir, dir);   // git refuses a broken checkout until its folder is gone
 }
 
-/** The first line for the person, the whole answer beside it. */
-const branchError = (code, stderr, fallback = '') => Object.assign(new Error(firstLine(stderr) || fallback), { code, stderr });
+/** The line that says why for the person, the whole answer beside it. */
+const branchError = (code, stderr, fallback = '') => Object.assign(new Error(gitReasonLine(stderr) || fallback), { code, stderr });
 
 /** A git worktree of the project's repository at `dir`, detached at origin/<branch> (the branch must exist on origin).
  *  A corrupted checkout is removed and made again: it holds nothing that is not on origin or in an outbox. */
@@ -203,7 +217,7 @@ export function pushHint(stderr, hint, { permission = false } = {}) {
 export const samePath = (a, b) => {
   if (!a || !b) return false;
   if (resolve(a) === resolve(b)) return true;
-  try { return canonicalProjectRoot(a) === canonicalProjectRoot(b); } catch { return false; }
+  try { return realOnDisk(canonicalProjectRoot(a)) === realOnDisk(canonicalProjectRoot(b)); } catch { return false; }
 };
 
 export const DISCOVERY_TTL_MS = 60 * 60_000;

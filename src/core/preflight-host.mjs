@@ -6,14 +6,8 @@
 // page answers 500 and every run fails preflight with `agent "implementer" is
 // not installed`. Refusing to start there covers every removal path at once.
 
-import fs from 'node:fs';
 import path from 'node:path';
-import { pathInside } from './fs-scope.mjs';
-
-/** The resolved real path of `p`, or `p` resolved when it does not exist yet. */
-function real(p) {
-  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
-}
+import { pathInside, realOnDisk } from './fs-scope.mjs';
 
 /**
  * The run folder that `codeRoot` sits in, or null. Run folders are
@@ -21,8 +15,8 @@ function real(p) {
  * `<project>/.worca-cc/worktrees/*` (legacy run worktrees).
  */
 export function runFolderHosting(codeRoot, worcaHome) {
-  const root = real(codeRoot);
-  const runs = real(path.join(worcaHome, 'runs'));
+  const root = realOnDisk(codeRoot);
+  const runs = realOnDisk(path.join(worcaHome, 'runs'));
   if (pathInside(runs, root)) return path.join(runs, path.relative(runs, root).split(path.sep)[0]);
   const legacy = `${path.sep}.worca-cc${path.sep}worktrees${path.sep}`;
   const at = root.indexOf(legacy);

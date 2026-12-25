@@ -11,7 +11,7 @@ import { appendAudit } from './runs/run-record.mjs';
 import { recordArtifact } from './runs/artifact-index.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
-import { inRealFolder } from './real-folder.mjs';
+import { inRealFolder, mayBeThere } from './real-folder.mjs';
 import { openCheckout } from './mount-folder.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { retainedWorkPatchName } from './results.mjs';
@@ -24,12 +24,15 @@ import {
 } from './run-manifest.mjs';
 import { writesProjectOf, nothingChangedOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { removeWorktree, snapshotWorktreePatch, deleteBranchIfAt } from './worktree.mjs';
-import { removingWorktreesIn } from './worktree-registry.mjs';
+import { branchTip, removingWorktreesIn } from './worktree-registry.mjs';
+import { leftByARun } from './runs/branch-keep.mjs';
 import { tryProfileOf } from './workflow-tests/try-profile.mjs';
 import { createRedactor } from './redact.mjs';
 import { readStagedChanges, buildRunCommitMessage } from './commit-message.mjs';
 import { errStreamAttr, ERR_STREAM } from './run-text.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
+import { unseenIn } from './git-available.mjs';
+import { forceStage } from './engines/project-files.mjs';
 
 /** The parenthetical of a workspace member's teardown audit line. Scan + kept wording is
  *  unchanged; an unchanged member's dropped branch says why. */
@@ -57,6 +60,47 @@ export async function teardownWorktree(host) {
   await host._persist();
 }
 
+/** The commit a member's branch is at now; '' or null when there is none, or git does not say. */
+const tipOf = (host, key, info, opts) => branchTip(resolve(host.memberByKey.get(key)?.projectDir || host.projectDir), info.branch, opts);
+const startOf = (rec) => rec.startHead || rec.baseSha;
+
+/** Note where the run leaves a member's branch, for Archive: a commit that is on it later is somebody else's
+ *  (runs/branch-keep.mjs). A branch that was there before and that the run never moved is not known as one it left, nor is any
+ *  where the record does not say at which commit the run began (one of an older Worca, or git gave no answer). */
+const noteLeftAt = (rec, at) => { if (at && startOf(rec) && at !== startOf(rec)) rec.tipSha = at; };
+
+/** The same for each member of a run that pauses: it has no teardown, and can be archived as it is. Only for a branch that the
+ *  run made (it has a `baseSha`): a person's commits may be on one that was there before. `pausedTip` is for the resume. The
+ *  pause waits for this, so git gets a few seconds: a branch that nothing is noted of only stays. */
+export async function noteBranchTips(host) {
+  await Promise.all([...host.branchInfos].map(async ([key, info]) => {
+    const rec = host._diffBaseRecord(key);
+    const at = rec && info.branch ? await tipOf(host, key, info, { timeout: 5000 }) : null;
+    if (!at) return;
+    rec.pausedTip = at;
+    if (rec.baseSha && !rec.movedOutside) noteLeftAt(rec, at);
+  }));
+}
+
+/** Before a parked run goes on or is stopped: whether its branches moved while it was not at work. What it leaves from now on
+ *  has those commits below it. `movedOutside` is 'yes' when the pause noted another commit and no run brought this one: nothing
+ *  the run leaves is known as its own any more. It is 'maybe' when a run did, or when the pause noted nothing, because the run
+ *  was cut short or an older Worca paused it: its end counts as always, but a pause does not. */
+export async function checkBranchTips(host, row) {
+  await Promise.all([...host.branchInfos].map(async ([key, info]) => {
+    const rec = host._diffBaseRecord(key);
+    if (!rec || !info.branch) return;
+    const { pausedTip } = rec;
+    delete rec.pausedTip;
+    const at = await tipOf(host, key, info);
+    if ((at && at === (pausedTip || rec.tipSha || startOf(rec))) || rec.movedOutside === 'yes') return;
+    rec.movedOutside = pausedTip && !leftByARun(row, { key }, info.branch, at) ? 'yes' : 'maybe';
+  }));
+}
+
+/** The record of the member `label`: the one its teardown was given, else the one recordCommitFailure made. */
+const recordOf = (host, label, given) => given ?? (host.isWorkspace && label != null ? host.state.branches[label] : host.state.branch);
+
 /**
  * End one member's checkout: the same steps for the three teardown loops. A failed commit is stored on the member's
  * record before anything is taken out of its checkout, so a crash in between still finds the work.
@@ -65,11 +109,12 @@ export async function teardownWorktree(host) {
  * @param {string|null} key the member; null (no member known) has no diff-base ref and no mounts to drop
  * @param {{worktreeDir:string, branch:string}} info
  * @param {object|null} branchRecord the persisted record: a single run's `state.branch`, a member's `state.branches[key]`
- * @param {{detached:boolean, label:string|null, readOnly?:boolean}} o `label` names the member in the log and audit
- *   lines; null: a single legacy run, whose lines name none
+ * @param {{detached:boolean, label:string|null, readOnly?:boolean, unopened?:string|null}} o `label` names the member in
+ *   the log and audit lines; null: a single legacy run, whose lines name none. `unopened`: why the rescue of edited mounts
+ *   could not open the checkout, or save what it found in it
  * @returns {Promise<{retained:boolean, kept:boolean, merged:boolean, dropped:boolean, commit:object}>}
  */
-export async function teardownMember(host, key, info, branchRecord, { detached, label, readOnly = false }) {
+export async function teardownMember(host, key, info, branchRecord, { detached, label, readOnly = false, unopened = null }) {
   const wt = info.worktreeDir;
   if (detached) await host._stripClaudeMdSections(key, wt);   // before the commit: that file is not excluded from it
   // Commit the agent's work onto the feature branch BEFORE removal. Without
@@ -79,19 +124,18 @@ export async function teardownMember(host, key, info, branchRecord, { detached, 
   // is what captures the partial work made up to that point.
   const ec = await host._engineConfigState(wt, { ignoreAbort: true });
   const commit = await host._commitWork(info, branchRecord,
-    { excludePathspecs: host._excludePathspecs(key), forcePaths: ec.forced, unstagePaths: ec.owned });
+    { excludePathspecs: host._excludePathspecs(key), forcePaths: ec.forced, unsure: ec.unsure, unstagePaths: ec.owned, unopened });
+  // Its folder may stand here again later, with what a program writes that an agent left running: no work of the run
+  // (withUncommittedWork). Not said where nobody looked: the checkout may come back, and a folder in it may open later.
+  if (branchRecord && commit.ok && !commit.unseen) branchRecord.workSettled = true;
   if (key) await host._dropMergeBaseRef(key);
-  const retained = await host._recordCommitFailure(commit, { key: label, info, branchRecord });
+  const retained = await host._recordCommitFailure(commit, { key: label, info, branchRecord, mounts: host.injectedPaths?.[key] });
   // Remove what worca-cc injected, so nothing can be committed dangling, ride the retained-work snapshot or
-  // outlive the run root. An engine config file worca did not write stays (_injectedFor).
-  if (key) await host._removeMounts(key, wt);
+  // outlive the run root. An engine config file worca did not write stays (_injectedFor), and all of it while nobody could
+  // look for what an agent changed in it: Apply to branch rescues that first, and leaves worca's files out (`mountsLeft`).
+  if (key && !unopened && await host._removeMounts(key, wt) && retained) delete recordOf(host, label, branchRecord).commitFailed.mountsLeft;
   const merged = await host._mergeBack(key, info, branchRecord, { retained });
-  if (branchRecord && !merged && !readOnly && info.branch) {
-    // Where the run leaves the branch, for Archive: a commit that is on it later is somebody else's (runs/branch-keep.mjs). A
-    // branch that was there before and that the run never moved is not known as one it left.
-    const tip = await host._git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}^{commit}`], { cwd: resolve(host.memberByKey.get(key)?.projectDir || host.projectDir), ignoreAbort: true });
-    if (tip.ok && tip.stdout.trim() !== branchRecord.startHead) branchRecord.tipSha = tip.stdout.trim();
-  }
+  if (!merged && !readOnly && branchRecord && info.branch) noteLeftAt(branchRecord, await tipOf(host, key, info));
   const end = { retained, kept: false, merged, dropped: false, commit };
   if (retained) {
     await host._snapshotRetained(info, label);
@@ -299,7 +343,7 @@ async function teardownDetached(host) {
     if (!info || !info.worktreeDir) continue;
     const wt = info.worktreeDir;
     // (1) rescue FIRST — read-only, so a later step failing cannot lose the edit.
-    await host._rescueMounts(key, wt);
+    const unopened = await host._rescueMounts(key, wt);
     // (2) to (5): _teardownMember.
     // Single-project rows persist state.branch; workspace rows persist the
     // per-member map inside workspace_meta. Updating state.branches for a
@@ -308,7 +352,7 @@ async function teardownDetached(host) {
       ? ((host.state.branches && host.state.branches[key]) || null)
       : host.state.branch;
     const { retained, kept, commit } = await host._teardownMember(key, info, branchRecord,
-      { detached: true, label: key, readOnly: host._isWorkspaceScan() });   // D5: a scan leaves no branch behind
+      { detached: true, label: key, readOnly: host._isWorkspaceScan(), unopened });   // D5: a scan leaves no branch behind
     if (kept) { keptForChecks = true; continue; }
     if (retained) {
       retainedMembers.push({
@@ -333,17 +377,20 @@ async function teardownDetached(host) {
     const work = join(host.runRoot, WORK_DIR_NAME);
     // P3-D19: rescue and remove only inside the run's own work/ — never through one an agent swapped for a link (the
     // harvest below refuses that one and keeps the root)
-    const own = await host._openCheckout(work);
-    if (own) {
+    let unopened = null; const unsaved = [];
+    const own = await host._openCheckout(work).catch((err) => { unopened = err.message; });
+    if (own) try {
       // rescue FIRST (read-only), as the git and folder arms do: an agent's edit to a mounted skill is never lost
       const rescued = await rescueModifiedMounts({
-        baseDir: own, entries: host.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: host.pipeline?.id,
+        baseDir: own, entries: host.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: host.pipeline?.id, unsaved,
       });
       for (const w of rescued) await host._recordRunWarning(w);
-      await removeInjectedPaths(own, host._injectedFor(NO_PROJECT_KEY, work)).finally(() => own.close());
-    }
-    const h = await harvestWork({ workDir: work, pipelineDir });
+      if (unsaved.length) unopened = `what an agent changed in ${unsaved.join(', ')} could not be saved`;
+      else await removeInjectedPaths(own, host._injectedFor(NO_PROJECT_KEY, work));
+    } finally { await own.close(); }
+    const h = unopened ? { ok: false, error: unopened } : await harvestWork({ workDir: work, pipelineDir });
     if (h.ok) {
+      if (own && host.state.branch) host.state.branch.workSettled = true;   // as in teardownMember
       for (const f of h.files) host._artifact(WORK_ARTIFACT_KIND, join(pipelineDir, ...f.split('/')));
       if (h.files.length) await appendAudit(pipelineDir, `Kept ${h.files.length} file${h.files.length === 1 ? '' : 's'} from work/ as artifacts.`);
       await updateRunManifest(host.runRoot, { workHarvested: { files: h.files.length, bytes: h.bytes, unindexed: h.unindexed, at } });
@@ -356,15 +403,16 @@ async function teardownDetached(host) {
   if (host.runRoot) {
     // (6) run-root mounts (the workspace skill mount) — `.claude/` is whitelisted
     // by the §8.11 known set, so only this rescue can catch edits inside it.
+    const unsaved = [];
     const rootRescued = await rescueModifiedMounts({
       baseDir: host.runRoot, entries: host.injectedPaths?.runRoot ?? [], pipelineDir,
-      scope: 'runRoot', pipelineId: host.pipeline?.id, links: false,
+      scope: 'runRoot', pipelineId: host.pipeline?.id, links: false, unsaved,
     });
     for (const w of rootRescued) await host._recordRunWarning(w);
     // A retained root keeps its checkouts for the person; the scratch folder is only the agents' throwaways.
     await removeRunScratch(host.runRoot);
     // (7) §8.11 stray scan — nothing outside the known set is silently lost.
-    const strays = await scanStrayEntries({ runRoot: host.runRoot, pipelineDir });
+    const strays = await scanStrayEntries({ runRoot: host.runRoot, pipelineDir, unsaved });
     for (const w of strays) await host._recordRunWarning(w);
     // Persist the retention decision before copying the manifest. The copy is
     // the durable explanation after a normal teardown removes the run root.
@@ -384,6 +432,8 @@ async function teardownDetached(host) {
         `Run root retained at ${host.runRoot} until ${retainedMembers.length} Folder project(s) are applied or discarded.`);
     } else if (keptForChecks) {
       host._log('worktree', 'info', `Run root kept at ${host.runRoot} until the test's checks have run.`);
+    } else if (unsaved.length) {
+      host._log('worktree', 'warn', `Run root kept at ${host.runRoot} until the next start of Worca: ${unsaved.join(', ')} could not be copied out of it.`);
     } else {
       const removal = await rmGuarded(host.runRoot, {
         worcaHome: worcaHome(), pipelineId: host.pipeline?.id,
@@ -437,15 +487,14 @@ export async function snapshotRetained(host, info, key = null) {
   const tryEnv = host._tryGitEnv();   // final review round 2: a try's snapshot runs the copy's programs only under the guard
   const snap = await snapshotWorktreePatch(info.worktreeDir, join(pipelineDir, name), tryEnv ? { gitEnv: tryEnv } : {});
   for (const lock of snap.clearedLocks || []) await host._recordRunWarning(staleGitLockNote(lock));
-  if (snap.ok && snap.file) {
+  const unsaved = snap.ok ? snap.leftOut : `git ${snap.step}: ${snap.message}`;
+  if (snap.file) {
     recordArtifact(host.pipeline.id, 'retained-work-patch', name);
     host._log('git', 'info', `Retained-work recovery patch saved: ${name}`);
-  } else if (snap.ok) {
-    host._log('git', 'info', 'Retained-work snapshot skipped: nothing uncommitted to save.');
-  } else {
-    host._log('git', 'warn',
-      `retained-work patch not saved (git ${snap.step}: ${snap.message}); the worktree is the only copy`,
-      snap.fromStderr ? ERR_STREAM : null);
+  } else if (!unsaved) host._log('git', 'info', 'Retained-work snapshot skipped: nothing uncommitted to save.');
+  if (unsaved) {
+    host._log('git', 'warn', `retained-work patch not ${snap.file ? 'whole' : 'saved'} (${unsaved}); the worktree is the only copy`,
+      snap.fromStderr || snap.leftOut ? ERR_STREAM : null);
   }
 }
 
@@ -454,7 +503,7 @@ export async function snapshotRetained(host, info, key = null) {
  * human-readable durable traces. Returns true when the caller must keep the
  * checkout containing the uncommitted work.
  */
-export async function recordCommitFailure(host, result, { key = null, info, branchRecord } = {}) {
+export async function recordCommitFailure(host, result, { key = null, info, branchRecord, mounts = null } = {}) {
   if (result?.ok !== false) return false;
   const message = result.message || `git ${result.step || 'commit'} failed`;
   const notWritten = result.code === RETAIN_REASONS.NOT_WRITTEN;   // 07-3 C18.8: nothing failed, the run kept its files
@@ -463,6 +512,7 @@ export async function recordCommitFailure(host, result, { key = null, info, bran
     step: result.step,
     message,
     at: new Date().toISOString(),
+    ...(mounts?.length ? { mountsLeft: mounts } : {}),
   };
   let target = branchRecord;
   if (!target) {
@@ -610,20 +660,25 @@ export function mirrorPrimaryBranchTeardown(host) {
  * @param {object} [branchRecord] the state branch object to stamp .commit onto
  *   (defaults to the scalar host.state.branch; a workspace member passes its own
  *   state.branches[projectKey] so per-member SHAs are recorded distinctly).
- * @param {{excludePathspecs?:string[]}} [opts] §8.8 exclusion set for this
+ * @param {{excludePathspecs?:string[], forcePaths?:string[], unsure?:object|null, unstagePaths?:string[], unopened?:string|null}} [opts]
+ *   `forcePaths`, `unsure`, `unstagePaths`: projectFileState (engines/project-files.mjs) of the checkout. `unopened`: why it
+ *   could not be opened a moment ago (edits in it are not rescued yet), which fails the commit, as `unsure` does.
+ *   `excludePathspecs`: the §8.8 exclusion set for this
  *   worktree. Since the native-rules revision every run passes one (the memory mount),
  *   so the argv is `git add -A -- . :(exclude).claude/rules/worca`, preceded by a
  *   `git rm -r --cached --ignore-unmatch -- .claude/rules/worca` that unstages anything an
  *   agent force-staged there (`git add -A` with an exclude never unstages); the DEFAULT empty
  *   array (a refused mount) still reproduces the bare `git add -A`. The detached
  *   `_teardownRunRoot` path commits through this same method, so it is covered too.
- * @returns {Promise<{ok:true,committed:boolean,sha:string|null}|
+ * @returns {Promise<{ok:true,committed:boolean,sha:string|null,unseen?:true}|
  *                   {ok:false,step:'status'|'add'|'commit',message:string,fromStderr:boolean}|
  *                   {ok:false,step:'not-written',code:'not_written',message:string,files:string[],fromStderr:false}>}
+ *   `unseen`: nobody looked into the checkout (it was not there, or was not the run's own folder), or into a folder of it
+ *   that git may not open.
  *   `fromStderr` records whether `message` embeds real stderr bytes (vs. the
  *   `exit N` fallback), so the caller's warn can tag its provenance truthfully.
  */
-export async function commitWork(host, info, branchRecord = host.state.branch, { excludePathspecs = [], forcePaths = [], unstagePaths = [] } = {}) {
+export async function commitWork(host, info, branchRecord = host.state.branch, { excludePathspecs = [], forcePaths = [], unsure = null, unstagePaths = [], unopened = null } = {}) {
   const cwd = info?.worktreeDir;
   if (!cwd) return { ok: true, committed: false, sha: null };
   if (host._isWorkspaceScan()) {
@@ -631,22 +686,28 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     return { ok: true, committed: false, sha: null };
   }
   // A link an agent put at the checkout's path leads to another repository, maybe another person's: nothing is committed there.
-  const own = await openCheckout(cwd);
-  await own?.close();
+  let own; let why = unopened;
+  if (!why) try { own = await openCheckout(cwd); await own?.close(); } catch (err) { why = err.message; }
+  if (why) {
+    // It is there, with work in it that a removal would delete: a commit that failed keeps it.
+    host._log('git', 'warn', `commit skipped: ${why}`);
+    return { ok: false, step: 'status', message: why, fromStderr: false };
+  }
   if (!own && existsSync(cwd)) {
     await host._recordRunWarning(`nothing was committed: the checkout at ${cwd} is not the run's own folder`);
-    return { ok: true, committed: false, sha: null };
+    return { ok: true, committed: false, sha: null, unseen: true };
   }
   // ignoreAbort on every call: teardown runs after stop/error has aborted the
   // signal, so binding it would no-op these commands and lose the partial work.
   const gitOpts = { cwd, ignoreAbort: true };
-  const status = await host._git(['status', '--porcelain'], gitOpts);
+  // `normal`: a repository can set that git says nothing of new files, and then nothing of a folder it could not open either.
+  const status = await host._git(['status', '--porcelain', '--untracked-files=normal'], gitOpts);
   if (!status.ok) {
-    if (!existsSync(cwd)) {
+    if (!mayBeThere(cwd)) {
       // The checkout is gone: there is no work to retain, and stamping
       // commitFailed would create an unclearable phantom retention (F15).
       host._log('git', 'warn', `commit skipped: worktree missing at ${cwd}`);
-      return { ok: true, committed: false, sha: null };
+      return { ok: true, committed: false, sha: null, unseen: true };
     }
     const message = status.stderr.trim() || `exit ${status.code}`;
     host._log('git', 'warn', `commit skipped: git status failed: ${message}`, errStreamAttr(status.stderr));
@@ -659,40 +720,46 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     if (changed === null) return { ok: false, step: 'status', message: 'git status failed', fromStderr: false };
     if (!changed.length) {
       host._log('git', 'info', 'Nothing to commit: this run\'s steps do not change the project.');
-      return { ok: true, committed: false, sha: null };
+      return { ok: true, committed: false, sha: null, ...unseenIn(status) };
     }
     return { ok: false, step: 'not-written', code: RETAIN_REASONS.NOT_WRITTEN, message: notWrittenText(changed), files: changed, fromStderr: false };
   }
-  if (!status.stdout.trim() && !forcePaths.length) {   // porcelain never lists an ignored deliverable (forcePaths)
+  if (!status.stdout.trim() && !forcePaths.length && !unsure) {   // porcelain never lists an ignored deliverable (forcePaths)
     host._log('git', 'info', 'No changes to commit (working tree clean).');
-    return { ok: true, committed: false, sha: null };
+    return { ok: true, committed: false, sha: null, ...unseenIn(status) };
   }
   // `git add -A -- . :(exclude)X` does not UNSTAGE what is already in the index: an agent that
   // ran `git add -f .claude/rules/worca` (the one way past the mount's `.gitignore` sentinel)
   // would otherwise put memory files on the kept branch, and on a resume the tracked guard would
   // then refuse the mount for the rest of the run. Drop the exclusion set from the index first —
   // a no-op (exit 0) when nothing under it is staged, thanks to --ignore-unmatch.
-  if (excludePathspecs.length) {
-    await host._gitIndexWrite(['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--',
-      ...excludePathspecs.map((s) => s.replace(/^:\(exclude\)/, ''))], gitOpts);
+  // `-f`: git refuses to drop one that was staged and then changed again. The file itself stays.
+  const unstage = (paths) => host._gitIndexWrite(['rm', '-r', '-f', '--cached', '-q', '--ignore-unmatch', '--', ...paths], gitOpts);
+  const notStaged = (r) => {
+    const message = r.stderr.trim() || `exit ${r.code}`;
+    host._log('git', 'warn', `commit skipped: git add failed: ${message}`, errStreamAttr(r.stderr));
+    return { ok: false, step: 'add', message, fromStderr: !!r.stderr.trim() };
+  };
+  // Not the paths a test try keeps out (`:(exclude,literal)`): they can be the project's own files, which stay as they are.
+  const mounted = excludePathspecs.filter((s) => s.startsWith(':(exclude)')).map((s) => s.slice(':(exclude)'.length));
+  if (mounted.length) {
+    const out = await unstage(mounted);
+    if (!out.ok) return notStaged(out);
   }
   const addEx = await host._addableExcludes(excludePathspecs, gitOpts);
   const add = addEx.length
     ? await host._gitIndexWrite(['add', '-A', '--', '.', ...addEx], gitOpts)
     : await host._gitIndexWrite(['add', '-A'], gitOpts);
-  if (!add.ok) {
-    const message = add.stderr.trim() || `exit ${add.code}`;
-    host._log('git', 'warn', `commit skipped: git add failed: ${message}`, errStreamAttr(add.stderr));
-    return { ok: false, step: 'add', message, fromStderr: !!add.stderr.trim() };
-  }
+  if (!add.ok) return notStaged(add);
   // An agent's own engine config file (.cursor, .gemini) that only worca's info/exclude line hides (_engineConfigState): force-staged.
-  if (forcePaths.length) {
-    const f = await host._gitIndexWrite(['add', '-f', '--', ...forcePaths], gitOpts);
-    if (!f.ok) host._log('git', 'warn', `git add -f ${forcePaths.join(' ')}: ${f.stderr.trim() || `exit ${f.code}`}`, errStreamAttr(f.stderr));
-  }
+  // Nothing else says that it is there: without git's answer it would go with the checkout.
+  const missed = unsure ?? await forceStage((args) => host._gitIndexWrite(args, gitOpts), forcePaths,
+    (r) => host._log('git', 'warn', `git add -f: ${r.stderr.trim()}`, errStreamAttr(r.stderr)));
+  if (missed) return notStaged(missed);
   // worca's own engine config files, whatever staged them (a user rule un-ignoring them, an agent's `git add -f`).
   if (unstagePaths.length) {
-    await host._gitIndexWrite(['rm', '--cached', '-q', '--ignore-unmatch', '--', ...unstagePaths], gitOpts);
+    const out = await unstage(unstagePaths);
+    if (!out.ok) return notStaged(out);
   }
   // §8.8 status recheck: with mounts present the porcelain gate above is never
   // clean, so a run whose agent changed nothing would attempt a commit that fails
@@ -701,7 +768,7 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     const staged = await host._git(['diff', '--cached', '--quiet'], gitOpts);
     if (staged.ok) {   // exit 0 => nothing staged
       host._log('git', 'info', 'No changes to commit (working tree clean).');
-      return { ok: true, committed: false, sha: null };
+      return { ok: true, committed: false, sha: null, ...unseenIn(status, add) };
     }
   }
   // The run's commit message (commit-message.mjs, #1143): no model call; a summary shared by every member,
@@ -768,5 +835,5 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
       `Committed agent work to \`${info.branch}\` at \`${sha.slice(0, 10)}\`.`,
     );
   }
-  return { ok: true, committed: true, sha };
+  return { ok: true, committed: true, sha, ...unseenIn(status, add) };
 }

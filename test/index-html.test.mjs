@@ -43,5 +43,10 @@ test('renderIndexHtml with flags', async () => {
         new RegExp(`<html lang="en" data-theme="light" data-level="expert" data-flags="${KEY}" data-git="on">`));
       assert.equal(renderIndexHtml(mini, 'dark', 'expert'), mini.replace(INDEX_THEME_ANCHOR, '<html lang="en" data-theme="dark" data-level="expert">'));
     } },
+    { name: 'modules: named in the tag of one async script at the end of <head>; none ⇒ the same page', run: () => {
+      const out = renderIndexHtml(mini, 'system', undefined, undefined, { modules: ['/a.mjs', '/src/shared/$&.mjs'] });
+      assert.equal(out, mini.replace('</head>', () => '<script src="/shell/fetch-ahead.js" data-modules="/a.mjs /src/shared/$&amp;.mjs" async></script></head>'));
+      assert.equal(renderIndexHtml(mini, 'system', undefined, undefined, { modules: [] }), mini);
+    } },
   ]);
 });

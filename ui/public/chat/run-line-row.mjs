@@ -436,7 +436,7 @@ export function buildRunLineCard(block, ctx, { controls = null, runStore = null,
 }
 
 /**
- * Register the run's line as the `progress` card (app.js, beside the run proposal card): `refreshPipeline(pid)` reads a
+ * Register the run's line as the `progress` card (chat-page.mjs, beside the run proposal card): `refreshPipeline(pid)` reads a
  * run again when its round or watch changed on the server (the run page's `round-changed` / `pr-watch-changed`).
  * @param {{controls?:object|null, runStore?:object|null}} [opts]
  * @returns {{build:Function, refreshPipeline:(pid:string) => void, size:() => number}}

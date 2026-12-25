@@ -12,7 +12,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { readPluginsLock, writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
+import { readPluginsLock, writePluginsLock, pluginCurrentDir, pluginDataDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig, writePluginState, readPluginState, createProfile, deleteProfile } from '../src/core/plugin-config.mjs';
 import { callSource, PluginOpError, setMockSourceResponses, _resetWithheldProxyNotice, scrubbedEnv, pluginChildSpawn,
   DEFAULT_OP_TIMEOUT_MS, opTimeoutMs, raisedTimeoutMs, sourceTimeoutMs } from '../src/core/plugin-shim.mjs';
@@ -62,6 +62,10 @@ const CONNECTOR = [
   "      ctx.log('info', 'answered');",
   '      return { answered: true };',
   '    },',
+  // Logs a lot, then dies with an uncaught error before any answer.
+  "    async talksThenDies(args) { console.error('checking the project list\\n'.repeat(100)); setTimeout(() => { throw new Error(args.why); }, 0); return new Promise(() => {}); },",
+  // Refuses its call as a command line tool does: the reason, then its usage.
+  "    async usage(args) { console.error((args.before || '') + 'error: missing --root\\n' + 'Usage: list --root DIR of the project\\n'.repeat(15) + '  --on-error <mode> stop or go on'); process.exit(2); },",
   // Answers but leaves a live handle (a ref'd 60 s timer): the child must
   // still end promptly once the frame is written.
   '    async lingers() { setTimeout(() => {}, 60000); return { lingered: true }; },',
@@ -407,6 +411,19 @@ test('stateDelta is applied host-side via writePluginState; logs route to the pa
   assert.deepEqual(logLines, ['info:cursor advanced'], 'ctx.log lines returned in the frame and routed');
 });
 
+test('a state file that cannot be read costs the connector its new state, never the caller the answer', async () => {
+  const file = join(pluginDataDir(NAME), 'state.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  const logLines = [];
+  try {
+    const result = await callSource({ plugin: NAME, sourceId: 'main', op: 'bumpState', logger: (level, msg) => logLines.push(`${level}:${msg}`) });
+    assert.equal(result.moved, true);
+    assert.equal(readFileSync(file, 'utf8'), good.slice(0, -4));
+    assert.match(logLines.at(-1), /^error:state not saved: .*state\.json is not valid JSON/);
+  } finally { writeFileSync(file, good); }
+});
+
 test('stdout is protocol-reserved: console.log junk => PluginOpError protocol', async () => {
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'main', op: 'noisy' }),
@@ -436,6 +453,20 @@ Assertion failed: simulated crash on exit ${'x'.repeat(500)}
   assert.match(warns[0], /Assertion failed: simulated crash on exit/, 'the LAST non-empty stderr line is quoted');
   assert.doesNotMatch(warns[0], /first line/, 'not the first line');
   assert.ok(warns[0].length < 400, `the stderr line is capped: ${warns[0].length} chars`);
+});
+
+test('a child that dies before it answers names its error, whatever it logged before, and no token in it', async () => {
+  await rejectsKind(
+    callSource({ plugin: NAME, sourceId: 'main', op: 'talksThenDies', args: { why: `the server refused ghp_${'A1b2C3d4E5'.repeat(3)}` } }),
+    'protocol', /child exited 1: Error: the server refused ghp_<redacted>$/,
+  );
+});
+
+test('a child that ends with its usage still names the reason that stands before it', async () => {
+  await rejectsKind(callSource({ plugin: NAME, sourceId: 'main', op: 'usage' }), 'protocol', /child exited 2: error: missing --root Usage: .*….*--on-error <mode> stop or go on$/);
+  // With text on both sides of it, the reason would be what is clipped.
+  await rejectsKind(callSource({ plugin: NAME, sourceId: 'main', op: 'usage', args: { before: 'checking the project list\n'.repeat(8) } }), 'protocol',
+    /child exited 2: error: missing --root \(checking .*….*--on-error <mode> stop or go on\)$/);
 });
 
 test('a token on the crash line of stderr never reaches the warning', async () => {

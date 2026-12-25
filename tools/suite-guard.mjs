@@ -3,7 +3,8 @@
 // code moves, with no change in behaviour. Today's offenders sit on test/suite-guard-offenders.json, two shrink-only
 // lists: "perTestBoot", and "sourceText" with the reason each reader stays. Beside them, "seams" is how many test seams
 // product code has; that number only shrinks too. A new test file may not cost more than BUDGET_S seconds, read from
-// test/timings.json (the per-file wall seconds CI's shards measure).
+// test/timings.json (the per-file wall seconds CI's shards measure). And no test file may await at its top level once a
+// test is registered: the tests below such an await can be lost without a word.
 // Pure functions first; all I/O sits in readRepo and the CLI entry. Run by test/suite-guard.test.mjs.
 //   node tools/suite-guard.mjs                     print each problem; exit 1 when there is one, 2 on a base or read error
 //   node tools/suite-guard.mjs --list              print the sorted JSON array of the files that boot per test today
@@ -205,6 +206,57 @@ function perTestBoots(path, ast, boots) {
     bootingTests += weight;
   });
   return { offends: eachHook || bootingTests >= 2, bootingTests };
+}
+
+// ── late awaits ──────────────────────────────────────────────────────────────
+// The runner ends a file's process as soon as the tests it knows of are done (forceExit in tools/test-run.mjs). While the
+// module waits at its top level, the tests below the await are not known yet: when those above end first, the rest never
+// run, and the file is green. So the file is followed as it is loaded: what is awaited, what registers a test, in order.
+
+const REGISTERS = new Set([...TEST_CALLEES, 'describe', 'suite']);
+const registersTest = (c) => (c.type === 'Identifier' && REGISTERS.has(c.name))
+  || (c.type === 'MemberExpression' && !c.computed && c.object.type === 'Identifier' && REGISTERS.has(c.object.name)
+    && (TEST_VARIANTS.has(c.property.name) || REGISTERS.has(c.property.name)));
+
+// Where the first top-level await below a test starts in the source; -1 when there is none.
+function lateAwait(ast) {
+  const fns = new Map(); // module-level function name -> the function
+  for (const s of ast.body) {
+    const d = s.declaration ?? s;
+    if (d.type === 'FunctionDeclaration' && d.id) fns.set(d.id.name, d);
+    for (const v of d.declarations ?? []) if (FUNCTIONS.has(v.init?.type)) fns.set(v.id.name, v.init);
+  }
+  let tests = 0;
+  let late = -1;
+  const running = new Set();
+  const wait = (node) => { if (tests && late < 0) late = node.start; };
+  // A function called while the file loads. One that registers no test does not hold the module up by itself: what
+  // waits for it is an await of the caller.
+  const enter = (fn) => {
+    if (running.has(fn)) return;
+    const [before, was] = [tests, late];
+    running.add(fn);
+    follow(fn.body);
+    running.delete(fn);
+    if (tests === before) late = was;
+  };
+  function follow(node) {
+    if (FUNCTIONS.has(node.type)) return; // runs when it is called
+    for (const key of Object.keys(node)) for (const n of [node[key]].flat()) if (typeof n?.type === 'string') follow(n);
+    if (node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) wait(node);
+    // The second round of a loop comes after the tests of the first.
+    if (LOOPS.has(node.type)) follow(node.body);
+    if (node.type !== 'CallExpression') return;
+    const c = node.callee;
+    if (registersTest(c)) tests += 1;
+    else if (FUNCTIONS.has(c.type)) enter(c);
+    else if (c.type === 'Identifier' && fns.has(c.name)) enter(fns.get(c.name));
+    else if (c.type === 'MemberExpression' && !c.computed && ARRAY_METHODS.has(c.property.name)) {
+      for (const fn of node.arguments.map((a) => (a.type === 'Identifier' ? fns.get(a.name) : a)).filter((a) => FUNCTIONS.has(a?.type))) { enter(fn); enter(fn); }
+    }
+  }
+  follow(ast);
+  return late;
 }
 
 // ── source text ──────────────────────────────────────────────────────────────
@@ -577,7 +629,8 @@ export function countSeams(source) {
 
 // ── the rules ────────────────────────────────────────────────────────────────
 
-// Both findings about one test file, from one parse: { error }, or { offends, bootingTests, reads }. reads names what the
+// The findings about one test file, from one parse: { error }, or { offends, bootingTests, reads }, and { lateAwait } with
+// the line of a top-level await below a test when there is one. reads names what the
 // file reads of product source as text, sorted: repo paths, `readStyleCss()` or `readServerSource()`, and the helpers it
 // imports that read by themselves. boots: what helperBoots gives; helpers: Map(test/helpers path -> source).
 export function classify(path, source, boots, helpers = new Map()) {
@@ -586,7 +639,9 @@ export function classify(path, source, boots, helpers = new Map()) {
   // Only a file that names app.js, or a helper that boots it, can boot it.
   const mayBoot = source.includes('app.js') || [...boots].some(([p, names]) => names.size && source.includes(posix.basename(p)));
   try {
-    return { ...(mayBoot ? perTestBoots(path, ast, boots) : { offends: false, bootingTests: 0 }), reads: readerFor(helpers)(path, source, ast) };
+    const late = lateAwait(ast);
+    return { ...(mayBoot ? perTestBoots(path, ast, boots) : { offends: false, bootingTests: 0 }), reads: readerFor(helpers)(path, source, ast),
+      ...(late < 0 ? {} : { lateAwait: acorn.getLineInfo(source, late).line }) };
   } catch (e) { throw new Error(`suite guard: ${path} could not be checked (${e.message})`, { cause: e }); }
 }
 
@@ -623,6 +678,9 @@ export function checkSuite({ files, helpers = new Map(), product = new Map(), bo
       if (!listed.has(file)) {
         problems.push(`${file} boots ui/public/app.js inside each test (${r.bootingTests} tests): boot it once in before(), see test/helpers/*-boot.mjs. ${LIST_FILE} only shrinks.`);
       }
+    }
+    if (r.lateAwait) {
+      problems.push(`${file} awaits at its top level below its first test (line ${r.lateAwait}): the runner may end the file before the tests below it are registered, and they are lost without a word. Move what is awaited above the first test.`);
     }
     if (r.reads.length) {
       reads.add(file);

@@ -5,7 +5,7 @@
 // one of them removes what this call made (the new folder, or the .git it made) and nothing else.
 
 import { execFile } from 'node:child_process';
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { getProjectsRoot } from './settings.mjs';
@@ -13,7 +13,7 @@ import {
   listProjects as realListProjects, addProject as realAddProject, markProjectGit as realMarkProjectGit, detectVcs, displayPath,
   getProjectByPath, normalizeProjectPath, worcaHome, enclosingRepoOf, worcaNestedRepoOf, worcaNestedRepoHint,
 } from './projects.mjs';
-import { isWithin } from './fs-scope.mjs';
+import { isWithin, realOnDisk } from './fs-scope.mjs';
 import { createKeyedQueue } from './keyed-queue.mjs';
 import { gitAvailable as realGitAvailable, GIT_MISSING } from './git-available.mjs';
 import { isNoProjectWorkDir } from './store.mjs';
@@ -106,18 +106,6 @@ function withDeps(deps = {}) {
   };
 }
 
-/**
- * The real path of `p` with the letter case on disk (realpathSync.native: on macOS and Windows the JS realpathSync keeps
- * the case as typed, so `/users/me` would not match `/Users/me`), or, for a path that does not exist yet, the real path
- * of its nearest existing ancestor joined with the rest.
- */
-function realOnDisk(p) {
-  const abs = resolve(p);
-  for (let a = abs; ; a = dirname(a)) {
-    try { const r = realpathSync.native(a); return a === abs ? r : join(r, abs.slice(a.length)); } catch { /* missing: up */ }
-    if (dirname(a) === a) return abs;
-  }
-}
 const removeQuietly = (p) => rm(p, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
 // One add per folder at a time in this process (the dialog's route and the chat card): a second add of the same folder
 // waits, then is refused as registered before any git init. Two git inits at once collide, and the losing call's

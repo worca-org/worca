@@ -2,7 +2,7 @@
 import { failedTitle } from '../action-errors.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
 import { icon } from '../icons.mjs';
-import { groupRow } from '../runs-list.mjs';
+import { groupRow, whenLabel } from '../runs-list.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts } from '../group-page.mjs';
 import { renderHeadButtons } from '../run-head.mjs';
 import { delegateQuestion } from '../question-delegate.mjs';
@@ -14,6 +14,7 @@ import { labelChip } from '../label-picker.mjs';
 import { createSingleFlight } from '../single-flight.mjs';
 import { cssEscape } from '../page-util.mjs';
 import { openQuestion } from '../../../src/shared/run-status.mjs';
+import { paintPrCta } from '../run-page/pr-button.mjs';
 
 // ── The group page: #group/ID[/tab] ──
 // Loading / gone / error keep the bar's Back, so a phone is never stranded. Returns the message line.
@@ -55,8 +56,8 @@ async function answerSequenceStop(row, verb, btn) {
 export function createGroupPane({ host: el, deps }) {
   const {
     state, currentView, pokeAskRuns, scheduleRunsPaint, repaintOpenRunGroupLine, updateNavCounts, backToRunsList,
-    withWorkspaces, readLastRun, forgetLastRun, histOf, runsGroupItems, focusGroupHead, hhmm, openGroupMoreMenu,
-    answerLabelOf, paintPrCta, openGroupPrMenu, postAnswer, chatLiveRun, chatReleaseQuestion, chatPaintQuestion,
+    withWorkspaces, readLastRun, forgetLastRun, histOf, runsGroupItems, focusGroupHead, openGroupMoreMenu,
+    answerLabelOf, openGroupPrMenu, postAnswer, chatLiveRun, chatReleaseQuestion, chatPaintQuestion,
     runBulkAction, groupShip, runAction, paintAwayAnswers, rememberRun, runsLayout, syncRunsPane, holdRunsAnim,
     releaseRunsList,
   } = deps;
@@ -151,9 +152,7 @@ export function createGroupPane({ host: el, deps }) {
     const facts = serverGroup && serverGroup.kind === 'sequence'
       ? { sourceBranch: serverGroup.sourceBranch || '', pr: serverGroup.pr || null }
       : { sourceBranch: (firstHist && (firstHist.sourceBranch || (firstHist.branch && firstHist.branch.source))) || '' };
-    const whenOf = (iso) => { const d = new Date(iso); if (!Number.isFinite(d.getTime())) return ''; return d.toDateString() === new Date().toDateString() ? hhmm(iso) : `${d.toLocaleDateString([], { weekday: 'short' })} ${hhmm(iso)}`; };
     paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, logs: levelAtLeast('expert'), labels, facts, now: Date.now() }, {
-      at: hhmm, when: whenOf,
       onAction: (aid, b) => groupAction(row, aid, b),
       onMore: (anchor) => openGroupMoreMenu(anchor, row),
       // One ship flow: Create PR / View PR ▾ / View PRs ▾ on the status line, for every group kind.
@@ -251,7 +250,7 @@ export function createGroupPane({ host: el, deps }) {
       ul.append(...got.map((t) => Object.assign(document.createElement('li'), { className: 'gpage-receipt', textContent: t })));
       ul.hidden = !got.length;
       sec.append(h3, ul, Object.assign(document.createElement('div'), { className: 'rd-night-asks' }));
-      if (list.length) paintAwayAnswers(sec, list, [], { clock: hhmm });
+      if (list.length) paintAwayAnswers(sec, list, [], { at: whenLabel });   // several runs, none with its date here
       sec.hidden = false;
       return sec;
     });

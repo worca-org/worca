@@ -1,29 +1,25 @@
-// One import statement per module: a second one hides what a file takes from it, and the next edit adds a third.
+// What a file imports, it uses, and it takes it in one import statement per module: a second one hides what a file takes, and the
+// next edit adds a third; a name nobody reads makes the file look tied to a module it does not need, and loads it for nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as acorn from 'acorn';
+import { scanFiles, scanImports } from './helpers/import-scan.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const VENDORED = /\.min\.js$|\/vendor\//;
-
-// The modules a source imports more often than it needs to, with the line of each statement too many. `import * as x`
-// cannot share a statement with named imports, so it is counted on its own. The source is parsed, not searched: code
-// that writes code holds imports in its strings.
-function duplicateImports(source) {
-  const seen = new Set();
-  const found = [];
-  for (const node of acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true, locations: true }).body) {
-    if (node.type !== 'ImportDeclaration') continue;
-    const wholeModule = node.specifiers.some((s) => s.type === 'ImportNamespaceSpecifier');
-    const key = `${wholeModule ? '* ' : ''}${node.source.value}`;
-    if (seen.has(key)) found.push(`${node.source.value} (line ${node.loc.start.line})`);
-    seen.add(key);
-  }
-  return found;
-}
+// Not our code, or files that are the data of a test.
+const LEFT_OUT = /\.min\.js$|\/(vendor|fixtures|node_modules)\/|^assets\/deck-kit\/build-standalone\.mjs$/;   // the last one is copied in by tools/vendor-opendeck.mjs
+const files = ['src', 'ui', 'tools', 'plugins', 'extension', 'scripts', 'e2e', 'assets', 'docs', 'docs-site', 'docker', '.claude/skills', 'test'].flatMap((dir) => readdirSync(join(ROOT, dir), { recursive: true })
+  .map((name) => `${dir}/${String(name).split('\\').join('/')}`).filter((rel) => /\.(js|mjs)$/.test(rel) && !LEFT_OUT.test(rel)));
+let scan;
+/** Every file is parsed once, for both checks. */
+const found = async (kind) => {
+  scan ||= scanFiles(files.map((rel) => join(ROOT, rel)));
+  return (await scan)[kind].map((text) => text.slice(ROOT.length).split('\\').join('/'));
+};
+const duplicateImports = (source) => scanImports(source).duplicate;
+const unusedImports = (source) => scanImports(source).unused;
 
 test('the scan counts statements of one module, a namespace import on its own, and no import inside a string', () => {
   assert.deepEqual(duplicateImports("import { a } from './x.mjs';\nimport { b } from './y.mjs';\nimport { c } from './x.mjs';\n"), ['./x.mjs (line 3)']);
@@ -33,17 +29,30 @@ test('the scan counts statements of one module, a namespace import on its own, a
   assert.deepEqual(duplicateImports("import { a } from './x.mjs';\nconst page = `\nimport { b } from './x.mjs';\n`;\n"), []);
 });
 
-test('no file under src, ui or tools imports one module in two statements', () => {
-  const found = [];
-  let files = 0;
-  for (const dir of ['src', 'ui', 'tools']) {
-    for (const name of readdirSync(join(ROOT, dir), { recursive: true }).sort()) {
-      const rel = `${dir}/${String(name).split('\\').join('/')}`;
-      if (!/\.(js|mjs)$/.test(rel) || VENDORED.test(rel)) continue;
-      files += 1;
-      for (const duplicate of duplicateImports(readFileSync(join(ROOT, rel), 'utf8'))) found.push(`${rel}: ${duplicate}`);
-    }
+test('the scan names an import nobody reads: default, namespace and renamed ones, and one that only shares its spelling', () => {
+  assert.deepEqual(unusedImports("import d, { a, b as c } from './x.mjs';\nimport * as x from './y.mjs';\n"),
+    ['d from ./x.mjs (line 1)', 'a from ./x.mjs (line 1)', 'c from ./x.mjs (line 1)', 'x from ./y.mjs (line 2)']);
+  const only = (code) => unusedImports(`import { a } from './x.mjs';\n${code}`).length;
+  assert.equal(only('// a\n/** @type {a} */ export const text = `a ${"a"}`;'), 1, 'a comment, a string');
+  assert.equal(only('export const list = [].a({ a: 1 }).a;'), 1, 'a property');
+  assert.equal(only('export const f = (a) => a; export function g() { const { a } = f; return a; }'), 1, 'a local variable');
+  assert.equal(only("export { a } from './x.mjs';"), 1, 'handed on straight from its module');
+});
+
+test('the scan takes every reference for a use, and leaves alone an import for its effect and a file with eval', () => {
+  for (const code of ['a();', 'a;', 'export { a };', 'export { a as b };', 'export default a;', 'typeof a;', '`${a}`;', 'const o = { a };', 'const o = { [a]: 1 };', 'class B extends a {}',
+    '(b = a) => b;', '(a) => a; a();', '() => { { a; } };', 'a`x`;', 'new a.B();', 'const { b = a } = {};', 'eval("a");']) {
+    assert.deepEqual(unusedImports(`import { a } from './x.mjs';\n${code}`), [], code);
   }
-  assert.ok(files > 1000, `the folders were walked (${files} files)`);
-  assert.deepEqual(found, [], 'put the names into the first import of that module');
+  assert.deepEqual(unusedImports("import './x.mjs';"), []);
+});
+
+test('no file under src, ui or tools imports one module in two statements', async () => {
+  assert.ok(files.length > 4000, `the folders were walked (${files.length} files)`);
+  assert.deepEqual((await found('duplicate')).filter((text) => /^(src|ui|tools)\//.test(text)), [], 'put the names into the first import of that module');
+});
+
+test('no file imports a name it does not use', async () => {
+  assert.deepEqual(await found('unused'), [], 'take the name out of the import, and the whole statement when no name is left; '
+    + "a name in a comment or a string is no use. If the module must load for what it does on its own, write `import './x.mjs';` with a comment that says what");
 });

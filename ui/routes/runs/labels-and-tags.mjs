@@ -13,6 +13,7 @@ import { projectKey } from '../../../src/core/store.mjs';
 import { allTagDimensions, dimensionsForTarget, prefillSources, teamTagPolicy } from '../../../src/core/tag-dimensions.mjs';
 import { countWorkspaces } from '../../../src/core/workspaces.mjs';
 import { autoFillTags } from '../../../src/shared/cost-tag-suggest.mjs';
+import { BULK_MAX } from '../../../src/shared/run-bulk.mjs';
 import { describeTagChange } from '../../../src/shared/run-tags.mjs';
 import { prefillTags } from '../../../src/shared/tag-dimensions.mjs';
 import { requireFlag } from '../../../src/core/flags.mjs';
@@ -55,7 +56,6 @@ app.put('/api/runs/:id/tags', (req, res) => {
   }
   res.json({ tags: out.tags, changed: out.changed });
 });
-const MAX_BULK_LABEL_RUNS = 500;
 
 app.get('/api/labels', labelsOn, (req, res) => res.json({ labels: labelVocabulary() }));
 
@@ -78,7 +78,7 @@ app.put('/api/runs/:id/labels', labelsOn, (req, res) => {
 app.post('/api/runs/bulk/labels', labelsOn, (req, res) => {
   const { pipelineIds, add = [], remove = [] } = req.body || {};
   if (!Array.isArray(pipelineIds) || !pipelineIds.length) return badRequest(res, 'pipelineIds must be a non-empty list');
-  if (pipelineIds.length > MAX_BULK_LABEL_RUNS) return badRequest(res, `at most ${MAX_BULK_LABEL_RUNS} runs at once`);
+  if (pipelineIds.length > BULK_MAX) return badRequest(res, `at most ${BULK_MAX} runs at once`);
   if (!Array.isArray(add) || !Array.isArray(remove) || !(add.length || remove.length)) return badRequest(res, 'add or remove a label');
   const found = [];
   const missing = [];

@@ -7,30 +7,17 @@ import {
   getThread as askGetThread, listMessages as askListMessages, findCard as askFindCard, updateCardBlock as askUpdateCardBlock,
   getAttachment as askGetAttachment, attachmentPath as askAttachmentPath, listRunLinks as askListRunLinks,
 } from '../../src/core/ask/store.mjs';
-import { scriptEventPrompt, scriptNoticeText } from '../../src/core/ask/script-approval.mjs';
 import { deepStrings } from '../../src/core/ask/mask-guard.mjs';
 import { redactAskText } from '../../src/core/ask/redact.mjs';
 import { terminalEventPrompt, terminalNoticeText } from '../../src/core/ask/commands.mjs';
-import { metricsEventPrompt, metricsNoticeText } from '../../src/core/ask/metrics-proposal.mjs';
-import { awayEventPrompt, awayNoticeText } from '../../src/core/ask/away-proposal.mjs';
-import { policyEventPrompt, policyNoticeText } from '../../src/core/ask/policy-proposal.mjs';
-import { scheduleEventPrompt, scheduleNoticeText } from '../../src/core/ask/schedule-spec.mjs';
-import { modelEventPrompt, modelNoticeText } from '../../src/core/ask/model-proposal.mjs';
-import { cloneEventPrompt, cloneNoticeText } from '../../src/core/ask/clone-proposal.mjs';
-import { projectEventPrompt, projectNoticeText } from '../../src/core/ask/project-proposal.mjs';
-import { workspaceEventPrompt, workspaceNoticeText } from '../../src/core/ask/workspace-proposal.mjs';
-import { actionsEventPrompt, actionsNoticeText } from '../../src/core/ask/actions-proposal.mjs';
-import { mcpEventPrompt, mcpNoticeText } from '../../src/core/ask/mcp-proposal.mjs';
-import { webEventPrompt, webNoticeText } from '../../src/core/ask/web-proposal.mjs';
 import { widgetCardFlipped } from '../../src/core/chat-widgets/holds.mjs';
 import { chatScopeOf, sameScope } from '../../src/core/ask/scope.mjs';
 import { runChangesCheck } from '../../src/core/run-changes.mjs';
 import { readRunTags } from '../../src/core/run-tags-store.mjs';
 import { readRunLabels } from '../../src/core/run-labels-store.mjs';
 import { createAutoStarter, cardRequirements } from '../../src/core/ask/auto-start.mjs';
-import { proxyEventPrompt, proxyNoticeText } from '../../src/core/ask/proxy-proposal.mjs';
-import { envEventPrompt, envNoticeText } from '../../src/core/ask/env-proposal.mjs';
 import { errorResponse } from '../routes/http.mjs';
+import { cardEventTexts } from './card-kinds.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
 export function createAskEvents(ctx) {
@@ -126,20 +113,6 @@ async function startTerminalEventTurn(threadId, block) {
   return startEventTurn(threadId, { text: terminalEventPrompt(said), notice: terminalNoticeText(said), seen: () => ctx.askCommands.seen(`${block.sessionId}:${block.seq}`) });
 }
 
-/** What the chat reads after a settings card is answered, by the card's type: [the event's prompt, the chat's line]. */
-const CARD_EVENT_TEXTS = Object.freeze({
-  metrics: [metricsEventPrompt, metricsNoticeText], policy: [policyEventPrompt, policyNoticeText], away: [awayEventPrompt, awayNoticeText],
-  schedule: [scheduleEventPrompt, scheduleNoticeText], model: [modelEventPrompt, modelNoticeText], web: [webEventPrompt, webNoticeText],
-  clone: [cloneEventPrompt, cloneNoticeText], project: [projectEventPrompt, projectNoticeText], workspace: [workspaceEventPrompt, workspaceNoticeText],
-  actions: [actionsEventPrompt, actionsNoticeText], mcp: [mcpEventPrompt, mcpNoticeText], proxy: [proxyEventPrompt, proxyNoticeText],
-  environment: [envEventPrompt, envNoticeText], 'script-approval': [scriptEventPrompt, scriptNoticeText],
-});
-/** The two texts of a card type. One without them throws: worded as another kind, the chat would tell the model of a
- *  change nobody made. The cards route asks before it flips a card, so a card never settles with nothing said. */
-function cardEventTexts(type) {
-  if (!Object.hasOwn(CARD_EVENT_TEXTS, String(type))) throw new Error(`a "${type}" card has no chat event`);
-  return CARD_EVENT_TEXTS[type];
-}
 /** A settings card was applied, failed or declined: the chat hears of it. */
 async function startCardEventTurn(threadId, block) {
   const [prompt, notice] = cardEventTexts(block.card?.type);
@@ -196,7 +169,7 @@ function followCloneCard(threadId, cardId, job, { everyMs = 500 } = {}) {
 }
 
 return {
-  factDeps, askChangesAction, flipCard, autoStarter, startEventTurn, startTerminalEventTurn, cardEventTexts, startCardEventTurn, startScopeEventTurn,
+  factDeps, askChangesAction, flipCard, autoStarter, startEventTurn, startTerminalEventTurn, startCardEventTurn, startScopeEventTurn,
   followCloneCard,
 };
 }

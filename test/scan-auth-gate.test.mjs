@@ -60,7 +60,7 @@ before(async () => {
   clearClaudeAuthCache();
   ({ seedPipeline } = await import('./helpers/db-seed.mjs'));
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

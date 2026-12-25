@@ -9,7 +9,9 @@ import { cardAlert, clearFieldErrors, fieldError, notify, withButton } from '../
 import { defragSchedulePick } from '../scheduled-runs/schedule-words.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
 import { coalesce, COMMENT_POKE_MS, reportStatus, viewApi } from '../page-util.mjs';
+import { pendingSaves } from '../pending-saves.mjs';
 import { failedTitle } from '../action-errors.mjs';
+import { gitReasonLine } from '../../../src/shared/error-text.mjs';
 
 function memoryApiBase(scopeKey) { return scopeKey === 'global' ? '/api/memory/global' : `/api/memory/${scopeKey}`; }
 // Instant feedback only: isValidMemoryName on the server is the authority (it also knows the Win32
@@ -40,8 +42,10 @@ export function createMemoryControllers({ host: el, deps }) {
   }
   const memoryHosts = new Set();   // live controllers' hosts, patched when History lands
 
+  const saves = pendingSaves();   // the page is built anew on every visit, and a save outlives it
   function createMemoryController({ host, msgEl, scopeKey, hostProject = null, navigate = true }) {
     const base = memoryApiBase(scopeKey);
+    const fileUrl = (name) => `${base}/files/${encodeURIComponent(name)}`;
     memoryHosts.add(host);
     // `editor.loaded` is the text the editor was LOADED from — the dirty baseline. It has to survive
     // a frame refresh (a draft is not a baseline), or the next frame reads the editor as clean and
@@ -57,8 +61,12 @@ export function createMemoryControllers({ host: el, deps }) {
     const route = (name) => { if (navigate) location.hash = memoryRoute(scopeKey, name); };
     const hostRef = () => (typeof hostProject === 'function' ? hostProject() : hostProject);
     let defragMenu = null;   // the open Defragment ▾ menu's handle
+    let visit = 0;           // counts what the person opens here; a reload of the same file is none
+    let opening = null;      // the file on its way to the page
+    const selectedName = () => opening ?? st.selected;
 
     function paint() {
+      opening = null;
       const active = document.activeElement;
       const hadFocus = !!active && host.contains(active);
       // Remember WHICH editor control had focus, with its caret/selection and scroll: a frame repaint
@@ -106,23 +114,35 @@ export function createMemoryControllers({ host: el, deps }) {
      *  frame does, without the conflict warning, and it keeps the message the caller already said. */
     async function load(name = '', { fromFrame = false, keepDraft = false } = {}) {
       const my = ++seq;
+      if (name !== st.selected) fromFrame = keepDraft = false;   // a reload while another file is on its way
+      if (!fromFrame && !keepDraft) { visit += 1; opening = name; }
       // A later keepDraft reload (a settings-changed repaint) can supersede a frame's: the conflict
       // that frame came to report must survive it.
       if (fromFrame) frameOwed = true;
       if (!fromFrame && !keepDraft && !st.flash) say('');
-      const dirty = isDirty();
+      if (name) await saves.settled(fileUrl(name));
+      if (my !== seq) return;
+      // The file already open: a read anew keeps what is typed in it, also while the read is out.
+      const kept = () => (fromFrame || keepDraft || (!!name && name === st.selected)) && isDirty();
       const r = await memoryApi('GET', base);
       if (my !== seq) return;
-      if (!r.ok) { say(r.data.error || `HTTP ${r.status}`, 'err-inline'); st.report = null; paint(); return; }
+      if (!r.ok) {
+        say(r.data.error || `HTTP ${r.status}`, 'err-inline');
+        opening = null;
+        if (!st.editor) { st.report = null; paint(); }   // an open editor stays, with what is typed in it
+        return;
+      }
       const report = r.data;
       const hist = await memoryApi('GET', `${base}/history`);
       if (my !== seq) return;
       const props = await memoryApi('GET', '/api/memory/proposals');
       if (my !== seq) return;
+      const f = name && !kept() ? await memoryApi('GET', fileUrl(name)) : null;
+      if (my !== seq) return;
       st.proposals = props.ok && Array.isArray(props.data.proposals) ? props.data.proposals.filter((p) => p.scope === scopeKey) : [];
       st.report = report;
       st.snapshots = hist.ok && Array.isArray(hist.data.snapshots) ? hist.data.snapshots : [];
-      if ((fromFrame || keepDraft) && dirty) {
+      if (kept() || (name && !f)) {
         // Someone else wrote this scope while the user was typing (or the user's own action reloads
         // it): refresh the card, the list and the history, keep every unsaved byte, and — for a frame —
         // say what the two exits do.
@@ -137,9 +157,7 @@ export function createMemoryControllers({ host: el, deps }) {
       }
       frameOwed = false;
       st.selected = ''; st.editor = null; st.isNew = false;
-      if (name) {
-        const f = await memoryApi('GET', `${base}/files/${encodeURIComponent(name)}`);
-        if (my !== seq) return;
+      if (f) {
         // `held`: a sandbox run wrote it (memory-store isHeldSource); Save approves it.
         if (f.ok) { st.selected = name; st.editor = { name, text: f.data.text, loaded: f.data.text, held: !!st.report.files?.find((x) => x.name === name)?.held }; }
         else say(f.data.error || `memory file "${name}" not found`, 'err-inline');
@@ -147,6 +165,14 @@ export function createMemoryControllers({ host: el, deps }) {
       paint();
       if (st.flash) { say(...st.flash); st.flash = null; }
     }
+
+    /** At a click: answers whether the person has opened another file, or left the page, since. Yes at once when another
+     *  file was on its way already. */
+    const movedSince = () => {
+      const leaving = opening !== null && (st.isNew || opening !== st.selected);
+      const at = `${visit} ${location.hash}`;
+      return () => leaving || `${visit} ${location.hash}` !== at;
+    };
 
     // Save shows busy → "Saved"; the name rule is a field error, a refusal a card alert above
     // the buttons (the editor keeps what was typed, so no repaint); success is a toast.
@@ -159,33 +185,44 @@ export function createMemoryControllers({ host: el, deps }) {
       const { name, text } = collectEditor(ed);
       st.editor = { ...st.editor, name, text, msg: '', msgErr: false };
       if (!memoryNameOk(name)) { fieldError(ed.querySelector('.mem-name'), `Name: ${MEMORY_NAME_HELP}.`); return; }
+      const moved = movedSince();
+      const done = [`Memory ${st.editor.held ? 'approved' : 'saved'}: ${name}.md`, 'ok'];
       const r = await withButton(ed.querySelector('.mem-save'), async () => {
-        const res = await memoryApi('PUT', `${base}/files/${encodeURIComponent(name)}`, { text });
+        const res = await saves.save(fileUrl(name), async () => {
+          const put = await memoryApi('PUT', fileUrl(name), { text });
+          if (put.ok && st.selected === name && st.editor) st.editor = { ...st.editor, loaded: text, held: false };   // saved, also when another file is on its way
+          return put;
+        });
         return res.ok ? res : { ok: false, status: res.status, error: res.data.error || `HTTP ${res.status}` };
       });
       if (r.skipped) return;
+      if (moved()) { say(...(r.ok ? done : [r.error, 'err'])); return; }   // the file open by now keeps its name, its text and its Delete
       if (!r.ok) { cardAlert(ed, { title: failedTitle(r.status), detail: r.error }); return; }
-      st.flash = [`Memory ${st.editor?.held ? 'approved' : 'saved'}: ${name}.md`, 'ok'];
+      st.flash = done;
       st.selected = name; st.isNew = false;
       st.editor = { ...st.editor, name, text, loaded: text, msg: '', msgErr: false, held: false };
       // Route only when the hash would actually change: an unchanged hash fires no hashchange, so the
       // repaint would never happen.
       if (navigate && location.hash.slice(1) !== memoryRoute(scopeKey, name)) route(name);
-      else await load(name);
+      else await load(name, { keepDraft: true });   // the same file: no other one was opened
     }
 
     async function remove() {
       const name = st.selected;
       if (!name) return;
+      const moved = movedSince();
       const ok = await confirmModal({
         title: 'Delete memory file',
         message: `Delete “${name}.md”? A snapshot stays in this scope's History. Restoring it puts the whole scope back as it is now, not only this file.`,
         confirmLabel: 'Delete', danger: true,
       });
       if (!ok) return;
-      const r = await memoryApi('DELETE', `${base}/files/${encodeURIComponent(name)}`);
+      await saves.settled(fileUrl(name));   // a Save still out would write the file again
+      const r = await saves.save(fileUrl(name), () => memoryApi('DELETE', fileUrl(name)));
       if (!r.ok) { say(r.data.error || `HTTP ${r.status}`, 'err'); return; }
-      st.flash = [`Deleted ${name}.md`, 'ok'];
+      const done = [`Deleted ${name}.md`, 'ok'];
+      if (moved()) { say(...done); return; }
+      st.flash = done;
       st.selected = ''; st.isNew = false; st.editor = null;
       if (navigate && location.hash.slice(1) !== memoryRoute(scopeKey)) route('');
       else await load('');
@@ -200,7 +237,7 @@ export function createMemoryControllers({ host: el, deps }) {
       });
       if (!ok) return;
       const r = await memoryApi('POST', `${base}/history/${encodeURIComponent(id)}/restore`);
-      if (!r.ok) { say(r.data.error || `HTTP ${r.status}`, 'err'); if (r.status === 409) await load(st.selected, { keepDraft: true }); return; }
+      if (!r.ok) { say(r.data.error || `HTTP ${r.status}`, 'err'); if (r.status === 409) await load(selectedName(), { keepDraft: true }); return; }
       st.flash = [`Restored the snapshot from ${when}`, 'ok'];
       await load('');
     }
@@ -215,7 +252,7 @@ export function createMemoryControllers({ host: el, deps }) {
       if (!r.ok) { say(r.error, 'err'); return; }
       const p = st.proposals.find((x) => x.id === id);
       st.flash = [`${action === 'approve' ? 'Approved' : 'Rejected'}${p ? ` ${p.name}.md` : ''}`, 'ok'];
-      await load(st.selected, { keepDraft: true });
+      await load(selectedName(), { keepDraft: true });
     }
 
     async function defragment(runId) {
@@ -223,9 +260,9 @@ export function createMemoryControllers({ host: el, deps }) {
       if (runId) { location.hash = `running/${runId}`; return; }
       const h = hostRef();
       const r = await memoryApi('POST', `${base}/defragment`, scopeKey === 'global' ? { projectKey: h ? h.key : '' } : undefined);
-      if (!r.ok) { say(r.data.error || `HTTP ${r.status}`, 'err'); if (r.status === 409) await load(st.selected, { keepDraft: true }); return; }
+      if (!r.ok) { say(r.data.error || `HTTP ${r.status}`, 'err'); if (r.status === 409) await load(selectedName(), { keepDraft: true }); return; }
       st.flash = ['Defragment run started.', 'ok'];
-      await load(st.selected, { keepDraft: true });
+      await load(selectedName(), { keepDraft: true });
     }
 
     /** Defragment ▾: one item, Schedule… (menu.mjs owns Escape, an outside press, the pick's focus and aria-expanded). */
@@ -256,8 +293,9 @@ export function createMemoryControllers({ host: el, deps }) {
       if (e.target.closest && e.target.closest('a[href]')) return;   // a run link navigates; it never opens the file
       const t = e.target;
       const hit = (cls) => (t.closest ? t.closest(`.${cls}`) : null);
-      if (hit('mem-new')) { st.selected = ''; st.isNew = true; st.editor = { name: '', text: '' }; paint(); return; }
+      if (hit('mem-new')) { visit += 1; seq += 1; st.selected = ''; st.isNew = true; st.editor = { name: '', text: '' }; paint(); return; }
       if (hit('mem-cancel')) {
+        visit += 1;
         st.selected = ''; st.isNew = false; st.editor = null; paint();
         if (navigate && location.hash.slice(1) !== memoryRoute(scopeKey)) route('');
         return;
@@ -286,7 +324,7 @@ export function createMemoryControllers({ host: el, deps }) {
     return {
       scopeKey,
       load,
-      selectedName: () => st.selected,
+      selectedName,
       loaded: () => !!st.report,
       dirty: isDirty,
       destroy() {
@@ -310,7 +348,6 @@ export function createMemoryControllers({ host: el, deps }) {
     let dialogBody = null;   // the body of the seeding / Compare dialog this controller opened last
     const say = (text, kind) => reportStatus(msgEl, 'form-msg', text, kind);
     const fail = (r) => (r.data && r.data.error) || `HTTP ${r.status}`;
-    const firstLine = (s) => String(s || '').trim().split('\n').find(Boolean) || '';
     // Destroyed, or no longer its page's (the page closed or another one opened): it opens no dialog and acts on no click.
     const gone = () => dead || (!!current && current() !== self);
     // #plugin-modal shows THIS dialog — not just any: once ours is closed, another feature may hold the modal.
@@ -374,7 +411,7 @@ export function createMemoryControllers({ host: el, deps }) {
       const r = await post('/sync');
       if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Sync failed', 'Team memory may not have been synced'), detail: fail(r) }); return; }
       const f = r.data.flush;
-      if (f && f.ok === false) notify({ tone: 'warn', title: 'The push failed', detail: `${firstLine(f.stderr) || f.code}${f.hint ? `. To fix: ${f.hint}` : ''}` });
+      if (f && f.ok === false) notify({ tone: 'warn', title: 'The push failed', detail: `${gitReasonLine(f.stderr) || f.code}${f.hint ? `. To fix: ${f.hint}` : ''}` });
       else say('Synced with the team.', 'ok');
     }
     async function dismiss() { const r = await post('/seed/dismiss'); if (!r.ok) say(fail(r), 'err'); }

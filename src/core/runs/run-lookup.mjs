@@ -54,15 +54,16 @@ export function readPipelineStateById(id) {
 
 /**
  * The DB-backed lookups `sweepRunRoots` (worktree.mjs) needs, in ONE place shared by
- * both callers — `ui/server.mjs`'s boot sweep and the `worca doctor` subcommand.
+ * both callers — the server's boot sweep and the `worca doctor` subcommand.
  *
  * The sweep helper itself is deliberately DB-FREE (worktree.mjs is a leaf that must
  * not depend on the DB layer; git-info.mjs documents the same layering rule), so
  * every pipelines-row read is injected from here:
  *   statusOf(id)       -> the row status, 'archived' for an archived run, or null when
  *                         the row is VERIFIABLY gone. THROWS when the lookup itself fails.
- *   membersOf(id)      -> [{ projectKey, projectDir, worktreeDir, checkout }] (`checkout`:
- *                         a person checked it out) from the SAME
+ *   membersOf(id)      -> [{ projectKey, projectDir, worktreeDir, checkout, settled }]
+ *                         (`checkout`: a person checked it out; `settled`: the run
+ *                         has committed its work in it) from the SAME
  *                         JSON columns pipeline-delete.mjs consumes today
  *                         (workspace: state.branches x state.projects; single: the
  *                         state.branch scalar x the store_meta path). Used only when
@@ -113,13 +114,13 @@ export function runRootSweepLookups() {
         const dirByKey = new Map((Array.isArray(state.projects) ? state.projects : [])
           .map((p) => [p.projectKey, p.projectDir]));
         return Object.entries(branches)
-          .map(([pk, br]) => ({ projectKey: pk, projectDir: dirByKey.get(pk) || null, worktreeDir: br?.worktreeDir || null, checkout: isPersons(br) }))
+          .map(([pk, br]) => ({ projectKey: pk, projectDir: dirByKey.get(pk) || null, worktreeDir: br?.worktreeDir || null, checkout: isPersons(br), settled: br?.workSettled === true }))
           .filter((m) => m.projectDir && m.worktreeDir);
       }
       const projectDir = state.projectDir || null;
       const worktreeDir = state.branch?.worktreeDir || null;
       if (!projectDir || !worktreeDir) return [];
-      return [{ projectKey: row.project_key || null, projectDir, worktreeDir, checkout: isPersons(state.branch) }];
+      return [{ projectKey: row.project_key || null, projectDir, worktreeDir, checkout: isPersons(state.branch), settled: state.branch.workSettled === true }];
     },
     pipelineDirOf: async (id) => {
       const row = rowById(id);
@@ -144,7 +145,7 @@ export function runRootSweepLookups() {
 
 /**
  * The DB-backed lookups `sweepLegacyWorktrees` / `sweepLegacyWorktreesAll`
- * (worktree.mjs) need, in ONE place shared by both callers — `ui/server.mjs`'s boot
+ * (worktree.mjs) need, in ONE place shared by both callers — the server's boot
  * maintenance and the `worca doctor` subcommand. The exact mirror of
  * `runRootSweepLookups` above, for the OTHER sweep (§6 Phase 7 / §8.12).
  *

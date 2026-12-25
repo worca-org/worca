@@ -13,7 +13,7 @@
 // function just unlinked, so leaving it would strand dead pointers.
 // List and count reads filter on `archived_at IS NULL`; by-id reads still resolve.
 
-import { rm, mkdir } from 'node:fs/promises';
+import { access, constants, rm, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, isAbsolute, resolve } from 'node:path';
 
@@ -27,20 +27,23 @@ import { findPipelineRowById, findRunDir, projectDirOfRow } from './runs/run-row
 import { claimForArchive, dropArchiveClaim } from './runs/run-ownership.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';
+import { branchWent, deletedBranches } from '../shared/run-bulk.mjs';
+import { unreadableFile } from '../shared/error-text.mjs';
 import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { worcaHome } from './projects.mjs';
-import { removeFolderTree } from './real-folder.mjs';
+import { realOnDisk } from './fs-scope.mjs';
+import { mayBeThere, removeFolderTree } from './real-folder.mjs';
 import { getDb, tx } from './db.mjs';
-import { injectedRecordsOf, openCheckout } from './mount-folder.mjs';
-import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks, deleteBranchIfAt } from './worktree.mjs';
-import { holderText, removingWorktreesIn } from './worktree-registry.mjs';
+import { gitPathOf, injectedRecordsOf, isFolderName, openCheckout } from './mount-folder.mjs';
+import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, headHas, indexTracks, deleteBranchIfAt } from './worktree.mjs';
+import { branchTip, holderText, removingWorktreesIn } from './worktree-registry.mjs';
 import { canon, keepSavedPatches, membersOfRow, patchDirFor, uncommittedCheckoutsOf, updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
 import { MEMORY_RULES_REL } from './memory-sync.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import {
-  rmGuarded, readRunManifest, updateRunManifest, rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, RETAIN_REASONS,
+  rmGuarded, readRunManifest, updateRunManifest, rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, RETAIN_REASONS, RUN_MANIFEST_FILE,
 } from './run-manifest.mjs';
-import { branchExists, anyPrHost, findPrForBranch } from './git-info.mjs';
+import { anyPrHost, findPrForBranch } from './git-info.mjs';
 import { retainedWorkPatchName } from './results.mjs';
 import { buildRunCommitMessage, readCommitSummary } from './commit-message.mjs';
 import { deleteCommentsForRun } from './diff-comments.mjs';
@@ -79,9 +82,9 @@ export async function refreshFinalPrs(row, state) {
 /** The run's own checkout folder once it is gone, so git forgets it and lets go of the branch. Null for one that a person may
  *  have work in: gone from there it may only have been moved, with commits of theirs on the branch. */
 const goneCheckoutOf = (br) => (br?.worktreeDir && !br.checkout && !br.commitFailed ? br.worktreeDir : null);
-/** Whether archive may delete the run's branch at all, by the run's own record: its name, or null. An archive that deleted it
- *  has said so (archiveBranch): whatever has that name since is not this run's. */
-const ownBranchOf = (br) => { const name = liveFeature(br); return name && !keepsSource(br, name) && !br.archiveBranch?.gone ? name : null; };
+/** Whether archive may delete the run's branch at all, by the run's own record: its name, or null. An archive that deleted it,
+ *  or was about to, has said so (archiveBranch): whatever has that name since may not be this run's. */
+const ownBranchOf = (br) => { const name = liveFeature(br); return name && !keepsSource(br, name) && !branchWent(br) ? name : null; };
 /** The copies that could not be seen when the run was archived, nor now, and whose list of changes the run's own folder
  *  holds: when one comes back, Apply and Discard of the restored run need that list. Delete keeps nothing. */
 const waitsForCopy = (row) => branchRecordsOf(row).filter(([, br]) => br?.unseenAtArchive && br.copyDir && br.changes?.state === 'pending' && outOfSight(row, br)).map(([, br]) => br.copyDir);
@@ -126,15 +129,16 @@ function artifactAbsPath(relPath, pipelineDir, storeRootDir) {
 async function retainedInManifest(row, manifest) {
   const out = [];
   const own = membersOfRow(row);
-  const repos = [worcaHome(), canon(worcaHome())].map((home) => join(home, 'runs', row.id, 'repos'));
+  // run.json can have a folder as it was typed, with its links resolved, or as it stands on the disk.
+  const forms = (p) => [resolve(p), canon(p), realOnDisk(p)];
+  const repos = forms(worcaHome()).map((home) => join(home, 'runs', row.id, 'repos'));
   for (const m of Array.isArray(manifest?.retain?.members) ? manifest.retain.members : []) {
     if (typeof m?.worktreeDir !== 'string' || !isAbsolute(m.worktreeDir)) continue;
     const dir = resolve(m.worktreeDir);
-    const at = (p) => p && (resolve(p) === dir || join(canon(dirname(p)), basename(p)) === dir);
-    if (!repos.includes(dirname(dir)) && !own.some((o) => at(o.br?.worktreeDir) || at(o.projectDir && join(o.projectDir, '.worca-cc', 'worktrees', row.id)))) continue;
-    const folder = await openCheckout(dir);
-    if (!folder) continue;
-    await folder.close();
+    const at = (p) => p && basename(p) === basename(dir) && forms(dirname(p)).includes(dirname(dir));
+    if (!(repos.includes(dirname(dir)) && isFolderName(basename(dir))) && !own.some((o) => at(o.br?.worktreeDir) || at(o.projectDir && join(o.projectDir, '.worca-cc', 'worktrees', row.id)))) continue;
+    // One that is there and cannot be opened is still retained: nobody can say that its work may go.
+    if (!(await openCheckout(dir).then(async (folder) => { await folder?.close(); return !!folder; }, () => true))) continue;
     out.push({ projectKey: m.projectKey ?? null, worktreeDir: dir });
   }
   return out;
@@ -147,7 +151,18 @@ export async function archiveKeepsWork(row) {
   if (retainedWorkFor(row) || checkoutRecordsFor(row)) return true;
   const runRoot = join(worcaHome(), 'runs', row.id);
   if (!existsSync(runRoot)) return false;
-  return (await retainedInManifest(row, await readRunManifest(runRoot))).length > 0;
+  return (await retainedInManifest(row, await readRunManifest(runRoot, { strict: true }))).length > 0;
+}
+
+/** Why a run with kept work is refused, and what to do first. Git's last answer about a member can say that it may not read a
+ *  file there: as long as that is so, Apply and Discard are refused too. */
+async function keptWorkText(cannot, members = []) {
+  for (const { message, worktreeDir } of members) {
+    const closed = unreadableFile(message, worktreeDir);
+    const still = closed && await access(join(worktreeDir, closed.file), constants.R_OK).then(() => false, (e) => e.code === 'EACCES' || e.code === 'EPERM');
+    if (still) return `${cannot} while retained uncommitted work exists, which cannot be applied or discarded yet: ${closed.text}`;
+  }
+  return `${cannot} while retained uncommitted work exists; recover it or discard the worktree first`;
 }
 
 /**
@@ -207,7 +222,8 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   // UI state is advisory. Enforce the no-data-loss rule here as well, because a
   // stale client or a direct API caller could otherwise force-remove the very
   // checkout that was retained after its commit failed.
-  if (retainedWorkFor(row)) throw err(`${cannot} while retained uncommitted work exists; recover it or discard the worktree first`, 'RETAINED_WORKTREE');
+  const kept = retainedWorkFor(row);
+  if (kept) throw err(await keptWorkText(cannot, kept.members), 'RETAINED_WORKTREE');
   if (checkoutRecordsFor(row)) throw err(`${cannot} while the run is checked out; discard the checkout first`, 'RETAINED_WORKTREE');
   // The run root is the one thing archive destroys that can still hold retained
   // checkouts (detached members live at runs/<id>/repos/<key>).
@@ -234,12 +250,12 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   // The DB stamp is teardown's LAST best-effort write; the run.json retain block
   // is written earlier. Trust either representation (the sweep already does).
   if (existsSync(runRoot)) {
-    const guardManifest = await readRunManifest(runRoot);
+    const guardManifest = await readRunManifest(runRoot, { strict: true });
     if ((await retainedInManifest(row, guardManifest)).length) {
       if (guardManifest.retain.reason === RETAIN_REASONS.CHECKOUT) {
         throw err(`${cannot} while the run is checked out; discard the checkout first`, 'RETAINED_WORKTREE');
       }
-      throw err(`${cannot} while retained uncommitted work exists; recover it or discard the worktree first`, 'RETAINED_WORKTREE');
+      throw err(await keptWorkText(cannot), 'RETAINED_WORKTREE');
     }
   }
 
@@ -271,7 +287,7 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   const tips = new Map();
   for (const t of row.archived_at ? [] : targets) {
     const name = ownBranchOf(t.br);
-    const tip = name && !t.br.archiveBranch ? await commitOf(t.projectDir, `refs/heads/${name}`) : null;
+    const tip = name && !t.br.archiveBranch ? await branchTip(t.projectDir, name) : null;
     if (tip) tips.set(t.key, tip);
   }
 
@@ -291,10 +307,10 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
     }
     for (const t of targets) if (tips.has(t.key)) t.br.archiveBranch = { tip: tips.get(t.key) };
     const waiting = forGood ? [] : waitsForCopy(findPipelineRowById(row.id));
-    return await reclaimArchived({ row, state, report, targets, runDir, runRoot, storeRootDir, pipelinesDir, waiting, by });
+    return await reclaimArchived({ row, state, report, targets, tips, runDir, runRoot, storeRootDir, pipelinesDir, waiting, by });
   } catch (e) {
     if (claim) {
-      updateBranchRecords(row.id, [...tips.keys()], (br) => { if (!br.archiveBranch?.gone) delete br.archiveBranch; });
+      updateBranchRecords(row.id, [...tips.keys()], (br) => { if (!branchWent(br)) delete br.archiveBranch; });
       dropArchiveClaim(row.id, claim);
     }
     throw e;
@@ -317,7 +333,7 @@ function reclaimTargets(row, state, projectDir) {
 
 /** What a run's archive takes off the disk, once the run is the archive's (claimForArchive). It can start over what an
  *  earlier one, cut short, left: a part that is gone already is no work. @returns {Promise<object>} `report` */
-async function reclaimArchived({ row, state, report, targets, runDir, runRoot, storeRootDir, pipelinesDir, waiting, by }) {
+async function reclaimArchived({ row, state, report, targets, tips, runDir, runRoot, storeRootDir, pipelinesDir, waiting, by }) {
   // Before anything goes: a patch of work that was discarded can be all that is left of it.
   const patches = await keepSavedPatches(row, runDir);
   if (patches) {
@@ -345,15 +361,20 @@ async function reclaimArchived({ row, state, report, targets, runDir, runRoot, s
   //    reconstructed state (branch / branches / projects from the row's JSON columns).
   const warn = (t, res) => { for (const stp of res.steps.filter((x) => !x.ok)) report.warnings.push(`${t.label}${stp.step}: ${stp.stderr || 'failed'}`); };
   const branches = [];
+  const before = report.warnings.length;
   await removingWorktreesIn(runRoot, targets.map((t) => t.projectDir), async () => {
     for (const t of targets) {
       const wt = t.br?.worktreeDir || null;
       const liveWt = wt && existsSync(wt) ? wt : null;                 // skip already-removed worktrees
       const feature = liveFeature(t.br);        // 07-3 C14: a dropped name may be a newer run's branch
-      const there = feature && (await branchExists(t.projectDir, feature));   // skip merged/deleted
-      const branch = there ? ownBranchOf(t.br) : null;
+      // Skip merged/deleted. The commit just noted says that it is there: whether it still is, is asked when it is deleted.
+      // null: git did not say, so it is not taken for gone, and nothing is said of it that only holds where it is there. A
+      // project whose folder is away has no branch to delete or to name.
+      const at = feature && existsSync(t.projectDir) ? tips.get(t.key) ?? await branchTip(t.projectDir, feature) : '';
+      const branch = at === '' ? null : ownBranchOf(t.br);
       if (branch) branches.push({ t, branch });
-      else if (there && t.br.archiveBranch?.gone) report.warnings.push(`${t.label}kept ${feature}: it was made again after an archive of this run had deleted it; delete it yourself when nothing needs it`);
+      else if (at && t.br.archiveBranch?.gone) report.warnings.push(`${t.label}kept ${feature}: it was made again after an archive of this run had deleted it; delete it yourself when nothing needs it`);
+      else if (at !== '' && t.br.archiveBranch?.deleting) report.warnings.push(`${t.label}left ${feature} alone: Worca had stopped while an archive was deleting it, and a person may have made it again since; if it is there, delete it yourself when nothing needs it`);
       if (liveWt || branch) warn(t, await removeWorktree({ projectDir: t.projectDir, worktreeDir: liveWt ?? goneCheckoutOf(t.br), force: true }));
       if (state?.target !== 'workspace') report.worktree = liveWt;
     }
@@ -378,15 +399,30 @@ async function reclaimArchived({ row, state, report, targets, runDir, runRoot, s
     const tip = t.br.archiveBranch?.tip;
     const keep = () => branchNeeded(row, t, branch);
     const byHand = 'delete it yourself when nothing needs it';
-    const why = await keep() || (tip ? await branchHoldsOthersWork(row, t, branch, tip) : `the archive stopped before it noted what the branch was at; ${byHand}`);
-    const res = why ? { reason: 'needed', why } : await deleteBranchIfAt({ projectDir: t.projectDir, branch, sha: tip, keep });
+    const why = await keep() || (tip ? await branchHoldsOthersWork(row, t, branch, tip) : `it is not known what the branch was at when the archive began; ${byHand}`);
+    // Something else may have deleted it since the archive began: then nothing was kept.
+    const now = why ? await branchTip(t.projectDir, branch) : null;
+    const mark = (is) => updateBranchRecords(row.id, [t.key], (br) => { br.archiveBranch = { tip, ...is }; });
+    // A commit that a person made can be on it: the record says which one the branch is at, so there is a way back. It says so
+    // right before the branch goes: Worca may stop right after, and nobody can tell then who deleted a branch that is not there.
+    const keepOrNote = async () => {
+      const needed = await keep();
+      if (needed) return needed;
+      mark({ deleting: true });
+      appendAuditById(row.id, `${t.label}Deleting the local branch \`${branch}\`, which is at \`${tip}\`.`, { actor: by });
+      return null;
+    };
+    const res = !why ? await deleteBranchIfAt({ projectDir: t.projectDir, branch, sha: tip, keep: keepOrNote }) : now === '' ? { reason: 'missing' }
+      : tip || now ? { reason: 'needed', why } : { reason: 'no-answer', stderr: `git gave no answer about ${branch}; if it is there, ${byHand}` };
     if (res.deleted) {
-      updateBranchRecords(row.id, [t.key], (br) => { br.archiveBranch = { ...br.archiveBranch, gone: true }; });
+      mark({ gone: true });
       if (state?.target !== 'workspace') report.branch = branch;
     } else if (res.reason === 'needed') report.warnings.push(`${t.label}kept ${branch}: ${res.why}`);
     else if (res.reason === 'moved' || res.reason === 'unknown-base') report.warnings.push(`${t.label}kept ${branch}: it has moved since the run was archived; ${byHand}`);
     else if (res.reason === 'checked-out') report.warnings.push(`${t.label}branch-delete: git keeps ${branch} for its checkout in ${holderText(res.holder)}`);
     else if (res.reason !== 'missing') report.warnings.push(`${t.label}branch-delete: ${res.stderr || 'failed'}`);
+    // Git refused at the last moment. Where it went all the same, or git does not say, the mark stays.
+    if (res.reason === 'update-ref' && await branchTip(t.projectDir, branch)) mark({});
   }
 
   // 3) The run folder itself (prompt.md, pipeline.md header, extras/, any
@@ -394,8 +430,8 @@ async function reclaimArchived({ row, state, report, targets, runDir, runRoot, s
   if (runDir && waiting.length) report.warnings.push(`kept the list of its changes: ${waiting.join(', ')} cannot be found now; if it comes back, restore the run to apply or discard them`);
   else if (runDir) {
     await removeFolderTree(join(worcaHome(), 'store'), runDir).catch((e) => {
-      if (e?.code !== 'ENOTDIR') throw e;
-      report.warnings.push(`run folder: ${e.message}; what is left of it stays`);   // an agent's link: never followed
+      if (e?.code !== 'ENOTDIR' && !e?.closed) throw e;
+      report.warnings.push(`run folder: ${e.message}; what is left of it stays`);   // an agent's link: never followed; or a folder it closed to Worca
     });
   }
 
@@ -445,6 +481,8 @@ async function reclaimArchived({ row, state, report, targets, runDir, runRoot, s
   const left = existsSync(runRoot);   // the warning above says why
   for (const dir of folderDiscarded) appendAuditById(row.id, `Discarded the run's changes (archived)${byActor(by)}; \`${dir}\` was not touched.${left ? ' Its copy could not all be deleted.' : ''}`, { actor: by });
   for (const dir of neverListed) appendAuditById(row.id, `${left ? 'Could not delete all of' : 'Deleted'} the run's copy with changes that were never listed (archived)${byActor(by)}; \`${dir}\` was not touched.`, { actor: by });
+  // Nobody sees the answer of an archive that the server finishes at its start, or of the clean-up's.
+  for (const w of report.warnings.slice(before)) appendAuditById(row.id, `Left in place by the archive: ${w}.`, { actor: by });
 
   return report;
 }
@@ -505,6 +543,16 @@ function retainedTargets(state, retained, projectDir = null) {
   }));
 }
 
+/** Saves with the run what an agent changed in the files Worca mounted at `scope`. The warnings; `unsaved` gets what could not
+ *  be looked at or copied for now. */
+function rescueScope({ row, state, targets, runDir, unsaved }, scope, entries) {
+  const runRoot = join(worcaHome(), 'runs', row.id);
+  return rescueModifiedMounts({
+    baseDir: scope === 'runRoot' ? runRoot : memberCheckoutDir(targets, scope, join(runRoot, 'repos')),
+    entries, pipelineDir: runDir, scope, pipelineId: row.id, links: (state?.branches?.[scope] ?? state?.branch)?.mountLinks, unsaved,
+  });
+}
+
 /**
  * The release half shared by Discard worktree and Apply to branch. It does four things in order:
  *   - rescues edited mounts and stray files out of the run root and copies its run.json (while it exists);
@@ -515,19 +563,17 @@ function retainedTargets(state, retained, projectDir = null) {
  */
 async function releaseRetainedTargets({ row, state, targets, runDir, report, stamp }) {
   const runRoot = join(worcaHome(), 'runs', row.id);
+  const unsaved = [];
   if (existsSync(runRoot) && runDir) {
-    const manifest = await readRunManifest(runRoot);
+    const manifest = await readRunManifest(runRoot, { strict: true }).catch((err) => {
+      unsaved.push(RUN_MANIFEST_FILE);
+      report.warnings.push(`what an agent changed in the files Worca mounted could not be looked for: ${err.message}`);
+      return null;
+    });
     for (const [scope, entries] of Object.entries(injectedRecordsOf(manifest))) {
-      const baseDir = scope === 'runRoot'
-        ? runRoot
-        : memberCheckoutDir(targets, scope, join(runRoot, 'repos'));
-      const warnings = await rescueModifiedMounts({
-        baseDir, entries, pipelineDir: runDir, scope, pipelineId: row.id,
-        links: (state?.branches?.[scope] ?? state?.branch)?.mountLinks,
-      });
-      report.warnings.push(...warnings);
+      report.warnings.push(...await rescueScope({ row, state, targets, runDir, unsaved }, scope, entries));
     }
-    report.warnings.push(...await scanStrayEntries({ runRoot, pipelineDir: runDir }));
+    report.warnings.push(...await scanStrayEntries({ runRoot, pipelineDir: runDir, unsaved }));
     await copyRunManifestTo(runRoot, runDir);
   }
 
@@ -592,13 +638,14 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
   // P5: a mixed workspace's pending Folder member lives in the same run root: keep it until that member is applied or discarded.
   // So does a checkout whose work nobody committed (the server stopped before the run could)
   const pending = !!folderApplyRetainFor(row) || (await uncommittedCheckoutsOf(findPipelineRowById(row.id))).length > 0;
-  if (existsSync(runRoot) && report.remaining === 0 && runDir && !pending) {
+  if (existsSync(runRoot) && report.remaining === 0 && runDir && !unsaved.length && !pending) {
     const removal = await removingWorktreesIn(runRoot, reclaimTargets(row, state).map((t) => t.projectDir),
       () => rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id }));
     if (removal.removed) report.runRoot = runRoot;
     else report.warnings.push(`run-root: ${removal.reason || 'removal refused'}`);
   } else if (existsSync(runRoot) && report.remaining === 0 && !pending) {
-    report.warnings.push('run-root kept: the pipeline directory to rescue it into is missing');
+    report.warnings.push(runDir ? `run-root kept until the next start of Worca: ${unsaved.join(', ')} could not be copied out of it`
+      : 'run-root kept: the pipeline directory to rescue it into is missing');
   }
 }
 
@@ -628,7 +675,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
     // manifest-only retention is still discardable instead of a permanent wedge
     // (archive refuses it; this is the only exit). existsSync keeps it
     // self-clearing, same contract as retainedWorkFor.
-    const manifest = await readRunManifest(runRoot);
+    const manifest = await readRunManifest(runRoot, { strict: true });
     const live = await retainedInManifest(row, manifest);
     if (live.length) retained = { reason: manifest.retain.reason || 'unknown', members: live };
   }
@@ -657,12 +704,8 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
     const name = retainedWorkPatchName(state.target === 'workspace' ? (target.projectKey || 'member') : null);
     const snap = await snapshotWorktreePatch(target.worktreeDir, join(patchDir, name));
     for (const lock of snap.clearedLocks || []) lockNotes.push(staleGitLockNote(lock));
-    if (!snap.ok) {
-      throw err(
-        `cannot save recovery patch for ${target.projectKey || target.worktreeDir}: git ${snap.step} failed: ${snap.message}`,
-        'SNAPSHOT_FAILED',
-      );
-    }
+    const unsaved = snap.ok ? snap.leftOut : `git ${snap.step} failed: ${snap.message}`;
+    if (unsaved) throw err(`cannot save recovery patch for ${target.projectKey || target.worktreeDir}: ${unsaved}`, 'SNAPSHOT_FAILED');
     if (snap.file) { // a clean tree yields no patch — nothing to record
       if (runDir) recordArtifact(row.id, 'retained-work-patch', name);
       patches.push(snap.file);
@@ -753,6 +796,23 @@ export async function applyRetainedWork({ projectDir = null, key = null, workspa
   return report;
 }
 
+/**
+ * Which of the files Worca put in the kept checkout `t` are still there. `mounts` are its records of them
+ * (`commitFailed.mountsLeft`: teardown could not take them out). They are not the run's work (a skill may be the person's
+ * own, never committed), so its commit leaves them out. What the branch has already stays. Throws when git cannot tell.
+ */
+async function mountsLeftIn(t, mounts) {
+  const left = [];
+  for (const e of mounts) {
+    const rel = e.kind === 'claudeMdSection' || e.kind === 'engineConfig' ? null : gitPathOf(t.worktreeDir, e.path);
+    if (!rel || !mayBeThere(join(t.worktreeDir, rel))) continue;
+    const has = await headHas(t.worktreeDir, rel);
+    if (has === null) throw new Error(`git cannot tell whether the branch has ${rel}`);
+    if (!has) left.push(rel);
+  }
+  return left;
+}
+
 async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
   const row = lookupRow(storeKey, id);          // re-read under the lock: a Discard may have won the race
   if (!row) return null;
@@ -779,21 +839,38 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
   const message = (changes) => buildRunCommitMessage({ title, runId: row.id, summary, changes });
   const at = new Date().toISOString();
   const outcome = new Map();                     // projectKey -> { sha, hooksBypassed, mergeBack }
+  const saved = [];                              // what the rescue of edited mounts said
   const released = [];
   for (const t of targets) {
     const br = records.get(t.projectKey) || {};
     // Teardown excludes the memory mount only when the run mounted it, and the mount is refused on a checkout
     // that tracks the path: there, `rm --cached` of the exclude would commit the deletion of the project's own files.
-    const exclude = (await indexTracks(t.worktreeDir, MEMORY_RULES_REL)) === false ? [MEMORY_RULES_REL] : [];
+    const exclude = new Set((await indexTracks(t.worktreeDir, MEMORY_RULES_REL)) === false ? [MEMORY_RULES_REL] : []);
+    // Only for a checkout that still has Worca's files in it: what else stands where one was is the project's.
+    const mounts = br.commitFailed?.mountsLeft;
+    if (mounts) {
+      try {
+        for (const rel of await mountsLeftIn(t, mounts)) exclude.add(rel);
+        // Before the commit: the checkout goes after it, and what cannot be saved for now would go with it.
+        const unsaved = [];
+        const edited = await rescueScope({ row, state, targets, runDir, unsaved }, t.projectKey, mounts);
+        saved.push(...edited);
+        if (!runDir && edited.length) throw new Error('what an agent changed in the files Worca put there cannot be saved: the folder of the run is not found');
+        if (unsaved.length) throw new Error(`what an agent changed in ${unsaved.join(', ')} could not be saved`);
+      } catch (e) {
+        report.failed.push({ projectKey: t.projectKey, branch: t.branch, step: 'status', message: e.message });
+        continue;
+      }
+    }
     // A sandbox run's retained work came from an untrusted machine: commit it with no repo hook, as teardown does.
     const remote = !!execEnvOfRow(row) && execEnvOfRow(row) !== 'local';
-    const c = await commitStagedWork(t.worktreeDir, { message, exclude, bypassHooks: modeOf(br) === 'detached', hooksOff: remote, branch: t.branch });
+    const c = await commitStagedWork(t.worktreeDir, { message, exclude: [...exclude], bypassHooks: modeOf(br) === 'detached', hooksOff: remote, branch: t.branch });
     if (!c.ok) {
       report.failed.push({ projectKey: t.projectKey, branch: t.branch, step: c.step, message: c.message });
       continue;
     }
     const mergeBack = br.sameAsSource === true ? await finishMergeBack({ row, projectDir: t.projectDir, br, branch: t.branch }) : null;
-    outcome.set(t.projectKey, { sha: c.sha, hooksBypassed: c.hooksBypassed, mergeBack });
+    outcome.set(t.projectKey, { sha: c.sha, hooksBypassed: c.hooksBypassed, unseen: c.unseen, mergeBack });
     report.applied.push({ projectKey: t.projectKey, branch: t.branch, sha: c.sha, committed: c.committed,
       hooksBypassed: c.hooksBypassed, ...(mergeBack ? { mergeBack: { ...mergeBack, source: br.source || null } } : {}) });
     released.push({ ...t, dropBranch: mergeBack?.merged === true ? t.branch : null });
@@ -803,6 +880,7 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
   updateBranchRecords(row.id, [...outcome.keys()], (br, k) => {
     const o = outcome.get(k);
     delete br.commitFailed;
+    if (!o.unseen) br.workSettled = true;   // as in teardownMember
     if (o.sha) br.commit = o.sha;
     if (o.mergeBack) br.mergeBack = o.mergeBack;
     br.retainedApplied = { at, ...(o.sha ? { sha: o.sha } : {}), ...(o.hooksBypassed ? { hooksBypassed: true } : {}) };
@@ -817,6 +895,7 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
     await releaseRetainedTargets({ row, state, targets: released, runDir, report,
       stamp: (br, k) => { br.worktreeRemoved = true; br.branchKept = outcome.get(k)?.mergeBack?.merged !== true; } });
   }
+  report.warnings.push(...saved.filter((w) => !report.warnings.includes(w)));   // the release says the same, unless run.json is gone
   // The run.json retain ledger must forget the applied members too: Archive's guard and the boot sweep trust
   // it as much as the DB stamp. Their work is on the branch now, even when a worktree removal failed and kept
   // the folder (and with it the run root). A member that failed again stays listed. `retain: null` is what
@@ -857,6 +936,9 @@ export async function purgePipeline({ projectDir = null, key = null, workspaceKe
   const report = await archivePipeline({ projectDir, key, workspaceKey, id, by, forGood: true });
   if (!report) return null;            // archivePipeline found no row for this scope: the bulk wrapper reports "run not found"
   delete report.alreadyArchived;       // not a no-op: the row is deleted now
+  // No list and no page leads to the run's record after this.
+  const records = branchRecordsOf(findPipelineRowById(id)).map(([, br]) => br);
+  for (const b of deletedBranches(records)) console.log(`[worca] run ${id} is deleted; its local branch ${b.name} was at ${b.tip}`);
   const ts = new Date().toISOString();
   tx(() => {
     db.prepare(`UPDATE pipelines SET title = 'deleted run', prompt = NULL,

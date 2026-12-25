@@ -2,7 +2,7 @@
 // and prompt dialog, the small page helpers, Export, the @ mentions, and Getting started.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { usePage, LOST } from './helpers/fake-host.mjs';
+import { held, usePage, LOST } from './helpers/fake-host.mjs';
 import { createRouter, VIEW_NAMES } from '../ui/public/router.mjs';
 import { createModals } from '../ui/public/shell/modals.mjs';
 import { oneWrite, reportStatus, viewApi } from '../ui/public/page-util.mjs';
@@ -19,7 +19,6 @@ const toasts = () => texts('.toast');
 const shown = (sel) => { const n = $(sel); return !!n && !n.hidden && !n.classList.contains('hidden'); };
 const key = (target, name) => target.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 const typed = (node, value) => { node.value = value; node.dispatchEvent(new page.window.Event('input', { bubbles: true })); };
-const held = (body) => { let release; const gate = new Promise((r) => { release = r; }); return [async () => { await gate; return body; }, release]; };
 
 // ── The router ──────────────────────────────────────────────────────────────
 

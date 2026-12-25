@@ -68,8 +68,9 @@ export async function dumpApp(root, probes) {
   served['GET /style.css If-Modified-Since'] = { status: (await get('/style.css', { headers: { 'if-modified-since': css.headers.get('last-modified') } })).status };
   // the shell under non-default theme, UI level and flag (each through the app's own API; origin passes the origin check)
   const json = (method, p, body) => get(p, { method, headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
+  const flag = (await (await get('/api/flags')).json()).flags.find((f) => !f.on && !f.requires.length);   // the tree's own first one that is off
   for (const [label, method, p, body] of [['dark', 'POST', '/api/settings', { theme: 'dark' }], ['advanced', 'POST', '/api/settings', { uiLevel: 'advanced' }],
-    ['flagsDemo', 'PATCH', '/api/flags', { flagsDemo: true }]]) {
+    ['flag', 'PATCH', '/api/flags', { [flag.key]: true }]]) {
     const r = await json(method, p, body);
     if (r.status >= 300) throw new Error(`probe setup failed: ${method} ${p} → ${r.status}`);
     served[`GET / (${label})`] = await record(await get('/'), 'GET');

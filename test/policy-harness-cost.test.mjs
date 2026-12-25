@@ -60,16 +60,18 @@ test('team soft cap tighter than local: pauses on cost_pipeline_policy and stamp
 });
 
 test('local tighter than team: the plain cost_pipeline pause; the local override does not touch the team cap', async () => {
-  await setPipelineCostLimitUsd(1);
-  const { orch, id } = await orchWithPolicy({ 'cost.pipelineLimitUsd': soft(5) });
-  orch.state.totalCostUsd = 2;
+  await setPipelineCostLimitUsd(1000);
+  const { orch, id } = await orchWithPolicy({ 'cost.pipelineLimitUsd': soft(5000) });
+  orch.state.totalCostUsd = 2000;
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_pipeline');
+  assert.equal(orch.pauseDetail, 'pipeline cost limit reached ($2,000.00 >= $1,000.00)');
   orch._clearPauseReason(); orch.pauseRequested = false;
   setCostCapOverride(id);                       // ignore MY cap …
-  orch.state.totalCostUsd = 6;                  // … but the team's still binds at $5
+  orch.state.totalCostUsd = 6000;               // … but the team's still binds at $5,000
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_pipeline_policy');
+  assert.equal(orch.pauseDetail, 'team cost cap reached ($6,000.00 >= $5,000.00, acme/gateway)');
   await setPipelineCostLimitUsd('');
 });
 
@@ -104,20 +106,21 @@ test('onBreach warn and unattended runs: one warning line, exceeded recorded, no
 
 test('team total cap: pauses on cost_total_policy; an acknowledgement for the window records the override', async () => {
   clearLedger();
-  const { orch, id } = await orchWithPolicy({ 'cost.totalLimitUsd': soft(2) });
-  recordCostDelta({ pipelineId: id, amountUsd: 2.5, tsMs: Date.now() });
+  const { orch, id } = await orchWithPolicy({ 'cost.totalLimitUsd': soft(2000) });
+  recordCostDelta({ pipelineId: id, amountUsd: 2500.5, tsMs: Date.now() });
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_total_policy');
-  assert.match(orch.pauseDetail, /team total cap reached \(\$2\.50 >= \$2\.00 this month, acme\/gateway\)/);
+  assert.match(orch.pauseDetail, /team total cap reached \(\$2,500\.50 >= \$2,000\.00 this month, acme\/gateway\)/);
   orch._clearPauseReason(); orch.pauseRequested = false;
   setTotalAck(projectKey(PROJ), 'acme/gateway', costWindowStart(new Date(), 'monthly').getTime(), { reason: 'sprint end' });
   assert.doesNotThrow(() => orch._checkCostLimits());
   const s = readPolicyState(id);
   assert.deepEqual(s.overrides, ['total']); assert.equal(s.reason, 'sprint end');
   // The LOCAL total cap is never bypassable by a team acknowledgement.
-  await setTotalCostLimitUsd(1);
+  await setTotalCostLimitUsd(1000);
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_total');
+  assert.equal(orch.pauseDetail, 'total cost limit reached ($2,500.50 >= $1,000.00 this month)');
   await setTotalCostLimitUsd('');
   clearLedger();
 });

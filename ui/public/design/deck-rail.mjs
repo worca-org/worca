@@ -1,8 +1,8 @@
-// A finished deck's slide rail (L7.6): the mockup's rail (`canvas/src/engine.js` `_railRect`, `_renderDeck`) on the
-// left of the well. The thumbnails are one extra sandboxed frame of the build doc laid out as a single column, which
-// takes no pointer events; the numbers and the buttons are the parent's. A button goes to its slide by the run doc's
-// own order (L7.8): a deck that lost a slide (M12) holds fewer slides than the plan, so a slide it does not hold is
-// disabled. Jumps and `visible` never touch pins (L7.28). kind-chrome.mjs decides when a rail exists.
+// A finished deck's slide rail (L7.6): the mockup's rail on the left of the well. The thumbnails are one extra
+// sandboxed frame of the build doc laid out as a single column, which takes no pointer events; the numbers and the
+// buttons are the parent's. A button goes to its slide by the run doc's own order (L7.8): a deck that lost a slide
+// (M12) holds fewer slides than the plan, so a slide it does not hold is disabled. Jumps and `visible` never touch
+// pins (L7.28). kind-chrome.mjs decides when a rail exists.
 
 import { BOARD_CANVAS, RAIL_W } from './kind-view.mjs';
 import { h } from '../dom.mjs';

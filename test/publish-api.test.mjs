@@ -7,7 +7,6 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { app } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
@@ -90,7 +89,7 @@ const GH_REMOTES_V = [
  * A fake repo per cwd: `refs` maps a full ref name to its sha; `git push -u <r> <b>` copies
  * refs/heads/<b> to refs/remotes/<r>/<b>. Every call lands in `seen` with its cwd.
  */
-function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, getUrl = null, counts = null } = {}) {
+function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, silent = false, getUrl = null, counts = null } = {}) {
   const table = (cwd) => (refs[cwd] ||= {});
   gitInfo.setRunner((cmd, args, opts = {}) => {
     seen.push({ argv: [cmd, ...args], cwd: opts.cwd });
@@ -99,6 +98,7 @@ function stubRepo(seen, { remotesV = GH_REMOTES_V, refs = {}, failPush = false, 
     if (args[0] === 'remote' && args[1] === 'get-url') return done(`${getUrl ? getUrl(args[args.length - 1]) : ''}\n`);
     if (args[0] === 'remote') return done(remotesV);
     if (args[0] === 'for-each-ref') {
+      if (silent) return Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true });
       const t = table(opts.cwd);
       const pats = args.slice(2);
       const hit = (ref) => pats.some((p) => (p.includes('*')
@@ -248,6 +248,10 @@ test('POST publish error paths: 404 unknown run, 409 for a run still in progress
   r = await publish(id, { projectKey: key });
   assert.equal(r.status, 409);
   assert.match((await r.json()).error, /no longer in the repository/);
+  stubRepo(seen, { refs: { [repo]: { [`refs/heads/${FEATURE}`]: 'aaa' } }, silent: true });
+  r = await publish(id, { projectKey: key });
+  assert.equal(r.status, 500, 'a git that was only slow has not said that the branch is gone');
+  assert.match((await r.json()).error, /^git could not read the branch .*Try again\.$/);
   assert.equal(pushes(seen).length, 0);
   stubRepo(seen, { refs: { [repo]: { [`refs/heads/${FEATURE}`]: 'aaa' } }, failPush: true });
   r = await publish(id, { projectKey: key });

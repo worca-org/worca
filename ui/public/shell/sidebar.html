@@ -17,11 +17,11 @@
       <!-- ===================== Sidebar ===================== -->
       <aside class="sidebar" id="side-rail">
         <div class="brand">
-          <!-- The wordmark (and the rail's mark) go to Chat's home — a new chat (worca Chat U5); app.js swaps
+          <!-- The wordmark (and the rail's mark) go to Chat's home — a new chat (worca Chat U5); chat/chat-route.mjs swaps
                #chat/new for #chat. -->
           <a class="logo" href="#chat/new" aria-label="worca: Chat" title="Chat"></a>
           <a class="logo-mark" href="#chat/new" aria-label="worca: Chat" title="Chat"></a>
-          <!-- The server's mock mode (WS hello serverMock, app.js#applyServerMock): every run is a mock. -->
+          <!-- The server's mock mode (WS hello serverMock, new-run/mock-switch.mjs): every run is a mock. -->
           <span class="badge amber side-mock-pill" id="side-mock-pill" title="Server started with WORCA_MOCK=1, so all runs are mock." hidden>MOCK</span>
           <button type="button" class="btn btn-quiet btn-icon side-close" id="side-close" aria-label="Close menu" title="Close menu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
@@ -33,7 +33,7 @@
           <nav class="nav" aria-label="Primary">
             <!-- Chat (worca Chat): the app's home, Ask Worca as a page. The dot (a .nav-count, so the rail parks it in
                  the square's corner): a reply in the chat you left finished while you were on another page
-                 (app.js#paintChatUnread). -->
+                 (chat/side-column.mjs#paintChatUnread). -->
             <button type="button" data-nav="chat" data-min-level="simple">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5H4.5A2.5 2.5 0 0 0 2 7.5v8A2.5 2.5 0 0 0 4.5 18H6v2.2c0 .9 1.1 1.3 1.7.6L10.5 18h6A2.5 2.5 0 0 0 19 15.5v-3"></path><path d="M18 2.2Q18.8 5.2 21.8 6Q18.8 6.8 18 9.8Q17.2 6.8 14.2 6Q17.2 5.2 18 2.2z"></path></svg>
               <span>Chat</span>

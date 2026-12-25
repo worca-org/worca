@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { flagArgs } from '../src/cli/args.mjs';
+import { flagArgs, splitInline } from '../src/cli/args.mjs';
 import { cmdExecEnv } from '../src/cli/exec-env.mjs';
 
 const SPEC = { value: ['--name', '--dir'], bool: ['--yes', '-h'], repeat: ['--param'] };
@@ -58,6 +58,18 @@ test('a switch with a value after = is reported and stays off; only a caller tha
   }
   assert.deepEqual(parse(['--yes', '--yes=false']).args, { _: [], yes: true }, 'the switch given on its own still counts');
   assert.throws(() => flagArgs(['--yes=false'], SPEC, ({ word }) => { throw new Error(`no ${word}`); }), /^Error: no --yes=false$/);
+});
+
+test('strict: the next flag is never taken as a value, and it still counts itself', () => {
+  const strict = { ...SPEC, strict: true };
+  assert.deepEqual(parse(['--name', '--yes'], strict), { args: { _: [], name: undefined, yes: true }, errors: [{ kind: 'missing', flag: '--name', word: '--name' }] });
+  assert.deepEqual(parse(['--name=--yes', '--dir', '-1', '--param', 'a'], strict), { args: { _: [], name: '--yes', dir: '-1', param: ['a'] }, errors: [] });
+});
+
+test('splitInline parts --k=v of the named flags only, and nothing after a bare --', () => {
+  assert.deepEqual(splitInline(['up', '--dir=/a=b', '--dirt=x', '--json=1', '--tag=', '--', '--dir=/c'], ['--dir', '--tag']),
+    ['up', '--dir', '/a=b', '--dirt=x', '--json=1', '--tag', '', '--', '--dir=/c']);
+  assert.deepEqual(splitInline(['--dir', 'x'], ['--dir']), ['--dir', 'x']);
 });
 
 test('an onError that throws ends the parse', () => {

@@ -60,7 +60,6 @@
     "projects/confirm-add.css",
     "marketplace/plugins-view.css",
     "new-run/pluggable-source.css",
-    "marketplace/plugin-provenance.css",
     "guardrails/guardrails-view.css",
     "statistics/statistics-view.css",
     "team-metrics/cost-heat-grid.css",

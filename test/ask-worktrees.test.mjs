@@ -5,7 +5,7 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { rm, writeFile, mkdir } from 'node:fs/promises';
+import { chmod, rm, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -24,7 +24,9 @@ import {
 } from '../src/core/ask/worktrees.mjs';
 import { runGitCapture } from '../src/core/worktree.mjs';
 import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
+import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withDiskError } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 
@@ -221,13 +223,36 @@ test('global cap: a checkout is kept when git settings hide its work, its chat w
     prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), woken.threadId);
   });
 
-  insertSession({ id: 'ts_keep', scope: 'project', cwd: term.path, shell: 'sh', shellKind: 'posix', mode: 'pty', status: 'running', createdAt: new Date().toISOString() });
+  const typed = term.path.toUpperCase();   // where letter case does not count, the terminal's folder can have come in another one
+  insertSession({ id: 'ts_keep', scope: 'project', cwd: existsSync(typed) ? typed : term.path, shell: 'sh', shellKind: 'posix', mode: 'pty', status: 'running', createdAt: new Date().toISOString() });
   await refused(term, 'an open terminal');
   endSession('ts_keep', { status: 'closed' });
   idle(term);
   await open();                                 // the same checkout goes once its terminal is closed
   assert.ok(!existsSync(term.path));
 
+  for (const tt of threads) await removeThreadWorktrees(tt.id);
+});
+
+test('global cap: a checkout with a folder that git may not open is kept: git calls it clean, and nobody has seen what is in there', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-shut', path: repo })).find((x) => x.name === 'awt-shut');
+  const threads = [];
+  const open = () => { const t = createThread(); threads.push(t); return openAskWorktree({ threadId: t.id, projectKey: p.key, ref: 'main' }); };
+  const wts = [];
+  while (prepare('SELECT count(*) AS n FROM ask_worktrees').get().n < ASK_LIMITS.worktreesGlobal) wts.push(await open());
+  const [wt] = wts;
+  const ts = new Date(Date.now() - 200 * 60_000).toISOString();
+  prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
+  prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
+  const shut = join(wt.path, 'notes');
+  await mkdir(shut);
+  await writeFile(join(shut, 'only-copy.txt'), 'mine\n');
+  await chmod(shut, 0);
+  try { await assert.rejects(open(), /global worktree cap reached/); }
+  finally { if (existsSync(shut)) await chmod(shut, 0o755); }
+  await sweepAskWorktrees();                    // the next start: a folder without a row would go now
+  assert.ok(existsSync(join(shut, 'only-copy.txt')) && getAskWorktree(wt.threadId, wt.worktreeId));
   for (const tt of threads) await removeThreadWorktrees(tt.id);
 });
 
@@ -381,6 +406,8 @@ test('run-id sugar: a single-project run resolves the feature branch; a workspac
       assert.ok(existsSync(join(wt.path, 'feat.txt')));
       spawnSync('git', ['branch', '-D', 'worca-cc/feat-00000001'], { cwd: repo });
       await assert.rejects(() => openAskWorktree({ threadId: t.id, runId: run.id }), /no longer exists.*get_run_diff/);
+      gitInfo.setRunner(async () => ({ ok: false, stdout: '', stderr: 'spawn git EACCES', code: -1 }));
+      try { await assert.rejects(() => openAskWorktree({ threadId: t.id, runId: run.id }), /could not be checked: git gave no answer in .*: spawn git EACCES; try again/); } finally { gitInfo.reset(); }
       await assert.rejects(() => openAskWorktree({ threadId: t.id, runId: 'ffffffff' }), /run not found/);
       // 07-3 C14: a branch dropped as unchanged is gone even when a newer run reuses its name.
       spawnSync('git', ['branch', 'worca-cc/feat-00000001'], { cwd: repo });
@@ -486,6 +513,17 @@ test('sweep: orphan dir removed, stale row dropped+git-pruned, both reported', a
   // the stale row must be git-PRUNED in project_dir, not merely row-deleted
   // (dropping removeWorktree from the stale-row path survives without this):
   assert.ok(!reg().includes(a.worktreeId), 'the stale registration was pruned');
+});
+
+test('sweep: a checkout that a disk error hides for a moment keeps its row and its files', async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-eio', path: repo })).find((x) => x.name === 'awt-eio');
+  const t = createThread();
+  const wt = await openAskWorktree({ threadId: t.id, projectKey: p.key, ref: 'main' });
+  await writeFile(join(wt.path, 'mine.txt'), 'x');
+  await withDiskError((at) => at === wt.path, () => sweepAskWorktrees({ log: () => {} }));
+  assert.deepEqual([listAskWorktrees(t.id).length, existsSync(join(wt.path, 'mine.txt'))], [1, true]);
+  await removeThreadWorktrees(t.id);
 });
 
 // MUST be the LAST test in this file: it DROPs ask_worktrees to make the row scan

@@ -40,7 +40,8 @@ export function register(app, ctx) {
 // (warn only, #527). A git remote failure still carries the chain so the dialog can offer it.
 // Each remote carries its PR host (`prHost`: GitHub | Azure DevOps | Bitbucket | null for other hosts,
 // which still use gh) and whether PRs can be opened there now (`prSupported`, else `prReason`).
-// -> { ok, remotes:[{name,fetchUrl,pushUrl,host,owner,repo,slug,forge,org,project,prHost,prSupported,prReason?}],
+// A remote's address stays here: it can hold a token (https://<token>@host/…), and the dialogs show the slug.
+// -> { ok, remotes:[{name,host,owner,repo,slug,forge,org,project,prHost,prSupported,prReason?}],
 // `issue` is the run's GitHub issue the PR would close (the dialog's "Will close" line), on failure too.
 //      defaults:{pushRemote,baseRemote}, remembered:{pushRemote,baseRemote}|null,
 //      chain:[branch], defaultBase:branch|null, branches:{[remote]:[branch]},
@@ -97,7 +98,7 @@ app.get('/api/pr/remotes', async (req, res) => {
   const bfNoRemote = !!(bf && !bf.ok && (bf.kind === 'no-remote' || bf.kind === 'bad-remote'));
   const baseStatus = { base: defaultBase, remote: baseRemote, movedSinceRun,
     fetchedAt: bf ? bf.fetchedAt || null : null, stale: !!(bf && !bf.ok && !bfNoRemote) };
-  const remotes = await Promise.all(rl.remotes.map(async (r) => {
+  const remotes = await Promise.all(rl.remotes.map(async ({ fetchUrl, pushUrl, ...r }) => {
     const p = prProviderFor(r);
     const a = await p.available();
     // Name the host only where it is that host: gitlab/local remotes still go through gh (D4), but the modal must not label them "GitHub".

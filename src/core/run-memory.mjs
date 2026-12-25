@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { isTestPipeline } from './runs/run-rows.mjs';
 import { appendAudit } from './runs/run-record.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
+import { isWithin, ownSpellingsOf } from './fs-scope.mjs';
 import { mountFolder } from './mount-folder.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { readFolderManifest, manifestHas } from './folder-copy.mjs';
@@ -34,7 +35,7 @@ import {
 import { updateRunManifest } from './run-manifest.mjs';
 import { realDirsBelow } from './run-context.mjs';
 import {
-  ENGINE_PROJECT_FILES, ALL_PROJECT_FILES, worcaOwnsProjectFile, excludeLine,
+  ENGINE_PROJECT_FILES, ALL_PROJECT_FILES, projectFileState, removableEntry, worcaOwnsProjectFile,
 } from './engines/project-files.mjs';
 import { clip } from './run-text.mjs';
 import { isObj } from '../shared/is.mjs';
@@ -397,58 +398,19 @@ export async function registerEngineConfig(host) {
 
 /**
  * The §8.8 entries of `key` (a member's projectKey, or 'runRoot'), minus any `engineConfig` path whose file exists
- * and is not worca's (engines/project-files.mjs worcaOwnsProjectFile): an agent may write .cursor/mcp.json as part of the task, and
- * that file must survive teardown. Nor any path a link leads to the project's own files (_leadsElsewhere). Every reader of the set for REMOVAL uses this; the commit and the diffs never
+ * and is not worca's (engines/project-files.mjs removableEntry). Nor any path a link leads to the project's own files (_leadsElsewhere). Every reader of the set for REMOVAL uses this; the commit and the diffs never
  * see an engineConfig pathspec (_excludePathspecs) and use _engineConfigState instead.
  */
 export function injectedFor(host, key, dir = null) {
   const entries = host.injectedPaths?.[key] ?? [];
   if (!Array.isArray(entries)) return [];
   const base = dir || (key === 'runRoot' ? host.runRoot : host.workDirs?.get(key)) || null;
-  return entries.filter((e) => (e?.kind !== 'engineConfig' || !base || worcaOwnsProjectFile(base, e.path)) && !(e?.path && base && host._leadsElsewhere(key, e, base)));
+  return entries.filter((e) => (!base || removableEntry(base, e)) && !(e?.path && base && host._leadsElsewhere(key, e, base)));
 }
 
-/**
- * The engine project files (engines/project-files.mjs ALL_PROJECT_FILES) present in checkout `dir`, split for the
- * commit and the diffs. owned: worca wrote them (worcaOwnsProjectFile) — kept out (info/exclude hides them; callers also unstage
- * them). forced: worca did not write them, the index does not hold them, and ONLY worca's own info/exclude line
- * ignores them — an agent's deliverable, force-staged. Looks at the checkout, not at injectedPaths: the exclude line
- * sits in the shared common-dir file and outlives the run that wrote it, so a later run on any engine needs this
- * too. No such file: no git command at all.
- * @returns {Promise<{owned:string[], forced:string[]}>}
- */
-export async function engineConfigState(host, dir, { ignoreAbort = false } = {}) {
-  const state = { owned: [], forced: [] };
-  if (!dir) return state;
-  const present = ALL_PROJECT_FILES.filter((p) => existsSync(join(dir, p)));
-  for (const p of present) if (worcaOwnsProjectFile(dir, p)) state.owned.push(p);
-  let foreign = present.filter((p) => !state.owned.includes(p));
-  if (!foreign.length) return state;
-  const opts = { cwd: dir, ignoreAbort };
-  const pre = await host._git(['rev-parse', '--show-prefix'], opts);
-  const ex = await host._git(['rev-parse', '--git-path', 'info/exclude'], opts);
-  if (!pre.ok || !ex.ok || !ex.stdout.trim()) return state;          // not a work tree (a workspace run root)
-  // An index entry (tracked, or intent-to-add from an earlier _stageWorkingTree) is never hidden by an ignore rule:
-  // add -A stages its changes. Forcing it would make liveDiff list an unchanged tracked file as added.
-  const indexed = await host._git(['ls-files', '-z', '--', ...foreign], opts);
-  if (!indexed.ok) return state;
-  const inIndex = new Set(indexed.stdout.split('\0').filter(Boolean));
-  foreign = foreign.filter((p) => !inIndex.has(p));
-  const prefix = pre.stdout.trim();
-  const exclude = resolve(dir, ex.stdout.trim());                    // --git-path is relative to the cwd
-  // check-ignore prints a relative source against the top of the work tree: `dir` with one `..` per prefix segment
-  // (never --show-toplevel, a realpath on macOS).
-  const top = resolve(dir, ...prefix.split('/').filter(Boolean).map(() => '..'));
-  for (const path of foreign) {
-    const r = await host._git(['-c', 'core.quotePath=false', 'check-ignore', '-v', '--no-index', '--', path], opts);
-    if (r.code !== 0) continue;                                       // 1: not ignored (add -A stages it); else an error
-    const left = r.stdout.trimEnd().split('\t')[0];                  // <source>:<line no>:<pattern>
-    const line = excludeLine(prefix, path);
-    if (!left.endsWith(`:${line}`)) continue;                        // another pattern decides: the user's
-    const source = left.slice(0, -(line.length + 1)).replace(/:\d+$/, '').replace(/^"(.*)"$/, '$1');
-    if (resolve(top, source) === exclude) state.forced.push(path);   // worca's file, not a global excludesFile
-  }
-  return state;
+/** projectFileState (engines/project-files.mjs) of checkout `dir`, asked through the harness's own git. */
+export function engineConfigState(host, dir, { ignoreAbort = false } = {}) {
+  return projectFileState((args) => host._git(args, { cwd: dir, ignoreAbort }), dir);
 }
 
 /** The `## Worca memory` pointer block: heading, one-line intro, one `Label — /abs/dir:` line per
@@ -751,8 +713,9 @@ export function memoryWriteKey(host, p) {
   if (typeof p !== 'string' || !p || !host.memory) return null;
   const abs = resolve(host.runCwd || host.workDir || host.projectDir, p);
   for (const [where, base] of [['memory', host.memory.mount], ['rules', host.memory.rules]]) {
-    if (!base || !(abs === base || abs.startsWith(base + sep))) continue;
-    const rel = relative(base, abs).split(sep).join('/');
+    const at = base && ownSpellingsOf(base).find((b) => isWithin(abs, b));   // a tool can report it as it stands on the disk
+    if (!at) continue;
+    const rel = relative(at, abs).split(sep).join('/');
     const d = host.memory.dirs.find((x) => rel === x.rel || rel.startsWith(`${x.rel}/`));
     const dn = dirname(rel);
     return { id: `${where}:${rel}`, where, rel, scope: d ? d.rel : (dn === '.' ? '' : dn), name: basename(rel).replace(/\.md$/i, '') };

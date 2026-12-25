@@ -1,7 +1,7 @@
 // test/ui-runs-selection.test.mjs — Runs list selection (runs redesign §3.2, §5a.4): keys, the selection set, the bar, the bulk body
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunsSelection, runsKeyAction, barModel, bulkBody, planBody, rangeKeys, rowTarget, labelTargets } from '../ui/public/runs-selection.mjs';
+import { createRunsSelection, runsKeyAction, barModel, bulkBody, bulkParts, heldBody, planBody, rangeKeys, rowTarget, labelTargets } from '../ui/public/runs-selection.mjs';
 import { planBulk } from '../src/shared/run-bulk.mjs';
 import { buildRunsModel } from '../ui/public/runs-list.mjs';
 
@@ -54,7 +54,27 @@ test('Archive and Delete send just the runs the person was asked about, and whic
   const of = (pipelineId, ticketId = null) => ({ pipelineId, runId: null, ticketId });
   assert.deepEqual(planBody(planBulk('archive', targets)), { action: 'archive', targets: [of('p2'), of('p4')], groups: [], unapplied: ['p2'] },
     'the group is not sent: the server would find the run in it that has ended since');
-  assert.deepEqual(planBody(planBulk('delete', targets)), { action: 'delete', targets: [of('p2'), of('p4'), of(null, 't3')], groups: [], unapplied: ['p2'] });
+  assert.deepEqual(planBody(planBulk('delete', targets)), { action: 'delete', targets: [of(null, 't3'), of('p2'), of('p4')], groups: [], unapplied: ['p2'] },
+    'the waiting ones first: none starts off a run that went in a part before it');
+});
+
+test('the runs that were left alone are sent again with a yes to what was named, by either question, and to nothing else', () => {
+  const held = [{ id: 'p1', lost: ['uncommitted'] }, { id: 'p2', lost: ['uncommitted'] }, { id: 'p3', lost: ['unapplied', 'uncommitted'] }, { id: 'p4', lost: ['unapplied'] }];
+  assert.deepEqual(heldBody({ action: 'delete', targets: [], groups: [], unapplied: ['p0', 'p2'] }, held), { action: 'delete', groups: [],
+    targets: ['p1', 'p2', 'p3', 'p4'].map((pipelineId) => ({ pipelineId })), unapplied: ['p2', 'p3', 'p4'], uncommitted: ['p1', 'p2', 'p3'] });
+});
+
+test('a long request goes in parts the server takes, each with the runs of it that were asked about', () => {
+  const ref = (i) => ({ pipelineId: `p${i}`, runId: null, ticketId: null });
+  const targets = Array.from({ length: 1001 }, (_, i) => ref(i));
+  const parts = bulkParts({ action: 'archive', targets, groups: [], unapplied: ['p3', 'p500', 'p1000'], uncommitted: ['p4', 'p999'] });
+  assert.deepEqual(parts.map((p) => [p.action, p.targets.length, p.unapplied, p.uncommitted]),
+    [['archive', 500, ['p3'], ['p4']], ['archive', 500, ['p500'], ['p999']], ['archive', 1, ['p1000'], []]]);
+  assert.deepEqual(parts.flatMap((p) => p.targets), targets);
+  const groups = [{ id: 'g_1', kind: 'user' }, { id: 'g_2', kind: 'user' }];
+  const stop = bulkParts({ action: 'stop', targets: targets.slice(0, 499), groups });
+  assert.deepEqual(stop.map((p) => [p.groups.length, p.targets.length, 'unapplied' in p]), [[2, 498, false], [0, 1, false]]);
+  assert.deepEqual(bulkParts({ action: 'stop', targets: [], groups: [] }), [{ action: 'stop', targets: [], groups: [] }], 'nothing to send is still one request');
 });
 
 test('a plain Run-after chain is sent as a group with its member refs, so the server cancels its waiting members', () => {

@@ -11,11 +11,12 @@ import { ENGINES } from './helpers/engines.mjs';
 import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { NO_PROJECT_KEY } from '../src/shared/no-project.mjs';
 import { addProject, worcaHome, displayPath } from '../src/core/projects.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readPipelineStateById } from '../src/core/artifacts.mjs';
 import { folderMemberTarget } from '../src/core/folder-apply.mjs';
 import { withFlipper } from './helpers/folder-flipper.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
@@ -92,6 +93,19 @@ test('Apply writes added and updated files, deletes removed ones, keeps the fold
   const again = await api('POST', `/api/runs/${id}/apply`);
   assert.deepEqual([again.status, again.body.code, again.body.state], [409, 'CHANGES_SETTLED', 'applied']);
   assert.equal(readFileSync(join(dir, 'new.txt'), 'utf8'), 'user edit\n', 'a second apply writes nothing');
+});
+
+test('Apply takes the files of the run\'s copy when the Worca home is typed in another spelling', RESPELLED, async () => {
+  const { typed } = respelledTmpDir('worca-fapply-typed-');
+  try {
+    for (const { how, path } of typed) await withEnv({ WORCA_HOME: path }, async () => {
+      _resetForTests();
+      const { dir, id } = await finished();
+      const r = await api('POST', `/api/runs/${id}/apply`);
+      assert.deepEqual([r.status, r.body], [200, { applied: 4, skipped: [] }], how);
+      assert.deepEqual([readFileSync(join(dir, 'new.txt'), 'utf8'), readFileSync(join(dir, 'notes.txt'), 'utf8'), existsSync(join(dir, 'old.txt'))], ['new\n', 'hello world\n', false], how);
+    });
+  } finally { _resetForTests(); }
 });
 
 test('Apply re-scans the copy: a file made in the copy after the run (its terminal opens there) is applied, never lost with the copy', async () => {
@@ -631,7 +645,7 @@ test('Archive and Delete leave a run alone whose changes were not applied, unles
     const closed = [];
     T.terminals.closeWhere = function (pred, ...rest) { closed.push(pred({ runId: run.id, member: null })); return orig.call(this, pred, ...rest); };
     try {
-      for (const more of [{}, { unapplied: [other.id] }]) {   // an older page names nobody; a newer one was asked about another run
+      for (const more of [{}, { unapplied: [other.id] }, { uncommitted: [run.id] }]) {   // an older page names nobody; a newer one was asked about another run, or another loss
         const out = await ask(run, more);
         assert.deepEqual([out.done, out.skipped.map((s) => [s.id, s.reason])], [[], [[run.id, words]]]);
       }
@@ -643,7 +657,8 @@ test('Archive and Delete leave a run alone whose changes were not applied, unles
   } })).concat([{ name: 'the run\'s own Archive', run: async () => {
     const { id, dir, copy } = await finished();
     const path = `/api/runs/${id}?projectDir=${encodeURIComponent(dir)}`;
-    assert.deepEqual(await api('DELETE', path), { status: 409, body: { error: 'The run holds changes that were not applied to your folder. Archive deletes them for good.', code: 'UNAPPLIED_CHANGES' } });
+    assert.deepEqual(await api('DELETE', path), { status: 409, body: { error: 'The run holds changes that were not applied to your folder. Archive deletes them for good.', code: 'UNAPPLIED_CHANGES', lost: ['unapplied'] } });
+    assert.equal((await api('DELETE', `${path}&uncommitted=1`)).status, 409, 'a yes to something else');
     assert.ok(existsSync(copy));
     assert.equal((await api('DELETE', `${path}&unapplied=1`)).status, 200);
   } }, { name: 'files of a run without a project that are nowhere else', run: async () => {
@@ -651,7 +666,7 @@ test('Archive and Delete leave a run alone whose changes were not applied, unles
     seedPipelineRow({ id, projectKey: NO_PROJECT_KEY, title: 'notes', baseName: 'notes', datePrefix: '01-01-26', branch: { workMode: 'none' } });
     mkdirSync(work, { recursive: true }); writeFileSync(join(work, 'report.md'), 'x\n');
     assert.deepEqual(await api('DELETE', `/api/runs/${id}?projectKey=${NO_PROJECT_KEY}`),
-      { status: 409, body: { error: 'The files of this run are only in its own folder. Archive deletes them for good.', code: 'UNAPPLIED_CHANGES' } });
+      { status: 409, body: { error: 'The files of this run are only in its own folder. Archive deletes them for good.', code: 'UNAPPLIED_CHANGES', lost: ['unapplied'] } });
     for (const action of ['archive', 'delete']) assert.deepEqual((await bulk(action)({ id })).skipped.map((s) => [s.id, s.reason]), [[id, 'its files are only in the run\'s own folder']]);
     assert.ok(existsSync(join(work, 'report.md')));
     assert.equal((await api('DELETE', `/api/runs/${id}?projectKey=${NO_PROJECT_KEY}&unapplied=1`)).status, 200);
@@ -675,7 +690,7 @@ test('Archive and Delete leave a run alone whose changes were not applied, unles
     assert.equal((await api('POST', `/api/runs/${run.id}/apply`)).status, 200);
     assert.deepEqual((await bulk('archive')(run)).done.map((d) => d.id), [run.id]);
   } }, { name: 'the ids are a list of names', run: async () => {
-    for (const unapplied of ['p1', [1], {}]) assert.equal((await api('POST', '/api/runs/bulk', { action: 'archive', targets: [], unapplied })).status, 400, JSON.stringify(unapplied));
+    for (const kind of ['unapplied', 'uncommitted']) for (const ids of ['p1', [1], {}]) assert.equal((await api('POST', '/api/runs/bulk', { action: 'archive', targets: [], [kind]: ids })).status, 400, `${kind} ${JSON.stringify(ids)}`);
   } }]));
 });
 

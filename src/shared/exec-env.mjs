@@ -1,7 +1,7 @@
 // src/shared/exec-env.mjs
 // Which runs a SAVED remote default (E2B or any registered backend) applies to (plans/e2b-execution-design.md §12).
 // One rule for the server's run-start cascade (settings-cascade.mjs resolveRunExecEnv, through exec-env/policy.mjs)
-// and the New run dialog (ui/public/app.js), so the dialog shows the environment the run really gets.
+// and the New run dialog (ui/public/new-run/), so the dialog shows the environment the run really gets.
 import { ENGINES, ENGINE_NAMES, engineLabel } from './engine-switch.mjs';
 
 /** The engines a remote sandbox runs: the engine catalog's `sandbox` flag (src/shared/engine-switch.mjs). Each one's

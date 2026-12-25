@@ -19,8 +19,10 @@ import { githubEnv } from './github-credentials.mjs';
 import { gitEnvFor } from './host-credentials.mjs';
 import { isAzureHost, parseAzurePath } from '../shared/azure-remote.mjs';
 import { isBitbucketHost } from '../shared/bitbucket-remote.mjs';
+import { gitReasonLine } from '../shared/error-text.mjs';
 import { isBitbucketServerHost } from './bitbucket-server-credentials.mjs';
 import { gitAvailable, GIT_MISSING } from './git-available.mjs';
+import { scrubGitText } from './git-text.mjs';
 
 export const CLONE_TIMEOUT_MS = 10 * 60_000;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -131,8 +133,7 @@ function classify(stderr, host = 'github.com') {
   if (/Repository not found|not found|404/i.test(s)) {
     return new CloneError('not-found', 'repository not found, or the credential cannot see it');
   }
-  const last = s.trim().split('\n').filter(Boolean).pop() || 'git clone failed';
-  return new CloneError('failed', last.replace(/https:\/\/[^@\s]+@/g, 'https://'));
+  return new CloneError('failed', scrubGitText(gitReasonLine(s)) || 'git clone failed');
 }
 
 /** Run `git clone` for a plan. Resolves the plan; rejects with CloneError after removing the folder. */

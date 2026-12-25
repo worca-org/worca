@@ -15,7 +15,7 @@
 #hitl-row[hidden]{display:none;}
 #hitl-row[hidden]+#hitlHint{display:none;}
 
-/* per-step model/effort controls (app.js: .step-config / .step-model / .step-effort / .step-current) */
+/* per-step model/effort controls (agent-rows.mjs: .step-config / .step-model / .step-effort / .step-current) */
 .step-config{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;}
 .step-config select{width:auto;font-size:var(--fs-meta);padding:0 30px 0 11px;border-radius:var(--r-sm);background:var(--surface);border-color:var(--line-2);}
 .step-config select:disabled{opacity:.6;cursor:not-allowed;}

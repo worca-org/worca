@@ -47,7 +47,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   _testing = mod._testing;
   // Listen on the MODULE's http.Server — that is the one the WebSocketServer is
   // attached to (path:'/ws'). A fresh http.createServer(mod.app) would not carry

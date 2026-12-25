@@ -277,7 +277,7 @@ export function buildPullRequestCard(block, ctx) {
       lock(true);                                      // one dialog per card, until it closes
       let r = null;
       try {
-        // P1's ctx delegates to app.js chatDeps.openShipIt (history/ship-it.mjs openShipItFor) at call time; it settles when the dialog closes.
+        // P1's ctx delegates to chatDeps.openShipIt (history/ship-it.mjs openShipItFor) at call time; it settles when the dialog closes.
         r = await ctx.openShipIt({ pipelineId: card.pipelineId, projectKey: card.projectKey, ...(card.workspaceId ? { workspaceId: card.workspaceId } : {}) },
           { askThreadId: ctx.threadId(), askCardId: block.id });
       } catch (e) { r = { opened: false, error: errorOf(e) }; }
@@ -310,9 +310,9 @@ export function buildClosedCard(block, ctx) {
   return { el };
 }
 
-/** Register the three cards, the Changes card and the closed line with the chat's card registry (CONTRACT §2) — app.js
- *  calls it before the chat mounts. A second call replaces the first (P1 registry rule): app.js is re-evaluated on every
- *  jsdom boot. */
+/** Register the three cards, the Changes card and the closed line with the chat's card registry (CONTRACT §2) — chat-page.mjs
+ *  calls it before the chat mounts. A second call replaces the first (P1 registry rule): the app boots anew on every
+ *  jsdom page. */
 export function registerChatActionCards() {
   registerChatCard('receipt', (block, ctx) => buildReceiptCard(block, ctx));
   registerChatCard('run-stop', (block, ctx) => buildRunStopCard(block, ctx));

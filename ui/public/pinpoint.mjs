@@ -2,7 +2,7 @@
 // span from a floating toolbar (Copy · Explain · Alternatives · Disagree · Note / Comment · Quote / Send to chat).
 //
 // One controller per page (createPinpoint); each surface registers its root with a provider that says what the
-// actions do there (app.js wires the chat, the artifact viewer and the diff). The toolbar shows 120ms after the mouse
+// actions do there (chat/chat-page.mjs wires the chat, run-page/open-artifact.mjs the artifact viewer, history/diff-tab.mjs the diff). The toolbar shows 120ms after the mouse
 // comes up (400ms after keyboard selection settles), centred over the line the selection ended on, kept 8px inside the
 // surface's container, flipped below when it has no room above. Single-letter shortcuts while it is up; Esc closes.
 // Explain and Alternatives ask POST /api/pinpoint (NDJSON). Highlights use the CSS Custom Highlight API, so no surface's

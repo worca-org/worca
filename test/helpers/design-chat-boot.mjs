@@ -48,9 +48,9 @@ export async function bootDesignChat(after) {
     for (const ws of sockets) { try { ws.terminate(); } catch { /* reap */ } }
     if (mod) {
       for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-      for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-      mod.runs.clear();
-      if (mod.designBuilds) { mod.designBuilds.pauseAll(); await mod.designBuilds.settled(); }
+      for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+      mod._testing.ctx.runs.clear();
+      if (mod._testing.ctx.designBuilds) { mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled(); }
     }
     if (srv) {
       // An upgraded socket is NOT destroyed by closeAllConnections(), so a red WS test would hang server.close():

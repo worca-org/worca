@@ -11,7 +11,7 @@
 @container rd-bar (max-width:900px){ .rd-night-wrap > .txt{display:none;} }
 .rd-bar-mid{flex:1 1 0;display:flex;justify-content:flex-start;align-items:center;gap:8px;min-width:0;}   /* basis 0: the name truncates before the controls wrap; flex-start: it sits at the bar's left, the controls at its right */
 /* The run's name. The page header's title owns it; the bar repeats it only once that heading has
-   scrolled out of view (app.js watchPageTitle sets data-title-out), like a large title
+   scrolled out of view (run-page/page-parts.mjs watchPageTitle sets data-title-out), like a large title
    collapsing into the navigation bar. */
 .rd-bar-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:600 var(--fs-body) var(--sans);color:var(--ink);
   opacity:0;transition:opacity .2s;}
@@ -63,7 +63,7 @@
 @media (prefers-reduced-motion: reduce){.run-prog-fill{transition:none;}.run-prog[data-pulse="on"] .run-prog-sec.is-current > .run-prog-fill::after{animation:none;}}
 .rd-now{display:flex;flex-direction:column;gap:18px;}
 /* The run's name is the page's subject: the largest type on it. One line, cut with "…" at the column (D13): the full
-   name is the h1's text and its title (app.js paintPageHead), and the bar repeats it on scroll (watchPageTitle). */
+   name is the h1's text and its title (run-page/page-parts.mjs paintPageHead), and the bar repeats it on scroll (watchPageTitle). */
 .rd-page-head{min-width:0;}
 .rd-page-title{margin:0;font:700 var(--fs-page)/var(--lh-title) var(--sans);letter-spacing:-.02em;
   min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -94,8 +94,8 @@
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]):has(> :is(.rd-head-acts,.hd-publish):not([hidden])) > .run-status:has(> :not([hidden])){margin-top:12px;}
 @container rd-head (max-width:420px){.rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .rd-head-acts:not([hidden]){justify-self:start;}
   .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .hd-publish:not([hidden]){margin:8px 0 0;}}
-/* Nothing at all for the head (no line, no bar, no button): no empty row at the card's top. `has-exec` was app.js
-   paintRunHead's (the exec line under the status block); nothing sets it since run page restyle run 08 moved that line
+/* Nothing at all for the head (no line, no bar, no button): no empty row at the card's top. `has-exec` was
+   run-page/shared-head.mjs paintRunHead's (the exec line under the status block); nothing sets it since run page restyle run 08 moved that line
    into the Sandbox cell. */
 .rd-sheet-head:not(.has-exec):has(> .run-status > .run-status-head[hidden]):not(:has(> .run-status > :not([hidden]),> :is(.rd-head-acts,.hd-publish):not([hidden]))){display:none;}
 /* Slice 3: centred on the state word's line (the detail may add lines under it): the buttons (32px, 40px on touch screens) overhang
@@ -231,7 +231,7 @@ button.rd-srow:hover{background:var(--hover-on-field);}
 
 .rd-result{display:flex;flex-direction:column;gap:16px;}
 .rd-result[hidden]{display:none;}
-/* The pull request button's slot (app.js paintPrCta): one node for the screen's life, so the
+/* The pull request button's slot (run-page/pr-button.mjs paintPrCta): one node for the screen's life, so the
    lookup's placeholder can become the button. It is as wide as its button, never the card.
    Pending: a white button with a hairline and a spinner, at the button's own size (.rd-pr-wait
    holds its glyph and line, invisible). On the answer, the state's colour grows as a circle from

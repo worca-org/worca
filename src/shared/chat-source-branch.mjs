@@ -87,9 +87,9 @@ export function fixedBranchMissing(branch) {
   return `The fixed branch ${quoteName(branch)} no longer exists. ${WHERE}`;
 }
 
-/** POST /api/run: the remote could not be reached, so the fixed branch of a workspace member could not be checked. */
-export function fixedBranchUnchecked(branch) {
-  return `The fixed branch ${quoteName(branch)} could not be checked: the remote could not be reached. Start the run again.`;
+/** POST /api/run: the fixed branch of a workspace member could not be checked, and why. */
+export function fixedBranchUnchecked(branch, why = 'the remote could not be reached') {
+  return `The fixed branch ${quoteName(branch)} could not be checked: ${why}. Start the run again.`;
 }
 
 /** The `fixed` refusal of a project proposal with no branch: tells the assistant to tell the user or name a branch. */

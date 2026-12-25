@@ -8,6 +8,8 @@ import { failedTitle } from '../action-errors.mjs';
 import { notify } from '../feedback.mjs';
 import { flagOn } from '../flags.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
+import { typedSince } from '../modal-guard.mjs';
+import { pendingSaves } from '../pending-saves.mjs';
 import { bytesToBase64 } from '../attach-files.mjs';
 import { isGitRun, isNoProjectRun } from '../run-kind.mjs';
 import { isReservedWorkflowId } from '../graph/composer.mjs';
@@ -45,12 +47,22 @@ export function createWorkflowTests(deps) {
   const wfvShowPage = (page) => deps.versions().showPage(page);
   const mock = () => deps.mock();
   let wft = { ...WFT_EMPTY };
+  const saves = pendingSaves();
   /** {ok, data} | {ok:false, status, error} (the server's reason as a sentence); never throws. `asks`: a POST that
    *  stores nothing, so a lost one leaves nothing to look up. */
   async function wftCall(method, path, body, { asks = false } = {}) {
     const { ok, status, data } = await jsonResult(method, path, body, { fetch: deps.fetch });
     return ok ? { ok, data } : { ok, status, error: wftSentence(refusalText(status, data, asks ? 'GET' : method)), body: data };
   }
+  /** At a click: gives whether the person is still where they clicked, the same page of the same workflow. An answer that comes
+   *  later shows no other page: an example open by then may hold changes nobody saved. */
+  const wftHere = () => {
+    const at = () => [currentView(), wftWorkflowId(), wftOpenSeq, !!wfvEls().tests?.hidden].join();
+    const clicked = at();
+    return () => at() === clicked;
+  };
+  /** The same, and no dialog opened since holds typed text: a page change would close it. */
+  const wftFree = () => { const here = wftHere(); const typed = typedSince(doc); return () => here() && !typed(); };
   const wftWorkflowId = () => { const t = composer() && composer().template(); return t && t.id ? t.id : null; };
   const wftStorage = () => { try { return win.localStorage; } catch { return null; } };
 
@@ -178,16 +190,21 @@ export function createWorkflowTests(deps) {
   async function wftConfirmCriterion(exampleId, criterion, { exampleName = null } = {}) {
     const id = wftWorkflowId();
     if (!id || exampleId == null || !criterion || !criterion.id) return;
+    const free = wftFree();
     const r = await wftCall('POST', `${wftBase(id)}/examples/${exampleId}/checker`, { criterionId: criterion.id });
-    if (wftWorkflowId() !== id) return;
     const from = wft.view === 'checker' ? wft.checkerFrom : ['trust', 'compare'].includes(wft.view) ? { view: wft.view, runId: wft.runId ?? null } : null;
     const keep = { ...WFT_CHECKER_FRESH, exampleId, checkerCrit: { id: criterion.id, text: criterion.text || '' }, checkerName: exampleName || null, checkerFrom: from };
-    if (r.ok) { wftShow('checker', { ...keep, roundId: r.data.round.id }); return; }
+    const show = async (extra) => {
+      if (!(free() && await wftLeaveEditor() && free())) return false;
+      wftShow('checker', { ...keep, ...extra });
+      return true;
+    };
+    // The page does not come: a toast says what happened.
+    if (r.ok) { if (!await show({ roundId: r.data.round.id })) notify({ tone: 'info', title: 'Check the checker started', detail: criterion.text || '' }); return; }
     if (r.status === 422) {
       // Board 59 A: 'tried'; user decision 2026-11-22: 'long', a result too long to break on purpose.
       const kind = r.error === NO_SOURCE_TEXT ? 'none' : r.error === NO_PASSED_TRY_TEXT ? 'tried' : r.error === TOO_LONG_TEXT ? 'long' : 'limit';
-      wftShow('checker', { ...keep, roundId: null, checkerEmpty: { kind, text: r.error } });
-      return;
+      if (await show({ roundId: null, checkerEmpty: { kind, text: r.error } })) return;
     }
     notify({ tone: r.status === 409 ? 'info' : 'err', title: failedTitle(r.status, 'Check the checker did not start', 'Check the checker may not have started'), detail: r.error });
   }
@@ -245,10 +262,11 @@ export function createWorkflowTests(deps) {
       keepWords: () => { if (still()) { wft.reworded = null; wftRender(); } },
       // "Use these words and check again": the criterion is saved through the example's save (its id kept), then a new round starts.
       useWords: async (text) => {
-        const ex = await wftCall('GET', `${wftBase(id)}/examples/${exampleId}`);
-        if (!ex.ok) { notify({ tone: 'err', title: ex.error }); return; }
-        const criteria = (ex.data.example.criteria || []).map((c) => (c.id === crit.id ? { ...c, text } : c));
-        const s = await wftCall('PUT', `${wftBase(id)}/examples/${exampleId}`, { criteria });
+        const own = `${wftBase(id)}/examples/${exampleId}`;
+        const s = await saves.save(own, async () => {
+          const ex = await wftCall('GET', own);
+          return ex.ok ? wftCall('PUT', own, { criteria: (ex.data.example.criteria || []).map((c) => (c.id === crit.id ? { ...c, text } : c)) }) : ex;
+        });
         if (!s.ok) { notify({ tone: 'err', title: s.error }); return; }
         if (still()) await wftConfirmCriterion(exampleId, { id: crit.id, text }, { exampleName: name });
       },
@@ -384,8 +402,9 @@ export function createWorkflowTests(deps) {
   }
   /** The toast's Open: the test's page. Its workflow already open on the canvas: only the Tests page changes (no reload,
    *  no discard question); anywhere else the address opens it (routeWorkflows). */
-  function wftOpenTest(workflowId, testRunId) {
+  async function wftOpenTest(workflowId, testRunId) {
     if (currentView() === 'workflows' && wftWorkflowId() === workflowId) {
+      if (!await wftLeaveEditor()) return;
       if (wfvEls().tests?.hidden) wfvShowPage('tests');
       wftShow('progress', { runId: testRunId });
       return;
@@ -402,7 +421,8 @@ export function createWorkflowTests(deps) {
   // Final review M6: the opened diffs (up to 5 MB each) are let go on every move; the side by side reads them again.
   // Board 59 C: any page change (leaving Compare, a test starting) ends the line after a stopped check (checkStopped).
   // Pre-merge QA: a page change also ends an example that is still opening (wftOpenSeq), so it never takes the page over later.
-  function wftShow(view, extra = {}) { closeTestDialogs(); wftPatchCut.clear(); wftOpenSeq += 1; wft = { ...wft, view, data: null, patches: null, checkStopped: null, openingExample: null, ...extra }; wftSyncHash(); void wftRefresh(); }
+  // In another view, an open dialog belongs to the page there (Use as test example on a run page).
+  function wftShow(view, extra = {}) { if (currentView() === 'workflows') closeTestDialogs(); wftPatchCut.clear(); wftOpenSeq += 1; wft = { ...wft, view, data: null, patches: null, checkStopped: null, openingExample: null, ...extra }; wftSyncHash(); void wftRefresh(); }
   /** F35: the address names the Tests page that shows, so a reload comes back to it. replaceState: no history entry, Back and Forward keep their meaning.
    *  Shown only while the Workflows view is (els.tests stays unhidden when it is left): a late load never rewrites another view's address. */
   function wftSyncHash() {
@@ -434,12 +454,13 @@ export function createWorkflowTests(deps) {
       addPastRuns: async (pipelineIds) => {
         const id = wftWorkflowId();                                  // the workflow the picks belong to, before any await
         if (!id) return { ok: false };
+        const free = wftFree();
         const r = await wftCall('POST', `${wftBase(id)}/examples/from-runs`, { pipelineIds });
         if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Examples not added', 'The examples may not have been added'), detail: r.error }); return { ok: false }; }
         const n = r.data.examples.length;
         notify({ tone: 'ok', title: n === 1 ? 'Added 1 example' : `Added ${n} examples`, detail: 'Open each to say what a good result needs.' });   // G4
         if (r.data.skipped.length) notify({ tone: 'info', title: 'Some files were left out', detail: `${r.data.skipped.join(', ')}: larger than 5 MB, or more than 8 files.` });
-        if (wftWorkflowId() === id) wftShow('list', { overview: null });   // another workflow opened meanwhile: its page stays
+        if (free()) wftShow('list', { overview: null }); else void wftRefresh();   // another page opened meanwhile stays, read anew
         return { ok: true };
       },
     };
@@ -457,21 +478,29 @@ export function createWorkflowTests(deps) {
   /** Board 3 from a run page or the picker: read what the run keeps, ask, create, then open the example in the editor.
    *  `live()`: the opener still shows once the run is read (else no dialog over another page). */
   async function wftAddFromRun(pipelineId, { live = () => true } = {}) {
+    const typed = typedSince(doc);
     const r = await wftCall('GET', `/api/workflow-tests/past-run/${encodeURIComponent(pipelineId)}`);
     if (!live()) return;
     if (!r.ok) { notify({ tone: 'err', title: 'Could not read the run', detail: r.error }); return; }
     const past = r.data;
     if (!past.testable) { notify({ tone: 'err', title: 'This run cannot become a test example', detail: past.reasonText || '' }); return; }
+    if (typed()) return;
     // Task 24 (P4-M7, D102): the criteria Worca reads in the note, a paid call the dialog sends one at a time; only offered.
     const onSuggest = async (note) => {
       const s = await wftCall('POST', '/api/workflow-tests/suggest-criteria', { workflowId: past.workflowId, pipelineId: past.pipelineId, note }, { asks: true });
       return s.ok ? { suggestions: Array.isArray(s.data.suggestions) ? s.data.suggestions : [] } : { error: s.error };
     };
     openFromRunDialog({ doc, win, past, dateText: wftDate, onSuggest, onSubmit: async (body) => {
+      const { hash } = win.location;
+      const here = wftHere();
       const s = await wftCall('POST', `${wftBase(past.workflowId)}/examples/from-run`, { pipelineId: past.pipelineId, ...body });
-      if (!s.ok) return s;
+      const moved = !here() || win.location.hash !== hash;   // the dialog went with its page: a toast says how it ended
+      if (!s.ok) { if (moved) notify({ tone: 'err', title: failedTitle(s.status, 'Test example not added', 'The test example may not have been added'), detail: s.error }); return s; }
       if (s.data.skipped.length) notify({ tone: 'info', title: 'Some files were left out', detail: `${s.data.skipped.join(', ')}: larger than 5 MB, or more than 8 files.` });
-      if (currentView() === 'workflows' && wftWorkflowId() === past.workflowId) {
+      if (moved) {
+        notify({ tone: 'ok', title: 'Test example added', detail: s.data.example.name || '' });
+        void wftRefresh();
+      } else if (currentView() === 'workflows' && wftWorkflowId() === past.workflowId) {
         if (wfvEls().tests?.hidden) wfvShowPage('tests');
         void wftOpenExample(s.data.example.id);
       } else win.location.hash = `workflows/${past.workflowId}/tests/${s.data.example.id}`;   // routeWorkflows opens the editor
@@ -496,7 +525,9 @@ export function createWorkflowTests(deps) {
   async function wftTestVersion({ a, b, exampleIds = null, tries = null } = {}) {
     const id = wftWorkflowId();
     if (!id) return;
-    const live = () => currentView() === 'workflows' && wftWorkflowId() === id && !wfvEls().tests?.hidden;
+    const here = wftHere();
+    const typed = typedSince(doc);
+    const live = () => currentView() === 'workflows' && here() && !wfvEls().tests?.hidden;
     const fresh = await wftCall('GET', wftBase(id));                 // fresh examples (another tab may have added one)
     const o = fresh.ok ? fresh.data : (wft.workflowId === id ? wft.overview : null);
     const vr = o ? await gvApi.versionsRead(id) : null;              // {ok, overview} | {ok: false, error}
@@ -505,6 +536,7 @@ export function createWorkflowTests(deps) {
     if (!o) { notify({ tone: 'err', title: 'Could not open Test a version', detail: fresh.error }); return; }
     // A failed versions read is not "No saved version yet" (C16): say why instead.
     if (!versions) { notify({ tone: 'err', title: 'Could not open Test a version', detail: wftSentence(vr && vr.error) }); return; }
+    if (typed()) return;
     const nos = versions.versions.map((v) => v.versionNo).sort((x, y) => x - y);
     const options = [...nos.map((no) => ({ use: no, label: wftUseLabel(no, o.ctx, 'select') })), { use: 'draft', label: wftUseLabel('draft', o.ctx, 'select'), sameAs: o.draftSameAs ?? null }];
     const picks = defaultPicks({ nos, liveNo: o.ctx.liveVersionNo, sameAs: o.draftSameAs ?? null }); openTestVersionDialog({ doc, win, options, a: a !== undefined ? a : picks.a, b: b !== undefined ? b : picks.b,   // U-T7 (D7): an identical draft is never a default side
@@ -529,12 +561,22 @@ export function createWorkflowTests(deps) {
   let wftOpenSeq = 0;
   const wftEditorLive = (s) => wft.view === 'editor' && wft.editorToken === s.token && wftWorkflowId() === s.workflowId;
   let wftEditorHandle = null;   // the shown editor's { value, changed } (renderExampleEditor)
-  const wftEditorChanged = () => wft.view === 'editor' && !!wftEditorHandle && !wfvEls().tests?.hidden && wftEditorHandle.changed();
-  /** Pre-merge QA (B5): leaving an example with changes not saved asks first, as the canvas does. → true: go ahead. */
+  const wftEditorChanged = () => wft.view === 'editor' && wft.workflowId === wftWorkflowId() && !!wftEditorHandle && !wfvEls().tests?.hidden && wftEditorHandle.changed();
+  /** Pre-merge QA (B5): leaving an example with changes not saved asks first, as the canvas does. → true: go ahead.
+   *  Never over another view, where the person has gone meanwhile: the example then keeps its changes. */
   async function wftLeaveEditor() {
     if (!wftEditorChanged()) return true;
+    if (currentView() !== 'workflows') return false;
     return !!(await confirmModal({ title: 'Discard your changes to this example?', confirmLabel: 'Discard', danger: true,
       message: 'You changed this example and did not save it. Leaving now drops those changes.' }));
+  }
+  /** Another workflow is about to take the canvas (its `id`, null for a new copy): asks about an open example first. Kept, the
+   *  address names this page again. The same workflow, read anew, leaves the example on its page; what shows another page asks. */
+  async function wftGuardOpen(id) {
+    if (id && id === wftWorkflowId()) return true;
+    if (await wftLeaveEditor()) return true;
+    wftSyncHash();
+    return false;
   }
   // Closing or reloading the tab with such changes: the browser's own "Leave site?" question.
   win.addEventListener?.('beforeunload', (e) => { if (wftEditorChanged()) { e.preventDefault(); e.returnValue = ''; } });
@@ -583,6 +625,7 @@ export function createWorkflowTests(deps) {
       if (els.tests && wft.view === 'list') renderTestsPage(els.tests, null, wftListActions(), { doc, loading: true });
     }
     const opened = () => { if (seq === wftOpenSeq && wft.openingExample != null) wft = { ...wft, openingExample: null }; };
+    if (exampleId != null) await saves.settled(`${wftBase(id)}/examples/${exampleId}`);
     // Pre-merge QA: the reads are independent. One after another they took about 5 s where git is slow (the projects read
     // asks git about each project), and a click or a reload looked lost. They are read together.
     const [r, scripts, pj, plan, o, jm, ct] = await Promise.all([
@@ -612,10 +655,14 @@ export function createWorkflowTests(deps) {
   /** Save the session's example: PUT when it has an id, else POST (and remember the new id). */
   async function wftSaveExample(session, value) {
     const base = wftBase(session.workflowId);
-    const r = session.exampleId ? await wftCall('PUT', `${base}/examples/${session.exampleId}`, value) : await wftCall('POST', `${base}/examples`, value);
+    const own = `${base}/examples/${session.exampleId}`;
+    const r = session.exampleId ? await saves.save(own, () => wftCall('PUT', own, value)) : await wftCall('POST', `${base}/examples`, value);
     // Pre-merge QA (B7): an example deleted meanwhile (in another tab) said only "No example 1.".
-    if (!r.ok && r.status === 404 && session.exampleId) return { ...r, error: DELETED_MEANWHILE };
-    if (!r.ok) return r;
+    if (!r.ok) {
+      const error = r.status === 404 && session.exampleId ? DELETED_MEANWHILE : r.error;
+      if (!wftEditorLive(session)) notify({ tone: 'err', title: failedTitle(r.status), detail: error });   // its editor, with the line that would say it, is gone
+      return { ...r, error };
+    }
     session.exampleId = r.data.example.id;
     if (wftEditorLive(session)) wft.example = r.data.example;
     return { ok: true, example: r.data.example };
@@ -623,6 +670,19 @@ export function createWorkflowTests(deps) {
   function wftEditorActions(session) {
     const base = wftBase(session.workflowId);
     const keep = (example) => { if (wftEditorLive(session)) wft.example = example; };
+    /** At a Save: gives how its answer may show another page: 'go', or 'stay' while the example or a dialog over it holds what was
+     *  typed since; null once another page is open or opening. */
+    const after = (value) => {
+      const sent = JSON.stringify(value);
+      const typed = typedSince(doc);
+      const seq = wftOpenSeq;
+      return () => {
+        if (!wftEditorLive(session) || seq !== wftOpenSeq) return null;
+        if (!typed() && JSON.stringify(wftEditorHandle.value()) === sent) return 'go';
+        wftSyncHash();   // a new example has its address now
+        return 'stay';
+      };
+    };
     return {
       back: async () => { if (wftEditorLive(session) && await wftLeaveEditor() && wftEditorLive(session)) wftShow('list', { overview: null }); },
       // 3a: the start point dialog's branches (P2) and "Start from the latest" (D63, board 32)
@@ -634,19 +694,24 @@ export function createWorkflowTests(deps) {
         keep(r.data.example);
         return { ok: true, example: r.data.example };
       },
+      asSave: (work) => saves.save(`${base}/examples/${session.exampleId}`, work),
       saveQuiet: (value) => wftSaveExample(session, value),   // Task 22: Confirm's save first, staying in the editor
       save: async (value) => {
+        const next = after(value);
         const r = await wftSaveExample(session, value);
-        if (r.ok) { notify({ tone: 'ok', title: 'Example saved' }); if (wftEditorLive(session)) wftShow('list', { overview: null }); }
+        if (r.ok) { notify({ tone: 'ok', title: 'Example saved' }); if (next() === 'go') wftShow('list', { overview: null }); }
         return r;
       },
       tryOnce: async (value) => {
+        const next = after(value);
         const s = await wftSaveExample(session, value);
         if (!s.ok) return s;
         const r = await wftCall('POST', `${base}/examples/${session.exampleId}/try-once`, {});
         if (!r.ok) return r;
-        if (wftEditorLive(session)) wftShow('progress', { runId: r.data.run.id });   // G2
-        return { ok: true };
+        const to = next();
+        if (to === 'go') wftShow('progress', { runId: r.data.run.id });   // G2
+        else if (to === 'stay') notify({ tone: 'info', title: 'Your draft is being tried' });
+        return { ok: true, example: s.example };
       },
       // → the example as the store has it after the last file that went up, also with the error of the one that did not.
       addFiles: async (files, value) => {
@@ -700,9 +765,10 @@ export function createWorkflowTests(deps) {
     const ok = await confirmModal({ title: `Delete "${e.name}"?`, confirmLabel: 'Delete', danger: true,
       message: 'Its request, files, answers and checks are removed. The tries already made stay in the tests they belong to.' });
     if (!ok) return;
+    const free = wftFree();
     const r = await wftCall('DELETE', `${wftBase(id)}/examples/${e.id}`);
     if (!r.ok) { notify({ tone: 'err', title: failedTitle(r.status, 'Not deleted', 'It may not have been deleted'), detail: r.error }); return; }
-    if (wftWorkflowId() === id) wftShow('list', { overview: null });
+    if (free()) wftShow('list', { overview: null }); else void wftRefresh();
   }
 
   /** The page switch shows the Tests page: its list, its address, then the read. */
@@ -716,15 +782,16 @@ export function createWorkflowTests(deps) {
   /** routeWorkflows, after it opened `head`: #workflows/<id>/tests[/<example>|/run/<test>|/<example>/checker/<round>|/trust] (Use as test example, the
    *  results-ready toast). Only when the canvas holds that row itself: a built-in or plugin row opens as an unsaved copy
    *  (#1127), which has no tests. */
-  function route(head, sub, opened) {
+  async function route(head, sub, opened) {
     const m = TESTS_ROUTE_RE.exec(sub);
-    if (opened && m && flagOn('workflowTests') && composer().template().id === head) {
-      wfvShowPage('tests');
-      if (m[1]) void wftOpenExample(Number(m[1]));
-      else if (m[2]) wftShow('progress', { runId: Number(m[2]) });
-      else if (m[3]) wftShow('checker', { exampleId: Number(m[3]), roundId: Number(m[4]), ...WFT_CHECKER_FRESH });
-      else if (m[5]) wftShow('trust');
-    }
+    if (!opened || !m || !flagOn('workflowTests') || composer().template().id !== head) return;
+    // An example of this workflow keeps its page and its address, asked for or named by the address itself.
+    if ((wftEditorChanged() && Number(m[1]) === wft.example.id) || !await wftLeaveEditor()) { wftSyncHash(); return; }
+    wfvShowPage('tests');
+    if (m[1]) void wftOpenExample(Number(m[1]));
+    else if (m[2]) wftShow('progress', { runId: Number(m[2]) });
+    else if (m[3]) wftShow('checker', { exampleId: Number(m[3]), roundId: Number(m[4]), ...WFT_CHECKER_FRESH });
+    else if (m[5]) wftShow('trust');
   }
-  return { refresh: wftRefresh, syncHash: wftSyncHash, enterList, changed: wftChanged, runMenuItems: wftRunMenuItems, route, guardLeave: wftLeaveEditor, editorChanged: wftEditorChanged };
+  return { refresh: wftRefresh, syncHash: wftSyncHash, enterList, changed: wftChanged, runMenuItems: wftRunMenuItems, route, guardLeave: wftLeaveEditor, guardOpen: wftGuardOpen, editorChanged: wftEditorChanged };
 }

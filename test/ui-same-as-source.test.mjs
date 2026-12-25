@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { runChangesCard } from '../src/core/run-changes.mjs';
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }, { name: 'svc-ui', path: '/a/svc-ui', exists: true }, { name: 'svc-empty', path: '/a/svc-empty', exists: true }];
@@ -181,7 +182,6 @@ test('the switch row is a flex row: the branch field\'s block labels must not co
 
 // ── Shaper s5: what "Ask for changes" starts for a plain run (pure: no app boot). The feature rows left with the old
 // Shaper (plan 08, 08-12a). ─────────────────────────────────────────────────────────────────────────────────────────
-const { runChangesCard } = await import('../src/core/run-changes.mjs');
 const S5_RUN = { pipelineId: 'aaaa0002', title: 'Add a chart', label: 'Run 2', projectDir: '/p', finished: true,
   branch: { source: 'dev', feature: 'worca/charts-2' }, pr: { number: 41, url: 'https://x/pull/41', state: 'OPEN' }, rounds: 1 };
 

@@ -219,8 +219,8 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of _testing?.askJobs || []) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod?.runs?.values() || []) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod?.runs?.clear();
+  for (const r of mod?._testing.ctx.runs?.values() || []) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  mod?._testing.ctx.runs?.clear();
   await channelHost?.stop();
   flushPolls();
   await Promise.race([new Promise((r) => { srv?.close(r); srv?.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);

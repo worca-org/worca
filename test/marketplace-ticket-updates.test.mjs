@@ -8,7 +8,7 @@ import { createTicketUpdates } from '../ui/public/marketplace/ticket-updates-sec
 import { createManageSheet } from '../ui/public/marketplace/manage-sheet.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { ROW, DETAIL, INVENTORY } from './helpers/marketplace-manage-fixtures.mjs';
-import { TU, TU_Q, RESOLVED, LEGACY, ALL_DONE, SHOP_RULE, tuGet, SAVED, tuRoutes } from './helpers/ticket-updates-fixtures.mjs';
+import { TU, TU_Q, LEGACY, ALL_DONE, SHOP_RULE, tuGet, SAVED, tuRoutes } from './helpers/ticket-updates-fixtures.mjs';
 
 const trackDom = useDomRelease(afterEach);
 async function section(routes = tuRoutes()) {

@@ -13,7 +13,7 @@ import { VAULT_REF_PREFIX } from '../secrets/refs.mjs';
 /** A secret vault reference (src/core/secrets/refs.mjs) anywhere in a string. The vault and its key live on the host
  *  only: a sandbox never gets a reference (it could not resolve one) nor a value read through one by this path. */
 const hasVaultRef = (v) => typeof v === 'string' && v.includes(VAULT_REF_PREFIX);
-import { REMOTE_ENGINES, remoteEnginesText, remoteEngineRefusal } from '../../shared/exec-env.mjs';
+import { remoteEnginesText, remoteEngineRefusal } from '../../shared/exec-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 
 export const SANDBOX_TIMEOUT_MS = 30 * 60_000;       // refreshed by the heartbeat while a run is live

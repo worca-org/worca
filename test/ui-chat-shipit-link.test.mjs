@@ -57,8 +57,8 @@ const ROW = (id, title) => ({ id, projectKey: KEY, projectName: 'Alpha', project
 const DETAIL = (id, title) => ({ state: { id, title, status: 'done', startedAt: '2026-08-17T20:54:42Z', stepper: null, steps: [], subAgents: [],
   totalCostUsd: 1, totalActiveMs: 1000, branch: { source: 'feat/log-ux', feature: `worca-cc/${id}`, worktreeDir: '/tmp/wt' }, prompt: 'x' },
   results: null, overview: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [], auditMarkdown: '# saved' });
-const remote = (name, owner, url) => ({ name, fetchUrl: url, pushUrl: url, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
-const REMOTES = { ok: true, remotes: [remote('origin', 'me', 'https://github.com/me/repo.git')], defaults: { pushRemote: 'origin', baseRemote: 'origin' },
+const remote = (name, owner) => ({ name, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
+const REMOTES = { ok: true, remotes: [remote('origin', 'me')], defaults: { pushRemote: 'origin', baseRemote: 'origin' },
   remembered: null, chain: ['feat/log-ux'], defaultBase: 'feat/log-ux', branches: { origin: ['feat/log-ux', 'main'] } };
 const A = 'aaaa0001'; const B = 'bbbb0002';
 const budget = { pipelineLimitUsd: 5, totalLimitUsd: 50, resetPeriod: 'monthly', windowStartMs: 0, windowEndMs: Date.now() + 1e9, msUntilReset: 1e9, windowSpendUsd: 0, allTimeSpendUsd: 0, remainingUsd: 50, blocked: false };

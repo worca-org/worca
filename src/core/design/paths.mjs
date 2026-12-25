@@ -16,6 +16,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from '../projects.mjs';
+import { notThere } from '../real-folder.mjs';
 import { DesignError, DESIGN_ID_RE, sectionIdProblem } from './ids.mjs';
 
 const POSIX = process.platform !== 'win32';
@@ -45,8 +46,6 @@ const OPEN_DIR = fsc.O_RDONLY | fsc.O_DIRECTORY | (fsc.O_NOFOLLOW ?? 0);
 const OPEN_FILE = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 /** worca's own user; null on Windows, which has no owners to check. */
 const worcaUid = () => process.getuid?.() ?? null;
-/** What a level that is not there, not a folder or a link reads as: nothing to walk. */
-const notThere = (err) => ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(err?.code);
 
 export function designRoot() {
   return join(worcaHome(), 'design');

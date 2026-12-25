@@ -4,7 +4,7 @@
 // missing or signed out. gh is never spawned for real: every call goes through the test runner, or a stand-in on PATH.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -35,6 +35,7 @@ function fakeGh({ auth = 'ok', prsByBranch = {}, calls = [] } = {}) {
     calls.push(args);
     if (args[0] === 'auth') {
       if (auth === 'missing') return { ok: false, stdout: '', stderr: 'spawn gh ENOENT', code: -1, missing: true };
+      if (auth === 'too-slow') return { ok: false, stdout: '', stderr: 'Command failed: gh auth status', code: -1, missing: false, killed: true };
       if (auth === 'signed-out') return { ok: false, stdout: '', stderr: 'You are not logged into any GitHub hosts.', code: 1 };
       return { ok: true, stdout: '', stderr: '', code: 0 };
     }
@@ -144,9 +145,35 @@ test('degrades: no gh on PATH, gh signed out, non-GitHub repos, unreachable repo
   assert.match(out.status.ghDetail, /not logged in/);
   assert.equal(out.prs.m2, null);
 
+  // gh asks GitHub before it answers: ended for being slow, it has not said that nobody is signed in, and is asked again
+  // a minute later, not by every request in between.
+  const calls = [];
+  _testing.setRunner(fakeGh({ auth: 'too-slow', calls }));
+  for (const [minutes, asked] of [[0, 1], [0.5, 1], [1, 2]]) {
+    _testing.setNow(() => NOW + minutes * 60_000);
+    const slow = await resolveRunPrs({ runs: [{ id: 'm3', repos: ['acme/slow'], branch: 'x' }], sinks: [] });
+    assert.deepEqual([slow.status.gh, slow.status.ghError, slow.prs.m3, calls.length], ['unanswered', '`gh auth status` gave no answer', null, asked]);
+  }
+  _testing.setNow(() => NOW);
+
   _testing.setRunner(fakeGh({}));
   const noAccess = await resolveRunPrs({ runs: [{ id: 'na', repos: ['acme/private'], branch: 'no-access' }], sinks: [] });
   assert.equal(noAccess.prs.na, null, 'a repo gh could not read stays unknown and is asked again');
+});
+
+test('a gh that cannot start is not one that gave no answer: the reason it could not start is shown', { skip: process.platform === 'win32' && 'POSIX file modes' }, async (t) => {
+  const bin = tmpDir('worca-metrics-prs-gh-');
+  t.after(() => { rmSync(bin, { recursive: true, force: true }); _testing.reset(); });
+  const status = async (mode, script) => {
+    writeFileSync(join(bin, 'gh'), script);
+    chmodSync(join(bin, 'gh'), mode);
+    _testing.reset();
+    return withEnv({ PATH: bin }, async () => (await resolveRunPrs({ runs: [{ id: 'st1', repos: ['acme/cannot-start'], branch: 'x' }], sinks: [] })).status);
+  };
+  const refused = await status(0o644, '');
+  assert.deepEqual([refused.gh, refused.ghError], ['unanswered', 'spawn gh EACCES']);
+  const killed = await status(0o755, '#!/bin/sh\nkill -9 $$\n');
+  assert.deepEqual([killed.gh, killed.ghError], ['unanswered', '`gh auth status` gave no answer']);
 });
 
 test('gh gets the GitHub credential only, no other host\'s and no tracker\'s', { skip: process.platform === 'win32' && 'a POSIX shell script stands in for gh' }, async (t) => {

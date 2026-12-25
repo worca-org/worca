@@ -32,7 +32,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing } = mod);
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -319,7 +319,7 @@ test('a paused entry whose run was stopped from a terminal settles for a new tab
   const b = await pausedViaApi();
   await until(() => runs.get(b.runId)?.settled, 30000, 'the pause has unwound');
   assert.equal(claimPausedForStop(b.pipelineId), true, 'another process stopped it');
-  await mod.schedulerTick();
+  await mod._testing.ctx.schedulerTick();
   assert.equal(runs.get(b.runId).status, 'stopped', 'the next tick settled it in the open tabs');
   assert.ok(runs.get(b.runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'));
 });
@@ -362,7 +362,7 @@ test('a stop of this server still in flight is never settled early by a new tab,
     const stopping = req('POST', '/api/stop', { runId });
     await until(() => held, 30000, 'the stop holds after its claim');
     assert.equal(rowOf(pipelineId).status, 'stopped');
-    await mod.schedulerTick();
+    await mod._testing.ctx.schedulerTick();
     // A Resume from another tab lands in the same window: refused, and it leaves the tabs to the stop too.
     const resumed = await req('POST', '/api/resume', { pipelineId });
     assert.equal(resumed.status, 400, JSON.stringify(resumed.body));
@@ -394,7 +394,7 @@ test('a stop closes the run\'s "is paused" notice, also with no entry, and one f
   await until(() => runs.get(b.runId)?.settled, 30000, 'the pause has unwound');
   note(b.pipelineId);
   assert.equal(claimPausedForStop(b.pipelineId), true, 'another process stopped it');
-  await mod.schedulerTick();
+  await mod._testing.ctx.schedulerTick();
   assert.equal(open(b.pipelineId), 0, 'resolved by the tick');
 });
 

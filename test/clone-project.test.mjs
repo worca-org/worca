@@ -209,12 +209,15 @@ test('runClone: failures map to codes and always remove the folder', async () =>
     ['fatal: Authentication failed for ...', 'auth-failed'],
     ['remote: Repository not found.\nfatal: repository ... not found', 'not-found'],
     ['warning: Could not find remote branch x to clone.\nfatal: Remote branch x not found in upstream origin', 'not-found'],
-    ['fatal: unable to access https://x-access-token:ghs_secret@github.com/: Could not resolve host', 'failed'],
+    ['fatal: unable to access https://x-access-token:ghs_secret@github.com/: Could not resolve host', 'failed', 'fatal: unable to access https://***@github.com/: Could not resolve host'],
+    ["Cloning into 'fix'...\nerror: external filter 'lock' failed\nfatal: a.bin: smudge filter lock failed\nwarning: Clone succeeded, but checkout failed.\nYou can inspect what was checked out with 'git status'\nand retry with 'git restore --source=HEAD :/'\n", 'failed', "error: external filter 'lock' failed"],
+    ["Cloning into 'fix'...\ngit@host.test: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n", 'failed', 'git@host.test: Permission denied (publickey).'],
   ];
-  for (const [stderr, want] of cases) {
+  for (const [stderr, want, says] of cases) {
     const p = plan({ url: `https://github.com/acme/f${want}${cases.indexOf(cases.find((c) => c[0] === stderr))}` });
     const err = await runClone(p, { spawnImpl: fakeGit({ exit: 128, stderr }), credential: cred() }).catch((e) => e);
     assert.equal(err.code, want, stderr);
+    if (says) assert.equal(err.message, says);
     assert.equal(existsSync(p.dir), false, 'the partial clone is removed');
     assert.ok(!err.message.includes('ghs_secret'), 'a token in git output never reaches the message');
   }

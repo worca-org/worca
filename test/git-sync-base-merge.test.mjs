@@ -194,6 +194,25 @@ test('mergeBaseInto in a clean checkout merges there; a dirty one is refused', a
   let r = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree });
   assert.equal(r.kind, 'dirty');
   g(wt, 'checkout', '--', 'f.txt');
+  // A git too slow to list the changes has not said that there are any.
+  _testing.setRunner((args, opts) => (args[0] === 'status' ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  for (const slow of [await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree }),
+    await startConflictMerge(wt, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef })]) {
+    assert.deepEqual([slow.ok, slow.kind, slow.error], [false, 'failed', 'git status took too long']);
+  }
+  // Nor has a git too slow to name a commit said that the branch is gone, that it moved, or that no merge is going on.
+  const silent = (ref) => _testing.setRunner((args, opts) => (args.includes(`${ref}^{commit}`)
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  for (const ref of ['refs/heads/feat', 'refs/remotes/origin/dev']) {
+    silent(ref);
+    const slow = await checkBaseMerge(w.a, { base: 'dev', feature: 'feat' });
+    assert.deepEqual([slow.status, slow.kind, /^git gave no answer in /.test(slow.error)], ['error', 'failed', true], ref);
+  }
+  silent('HEAD');
+  assert.equal((await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree })).kind, 'failed');
+  silent('MERGE_HEAD');
+  assert.equal((await startConflictMerge(wt, { feature: 'feat', baseSha: c.baseSha, baseRef: c.baseRef })).kind, 'failed');
+  _testing.reset();
   r = await mergeBaseInto(w.a, { feature: 'feat', baseSha: c.baseSha, headSha: c.headSha, baseRef: c.baseRef, tree: c.tree });
   assert.equal(r.ok, true); assert.equal(r.via, 'merge');
   assert.equal(readFileSync(join(wt, 'g.txt'), 'utf8'), 'upstream\n', 'the checkout has the base change');

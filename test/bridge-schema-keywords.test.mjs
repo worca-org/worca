@@ -7,7 +7,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { unsupportedSchemaKeyword, dropSchemaKeywords, withToolSchemaKeywordsDropped, withoutTools } from '../src/core/bridge/translate/schema-keywords.mjs';
 import { handleMessages, _resetBridgeWarnings, _resetSchemaKeywordDrops } from '../src/core/bridge/upstream.mjs';
 import { _resetBridgeTelemetry } from '../src/core/bridge/telemetry.mjs';

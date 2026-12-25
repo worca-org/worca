@@ -9,7 +9,7 @@ import { headModel, groupHead, routeModel, mergeBackWhy, routeGroupOf, landingOf
   renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, verdictWords,
   tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId, headSplit, nothingToShip } from '../ui/public/run-head.mjs';
 import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
-import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
+import { assertNoRunIcon } from './helpers/run-icon.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 
 const M = (state, extra = {}) => ({ state, word: state, dot: 'green', line: '', actions: [], pr: null, prNeeds: false, ...extra });

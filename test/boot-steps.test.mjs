@@ -1,5 +1,5 @@
 // test/boot-steps.test.mjs
-// The two boot helpers of ui/server.mjs (src/core/boot-steps.mjs):
+// The server's two boot helpers (src/core/boot-steps.mjs):
 //   - runBootStep keeps one boot sweep's result in the summary and turns its failure into one log line, so the
 //     next sweep still runs. A step that does its work synchronously finishes before the call returns: the
 //     sweeps that must run before bootMaintenance's first await stay before it.

@@ -76,7 +76,7 @@
 //   user's own MCP servers still start (their tools are denied); their instructions files still reach the prompt.
 // - OpenCode Zen's free models (`opencode/…`) refuse a request without the shell, so a chat never runs on them.
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { execCli, cliRefusal, installHint, probeCli } from './exec-cli.mjs';
 import { OPENCODE_CLI } from './cli-specs.mjs';
 import { homedir } from 'node:os';
@@ -84,7 +84,7 @@ import { join, relative } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
-import { composeSpawnEnv, cleanRunEnv, carryRunScratch } from './spawn.mjs';
+import { composeSpawnEnv, cleanRunEnv, carryRunScratch, ruleDirs } from './spawn.mjs';
 import { runEngineTurn, readMcpConfig, turnCapOf } from './turn.mjs';
 import { classifyEngineError } from '../recoverable-error.mjs';
 import { envFlag, OPENCODE_ZEN_RE } from '../model-env.mjs';
@@ -263,7 +263,8 @@ function pathPatterns(body, { cwd, home }) {
  *   applies them.
  * - unenforced: everything else (`Agent`, `NotebookEdit`, …) and a `WebFetch` the shell can route around (still applied).
  * @param {{deny?: string[]}|null} permissionRules
- * @param {{cwd: string, home?: string}} where  the spawn's cwd (realpath: OpenCode relativizes against it)
+ * @param {{cwd: string|string[], home?: string}} where  the spawn's cwd (realpath: OpenCode relativizes against it), or that
+ *   folder in several spellings, each with its own patterns
  * @returns {{permission: object, enforced: string[], partial: string[], unenforced: string[]}}
  */
 export function opencodeRulePlan(permissionRules, { cwd, home = homedir() } = {}) {
@@ -288,7 +289,7 @@ export function opencodeRulePlan(permissionRules, { cwd, home = homedir() } = {}
     if (cmd) { if (perm.bash !== 'deny') addPattern('bash', cmd); out.partial.push(rule); continue; }
     const path = /^(Read|Edit|Write|MultiEdit)\((.+)\)$/.exec(rule);
     if (path && path[2].trim()) {
-      for (const p of pathPatterns(path[2].trim(), { cwd, home })) addPattern(path[1] === 'Read' ? 'read' : 'edit', p);
+      for (const p of [cwd].flat().flatMap((c) => pathPatterns(path[2].trim(), { cwd: c, home }))) addPattern(path[1] === 'Read' ? 'read' : 'edit', p);
       out.partial.push(rule);
       continue;
     }
@@ -852,9 +853,8 @@ export async function runOpencodeProcess({
     },
     tap: (e) => { const m = e?.type === 'stderr' && typeof e.text === 'string' && LOG_CAUSE_RE.exec(e.text); if (m) logCause = m[1]; },
     prepare: ({ emit, defer }) => {
-      let realCwd = cwd;
-      try { realCwd = realpathSync(cwd); } catch { /* not there: the spawn says so */ }
-      rules = opencodeRulePlan(ask ? null : permissionRules, { cwd: realCwd });
+      const cwds = ruleDirs(cwd);   // a cwd that is not there: the spawn says so
+      rules = opencodeRulePlan(ask ? null : permissionRules, { cwd: cwds });
       const rand = () => Math.random().toString(36).slice(2, 8);
       // A chat's server alias is STABLE per thread (`serverAliasSeed`: the thread id), not random per spawn. OpenCode names
       // MCP tools `<alias>_<tool>`, and a resumed session keeps calling the aliases it learned; a fresh random alias on
@@ -922,7 +922,7 @@ export async function runOpencodeProcess({
       // it. A chat's lockdown already denies every tool but worca's server.
       agent[nodeAgent].permission = ask ? OPENCODE_ASK_LOCKDOWN.allow(Object.keys(mcp || {}))
         : { task: fanOut ? { '*': 'deny', [OPENCODE_INVESTIGATOR_AGENT]: 'allow' } : 'deny', execute: 'deny' };
-      const instructions = ask ? [] : instructionFiles(realCwd);
+      const instructions = ask ? [] : instructionFiles(cwds[0]);
       // The chat self-test's model endpoint, as an OpenAI-compatible provider of its own (engines/chat-selftest.mjs).
       const provider = probe && probe.url ? { [model.split('/')[0]]: { npm: '@ai-sdk/openai-compatible', name: 'worca self-test',
         options: { baseURL: `${probe.url}/v1`, apiKey: 'worca-self-test' }, models: { [model.split('/').slice(1).join('/')]: { name: 'worca self-test', tool_call: true, attachment: true, modalities: { input: ['text', 'image', 'pdf'], output: ['text'] } } } } } : null;

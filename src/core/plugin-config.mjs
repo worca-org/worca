@@ -12,6 +12,8 @@
 //   state.json   { "$format": "profiles/1", "profiles": { "<id>": { … } } }
 //   ticket-updates.json { "$format": "profiles/1", "profiles": { "<id>": { "<sourceId>": { … } } } }   Worca's own
 //
+// A file that cannot be read reads as empty and is never written over (json-store.mjs).
+//
 // Secrets: mode 0600, atomic temp+rename (settings.mjs `persistSettings` idiom),
 // {"$env":"VAR"} indirection resolved at READ time only — stored verbatim so the
 // value never touches disk. Explicitly NOT in worca-cc.db.
@@ -24,6 +26,7 @@ import { join } from 'node:path';
 import { DIR_NAME_RE, pluginDataDir, pluginsRoot } from './plugins-lock.mjs';
 import { writeJsonAtomic } from './json-atomic.mjs';
 import { readJsonFileSync } from './json-file.mjs';
+import { readJsonToChange } from './json-store.mjs';
 import { isVaultRef, ownerField } from './secrets/refs.mjs';
 import { noteUnresolved, resolveVaultRefSync } from './secrets/settings-resolver.mjs';
 import { isObj } from '../shared/is.mjs';
@@ -52,15 +55,17 @@ function profileId(id) {
  *  { "profiles": { <id>: {...} } } byte-for-byte — data, not envelope. Only the
  *  marker distinguishes the two, and only writeBucket/deleteProfile emit it. */
 const ENVELOPE_FORMAT = 'profiles/1';
-
+const TO_CHANGE = { toChange: true };
 
 /** The marked { $format, profiles: {...} } envelope, tolerant of a
  *  missing/garbage file. A file WITHOUT the marker is a pre-profiles flat bag
  *  ({ key: value } at the top level) — read it, whole and unjudged, as the
  *  implicit DEFAULT_PROFILE bucket so an upgrade never orphans stored
- *  config/secrets/state; the next writeBucket persists the marked envelope. */
-function readBuckets(file) {
-  const raw = readJsonFileSync(file, {}, { accept: 'record' });
+ *  config/secrets/state; the next writeBucket persists the marked envelope.
+ *  `toChange`: for a caller that writes the file back, or deletes what it does
+ *  not name; a file that cannot be read throws. */
+function readBuckets(file, { toChange = false } = {}) {
+  const raw = toChange ? readJsonToChange(file) : readJsonFileSync(file, {}, { accept: 'record' });
   if (raw.$format === ENVELOPE_FORMAT && isObj(raw.profiles)) {
     return Object.fromEntries(
       Object.entries(raw.profiles).filter(([id, bag]) => isValidProfileId(id) && isObj(bag)),
@@ -69,15 +74,15 @@ function readBuckets(file) {
   return Object.keys(raw).length ? { [DEFAULT_PROFILE]: raw } : {};
 }
 
-/** One profile's bag from a file. */
-function readBucket(file, profile) {
-  const b = readBuckets(file)[profile];
+/** One profile's bag from a file (`opts`: readBuckets'). */
+function readBucket(file, profile, opts) {
+  const b = readBuckets(file, opts)[profile];
   return b && typeof b === 'object' && !Array.isArray(b) ? b : {};
 }
 
 /** Replace one profile's bag inside a file, leaving every other profile alone. */
 function writeBucket(file, profile, bucket, opts) {
-  const all = readBuckets(file);
+  const all = readBuckets(file, TO_CHANGE);
   all[profile] = bucket;
   writeJsonAtomic(file, { $format: ENVELOPE_FORMAT, profiles: all }, opts);
 }
@@ -127,11 +132,13 @@ export function configStamp(name) {
 // it, and it keeps a human label the id cannot carry.
 
 /**
- * Every profile of a plugin, in creation order.
+ * Every profile of a plugin, in creation order. `toChange` as in readBuckets.
  * @returns {Array<{id:string, label:string}>}
  */
-export function listProfiles(name) {
-  const raw = readJsonFileSync(files(name).profiles, {}, { accept: 'record' });
+export function listProfiles(name, { toChange = false } = {}) {
+  const file = files(name).profiles;
+  const raw = toChange ? readJsonToChange(file, { holds: (v) => Array.isArray(v.profiles ?? []) })
+    : readJsonFileSync(file, {}, { accept: 'record' });
   const list = Array.isArray(raw.profiles) ? raw.profiles : [];
   return list
     .filter((p) => p && isValidProfileId(p.id))
@@ -155,7 +162,7 @@ export function createProfile(name, id, label) {
   // reads. Enrolling "default" in the roster would make that shared bucket
   // deletable like any member — one Remove click away from wiping them all.
   if (pid === DEFAULT_PROFILE) throw new Error(`profile id "${DEFAULT_PROFILE}" is reserved`);
-  const list = listProfiles(name);
+  const list = listProfiles(name, TO_CHANGE);
   const at = list.findIndex((p) => p.id === pid);
   const entry = { id: pid, label: String(label || (at >= 0 ? list[at].label : pid)) };
   if (at >= 0) list[at] = entry;
@@ -178,11 +185,14 @@ export async function deleteProfile(name, id) {
   if (pid === DEFAULT_PROFILE) throw new Error(`profile id "${DEFAULT_PROFILE}" is reserved; its bucket backs every profile-less read`);
   const vault = await storeVault();
   const f = files(name);
-  // From here to the last write: one sync section (no await between read and write).
+  // From here to the last write: one sync section (no await between read and write). Every file is read before the first
+  // is written, so one that cannot be read leaves the profile whole.
+  const roster = listProfiles(name, TO_CHANGE);
+  const bags = [[f.config, undefined], [f.secrets, { mode: 0o600 }], [f.state, undefined], [f.ticketUpdates, undefined]]
+    .map(([file, opts]) => ({ file, opts, all: readBuckets(file, TO_CHANGE) }));
   const dropped = vault ? bucketRefs(name, pid, readBucket(f.secrets, pid)) : [];
-  writeJsonAtomic(f.profiles, { profiles: listProfiles(name).filter((p) => p.id !== pid) });
-  for (const [file, opts] of [[f.config, undefined], [f.secrets, { mode: 0o600 }], [f.state, undefined], [f.ticketUpdates, undefined]]) {
-    const all = readBuckets(file);
+  writeJsonAtomic(f.profiles, { profiles: roster.filter((p) => p.id !== pid) });
+  for (const { file, opts, all } of bags) {
     if (!(pid in all)) continue;
     delete all[pid];
     writeJsonAtomic(file, { $format: ENVELOPE_FORMAT, profiles: all }, opts);
@@ -194,9 +204,10 @@ export async function deleteProfile(name, id) {
   return { ok: true };
 }
 
-/** Every vault reference a plugin's secrets.json holds (every profile, raw), with its owner field. */
-export function pluginSecretRefs(name) {
-  return Object.entries(readBuckets(files(name).secrets)).flatMap(([pid, bag]) => bucketRefs(name, pid, bag));
+/** Every vault reference a plugin's secrets.json holds (every profile, raw), with its owner field. `strict`: for a caller
+ *  that deletes what no file names any more; a file that cannot be read throws. */
+export function pluginSecretRefs(name, { strict = false } = {}) {
+  return Object.entries(readBuckets(files(name).secrets, { toChange: strict })).flatMap(([pid, bag]) => bucketRefs(name, pid, bag));
 }
 
 /** The secret keys of one profile whose raw stored value is a vault reference (saved, whether or not it reads now). */
@@ -287,7 +298,7 @@ export function installedPluginNames() {
   }
 }
 
-const heldRef = (name, ref) => pluginSecretRefs(name).some((r) => r.ref === ref);
+const heldRef = (name, ref) => pluginSecretRefs(name, { strict: true }).some((r) => r.ref === ref);
 
 // ── config ────────────────────────────────────────────────────────────────────
 
@@ -330,7 +341,8 @@ export async function writePluginConfig(name, configSchema = [], values = {}, pr
   let recheck = () => {};
   if (vault?.sealing) {
     const typed = input.filter(([k, v]) => secretKeys.has(k) && typeof v === 'string' && v);
-    const current = readBucket(f.secrets, pid);
+    readBucket(f.config, pid, TO_CHANGE);   // nothing is sealed for a save that a damaged file refuses
+    const current = readBucket(f.secrets, pid, TO_CHANGE);
     const r = await vault.sealStoreSecrets('plugin', typed.map(([k, v]) => ({ field: secretField(name, pid, k), value: v, current: current[k] })),
       { nothingVaulted: () => pluginSecretRefs(name).length === 0, subject: 'The secret' });
     typed.forEach(([k], i) => sealed.set(k, r.values[i]));
@@ -338,8 +350,8 @@ export async function writePluginConfig(name, configSchema = [], values = {}, pr
   }
   // From here to the last write: one sync section (no await between read and write).
   recheck();
-  const config = readBucket(f.config, pid);
-  const secrets = readBucket(f.secrets, pid);
+  const config = readBucket(f.config, pid, TO_CHANGE);
+  const secrets = readBucket(f.secrets, pid, TO_CHANGE);
   const before = vault ? bucketRefs(name, pid, secrets) : [];
   for (const [k, v] of input) {
     if (v === undefined || isSetMarker(v)) continue; // absent / echoed marker -> keep prior
@@ -391,7 +403,7 @@ export function readPluginState(name, profile) {
 export function writePluginState(name, patch = {}, profile) {
   const pid = profileId(profile);
   const f = files(name);
-  const next = { ...readBucket(f.state, pid), ...(patch && typeof patch === 'object' ? patch : {}) };
+  const next = { ...readBucket(f.state, pid, TO_CHANGE), ...(patch && typeof patch === 'object' ? patch : {}) };
   writeBucket(f.state, pid, next);
   return next;
 }
@@ -418,6 +430,6 @@ export function writeTicketUpdates(name, profile, sourceId, record) {
   if (!sid) throw new Error('a task source id is required');
   if (!isObj(record)) throw new Error('a ticket updates record must be an object');
   const file = files(name).ticketUpdates;
-  writeBucket(file, pid, { ...readBucket(file, pid), [sid]: record });
+  writeBucket(file, pid, { ...readBucket(file, pid, TO_CHANGE), [sid]: record });
   return { ok: true };
 }

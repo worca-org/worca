@@ -7,7 +7,7 @@ import { CREATE_PR_LABEL, VIEW_PR_LABEL, createPrLabel, viewPrLabel, doneStatusW
 import { ACTION_LABEL } from '../src/shared/run-model.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { openScheduleSheet, closeScheduleSheet } from '../ui/public/schedule-sheet.mjs';
+import { openScheduleSheet, closeScheduleSheet, browserTimeZone } from '../ui/public/schedule-sheet.mjs';
 import { whenLabel } from '../ui/public/runs-list.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { detailOn, openDetail, ROW } from './helpers/history-detail-boot.mjs';
@@ -122,7 +122,7 @@ test('the run pages, the schedule sheet and New run say a time in the Runs list\
     { name: 'the schedule sheet\'s sentence', run: () => {
       const at = Math.ceil(Date.now() / 60_000) * 60_000 + 40 * 86_400_000;
       void openScheduleSheet({ initial: { scheduledFor: new Date(at).toISOString() } });
-      try { assert.equal(app.document.querySelector('.sched-sentence b').textContent, `Once, on ${whenLabel(at)}`); } finally { closeScheduleSheet(); }
+      try { assert.equal(app.document.querySelector('.sched-sentence b').textContent, `Once, on ${whenLabel(at, Date.now(), browserTimeZone())}`); } finally { closeScheduleSheet(); }
     } },
     { name: 'New run\'s line for the time that waits on the form', run: async () => {
       const { window, document: doc } = app;
@@ -135,7 +135,7 @@ test('the run pages, the schedule sheet and New run say a time in the Runs list\
       type('#sx-ns-date', `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`);
       type('#sx-ns-date-time', '02:00');
       dialog.querySelector('.sx-ns-ok').click(); await app.settle(6);
-      try { assert.equal(doc.getElementById('new-sched-text').textContent, `Starts ${whenLabel(day.setHours(2, 0, 0, 0))}`); } finally { doc.getElementById('new-sched-clear').click(); }
+      try { assert.equal(doc.getElementById('new-sched-text').textContent, `Starts ${whenLabel(day.setHours(2, 0, 0, 0), Date.now(), browserTimeZone())}`); } finally { doc.getElementById('new-sched-clear').click(); }
     } },
   ]);
 });

@@ -13,7 +13,7 @@ import { rm } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { defaultRoot } from './home.mjs';
 import { worcaProjectsFolder } from './settings.mjs';
-import { isWithin } from './fs-scope.mjs';
+import { isWithin, realOnDisk, realOrNullSync, spelledAlike } from './fs-scope.mjs';
 import { getDb, prepare, tx } from './db.mjs';
 import { projectKey, canonicalProjectRoot, isNoProjectWorkDir } from './store.mjs';
 import { gitAvailable, gitState } from './git-available.mjs';
@@ -98,7 +98,8 @@ export function insertProject(input, { gitOn = gitAvailable() } = {}) {
     // Case-insensitive duplicate-name guard (matches the legacy check + the index).
     const clash = prepare('SELECT 1 FROM projects WHERE name = ? COLLATE NOCASE').get(name);
     if (clash) throw new Error(`a project named "${name}" already exists`);
-    // Same path -> same key -> PK collision; report it cleanly rather than crashing.
+    // Same path -> same key -> PK collision; report it cleanly rather than crashing. The same folder in another spelling has
+    // another key and is let in: runs of a terminal can be filed under it, and only a project of its own lists those.
     const sameKey = prepare('SELECT 1 FROM projects WHERE key = ?').get(key);
     if (sameKey) throw new Error('this project path is already registered');
     prepare(
@@ -109,6 +110,22 @@ export function insertProject(input, { gitOn = gitAvailable() } = {}) {
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+/** Whether two paths name one folder, however either is spelled. A Mac can have a disk on which `Work` and `work` are two folders:
+ *  there letter case is ignored only when neither is there, so that the disk cannot tell. */
+function sameFolder(a, b) {
+  const [x, y] = [a, b].map(realOnDisk);
+  return x === y || ((process.platform === 'win32' || !(existsSync(x) || existsSync(y))) && samePath(x, y));
+}
+
+/** Which of `paths` names the folder `dir`: its index, or -1. A folder can be registered twice, in two spellings, so the
+ *  path as given comes first, then the same path once links are resolved (`realOf`; a project's key is made of that), and only
+ *  then another spelling. */
+export function indexOfFolder(paths, dir, realOf = real) {
+  const same = paths.findIndex((p) => resolve(p) === resolve(dir));
+  if (same >= 0) return same;
+  const want = realOf(dir); const all = paths.map((p) => realOf(p));
+  return all.includes(want) ? all.indexOf(want) : all.findIndex((p) => spelledAlike(p, want) && sameFolder(p, want));
+}
 
 /** The nearest ancestor of `dir` holding a `.git` entry (dir or file), stat only, up to the filesystem root (S53). */
 function nearestGitAncestor(dir) {
@@ -129,17 +146,15 @@ function nearestGitAncestor(dir) {
  */
 export function nestedRepoOf(path, { gitOn = gitAvailable() } = {}) {
   if (!path || !isDir(path) || detectVcs(path) !== 'none') return null;
-  const me = real(path);
   let root;
   if (gitOn && gitAvailable()) {
     root = canonicalProjectRoot(path);
-    if (samePath(root, me)) return null;
+    if (sameFolder(root, path)) return null;
   } else {
-    root = nearestGitAncestor(me);
+    root = nearestGitAncestor(real(path));
     if (!root) return null;
   }
-  const row = readRows().find((e) => samePath(real(e.path), root));
-  return { repoRoot: root, partOf: row ? row.name : null };
+  return { repoRoot: root, partOf: getProjectByFolder(root)?.name ?? null };
 }
 
 /**
@@ -159,7 +174,7 @@ export function enclosingRepoOf(dir, { gitOn = gitAvailable() } = {}) {
     a = up;
   }
   if (!isDir(a)) return null;
-  if (detectVcs(a) === 'git') return { repoRoot: real(a), partOf: getProjectByPath(a)?.name ?? null };
+  if (detectVcs(a) === 'git') return { repoRoot: real(a), partOf: getProjectByFolder(a)?.name ?? null };
   return nestedRepoOf(a, { gitOn });
 }
 
@@ -186,7 +201,7 @@ export function worcaNestedRepoOf(dir) {
   if (!/^\s*email\s*=\s*orchestrator@local\s*$/m.test(config)) return null;
   const repoRoot = nearestGitAncestor(real(dir));
   if (!repoRoot) return null;
-  return { repoRoot: real(repoRoot), partOf: getProjectByPath(repoRoot)?.name ?? null };
+  return { repoRoot: real(repoRoot), partOf: getProjectByFolder(repoRoot)?.name ?? null };
 }
 
 /** How to fix a worca-made nested repository. Worca never changes it by itself (#693). */
@@ -197,12 +212,25 @@ export function worcaNestedRepoHint(dir, { repoRoot }) {
     'Worca does not change it for you.';
 }
 
-/** The STORED registry row whose path is realpath-equal to `dir` (samePath, S7), or null. */
+const asProject = (e) => (e ? { key: e.key, name: e.name, path: e.path, vcs: normalizeVcs(e.vcs) } : null);
+
+/**
+ * The STORED registry row that the folder `dir` runs as, or null: realpath-equal, letter case ignored on macOS and Windows
+ * (samePath, S7), and the first one of a folder that was added twice, in two spellings. A Folder project's runs are filed
+ * under this row's key, so any other answer would cut a folder off from the runs, notes and schedules it has. That is why one
+ * typed with an accent in another form is no project here. To find a project and file nothing: getProjectByFolder.
+ */
 export function getProjectByPath(dir) {
   if (!dir || typeof dir !== 'string') return null;
   const want = real(resolve(dir));
-  const e = readRows().find((r) => samePath(real(r.path), want));
-  return e ? { key: e.key, name: e.name, path: e.path, vcs: normalizeVcs(e.vcs) } : null;
+  return asProject(readRows().find((r) => samePath(real(r.path), want)));
+}
+
+/** The STORED registry row of the folder `dir`, in whatever spelling (indexOfFolder), or null. */
+export function getProjectByFolder(dir) {
+  if (!dir || typeof dir !== 'string') return null;
+  const rows = readRows();
+  return asProject(rows[indexOfFolder(rows.map((r) => r.path), dir)]);
 }
 
 /**
@@ -262,11 +290,8 @@ export function getProjectByName(name) {
   if (!want) return null;
   getDb(); // ensure the singleton is open + migrated before preparing
   const e = prepare('SELECT key, name, path, vcs FROM projects WHERE name = ? COLLATE NOCASE').get(want);
-  return e ? { key: e.key, name: e.name, path: e.path, vcs: normalizeVcs(e.vcs) } : null;
+  return asProject(e);
 }
-
-/** realpathSync.native: the real path with the letter case on disk (macOS, Windows), or null when it cannot be read. */
-const realOnDisk = (p) => { try { return realpathSync.native(p); } catch { return null; } };
 
 /**
  * True when worca owns this project's folder, so Remove takes the folder with it: a Folder project (stored vcs 'none',
@@ -284,9 +309,9 @@ export function ownsProjectFolder(project) {
     if (!lstatSync(dir).isDirectory()) return false;     // lstat: a symlink or junction is not a directory here
     if (detectVcs(dir) !== 'none') return false;         // a repository made in it since: the user's history
     const folder = worcaProjectsFolder();
-    const me = realOnDisk(dir);
-    const projectsDir = realOnDisk(folder);
-    const home = realOnDisk(dirname(folder));
+    const me = realOrNullSync(dir);
+    const projectsDir = realOrNullSync(folder);
+    const home = realOrNullSync(dirname(folder));
     if (!me || !projectsDir || !home) return false;
     if (dirname(me) !== projectsDir) return false;       // a direct child only
     return !isWithin(projectsDir, me) && !isWithin(home, me);   // never the projects folder or the home, nor a folder holding one

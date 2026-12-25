@@ -4,11 +4,13 @@
 // proxy, the TTS audio passthrough, error mapping, and the vendor VAD assets.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 import { _resetForTests } from '../src/core/db.mjs';
 import { encodeWav } from '../src/shared/speech.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 let srv, base, homeDir, worcaHomeDir;
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
@@ -129,4 +131,23 @@ test('built-in engine files: pinned model served no-store, counted on the card, 
   assert.equal(del.status, 200);
   assert.equal(del.body.removed, 24);
   assert.equal(del.body.providers.speech.cacheBytes, 0);
+});
+
+test('a person who leaves while a model downloads: the rest is not kept in memory for nobody, and the file still lands', async (t) => {
+  let more = null;
+  upstream = async () => new Response(new ReadableStream({ start(c) { more = c; c.enqueue(new Uint8Array(1000)); } }));
+  const answers = new Set();   // the stream each answer is read from
+  const { write } = PassThrough.prototype;
+  t.mock.method(PassThrough.prototype, 'write', function (...a) { answers.add(this); return write.apply(this, a); });
+  const url = `${base}/vendor/speech/hf/onnx-community/whisper-base/resolve/main/onnx/left.onnx`;
+  const leaving = new AbortController();
+  const r = await realFetch(url, { signal: leaving.signal });
+  await r.body.getReader().read();
+  assert.equal(answers.size, 1);
+  leaving.abort();
+  await waitFor(() => [...answers].every((s) => s.destroyed), { timeout: 5000 });
+  more.enqueue(new Uint8Array(500));
+  more.close();
+  const whole = await realFetch(url);
+  assert.equal((await whole.arrayBuffer()).byteLength, 1500);
 });

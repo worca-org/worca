@@ -2,7 +2,7 @@
 // then the real routes, the `flags` frame and POST /api/settings {flags} over HTTP (part 2).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { checkRows } from './helpers/rows.mjs';
@@ -17,8 +17,7 @@ const REG = [
   { ...fx, key: 'topFlag', stage: 'beta', default: false, requires: ['midFlag'] },
   { ...fx, key: 'oldFlag', stage: 'retiring', default: false, requires: [] },
 ];
-function harness(env = '') {
-  let stored = {};
+function harness(env = '', stored = {}) {
   const frames = [];
   const f = createFlags({ registry: REG, env: () => env, read: () => ({ ...stored }), write: async (m) => { stored = { ...m }; }, warn: () => {} });
   f.events.on('changed', (m) => frames.push(m));
@@ -53,6 +52,23 @@ test('createFlags: set validates, cascades requires, stores only non-defaults, e
       }
       assert.deepEqual(h.stored(), {});
       assert.equal(h.frames.length, 0);
+    } },
+    { name: 'a stored key that is no flag can be cleared, beside a change of a flag, and not set', run: async () => {
+      const h = harness('', { typoFlag: true, baseFlag: true });
+      await assert.rejects(h.f.set({ typoFlag: false }), (e) => e.code === 'invalid' && e.key === 'typoFlag');
+      await h.f.set({ typoFlag: null, midFlag: true });
+      assert.deepEqual(h.stored(), { baseFlag: true, midFlag: true });
+      await assert.rejects(h.f.set({ typoFlag: null }), (e) => e.code === 'invalid', 'it is not stored any more');
+    } },
+    { name: 'a key that was a flag once: cleared whether it is stored or not, and one a step at start still reads stays through any other change', run: async () => {
+      const h = harness('', { flagsDemo: true, keepAwake: false, gitAutomations: true, typoFlag: true });
+      await h.f.set({ typoFlag: null });
+      assert.deepEqual(h.stored(), { keepAwake: false, gitAutomations: true });
+      await h.f.set({ flagsDemo: null, baseFlag: true });
+      assert.deepEqual(h.stored(), { keepAwake: false, gitAutomations: true, baseFlag: true });
+      await assert.rejects(h.f.set({ keepAwake: true }), (e) => e.code === 'invalid' && e.key === 'keepAwake');
+      await h.f.set({ keepAwake: null, baseFlag: null });
+      assert.deepEqual(h.stored(), { gitAutomations: true });
     } },
     { name: '409-class: env-locked key, locked prerequisite, locked dependent', run: async () => {
       await assert.rejects(harness('baseFlag').f.set({ baseFlag: false }), (e) => e.code === 'locked' && e.key === 'baseFlag');
@@ -202,6 +218,12 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
         const mixed = await post({ uiLevel: 'advanced', flags: { [KEY]: 'yes' } });
         assert.equal(mixed.status, 400);
         assert.equal(JSON.parse(await readFile(settingsFile(), 'utf8')).uiLevel, undefined, 'pre-asserted: uiLevel was not half-applied');
+        // A key that was a flag once: another field of the same body is saved first, and that save drops the key.
+        const text = JSON.parse(await readFile(settingsFile(), 'utf8'));
+        await writeFile(settingsFile(), JSON.stringify({ ...text, flags: { flagsDemo: true } }));
+        assert.equal((await post({ uiLevel: 'advanced', flags: { flagsDemo: null, [KEY]: true } })).status, 200);
+        assert.deepEqual(await stored(), { [KEY]: true });
+        await writeFile(settingsFile(), JSON.stringify({ ...text, flags: { [KEY]: true } }));
         await patch({ [KEY]: null });
       } },
       { name: 'POST /api/settings {flags: {}} is a no-op: no frame, root kept', run: async () => {

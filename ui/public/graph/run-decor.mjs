@@ -16,7 +16,7 @@ import { engineReportsCost, engineLabel, sessionSupport, SESSION_SUBAGENTS_VERIF
 import { sessionsOf, isMemberDispatch, SESSION_DEFAULT_LABEL } from '../../../src/shared/graph/sessions.mjs';
 import { loopSpans } from '../../../src/shared/graph/steps.mjs';
 import { ledgerRows, statusOf, TERMINAL_RUN, TERMINAL_ROW } from '../../../src/shared/run-steps.mjs';
-import { fmtUsd as usdText, fmtDuration } from '../../../src/shared/format.mjs';
+import { fmtUsd as usdText, fmtDuration, dueTime } from '../../../src/shared/format.mjs';
 import { plural } from '../../../src/shared/text.mjs';
 
 /** The run-level warning a run that drained without binding End carries. */
@@ -234,7 +234,7 @@ export function decorFromState(st, { live = true, now = Date.now(), subsOf = nul
   };
   decorateExecutions(decor, { stepper, nodes, wires, grouped, rows, activeList, rowFor, stepByExec, state, now, live, subsOf, lastLines, status,
     modelLabel: typeof modelLabel === 'function' ? modelLabel : (id) => id });
-  decorateSessions(decor, { stepper, nodes, grouped, rowFor, state, runStatus, sessionVerified });
+  decorateSessions(decor, { stepper, nodes, grouped, rowFor, state, now, runStatus, sessionVerified });
   return decor;
 }
 
@@ -443,12 +443,6 @@ function decorateExecutions(decor, ctx) {
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const times = (n) => (n === 1 ? 'once' : `${n} times`);
-/** `14:00`: a reset time as a local 24-hour clock ('' when unreadable). */
-function clock(iso) {
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return '';
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
 /** Why a session with no summary yet runs as separate sessions ('' when the reason is unknown), or undefined while it is
  *  undecided: the hosts open before the first step, so a member that ran, or a run that ended, with no summary never had
  *  a host (the kill switch); before that the Labs flag and the gate the view reads decide (its own paint stays). A run
@@ -485,7 +479,7 @@ export function sessionRowLine(step, sessionHosts) {
  * (`state.sessionHosts[sid]`) gives the turns, the cost and the mode; a member's rows give the time.
  */
 function decorateSessions(decor, ctx) {
-  const { stepper, nodes, grouped, rowFor, state, runStatus, sessionVerified } = ctx;
+  const { stepper, nodes, grouped, rowFor, state, now, runStatus, sessionVerified } = ctx;
   if (!nodes.some((n) => n && n.config && n.config.session != null)) return;   // ungrouped: nothing derived, nothing allocated
   const specs = sessionsOf(manifestTemplate(stepper), manifestPortsFn(stepper));
   const hosts = state.sessionHosts && typeof state.sessionHosts === 'object' ? state.sessionHosts : {};
@@ -543,7 +537,8 @@ function decorateSessions(decor, ctx) {
       status = 'active'; tail = current.cycleText ? `${current.label} · ${current.cycleText}` : current.label;
     } else if (st.includes('paused') || (runStatus === 'paused' && started && (!allDone || back))) {
       status = 'paused';
-      const reset = state.pauseReason === 'usage_limit' ? clock(state.limitResetAt) : '';
+      const t = now || Date.now();
+      const reset = state.pauseReason === 'usage_limit' && new Date(state.limitResetAt || NaN).getTime() > t ? dueTime(state.limitResetAt, t) : '';
       tail = state.pauseReason === 'usage_limit' ? `Paused · usage limit${reset ? ` · resets ${reset}` : ''}` : 'Paused · resumes in this session';
     } else if (st.includes('error')) {
       status = 'error'; tail = `Failed in ${labelOf(members[st.indexOf('error')])}`;

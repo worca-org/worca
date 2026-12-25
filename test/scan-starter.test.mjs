@@ -35,7 +35,7 @@ before(() => {
 let server = null;
 after(async () => {
   if (server) {
-    await stopAndSettle(server.runs);
+    await stopAndSettle(server._testing.ctx.runs);
     await new Promise((r) => { server.server.close(r); server.server.closeAllConnections?.(); });
   }
   for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -220,7 +220,7 @@ async function boot() {
     await new Promise((r) => server.server.listen(0, '127.0.0.1', r));
   }
   const base = `http://127.0.0.1:${server.server.address().port}`;
-  return { runs: server.runs, testing: server._testing,
+  return { runs: server._testing.ctx.runs, testing: server._testing,
     post: (p, body, who) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(who ? { 'x-test-user': who } : {}) }, body: JSON.stringify(body) }) };
 }
 

@@ -103,7 +103,7 @@ export function createScopeMenu(ctx) {
     const next = scopeFromContext(scope);
     if (scope.pinned === true && !next.pinned) return false;
     const label = typeof scope.label === 'string' && scope.label ? scope.label : null;
-    st.scopeFollowsPage = false;                  // a scope app.js set (a project just added) is a pick too
+    st.scopeFollowsPage = false;                  // a scope the page set (a project just added) is a pick too
     setScope({ ...next, label }, { focus: false });
     if (next.pinned && !label) resolveScopeLabel();
     return true;

@@ -1,7 +1,7 @@
 // ui/public/runs-selection.mjs — Runs list selection (runs redesign §3.2, §5a.4): the ticked keys, the keys that drive
 // them, and the action bar's counts from the shared eligibility table (src/shared/run-bulk.mjs), so the bar counts
 // what the server will do.
-import { planBulk, skipText } from '../../src/shared/run-bulk.mjs';
+import { BULK_MAX, LOST_KINDS, planBulk, skipText } from '../../src/shared/run-bulk.mjs';
 import { listKeyAction } from './list-keys.mjs';
 
 export function createRunsSelection() {
@@ -72,9 +72,27 @@ export function bulkBody(action, targets) {
 }
 
 /** The body of Archive and Delete: just the runs of the plan the person was asked about. One it skips is not sent, for it can
- *  have ended since. `unapplied`: those whose only copy of their work the confirm named; the server leaves any other that holds one. */
-export const planBody = ({ action, apply, cancel }) => ({ action, targets: [...apply, ...cancel].map(ref), groups: [],
+ *  have ended since. `unapplied`: those whose only copy of their work the confirm named; the server leaves any other that holds one.
+ *  The waiting ones come first, as in the server's own order: none may start off a run that a part before it took away. */
+export const planBody = ({ action, apply, cancel }) => ({ action, targets: [...cancel, ...apply].map(ref), groups: [],
   unapplied: apply.filter((t) => t.unapplied).map((t) => t.pipelineId) });
+/** The body that sends `held` again, the runs the server left alone when it got `sent`: with a yes to the kinds of work it said
+ *  they would lose, and to what the first confirm named. The yes is for a kind, not for the folder that was named: changes that
+ *  appear in another checkout of the run while the question is open go too. A kind that nobody named is refused once more. */
+export const heldBody = (sent, held) => ({ action: sent.action, targets: held.map((t) => ({ pipelineId: t.id })), groups: [],
+  ...Object.fromEntries(LOST_KINDS.map((kind) => [kind, held.filter((t) => t.lost.includes(kind) || sent[kind]?.includes(t.id)).map((t) => t.id)])) });
+
+/** `list` in the parts a bulk request takes, BULK_MAX each; an empty one is one part. */
+export const inParts = (list) => Array.from({ length: Math.max(1, Math.ceil(list.length / BULK_MAX)) }, (_, i) => list.slice(i * BULK_MAX, (i + 1) * BULK_MAX));
+/** `body` as the bodies the server takes. */
+export function bulkParts(body) {
+  return inParts([...body.groups.map((g) => ['groups', g]), ...body.targets.map((t) => ['targets', t])]).map((part) => {
+    const of = (what) => part.filter(([k]) => k === what).map(([, x]) => x);
+    const targets = of('targets');
+    const ids = new Set(targets.map((t) => t.pipelineId));
+    return { ...body, targets, groups: of('groups'), ...Object.fromEntries(LOST_KINDS.filter((kind) => body[kind]).map((kind) => [kind, body[kind].filter((id) => ids.has(id))])) };
+  });
+}
 
 /** Group N's runs: every selected pipeline (a group row's members), deduped, with its title. */
 export function pipelineTargets(targets) {

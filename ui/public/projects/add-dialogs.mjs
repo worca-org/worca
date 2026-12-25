@@ -149,14 +149,17 @@ export function createAddDialogs({ host: el, deps }) {
     next?.focus({ preventScroll: true });
   }
 
-  // A form: a backdrop click never closes it. Escape asks first once something was typed or picked here —
-  // except over a running clone: its fields are locked and its work goes on, so Hide loses nothing.
+  // A form: a backdrop click never closes it. Escape asks first once something was typed or picked here — except while a
+  // clone runs and no name or path waits on the other tabs: its own fields are locked and its work goes on, so nothing is lost.
   const projAddGuard = el.projectAddModal ? guardModal(el.projectAddModal, {
     kind: 'form',
     close: () => dismissProjectAdd(),
     busy: () => projAddBusy,
-    isDirty: () => !(cloneFollow && projAddMode === 'clone') && projAddGuard.changed(),
+    isDirty: () => projAddGuard.changed() && !(cloneFollow && !waitsBesideClone()),
   }) : null;
+  // Something for a project of another tab, while a clone runs.
+  const waitsBesideClone = () => !!(el.projAddName.value.trim() || el.projAddPath.value.trim())
+    || ![cloneFollow.source, DEFAULT_CHAT_SOURCE_BRANCH].includes(projAddSourceBranchPick());
 
   function openProjectAddModal(path, { mode = 'folder', onAdded = null } = {}) {
     void refreshGit().then((on) => { if (!on && projAddMode === 'clone' && !cloneFollow) setProjAddMode('folder'); });
@@ -171,16 +174,11 @@ export function createAddDialogs({ host: el, deps }) {
     el.projAddLocation.title = '';
     projAddProbed = null;
     projAddProbedVcs = null;
-    if (el.projAddSourceBranch) el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
-    if (el.projAddFixedBranch) { el.projAddFixedBranch.value = ''; el.projAddFixedBranch.hidden = true; }
+    resetProjAddSourceBranch();
     // A clone still running from an earlier open is not this open's: its project is never reported to onAdded.
     projAddOnAdded = typeof onAdded === 'function' && !cloneFollow ? onAdded : null;
-    if (el.projCloneUrl) {
-      el.projCloneUrl.value = '';
-      el.projCloneBranch.value = '';
-      el.projCloneName.value = '';
-      el.projCloneName.placeholder = 'the repository name';
-    }
+    if (cloneFollow) cloneFollow.source = DEFAULT_CHAT_SOURCE_BRANCH;   // what is picked from here on is not that clone's
+    clearCloneFields();
     el.projectAddModal.classList.remove('hidden');
     projAddGuard?.opened();                    // what the open filled in (a picked folder) is the starting point
     // A clone started here earlier still runs in the background. With a folder to add, open on Folder (the
@@ -220,20 +218,20 @@ export function createAddDialogs({ host: el, deps }) {
     const prev = projAddMode;
     // A clone already running keeps its tab (its progress line) even when git went missing meanwhile.
     projAddMode = mode === 'clone' && el.projAddClonePane && (gitOn() || cloneFollow) ? 'clone' : mode === 'folder' ? 'folder' : 'new';
-    // Use git starts on for a new project (runs get branches and PRs); a folder that exists is never turned into a repo unasked.
-    if (projAddMode !== prev) {
-      el.projAddGit.checked = projAddMode === 'new' && gitOn();
-      // The tab's own default is not an edit: an untouched dialog still closes without asking.
-      if (!el.projAddName.value.trim() && !el.projAddPath.value.trim()) projAddGuard?.markClean();
-    }
+    if (projAddMode !== prev) el.projAddGit.checked = prev === 'new' && gitOn();   // a pick of Use git ends with its tab
+    // The tab's own default, and where it puts the Name field, are no edit.
+    projAddGuard?.fill(() => {
+      // Use git starts on for a new project (runs get branches and PRs); a folder that exists is never turned into a repo unasked.
+      if (projAddMode !== prev) el.projAddGit.checked = projAddMode === 'new' && gitOn();
+      // Folder asks where first, then proposes the name from it; New names first, which fills Location.
+      if (projAddMode === 'folder') el.projAddFolderPane.after(el.projAddNameField); else el.projAddNewPane.before(el.projAddNameField);
+    });
     if (!el.projAddTabs) return;
     for (const t of el.projAddTabs.querySelectorAll('.md-tab')) t.setAttribute('aria-selected', String(t.dataset.mode === projAddMode));
     const isNew = projAddMode === 'new';
     const isFolder = projAddMode === 'folder';
     const isClone = projAddMode === 'clone';
     el.projAddNameField.hidden = isClone;
-    // Folder asks where first, then proposes the name from it; New names first, which fills Location.
-    if (isFolder) el.projAddFolderPane.after(el.projAddNameField); else el.projAddNewPane.before(el.projAddNameField);
     el.projAddNewPane.hidden = !isNew;
     el.projAddFolderPane.hidden = !isFolder;
     el.projAddClonePane.hidden = !isClone;
@@ -279,6 +277,12 @@ export function createAddDialogs({ host: el, deps }) {
     return value === 'fixed' ? { chatSourceBranch: value, chatSourceBranchFixed: el.projAddFixedBranch.value.trim() } : { chatSourceBranch: value };
   }
 
+  function resetProjAddSourceBranch() {
+    if (el.projAddSourceBranch) el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
+    if (el.projAddFixedBranch) { el.projAddFixedBranch.value = ''; el.projAddFixedBranch.hidden = true; }
+  }
+  const projAddSourceBranchPick = () => (el.projAddSourceBranch.value === 'fixed' ? `fixed ${el.projAddFixedBranch.value.trim()}` : el.projAddSourceBranch.value);
+
   /** The field's words, from the shared module (the HTML shell is empty). */
   function fillProjAddSourceBranch() {
     const field = el.projAddSourceBranchField;
@@ -316,7 +320,7 @@ export function createAddDialogs({ host: el, deps }) {
       const name = el.projAddName.value.trim();
       const { ok, status, data } = await jsonResult('POST', '/api/projects/create', { name, ...(projAddGitOn() ? { useGit: true } : {}), dryRun: true });
       if (!status || stale()) return;
-      el.projAddLocation.value = data.displayPath || data.path || data.rootDisplay || data.root || '';
+      projAddGuard.fill(() => { el.projAddLocation.value = data.displayPath || data.path || data.rootDisplay || data.root || ''; });
       el.projAddLocation.title = data.path || data.root || '';
       if (name && !ok) { setProjAddMsg(refusalText(status, data), 'err'); setProjAddRefused(true); }
       else { setProjAddMsg(''); setProjAddRefused(false); }
@@ -366,8 +370,8 @@ export function createAddDialogs({ host: el, deps }) {
     if (m.note) setProjAddMsg(m.note);
   }
 
-  // The clone being followed: { id, url } while a job runs. WS 'clone-changed' is the fast path,
-  // a GET every 2 s the fallback (a dropped socket must not strand the dialog).
+  // The clone being followed: { id, url, source } while a job runs (`source`: the source branch it left picked in the form).
+  // WS 'clone-changed' is the fast path, a GET every 2 s the fallback (a dropped socket must not strand the dialog).
   let cloneFollow = null;
   let clonePoll = null;
 
@@ -403,7 +407,7 @@ export function createAddDialogs({ host: el, deps }) {
     try {
       const { ok, status, data } = await jsonResult('POST', '/api/projects/clone', body);
       if (!ok || !data.jobId) { setProjAddMsg(refusalText(status, data), 'err'); return; }
-      cloneFollow = { id: data.jobId, url };
+      cloneFollow = { id: data.jobId, url, source: projAddSourceBranchPick() };
       if (data.job && data.job.state !== 'running') { onCloneJob(data.job); return; }
       clonePoll = setInterval(pollCloneJob, 2000);
     } finally {
@@ -419,11 +423,20 @@ export function createAddDialogs({ host: el, deps }) {
     else if (status === 404) onCloneJob({ id: cloneFollow?.id, state: 'error', error: 'the clone job is gone (the server restarted?)' });
   }
 
+  function clearCloneFields() {
+    if (!el.projCloneUrl) return;
+    el.projCloneUrl.value = '';
+    el.projCloneBranch.value = '';
+    el.projCloneName.value = '';
+    el.projCloneName.placeholder = 'the repository name';
+  }
+
   /** A job update from the WS or the poll: only the one this dialog started counts. */
   function onCloneJob(job) {
     if (!job || !cloneFollow || job.id !== cloneFollow.id || job.state === 'running') return;
     clearInterval(clonePoll);
     clonePoll = null;
+    const waits = waitsBesideClone();
     cloneFollow = null;
     if (cloneHideToast) { cloneHideToast.close(); cloneHideToast = null; }
     // Showing that clone = open on the Clone tab. Open on Folder means another project is being added
@@ -438,6 +451,9 @@ export function createAddDialogs({ host: el, deps }) {
     const name = (job.project && job.project.name) || job.name || '';
     const onAdded = showing ? projAddOnAdded : null;   // closeProjectAddModal() drops it
     if (showing) closeProjectAddModal();
+    // Still open on another tab: nothing of that clone waits there any more. Its source branch stays for a project that does.
+    clearCloneFields();
+    if (!waits) resetProjAddSourceBranch();
     if (onAdded && job.project && job.project.key) try { onAdded(job.project); } catch { /* the caller's */ }
     void (async () => {
       const { ok, data } = await jsonResult('GET', '/api/projects');   // the projects-changed frame refreshes it too

@@ -103,7 +103,7 @@ async function readHandle(fh, notThere) {
     const st = await fh.stat();
     if (!st.isFile() || st.nlink !== 1) throw notThere();
     if (st.size > MAX_BYTES) throw refuse('tooBig');
-    const buf = await readAtMost(fh, MAX_BYTES + 1);
+    const buf = await readAtMost(fh, MAX_BYTES + 1, st.size);
     if (buf.length > MAX_BYTES) throw refuse('tooBig');
     const text = buf.toString('utf8');
     if (!text.trim()) throw refuse('empty');

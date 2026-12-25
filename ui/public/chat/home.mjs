@@ -2,7 +2,7 @@
 // ("What should worca <verb>?") wraps P1's hero slot — the composer lives there and P1 re-parents it; this module only
 // animates the move (home-flip.mjs) — followed by the feature block (home-features.mjs: tabs, cards, More actions) and
 // the run presets. It works only while it is on screen: a VISIT starts when the Chat section shows with
-// chat-page[data-view="home"] and ends when either changes. Data comes from deps (app.js); findFollowingThread is the
+// chat-page[data-view="home"] and ends when either changes. Data comes from deps (home-app.mjs); findFollowingThread is the
 // one fetch of its own. The stack starts at the top of the host, under a spacer the stylesheet sizes (chat-shell.css
 // `.chat-home::before`).
 import { createHeroTitle } from './home-verbs.mjs';
@@ -52,7 +52,7 @@ const arr = (v) => (Array.isArray(v) ? v.filter(Boolean) : []);
  */
 export function createChatHome({ doc, host, heroSlot = null, deps, timers = null, storage = null }) {
   const win = doc.defaultView || globalThis;
-  // The hero's clock. app.js passes unref'd timers: under node:test a jsdom window's own timer keeps the process alive.
+  // The hero's clock. home-app.mjs passes unref'd timers: under node:test a jsdom window's own timer keeps the process alive.
   const clock = timers && typeof timers.setInterval === 'function' ? timers : win;
   const page = host.closest('[data-chat-page]');
   const section = host.closest('section[data-view="chat"]');

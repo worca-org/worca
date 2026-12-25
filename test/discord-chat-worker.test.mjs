@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createDiscordWorker, validateConfig, renderToMarkdown, renderComponents, parseCustomId, toInteraction } from '../plugins/discord-chat/channel/worker.mjs';
 import { createGatewayClient, INTENTS } from '../plugins/discord-chat/channel/gateway.mjs';
+import { isValidIncoming, isValidHistory } from '../src/core/chat/channel-protocol.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { waitFor } from './helpers/wait.mjs';
@@ -571,7 +572,6 @@ test('worker react: PUT/DELETE only the bot\'s own reaction, emoji encoded; 429 
 });
 
 // ── chat context (0.4.0): replies, attachments, history ────────────────────────────────────────────────────────────
-const { isValidIncoming, isValidHistory } = await import('../src/core/chat/channel-protocol.mjs');
 const ctxWorker = async (route, config = {}, state = {}) => {
   FakeWebSocket.instances = [];
   const calls = [];

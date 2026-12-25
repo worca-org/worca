@@ -9,9 +9,6 @@ import { kindChip } from '../run-kind.mjs';
 import { browserTimeZone } from '../schedule-sheet.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 
-/** The types drawn here. Spelled out: the check that keeps the chat's list of moments whole reads card types from source. */
-export const CHANGE_CARD_TYPES = Object.freeze(['metrics', 'policy', 'schedule', 'model', 'clone', 'project', 'workspace', 'web', 'actions', 'mcp', 'away', 'proxy']);
-
 /** The tick of a finished card and the tick on a button that saves; the workflow card draws the same two. */
 export const CARD_ICO = Object.freeze({ check: 'M5 13l4 4L19 7', save: 'M5 12l5 5L20 7' });
 
@@ -528,7 +525,9 @@ function buildProxyCard(block, ctx) {
   });
 }
 
-/** type → build(block, ctx). Read it with a type from CHANGE_CARD_TYPES only: a card's type is text from a model. */
+/** type → build(block, ctx): the page's row of each kind of src/core/ask/proposal-kinds.mjs. The other two, `environment`
+ *  (environment-card.mjs) and `script-approval`, draw their own cards. Read it with a type from CHANGE_CARD_TYPES only: a
+ *  card's type is text from a model. */
 export const CHANGE_CARD_BUILDERS = Object.freeze({
   metrics: buildMetricsCard,
   policy: buildMetricsCard,
@@ -543,3 +542,6 @@ export const CHANGE_CARD_BUILDERS = Object.freeze({
   away: buildAwayCard,
   proxy: buildProxyCard,
 });
+
+/** The types drawn here. */
+export const CHANGE_CARD_TYPES = Object.freeze(Object.keys(CHANGE_CARD_BUILDERS));

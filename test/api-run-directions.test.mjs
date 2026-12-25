@@ -92,7 +92,7 @@ test('a finished run is refused even while its orchestrator is still parked', as
   const { id: done } = await seedPipeline(proj, { title: 'Parked', status: 'done' });
   const srvMod = await import('../ui/server.mjs');
   const entry = { id: done, pipelineId: done, status: 'done', orch: { direct: async () => ({ id: 'dSHOULD_NOT' }) } };
-  const runs = srvMod.runs || srvMod._runsForTests;
+  const runs = srvMod._testing.ctx.runs;
   if (runs && typeof runs.set === 'function') runs.set(done, entry);
 
   const res = await post(`/api/runs/${done}/directions`, { text: 'cut the roadmap slide' });

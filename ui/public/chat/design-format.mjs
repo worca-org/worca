@@ -1,7 +1,7 @@
 // ui/public/chat/design-format.mjs — the Chat home's Design cards arm this composer add-on ({ id: 'design-format' },
 // extensions.mjs): a removable chip naming the format (Page, Presentation, Pitch deck, Video, Document), the format's
-// placeholder, and — on send — a design started through library.mjs startDesign (`start`, injected by app.js) instead
-// of a chat message. The chip looks like the intent chip (intent.mjs) and is its mutual exclusion partner (app.js glue).
+// placeholder, and — on send — a design started through library.mjs startDesign (`start`, injected by home-app.mjs) instead
+// of a chat message. The chip looks like the intent chip (intent.mjs) and is its mutual exclusion partner (home-app.mjs glue).
 // The placeholder is owned and given back exactly as intent.mjs does, so another add-on's is never wiped.
 import { registerComposerAddon } from './extensions.mjs';
 import { homeIcon } from './home-icons.mjs';
@@ -176,7 +176,7 @@ export function createDesignFormatAddon({ start, enabled = () => true, settings 
   return { addon: Object.freeze({ id: DESIGN_FORMAT_ADDON_ID, mount }), set, clear, current: () => current, onChange };
 }
 
-/** Create the controller and register its add-on. app.js calls this right after installIntentAddon. */
+/** Create the controller and register its add-on. home-app.mjs calls this right after installIntentAddon. */
 export function installDesignFormatAddon(opts) {
   const ctl = createDesignFormatAddon(opts);
   registerComposerAddon(ctl.addon);

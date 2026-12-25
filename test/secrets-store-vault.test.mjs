@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createFakeOsStore, fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -190,6 +190,34 @@ test('settleDroppedOnPrime removes a past-grace marked entry no file holds and u
   assert.deepEqual(await settleDroppedOnPrime({ home: c.home, env: c.env, now: () => t + 600_000 }), { removed: 2, kept: 1 });
   assert.deepEqual((await entries(c)).map((e) => [e.ref, e.droppedAt ?? null]), [[held, null]]);
   assert.equal(await settleDroppedOnPrime({ home: c.home, env: c.env }), null, 'once per home and process');
+});
+
+test('settleDroppedOnPrime leaves the entries of a store whose file cannot be read: it cannot say which it still names', async () => {
+  const { settleDroppedOnPrime } = await import('../src/core/secrets/store-vault.mjs');
+  const { pluginDataDir } = await import('../src/core/plugins-lock.mjs');
+  const worca = join(process.env.HOME, '.worca-cc');
+  const t = 1_000_000;
+  for (const [store, field, fileOf, textOf, other] of [
+    ['settings', 'providers.openai.apiKey', () => join(worca, 'settings.json'), (ref) => `{ "providers": { "openai": { "apiKey": "${ref}" }, } }`, ['proxy', 'login.ntHash']],
+    ['proxy', 'login.ntHash', (c) => join(c.home, 'proxy-login.json'), (ref) => `{ "v": 1, "user": "u", "ntHash": "${ref}", }`, ['settings', 'providers.openai.apiKey']],
+    ['plugin', 'p/default/k', () => join(pluginDataDir('p'), 'secrets.json'), (ref) => `{ "profiles": { "default": { "k": "${ref}", } } }`, ['proxy', 'login.ntHash']],
+  ]) {
+    const c = fresh();
+    const seal = async (st, f) => {
+      const { values: [ref] } = await sealStoreSecrets(st, [{ field: f, value: `value-of-${st}` }], { home: c.home, env: c.env });
+      await releaseStoreRefs(st, [{ ref, field: f }], { home: c.home, env: c.env, graceMs: 600_000, now: () => t });
+      return ref;
+    };
+    const ref = await seal(store, field);
+    await seal(...other);
+    const file = fileOf(c);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, textOf(ref));
+    try {
+      assert.deepEqual(await settleDroppedOnPrime({ home: c.home, env: c.env, now: () => t + 600_000 }), { removed: 1, kept: 0 }, store);
+      assert.deepEqual((await entries(c)).map((e) => e.ref), [ref], store);
+    } finally { rmSync(file); }
+  }
 });
 
 /** A home whose vault (made through the direct fake, so this process never primed it) holds one proxy entry marked

@@ -5,7 +5,7 @@ import { ATTACH_BINARY, ATTACH_TEXT_EXT, extOf, bytesToBase64 } from '../attach-
 import { STATE, READY_CHECKS, RUN_LIVE, readyText } from '../feature-pull/labels.mjs';
 import { otherHarnessPrivacy } from '../requirements-model.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
-import { fmtUsd } from '../../../src/shared/format.mjs';
+import { fmtUsd, clockTime } from '../../../src/shared/format.mjs';
 import { plural } from '../../../src/shared/text.mjs';
 
 export const SECTIONS = [['goal', 'Goal'], ['actors', 'Actors'], ['flow', 'Main flow'], ['edgeCases', 'Edge cases'],
@@ -116,11 +116,11 @@ export const briefPath = (scopeType, scopeKey) => `brief/${scopeType}/${encodeUR
 export const briefApi = (s) => `/api/requirements/${briefPath(s.scopeType, s.scopeKey)}`;
 export const sentence = (s) => { const t = String(s || '').replace(/[_-]+/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** A moment as the thread says it: "9 Nov, 14:02", in local time; '' for something that is not a date. */
+/** A moment as the thread says it: "9 Nov, 14:02", in local time on the reader's clock; '' for something that is not a date. */
 export function when(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${clockTime(d)}`;
 }
 /** The first sentence of a look's summary, at most 200 characters. */
 export function firstSentence(s) {

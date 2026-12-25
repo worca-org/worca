@@ -268,7 +268,7 @@ export function createModelMenu(ctx) {
     return catalogLoading;
   }
 
-  /** restore: false when the route names the chat (app.js always routes) — the stored pointer is for a bare open(). */
+  /** restore: false when the route names the chat (the Chat page always routes) — the stored pointer is for a bare open(). */
   function ensureFirstOpen({ restore = true } = {}) {
     if (firstOpenDone) return;
     firstOpenDone = true;

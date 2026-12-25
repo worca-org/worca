@@ -188,7 +188,8 @@ function singleLine(state, run, prog, pr, opts) {
       // A held ticket waits on a stopped run sequence (plan 04 C10): "starts after" would be stale; the sequence's
       // stop line says why it waits, once.
       if (run.ticket && run.ticket.held) return 'Waiting';
-      const at = run.ticket && run.ticket.runAt ? clockAt(Date.parse(run.ticket.runAt), opts) : '';
+      const runAt = run.ticket && run.ticket.runAt;
+      const at = !runAt ? '' : opts.at ? opts.at(runAt) : clockAt(Date.parse(runAt), opts);
       // D11: what it waits for. A slice of a group names the group and the run; a member names its run; a plain
       // after-ticket names the run before it.
       const a = (run.ticket && run.ticket.after) || null;
@@ -339,7 +340,8 @@ function finishedWords(r, mode) {
  * One run's model. Besides `line` (the canonical status line, with the stage), `barLine` is the working line beside
  * a stage bar: the step alone ('' when the step is the stage), or null when no bar names the stage or a round owns the line.
  * @param {object} run   see the header
- * @param {{memo?:object, now?:number, timeZone?:string}} [opts]  `memo` is runProgress's monotonic memo (MUTATED)
+ * @param {{memo?:object, now?:number, timeZone?:string, at?:(iso:string) => string}} [opts]  `memo` is runProgress's
+ *   monotonic memo (MUTATED); `at`: the page's clock for a start time, without it the shared 24-hour one
  */
 export function runModel(run, opts = {}) {
   const r = run || {};

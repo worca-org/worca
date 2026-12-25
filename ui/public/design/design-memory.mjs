@@ -7,7 +7,7 @@ export const DESIGN_KEY = 'worca-cc.design';
 export const MAX_SEEN = 200;
 export const MAX_VIEWS = 30;
 
-// Same literal as CHAT_THREAD_RE in app.js (it is not exported from a module this file may import).
+// Same literal as CHAT_THREAD_RE in chat/chat-route.mjs (that module brings the whole route along, too much for this file).
 const THREAD_RE = /^ask_[0-9a-f]{8}$/;
 const DESIGN_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const VIEWPORTS = ['desktop', 'tablet', 'phone'];

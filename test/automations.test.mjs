@@ -472,14 +472,14 @@ test('engine: Start now skips the line and the limits; Remove takes an item out;
 
 test('engine: the cost cap stops a run and fails the event', async () => {
   const h = harness();
-  rule({ limits: normalizeLimits({ maxCostUsd: 1 }) });
+  rule({ limits: normalizeLimits({ maxCostUsd: 1000 }) });
   await h.engine.handleEvent(issueEvent(REPO, issue(1)));
   await h.engine.tick();
-  h.runs.get('run-1').cost = 1234.5;
+  h.runs.get('run-1').cost = 1000.145;   // the Recent row writes the same cost beside the reason: one rounding
   await h.engine.tick();
   assert.deepEqual(h.calls.stop, ['pipe-1']);
   assert.match(listEvents()[0].reason, /^cost-cap/);
-  assert.ok(listEvents()[0].reason.includes('$1,234.50 of $1'), listEvents()[0].reason);
+  assert.ok(listEvents()[0].reason.includes('$1,000.14 of $1,000.00'), listEvents()[0].reason);
   assert.equal(listEvents()[0].status, 'failed');
 });
 
@@ -1222,10 +1222,11 @@ test('graduation: stored true or WORCA_FLAGS=gitAutomations leaves everything as
   assert.equal(listEvents({ status: 'running' }).length, 1);
 });
 
-test('graduation runs once: a second call is ran:false and a rule turned on in between stays on', () => {
+test('graduation runs once: a second call is ran:false, reads no settings, and a rule turned on in between stays on', () => {
   const r = rule();
-  assert.equal(graduateAutomations({ settings: {}, env: '' }).rulesOff, 1);
+  assert.equal(graduateAutomations({ settings: () => ({}), env: '' }).rulesOff, 1);
   updateRule(r.id, { enabled: true }, { now: T0 + 10_000 });
+  assert.deepEqual(graduateAutomations({ settings: () => assert.fail('read again'), env: '' }), { ran: false });
   assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: false });
   assert.equal(listRules()[0].enabled, true);
 });
@@ -1239,6 +1240,8 @@ test('graduation: no rules changes nothing but the marker; no store_meta or no r
   db.exec('ALTER TABLE automation_events RENAME TO automation_events_gone');
   try { assert.throws(() => graduateAutomations({ settings: {}, env: '' })); }
   finally { db.exec('ALTER TABLE automation_events_gone RENAME TO automation_events'); }
+  const unreadable = () => { throw new Error('settings.json is not valid JSON'); };
+  assert.throws(() => graduateAutomations({ settings: unreadable, env: '' }), /not valid JSON/);
   assert.equal(getRule(r.id).enabled, true);
   assert.equal(markerOf(), null);
   for (const table of ['store_meta', 'automation_rules']) {
@@ -1267,7 +1270,7 @@ test('server boot: graduateAutomations runs after migrateSecretVaultFlag, before
   const src = readServerSource(undefined, { routes: false });
   const at = (needle, from = 0) => { const i = src.indexOf(needle, from); assert.ok(i >= 0, needle); return i; };
   const vault = at('await migrateSecretVaultFlag();');
-  const grad = at('graduateAutomations({ settings: readSettings() })', vault);
+  const grad = at('graduateAutomations({ settings: settingsToChange })', vault);
   assert.ok(at('automationsHeld = true;', grad) > grad);
   const runner = at('if (!automationsHeld) automations.runner.start()', grad);
   assert.ok(at('server.listen(PORT', grad) > grad && at('server.listen(PORT', grad) < runner);

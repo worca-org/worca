@@ -4,6 +4,9 @@
 // checkout.mjs; the git work is git-sync.mjs's. Nothing here force-pushes, rebases or resets.
 import { findPipelineRowById } from './runs/run-rows.mjs';
 import { appendAuditById } from './runs/run-record.mjs';
+import { leftByARun, pausedAt } from './runs/branch-keep.mjs';
+import { holderText, holdsWorktree } from './worktree-registry.mjs';
+import { gitBusyError } from './git-lock.mjs';
 import { forgetDeletedCheckouts, membersOfRow, updateBranchRecords, withRunLock, isTestRow, assertNotTestRow } from './checkout.mjs';
 import { checkBaseMerge, mergeBaseInto, scrubGitTail, INTERACTIVE_TTL_MS } from './git-sync.mjs';
 import { branchPushedTo, branchTips, pushBranch, leftoverMarkers } from './git-info.mjs';
@@ -87,10 +90,11 @@ export async function pushIfPublished(rowId, m, { by = null } = {}) {
   const remote = m.br.published?.remote || (await branchPushedTo(m.projectDir, feature))?.remote || null;
   if (!remote) return { pushed: false, reason: 'unpublished' };
   const tips = await branchTips(m.projectDir, feature, remote);
-  if (!tips?.local) return { pushed: false, reason: 'no-branch', remote };
+  if (!tips) return { pushed: false, remote, error: `git could not read the branch ${feature}` };
+  if (!tips.local) return { pushed: false, reason: 'no-branch', remote };
   if (tips.local === tips.remote) return { pushed: false, reason: 'up-to-date', remote };
   const r = await pushBranch(m.projectDir, feature, remote);      // git push -u: a non-fast-forward is rejected
-  if (!r.ok) return { pushed: false, remote, error: scrubGitTail(r.stderr, 300) };
+  if (!r.ok) return { pushed: false, remote, error: scrubGitTail(r.stderr) };
   updateBranchRecords(rowId, [m.projectKey], (br) => { br.published = { remote, sha: tips.local, at: new Date().toISOString(), by }; });
   return { pushed: true, remote, sha: tips.local };
 }
@@ -163,14 +167,21 @@ export function updateRunBranch({ id, member = null, by = null, isLive, isFinish
     const merged = await mergeBaseInto(m.projectDir, { feature: m.br.feature, baseSha: c.baseSha, headSha: c.headSha,
       baseRef: c.baseRef, tree: c.tree, remote: c.remote });
     if (!merged.ok) {
+      const busy = gitBusyError(merged.error);
+      if (busy) throw busy;
       const code = { dirty: 'DIRTY', 'in-use': 'IN_USE', moved: 'MOVED', identity: 'IDENTITY', 'not-clean': 'CONFLICTS' }[merged.kind] || 'MERGE_FAILED';
       const msg = merged.kind === 'dirty' ? `The checkout at ${merged.path} has uncommitted changes. Commit or discard them, then try again.`
         : merged.kind === 'identity' ? 'git has no user.name / user.email for this repository, so it cannot write the merge commit.'
+        : merged.kind === 'in-use' && merged.path && !holdsWorktree(merged.path) ? `\`${m.br.feature}\` is checked out in ${holderText(merged.path)}.`
         : merged.error;
       throw cerr(msg, code);
     }
     const after = { ...rec, status: 'up-to-date', behind: 0, headSha: merged.to, files: [], fileCount: 0, at: new Date().toISOString() };
-    updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseCheck = after; br.tipSha = merged.to; delete br.baseResolve; });
+    // For Archive the merge is the run's own only where a run had left the branch: a person may have gone on with it. And a run
+    // that is paused on the branch must not take the merge for a person's when it goes on (run-teardown.mjs checkBranchTips).
+    const ofRuns = leftByARun(row, { key: m.projectKey }, m.br.feature, merged.from);
+    updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseCheck = after; if (ofRuns) br.tipSha = merged.to; delete br.baseResolve; });
+    for (const paused of pausedAt(row, { key: m.projectKey }, m.br.feature, merged.from)) updateBranchRecords(paused, [m.projectKey], (br) => { br.pausedTip = merged.to; });
     const push = await pushIfPublished(row.id, m, { by });
     appendAuditById(row.id, `Merged \`${c.baseRef}\` into \`${m.br.feature}\`${whereOf(row, m)} (${short(merged.to)})${pushNote(push)}.`, { actor: by });
     return { member: m.projectKey, branch: m.br.feature, from: merged.from, to: merged.to, via: merged.via, baseCheck: after, push };

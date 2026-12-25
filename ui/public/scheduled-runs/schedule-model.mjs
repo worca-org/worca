@@ -17,6 +17,7 @@
 // problems among them (`problems`). `day` is a picked 'YYYY-MM-DD' or null.
 
 import { nextOccurrence, occurrencesBetween, describeRule, zonedParts } from '../../../src/shared/schedule/recurrence.mjs';
+import { LIVE } from '../../../src/shared/run-status.mjs';
 import { prRowText } from '../pr-auto-view.mjs';
 import {
   toMs, dayNumber, weekdayOf, dayStart, weekdayShort, MONTHS, MONTHS_LONG, inWords, dayTitle, timeOf, dayWord,
@@ -278,7 +279,7 @@ export function pageModel(input) {
     const st = a && a.status;
     const base = { title: (a && a.title) || null, pipelineId: (a && (a.pipelineId || (a.kind === 'pipeline' ? a.id : null))) || null };
     if (st === 'interrupted') return { ...base, state: 'current', interrupted: true };
-    if (['running', 'starting', 'created', 'pausing', 'paused', 'fired', 'firing'].includes(st)) return { ...base, state: 'current', firing: st === 'firing' };
+    if ([...LIVE, 'paused', 'fired', 'firing'].includes(st)) return { ...base, state: 'current', firing: st === 'firing' };
     if (st === 'done') return { ...base, state: 'done' };
     if (['error', 'stopped'].includes(st)) return { ...base, state: 'failed', runStatus: st };
     if (['missed', 'canceled', 'skipped', 'failed'].includes(st)) return { ...base, state: 'failed', pipelineId: null, ticketStatus: 'missed' };

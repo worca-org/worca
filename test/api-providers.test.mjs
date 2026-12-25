@@ -9,7 +9,6 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, readFile, writeFile } from 'node:fs/promises';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { _resetCopilotCache } from '../src/core/bridge/providers/copilot.mjs';
 import { settingsFile, updateProvider } from '../src/core/settings.mjs';

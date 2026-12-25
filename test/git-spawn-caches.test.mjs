@@ -2,6 +2,7 @@
 // (Windows: each git call blocks the event loop for ~100 ms). isGitRepo's marker memo and its async priming,
 // canonicalProjectRoot with no repository above, the git-guard listing shared by concurrent calls, the History
 // ref snapshot reused across requests, and cliReady's memo. Each cache is shown to re-ask when what it read changes.
+// And the clean-up of deleted worktrees before a run, a merge back and Update branch, which asks git nothing while none is gone.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
@@ -13,6 +14,8 @@ import { canonicalProjectRoot, _resetCanonicalRootCache, gitMarker, noRepoFrom }
 import { guardedGitEnv, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { withRefSnapshot, branchExists, _testing as gitInfoTesting } from '../src/core/git-info.mjs';
 import { cliReady, _testing as cliTesting } from '../src/core/cli-resolve.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
+import { forgetGoneWorktrees } from '../src/core/worktree-registry.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const made = [];
@@ -21,23 +24,7 @@ const tmp = () => { const d = realpathSync(tmpDir('worca-cc-spawncache-')); made
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const commit = (cwd) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'c');
 
-// Every git process this module's code starts, sync or async, while `fn` runs (node:child_process patched in place).
 const cp = createRequire(import.meta.url)('node:child_process');
-async function gitCalls(fn) {
-  const calls = [];
-  const names = ['execFileSync', 'spawnSync', 'execFile', 'spawn'];
-  const orig = Object.fromEntries(names.map((n) => [n, cp[n]]));
-  for (const n of names) {
-    cp[n] = function (cmd, args, ...rest) {
-      if (cmd === 'git') calls.push(`${n.endsWith('Sync') ? 'sync' : 'async'} ${(args || []).join(' ')}`);
-      return orig[n].call(this, cmd, args, ...rest);
-    };
-  }
-  syncBuiltinESMExports();
-  try { await fn(); } finally { Object.assign(cp, orig); syncBuiltinESMExports(); }
-  return calls;
-}
-
 beforeEach(() => { _isGitRepoTesting.reset(); _resetCanonicalRootCache(); });
 
 // ── isGitRepo ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -329,4 +316,16 @@ test('isGitRepo: git that could not start is not remembered as "no"', async () =
   syncBuiltinESMExports();
   try { assert.equal(isGitRepo(repo), false); } finally { cp.execFileSync = orig; syncBuiltinESMExports(); }
   assert.equal(isGitRepo(repo), true, 'asked again');
+});
+
+test('forgetGoneWorktrees by a branch: no git call while its worktree is there, in the project and in a worktree of it', async () => {
+  const repo = tmp(); git(repo, 'init', '-q'); commit(repo);
+  const [held, other, gone] = ['held', 'other', 'gone'].map((b) => { const dir = join(tmp(), b); git(repo, 'worktree', 'add', '-q', '-b', b, dir); return dir; });
+  rmSync(gone, { recursive: true });
+  const forget = (cwd) => gitCalls(() => forgetGoneWorktrees(cwd, { branch: 'held', among: [] }));
+  for (const cwd of [repo, other]) assert.deepEqual(await forget(cwd), []);
+  mkdirSync(join(held, '..', 'beside'));
+  rmSync(held, { recursive: true });
+  assert.notDeepEqual(await forget(repo), [], 'it is gone: git says so too before the entry goes');
+  assert.equal(git(repo, 'worktree', 'list').includes('[held]'), false);
 });

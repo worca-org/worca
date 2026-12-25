@@ -75,7 +75,7 @@ export function gitPlace(cwd) {
 const OWN_READS = ['HEAD', 'commondir', 'index', 'config.worktree'];
 const SHARED_READS = ['config', 'packed-refs', 'shallow', 'info/exclude', 'objects/info/alternates'];
 /** The null device reads as an empty file: a person can link one of git's files to it. */
-const isNull = (st) => { try { return st.isCharacterDevice() && st.rdev === statSync('/dev/null').rdev; } catch { return false; } };
+export const isNull = (st) => { try { return st.isCharacterDevice() && st.rdev === statSync('/dev/null').rdev; } catch { return false; } };
 /** The first file git would open for `cwd` that could hold it until it is ended, and the server with it where it waits for
  *  git: a pipe an agent put there, a socket, a device that never ends. null when there is none. Never throws, and opens
  *  no such file itself. `ownIndex`: the call brings an index of its own (GIT_INDEX_FILE), so the checkout's is not read. */

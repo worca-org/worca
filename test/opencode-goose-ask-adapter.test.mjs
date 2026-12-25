@@ -4,7 +4,7 @@
 // provider env kept, agent-CLI providers refused; the turn handles a session the CLI no longer knows.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';

@@ -21,6 +21,7 @@ import { chatDescriptor } from '../engines/chat.mjs';   // a locked-down chat's 
 import { engineLabel, chatAttachRefusal } from '../../shared/engine-switch.mjs';   // #943: the handoff transcript's words
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { CARD_TYPES } from '../../shared/chat-card-types.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../../shared/workflow-capabilities.mjs';
 import { PROJECT_KEY_RE } from '../../shared/project-key.mjs';
 
 // The engines E2B runs, in words (rule 3): "Claude, Codex, Copilot or Cursor", from the catalog.
@@ -212,11 +213,8 @@ const ASK_GRAPH_GUIDE = [
 function renderCatalog(cat = {}, { composer = false } = {}) {
   const projects = [...(cat.projects || [])].sort(byProp('key'));
   const workspaces = [...(cat.workspaces || [])].sort(byProp('id'));
-  const workflows = [...(cat.workflows || [])].sort((a, b) => {
-    if (a.id === 'wf_default') return -1;
-    if (b.id === 'wf_default') return 1;
-    return cmp(a.id, b.id);
-  });
+  const isDefault = (w) => w.id === DEFAULT_WORKFLOW_ID;
+  const workflows = [...(cat.workflows || [])].sort((a, b) => isDefault(b) - isDefault(a) || cmp(a.id, b.id));   // Default first
   const agents = new Map();
   for (const wf of workflows) {
     for (const group of wf.steps || []) {
@@ -605,7 +603,7 @@ const VIEW_RE = /^[a-z][a-z0-9-]{0,31}$/i;
 // A repo-relative diff path, not free text: it is rendered inside the trusted
 // block, so it is length-bounded here and flattened at render time.
 const DIFF_PATH_MAX = 512;
-// A run page's parts (ui/public/app.js RD_TABS, history/saved-tabs.mjs HD_TABS): the glance, then each Details tab.
+// A run page's parts (ui/public/run-page/live-tab-row.mjs RD_TABS, history/saved-tabs.mjs HD_TABS): the glance, then each Details tab.
 // History calls its Q&A tab `clarify`; the Running page calls it `qa`.
 // Ask worca beside the page: Changes (a Folder run) and Actions are Details tabs too — a message sent from them was a 400;
 // so were Task and Memory (run page restyle 11, D23).

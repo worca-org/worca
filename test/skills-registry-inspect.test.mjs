@@ -11,7 +11,7 @@ import {
   skillMdFields, readSkillMd,
 } from '../src/core/skills-registry/inspect.mjs';
 import { SKILL_HOOKS_TEXT } from '../src/core/skills-registry/texts.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const scratch = tmpDir('worca-skills-inspect-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -183,6 +183,18 @@ test('symlinks inside the folder: a file link is read as a copy; folder, broken 
     'gone.md: broken symlink',
     'more: symlink to a folder',
   ]);
+});
+
+test('a skill folder typed in another spelling: an absolute link to its own file is read as a copy, one to a file beside it is refused', { skip: !POSIX || RESPELLED.skip }, () => {
+  const { disk, typed } = respelledTmpDir('worca-skills-inspect-typed-');
+  const d = writeSkill(join(disk, 'my-skill'), { 'SKILL.md': skillMd('my-skill'), 'docs/ref.md': 'ref' });
+  writeFileSync(join(disk, 'out.md'), 'x');
+  for (const { how, path } of typed) for (const [folder, said] of [[path, disk], [disk, path]]) {
+    symlinkSync(join(said, 'my-skill', 'docs', 'ref.md'), join(d, 'ref.md')); symlinkSync(join(said, 'out.md'), join(d, 'leak.md'));
+    const r = inspectSkillDir(join(folder, 'my-skill'));
+    assert.deepEqual([r.files.map((f) => f.path), r.problems], [['SKILL.md', 'docs/ref.md', 'ref.md'], ['leak.md: symlink pointing outside the skill folder']], how);
+    for (const n of ['ref.md', 'leak.md']) rmSync(join(d, n));
+  }
 });
 
 test('readSkillMd reads a regular SKILL.md only: a FIFO, or a link to a FIFO or /dev/zero, returns null at once', { skip: !POSIX }, () => {

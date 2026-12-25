@@ -8,7 +8,8 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel, isFinishedState, MENU_ACTIONS, HEAD_ACTIONS } from '../src/shared/run-model.mjs';
 import { runRing } from '../src/shared/run-ring.mjs';
-import { buildRunsModel, renderRunsList, memberPrsOf } from '../ui/public/runs-list.mjs';
+import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
+import { memberPrsOf } from '../ui/public/runs/run-prs.mjs';
 import { createRunLineRow } from '../ui/public/chat/run-line-row.mjs';
 import { paintRunStatus, paintStateLine, syncActions, statusText, statusSplit, stageBarOf } from '../ui/public/run-status-card.mjs';
 import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
@@ -187,7 +188,7 @@ const frameOf = (f, over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', statu
   endReached: f.endReached, tokens: f.tokens, progressFacts: f.progressFacts, subAgents: [], totalCostUsd: 1, ...over });
 const shownActions = (root) => [...root.querySelectorAll('[data-model-action]')].filter((b) => !b.hidden && !b.closest('[hidden]')).map((b) => b.dataset.modelAction);
 
-// `row`: the run's History row (the live page reads a finished run's PR and Watch from it, as app.js rdModelRun does).
+// `row`: the run's History row (the live page reads a finished run's PR and Watch from it, as run-page/live-glance.mjs rdModelRun does).
 async function runPage(frames, { row = null } = {}) {
   const ctx = await bootApp(row ? { fetchHandler: (u) => (u.endsWith('/api/history') ? hd.ok({ pipelines: [row], ghAvailable: true }) : null) } : {});
   helloRun(ctx, { runId: 'r1', pipelineId: 'p1' });

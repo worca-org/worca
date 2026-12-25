@@ -18,6 +18,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 const scratch = [];
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
+const PROBE = await probePython();
+const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 
 /** A script layer with one node program: passes unless a `failUntilMarker` file is absent — it creates the
  *  marker and throws, so the SECOND run (the resume) passes. Safe to run twice against the same paths (D22). */
@@ -176,8 +178,6 @@ test('preflight: a script key missing from the registry refuses the run with the
 });
 
 // ── python cards (workbench spec §7 / W4) ─────────────────────────────────────
-const PROBE = await probePython();
-const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 const NO_PYTHON = 'script "runTests" needs python 3.8 or newer; none found on this machine (set WORCA_PYTHON)';
 
 /** The same gate card, as a PYTHON program. */

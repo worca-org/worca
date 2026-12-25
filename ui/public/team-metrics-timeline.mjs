@@ -9,6 +9,7 @@ import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { summarizeWindow, groupByPerson } from '../../src/shared/team-metrics/timeline.mjs';
 import { safeHttpUrl } from '../../src/shared/team-metrics/aggregate.mjs';
+import { clockTime } from '../../src/shared/format.mjs';
 import { TM_FMT } from './team-metrics-view.mjs';
 
 export const TL_ZOOMS = Object.freeze(['month', 'week', 'day']);
@@ -473,7 +474,7 @@ export function renderTimelinePopover(it, { doc = globalThis.document, now = Dat
   runs.append(h(doc, 'span', 'tl-attempts-h', 'Runs'));
   for (const r of it.runs) {
     const line = h(doc, 'div', 'tl-att mono');
-    line.append(h(doc, 'i', `tl-att-dot is-${r.result}`), `${fmtDay(r.s)}, ${hhmm(r.s)}`, h(doc, 'span', 'tl-att-r', `${fmtSpan(r.e - r.s)} · ${r.result}`));
+    line.append(h(doc, 'i', `tl-att-dot is-${r.result}`), `${fmtDay(r.s)}, ${clockTime(r.s)}`, h(doc, 'span', 'tl-att-r', `${fmtSpan(r.e - r.s)} · ${r.result}`));
     runs.append(line);
   }
   pop.append(runs);

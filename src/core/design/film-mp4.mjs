@@ -20,6 +20,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { findFfmpeg, toolHints } from '../../../assets/promo-kit/tools/find-tools.mjs';
 import { exportStem } from '../../shared/design-names.mjs';
+import { lastWords } from '../../shared/error-text.mjs';
 import { MUSIC_FADE_IN, MUSIC_FADE_OUT } from '../../shared/sound-services.mjs';
 import { openArtifactUnder } from '../runs/artifact-index.mjs';
 import { abortError } from '../async-util.mjs';
@@ -190,8 +191,6 @@ export async function prepareFilmJob({ design, dir }) {
 
 /* ---------- the render: a child process ---------- */
 
-const lastLine = (text) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
-
 /**
  * Renders the job in `dir` to `<dir>/film.mp4` with film-mp4-cli.mjs as a child process, which reports on stdout as
  * JSON lines: `progress` (`done`, `total` frames), then `done` or `error`. An aborted `signal` closes the child's
@@ -283,7 +282,7 @@ export function renderFilmMp4({
       if (signal?.aborted) settle(stopError());
       else if (stalled) settle(new Error('the render stopped making progress'));
       else if (code === 0) settle(made ? null : new Error('the render ended without a video'), made);
-      else settle(new Error(said || lastLine(tail) || `exit ${code}`));
+      else settle(new Error(said || lastWords(tail) || `exit ${code}`));
     });
     watch();
     if (signal?.aborted) onAbort();

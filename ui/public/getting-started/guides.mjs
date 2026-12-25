@@ -2,7 +2,7 @@
 // dialogs, and the guides that point at one control after another.
 import { h } from '../dom.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
-import { capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { claudeCheckedWhere } from '../../../src/shared/claude-sign-in.mjs';
 import { paintSetupDocsLink, renderEngineSetup, setupCheckedLine, setupStatusLine, setupTitle } from '../engine-setup.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
@@ -587,9 +587,9 @@ export function createGuides({ host: el, deps }) {
         // built-ins span more than one domain. Every folder on that path still folded is a target, outermost first: the
         // first one showing is rung, and opening it moves the ring in. Once Default's row shows — there, or in a search's
         // flat list — the hops are done. gsHops is re-derived on every reconsider, so the path follows the list as it loads.
-        const defPath = deps.wfvLibrary ? deps.wfvLibrary.folderOf('workflow', 'wf_default') : ['workflows'];
+        const defPath = deps.wfvLibrary ? deps.wfvLibrary.folderOf('workflow', DEFAULT_WORKFLOW_ID) : ['workflows'];
         const defFolders = folderKeys(defPath);
-        const defShown = () => !!lib && !!lib.querySelector('.wfl-wf[data-id="wf_default"]');
+        const defShown = () => !!lib && !!lib.querySelector(`.wfl-wf[data-id="${DEFAULT_WORKFLOW_ID}"]`);
         const run = Object.fromEntries(gsRunHops(g, false).filter(Boolean).map((h) => [h.id.replace('nav:', ''), h]));
         return [
           NAV('workflows', 'Workflows are the agent chains Worca runs. The built-in ones live here.'),
@@ -602,7 +602,7 @@ export function createGuides({ host: el, deps }) {
           { id: 'folder', target: [...defFolders.map((f) => `#wfv-library .wfl-folder[data-folder="${f}"][aria-expanded="false"]`), '#wfv-library .wfl-head.is-searching #wfl-close'], lift: ['.wfl'],
             met: () => defShown(), skipWhenMet: true,
             text: [...defFolders.map((f, i) => `Open “${folderLabel(f.split('/'))}”: ${i === defFolders.length - 1 ? 'the built-in Default workflow lives in this folder.' : 'the workflows Worca ships live here.'}`), 'Close the search: the folders are under it.'] },
-          { id: 'open', target: ['#wfv-library .wfl-wf[data-id="wf_default"]', '#wfv-library .wfl-wf'], lift: ['.wfl'],
+          { id: 'open', target: [`#wfv-library .wfl-wf[data-id="${DEFAULT_WORKFLOW_ID}"]`, '#wfv-library .wfl-wf'], lift: ['.wfl'],
             met: () => !!(document.getElementById('wfv-name')?.value || '').trim(),
             text: 'Click Default: the built-in Plan → Refine → Implement → Review loop opens as a new copy you can change and save as your own.',
             already: 'A workflow is already on the canvas. Click Default to open a copy of the built-in Plan → Refine → Implement → Review loop.' },

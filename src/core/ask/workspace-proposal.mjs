@@ -4,8 +4,8 @@
 // planMembersAdd / planMemberRemove / planWorkspaceRename), the projects, live runs, schedules and
 // the metrics / policy homes are injected (workspace-deps.mjs binds the real ones), so the MCP child
 // validates for the model's self-correction and the parent turn re-validates authoritatively and
-// mints the card — the model-proposal.mjs split. Nothing here writes: applying the card goes
-// through the cards route (ui/routes/chat/thread-cards.mjs), behind the user's click and the live-run guard.
+// mints the card — the model-proposal.mjs split. Nothing here writes: applying the card is the
+// server's business (ui/server/card-kinds.mjs), behind the user's click and the live-run guard.
 
 import { clip, eventText, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 

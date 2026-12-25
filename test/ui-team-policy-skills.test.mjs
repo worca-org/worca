@@ -70,7 +70,8 @@ test('editor: + add takes "plugin/skill" (Enter too), picks the kind, refuses a 
 });
 
 // ---- the setup checklist's skill rows, the Sets-tab strip, the consent dialog, the click flow (Task 9) ----
-import { renderSetupChecklist, renderMcpStrip, renderSkillConsent, handleTeamSkillClick } from '../ui/public/team-policy-view.mjs';
+import { renderSetupChecklist, renderMcpStrip, renderSkillConsent } from '../ui/public/team-policy-view.mjs';
+import { handleTeamSkillClick } from '../ui/public/team-policy/required-skills.mjs';
 import { SKILL_HOOKS_TEXT } from '../src/core/skills-registry/texts.mjs';
 
 const HOME = 'acme/platform';

@@ -1,8 +1,8 @@
 // tools/split-by-feature/after-split.mjs — guards for a tree that is already split (#919). A PR that started before the
 // split must not slip the old layout in quietly: a movable route left in the residual ui/server.mjs, a route above its
 // static mount that is not central, a route a function registers, or a monolith kept next to ui/public/parts.json, is a
-// problem that names the catch-up command. An export of ui/server.mjs that server-exports.json does not list is one too: the
-// parts of the server share through the context, so the hub grows no new names.
+// problem that names the catch-up command. An export of ui/server.mjs besides SERVER_EXPORTS is one too: the parts of the
+// server share through the context, so the hub grows no new names.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,9 +11,8 @@ import { featureForRoute } from './plan.mjs';
 
 /** The first statement of the old move region on a split tree: patchServer's parts-aware static mount (ASSET_BLOCK). */
 export const SPLIT_START_ANCHOR = 'app.use(function servePublic(';
-/** The exports ui/server.mjs keeps: what starts it, and what the tests drive it with. Every other one is in the list. */
-const SERVER_EXPORTS = Object.freeze(['app', 'server', 'runs', '_testing']);
-export const SERVER_EXPORTS_REL = 'tools/split-by-feature/server-exports.json';
+/** The only exports of ui/server.mjs: what starts it, and what the tests drive it with. */
+const SERVER_EXPORTS = Object.freeze(['app', 'server', '_testing']);
 const MONOLITHS = Object.freeze({ 'style.css': '/style.css', 'index.html': 'the page' });
 
 /** `npm run split:catch-up -- BRANCH` for the branch checked out at `root`, or the placeholder outside a branch. */
@@ -93,11 +92,8 @@ function boundNames(p) {
   return boundNames(p.type === 'RestElement' ? p.argument : p.left);   // …rest, or a default
 }
 
-/**
- * Exports of ui/server.mjs that `listed` (server-exports.json) does not name, and listed names it no longer exports, so the
- * list only shrinks. `export *` counts as the name `*`.
- */
-export function serverExportProblems(serverSrc, listed) {
+/** Exports of ui/server.mjs besides SERVER_EXPORTS. `export *` counts as the name `*`. */
+export function serverExportProblems(serverSrc) {
   let ast;
   try { ({ ast } = parseModule(serverSrc)); } catch { return []; }   // residualRouteProblems reports the same source
   const found = new Map();
@@ -107,11 +103,8 @@ export function serverExportProblems(serverSrc, listed) {
         ...(s.declaration?.declarations?.flatMap((d) => boundNames(d.id)) ?? boundNames(s.declaration?.id))];
     for (const name of names) found.set(name, s.loc.start.line);
   }
-  return [
-    ...[...found].filter(([name]) => !SERVER_EXPORTS.includes(name) && !listed.includes(name)).map(([name, line]) =>
-      `ui/server.mjs exports ${name} (ui/server.mjs:${line}), which ${SERVER_EXPORTS_REL} does not list: put it on the context (ui/server/context.mjs) and read it there, or move it to the module that uses it`),
-    ...listed.filter((name) => !found.has(name)).map((name) => `${SERVER_EXPORTS_REL} lists ${name}, which ui/server.mjs no longer exports: remove it from the list`),
-  ];
+  return [...found].filter(([name]) => !SERVER_EXPORTS.includes(name)).map(([name, line]) =>
+    `ui/server.mjs exports ${name} (ui/server.mjs:${line}), but it exports only ${SERVER_EXPORTS.join(', ')}: put it on the context (ui/server/context.mjs) and read it there, or move it to the module that uses it`);
 }
 
 /** style.css or index.html kept next to parts.json: the app builds both from the parts, so the kept file is never served. */

@@ -5,7 +5,7 @@
 import { getDb } from './db.mjs';
 import { getTicket } from './scheduler.mjs';
 import { projectKey } from './store.mjs';
-import { LIVE_SET } from '../shared/run-status.mjs';
+import { LIVE_SET, PARKED_SET } from '../shared/run-status.mjs';
 
 export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 export const FINISHED_MAX = 3;
@@ -26,8 +26,6 @@ export function finishedRunsFor({ projectDir = null, workspaceId = null, now = D
     .slice(0, Math.max(0, max))
     .map((r) => ({ pipelineId: r.id, title: r.title || null, finishedAt: r.fin }));
 }
-
-const HELD = new Set(['paused', 'interrupted']);
 
 const option = (kind, id, title, status) => ({
   kind, id, title: title || null, status, startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false,
@@ -109,7 +107,7 @@ export function afterOptions({ runs = [], tickets = [], finished = [], chains = 
     if (o.finishedAt) return 5;
     const s = live(o);
     if (LIVE_SET.has(s)) return 0;
-    if (HELD.has(s)) return 1;
+    if (PARKED_SET.has(s)) return 1;
     if (o.startsAt) return 2;
     if (o.waitsFor) return 3;
     return 4;

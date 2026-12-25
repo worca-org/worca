@@ -4,12 +4,15 @@
 // muted_messages}. Atomic writes (fs-atomic.mjs). Default storage lives at
 // worcaHome()/chat-context.json (callers may inject a path for tests).
 
-import { mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { writeFileAtomicSync } from '../fs-atomic.mjs';
+import { join } from 'node:path';
+import { isObj } from '../../shared/is.mjs';
+import { writeJsonAtomic } from '../json-atomic.mjs';
+import { readJsonToChange } from '../json-store.mjs';
 import { worcaHome } from '../projects.mjs';
 
 const SCHEMA_VERSION = 1;
+
+const HOLDS = { holds: (v) => isObj(v.chats ?? {}) };
 
 const DEFAULT_CHAT_STATE = {
   active_project: null,
@@ -26,15 +29,27 @@ export function chatContextFile() {
  * @returns {{ get, set, isMuted, incrementMuted }}
  */
 export function createChatContext(filePath = chatContextFile()) {
-  const data = load(filePath);
+  let data = null;   // what get() answers from: read once, then what the last change wrote
 
-  function get(chatKey) {
-    return { ...DEFAULT_CHAT_STATE, ...data.chats[chatKey] };
+  // Throws for a file that cannot be read. A change starts from this, not from `data`: what a person corrected in the
+  // file counts without a restart.
+  function stored() {
+    const raw = readJsonToChange(filePath, HOLDS);
+    return raw.chats ? raw : { schema_version: SCHEMA_VERSION, chats: {} };
   }
 
+  function get(chatKey) {
+    try { data ??= stored(); } catch { /* it cannot be read: this chat has said nothing */ }
+    return { ...DEFAULT_CHAT_STATE, ...data?.chats[chatKey] };
+  }
+
+  /** `patch` may be a function of the chat's state. */
   function set(chatKey, patch) {
-    data.chats[chatKey] = { ...DEFAULT_CHAT_STATE, ...data.chats[chatKey], ...patch };
-    save(filePath, data);
+    const now = stored();
+    const chat = { ...DEFAULT_CHAT_STATE, ...now.chats[chatKey] };
+    const next = { ...now, chats: { ...now.chats, [chatKey]: { ...chat, ...(typeof patch === 'function' ? patch(chat) : patch) } } };
+    writeJsonAtomic(filePath, next);
+    data = next;   // once it is on disk: a write that fails has changed nothing
   }
 
   function isMuted(chatKey) {
@@ -44,22 +59,8 @@ export function createChatContext(filePath = chatContextFile()) {
   }
 
   function incrementMuted(chatKey) {
-    const current = get(chatKey);
-    set(chatKey, { muted_messages: current.muted_messages + 1 });
+    set(chatKey, (chat) => ({ muted_messages: chat.muted_messages + 1 }));
   }
 
   return { get, set, isMuted, incrementMuted };
-}
-
-function load(filePath) {
-  try {
-    const raw = JSON.parse(readFileSync(filePath, 'utf8'));
-    if (raw && typeof raw === 'object' && raw.chats && typeof raw.chats === 'object') return raw;
-  } catch { /* missing or invalid — start fresh */ }
-  return { schema_version: SCHEMA_VERSION, chats: {} };
-}
-
-function save(filePath, data) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2));
 }

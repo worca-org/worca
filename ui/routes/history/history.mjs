@@ -5,7 +5,7 @@ import { enrichPipelinesPr, listAllPipelines, listAllPipelinesShared } from '../
 import { readPipelineByKey } from '../../../src/core/runs/run-lookup.mjs';
 import { readRunArtifactText } from '../../../src/core/runs/artifact-index.mjs';
 import { reconcileStaleRunning } from '../../../src/core/runs/run-ownership.mjs';
-import { pipeline } from 'node:stream';
+import { sendStream } from '../../../src/core/stream-handle.mjs';
 import { unresolvedCounts } from '../../../src/core/diff-comments.mjs';
 import { hasGh, prHostsAvailable } from '../../../src/core/git-info.mjs';
 import { DIFF_PATCH_FILE } from '../../../src/core/results.mjs';
@@ -74,7 +74,7 @@ app.get('/api/history/:key/:id/log', async (req, res) => {
   const log = await readRunLog(key, req.params.id, { tail });
   if (!log) return res.status(404).json({ error: 'no log' });
   res.type('application/x-ndjson; charset=utf-8').set('X-Log-Total-Bytes', String(log.size));
-  if (log.stream) return pipeline(log.stream, res, () => { /* a closed page or a failed read: both ends are closed */ });
+  if (log.stream) return sendStream(log.stream, res);
   res.set('X-Log-Truncated', log.truncated ? '1' : '0').send(log.text);
 });
 

@@ -5,6 +5,7 @@ import { rm, mkdir, writeFile, appendFile, symlink, link, chmod, truncate } from
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { leaveWhileOpening } from './helpers/early-leave.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { createSessionTrace, sessionsReport, sessionReport, reconcileMismatches, TRACE_READ_MAX } from '../src/core/session-trace.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -65,6 +66,11 @@ test('GET /sessions/:sid/trace streams ndjson; a bad sid is 400', async () => {
   const lines = (await r.text()).trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines[0].kind, 'open');
   assert.equal((await fetch(`${base}/api/runs/${runId}/sessions/..%2F..%2Fetc/trace`)).status, 400);
+});
+
+test('a person who leaves while the trace opens leaves no open file behind', async () => {
+  const left = await leaveWhileOpening(srv, `/api/runs/${runId}/sessions/${SID}/trace`, (file) => file.endsWith('trace.ndjson'));
+  assert.deepEqual(left, { opened: 1, leftOpen: 0 });
 });
 
 // ── v2: the report's own rules (no server), the flag, and path safety on the raw route ──

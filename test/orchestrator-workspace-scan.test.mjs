@@ -22,6 +22,7 @@ import { checkSurvey, checkUsage, checkSynthesis } from '../src/shared/workspace
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { recordGit } from './helpers/git-record.mjs';
 
 useTempHome(after);
 
@@ -35,11 +36,8 @@ after(() => {
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
 
-const PRODUCT_REPO = process.cwd();
-const gitLines = (args) => spawnSync('git', ['-C', PRODUCT_REPO, ...args]).stdout.toString()
-  .split(/\r?\n/).map((s) => s.trim()).filter(Boolean).sort();
-const baselineBranches = gitLines(['branch', '--list', 'worca-cc/*']);
-after(() => assert.deepEqual(gitLines(['branch', '--list', 'worca-cc/*']), baselineBranches, 'no branch leaked into the product repo'));
+const git = recordGit();
+after(() => assert.deepEqual(git.ranIn(process.cwd()), [], 'no git command runs in the product repo, so no branch leaks into it'));
 
 /** A throwaway committed repo; `files` are top-level names -> contents. */
 async function freshRepo(label = 'm', files = { 'seed.txt': 'seed\n' }) {

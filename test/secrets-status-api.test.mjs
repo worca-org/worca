@@ -2,12 +2,15 @@
 // in process over the file-backed OS-store fake with a 300 ms store time limit.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { _resetForTests } from '../src/core/db.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { VAULT_NAME_PREFIX } from '../src/core/secrets/files.mjs';
+import { recordMoveNotice, readNotice } from '../src/core/secrets/notice.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
 import { fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
@@ -156,9 +159,6 @@ test('ui/server.mjs never awaits the startup probe', () => {
 
 // ---- the moved-secrets notice (GET /api/secrets/notice, POST /api/secrets/notice/ack) ----
 
-const { recordMoveNotice, readNotice } = await import('../src/core/secrets/notice.mjs');
-const { spawn } = await import('node:child_process');
-const { fileURLToPath } = await import('node:url');
 const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
 const noticeGet = () => fetch(`${base}/api/secrets/notice`);
 const noticeAck = (body, headers = {}) => fetch(`${base}/api/secrets/notice/ack`, { method: 'POST',

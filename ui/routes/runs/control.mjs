@@ -7,6 +7,7 @@ import { readPipelineForResume } from '../../../src/core/runs/run-ownership.mjs'
 import { checkConfirmModel } from '../../../src/core/model-guard.mjs';
 import { readNightDecisions } from '../../../src/core/night/store.mjs';
 import { PLAN_ASK_KIND } from '../../../src/shared/ask-kinds.mjs';
+import { PARKED_SET } from '../../../src/shared/run-status.mjs';
 import { StopPausedError } from '../../../src/core/stop-paused.mjs';
 import { engineRefusalFor } from '../../../src/shared/engine-switch.mjs';
 import { rerunOfGuard } from './rerun.mjs';
@@ -169,7 +170,7 @@ app.post('/api/resume', async (req, res) => {
     // #1450 "Continue on <model>": refused before anything is written when the run is not waiting on that model.
     // A run that has ended waits on no model either, but it says so in resumeRun's words, which the page settles the run by.
     const saved = req.body?.confirmModel != null ? readPipelineForResume(String(req.body?.pipelineId || '')) : null;
-    if (req.body?.confirmModel != null && (!saved || ['paused', 'interrupted'].includes(saved.row.status))) {
+    if (req.body?.confirmModel != null && (!saved || PARKED_SET.has(saved.row.status))) {
       const refusal = checkConfirmModel(saved?.resumePoint ?? null, req.body);
       if (refusal) return res.status(refusal.status).json(refusal.body);
     }

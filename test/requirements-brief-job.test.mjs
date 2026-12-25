@@ -11,7 +11,7 @@ import { getBrief, setBriefSections, beginBrief, setContext, insertAttachment, m
 import { REQUIREMENTS_READ_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 import { recordRequirementsCostDelta } from '../src/core/cost-budget.mjs';
 import { REPO_LOOK_TOOLS } from '../src/core/auto/classify.mjs';
-import { commitOf, defaultBranchRef } from '../src/core/worktree.mjs';
+import { commitOf } from '../src/core/worktree.mjs';
 import { BRIEF_SYSTEM_PROMPT, mockBrief } from '../src/core/requirements/brief.mjs';
 import {
   makeBrief, briefSettled, isBriefBusy, recoverBriefs, briefStaleness, briefEstimate, briefTarget,

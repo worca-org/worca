@@ -19,15 +19,16 @@
 // NOT_FOUND->404).
 
 import { statSync } from 'node:fs';
-import { realpath, rename, rm, stat } from 'node:fs/promises';
+import { rename, rm, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
 import { atomicTmpName } from './fs-atomic.mjs';
+import { realOnDisk } from './fs-scope.mjs';
 import { copyRegularFile } from './regular-file.mjs';
-import { normalizeProjectPath, getProjectByPath, enclosingRepoOf, nestedInRepoMessage } from './projects.mjs';
-import { probeContext } from './workspace-import.mjs';
+import { normalizeProjectPath, getProjectByPath, enclosingRepoOf, indexOfFolder, nestedInRepoMessage } from './projects.mjs';
+import { ownRepoProblem, probeContext } from './workspace-import.mjs';
 import { workModeForStart, normalizeVcs, effectiveWorkMode } from './project-kind.mjs';
 import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown, gitMarkerTargetOk, repoFromFiles } from './store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
@@ -68,10 +69,9 @@ function err(message, code) { return Object.assign(new Error(message), { code })
 function memberPathFor(paths, candidate, field = 'metricsProject') {
   if (candidate == null || candidate === '') return null;
   if (typeof candidate !== 'string') throw err(`${field} must be a project path or null`, 'BAD_REQUEST');
-  const want = normalizeProjectPath(candidate);
-  // normalizeProjectPath('   ') -> null; canonicalProjectRoot(null) would throw ERR_INVALID_ARG_TYPE -> 500.
+  const want = normalizeProjectPath(candidate);   // null for '   ', on which canonicalProjectRoot would throw: a 500
   if (!want) throw err(`${field} must be a project path or null`, 'BAD_REQUEST');
-  const hit = paths.find((p) => p === want || canonicalProjectRoot(p) === canonicalProjectRoot(want));
+  const hit = paths[indexOfFolder(paths, want, canonicalProjectRoot)];
   if (!hit) throw err(`${field} must be one of the workspace projects`, 'BAD_REQUEST');
   return hit;
 }
@@ -217,14 +217,12 @@ export function memberKind(path, { rowOf = getProjectByPath } = {}) {
  */
 export async function scanMemberProblems(projectPaths, { modeOf = memberWorkMode } = {}) {
   const ctx = await probeContext([]);
-  const real = (p) => realpath(p).catch(() => resolve(p));   // realpath(3), as the harness compares
   const out = [];
   for (const p of Array.isArray(projectPaths) ? projectPaths : []) {
     if (!(await stat(p).catch(() => null))?.isDirectory()) { out.push(`${p} does not exist`); continue; }
     if (modeOf(p) !== 'git') continue;
-    const repo = await ctx.repo(p);
-    if (!repo || (await real(repo.top)) !== (await real(p))) out.push(`${p} is not its own git repository`);
-    else if (!(await ctx.head(p))) out.push(`${p} has no commit`);
+    const why = await ownRepoProblem(p, ctx, { notOwn: 'is not its own git repository', noCommit: 'has no commit' });
+    if (why) out.push(`${p} ${why}`);
   }
   return out;
 }
@@ -450,7 +448,7 @@ export async function readWorkspace(id) {
  * absolute paths in input order, with later paths that resolve to an
  * already-seen canonical root dropped.
  */
-function normalizeMembers(projectPaths, rootOf = canonicalProjectRoot) {
+function normalizeMembers(projectPaths, git = LIVE_GIT) {
   const out = [];
   const seenRoots = new Set();
   for (const raw of Array.isArray(projectPaths) ? projectPaths : []) {
@@ -458,7 +456,7 @@ function normalizeMembers(projectPaths, rootOf = canonicalProjectRoot) {
     if (!norm) continue;
     // P3-D11: a run's work folder is never a member — refused before rootOf, which would run git inside it.
     if (isNoProjectWorkDir(norm)) throw err(NO_PROJECT_ERRORS.register, 'BAD_REQUEST');
-    const root = rootOf(norm);
+    const root = git.onDisk(git.rootOf(norm));   // one folder typed in two spellings is one member
     if (seenRoots.has(root)) continue;
     seenRoots.add(root);
     out.push(norm);
@@ -467,15 +465,15 @@ function normalizeMembers(projectPaths, rootOf = canonicalProjectRoot) {
 }
 
 /**
- * The git probes of a member change (each spawns git), memoized: the change plans once BEFORE its
+ * The probes of a member change (each spawns git or asks the disk), memoized: the change plans once BEFORE its
  * write lock, where every probe runs, then again inside it on the cached answers — so the lock is
- * never held across a git spawn (a member that is new to the second pass still probes live).
+ * never held across one (a member that is new to the second pass still probes live).
  */
 export function memoGitProbe() {
   const memo = (fn) => { const m = new Map(); return (p) => { if (!m.has(p)) m.set(p, fn(p)); return m.get(p); }; };
-  return { rootOf: memo(canonicalProjectRoot), isRepo: memo(isGitRepo), rowOf: memo(getProjectByPath), gitOn: gitAvailable, nestedOf: memo(enclosingRepoOf) };
+  return { rootOf: memo(canonicalProjectRoot), onDisk: memo(realOnDisk), isRepo: memo(isGitRepo), rowOf: memo(getProjectByPath), gitOn: gitAvailable, nestedOf: memo(enclosingRepoOf) };
 }
-const LIVE_GIT = { rootOf: canonicalProjectRoot, isRepo: isGitRepo, rowOf: getProjectByPath, gitOn: gitAvailable, nestedOf: enclosingRepoOf };
+const LIVE_GIT = { rootOf: canonicalProjectRoot, onDisk: realOnDisk, isRepo: isGitRepo, rowOf: getProjectByPath, gitOn: gitAvailable, nestedOf: enclosingRepoOf };
 
 /**
  * Each NEW member must be an existing directory and either a registered project (a Git one must still be a
@@ -717,11 +715,11 @@ export function planMembersAdd(id, projectPaths, git = LIVE_GIT) {
   // Sized before any git runs, by distinct path: a flood of paths never spawns git once per path.
   const distinct = new Set((Array.isArray(projectPaths) ? projectPaths : []).map(normalizeProjectPath).filter(Boolean)).size;
   if (entry.projectPaths.length + distinct > WORKSPACE_MAX_PROJECTS) throw tooMany(entry.projectPaths.length + distinct);
-  const current = new Set(entry.projectPaths.map((p) => git.rootOf(p)));
-  const added = normalizeMembers(projectPaths, git.rootOf);
+  const current = new Set(entry.projectPaths.map((p) => git.onDisk(git.rootOf(p))));
+  const added = normalizeMembers(projectPaths, git);
   if (!added.length) throw err('name at least one project to add', 'BAD_REQUEST');
   for (const p of added) {
-    if (current.has(git.rootOf(p))) throw err(`already a member of this workspace: ${p}`, 'BAD_REQUEST');
+    if (current.has(git.onDisk(git.rootOf(p)))) throw err(`already a member of this workspace: ${p}`, 'BAD_REQUEST');
   }
   const next = [...entry.projectPaths, ...added];
   checkNewMembers(added, git);
@@ -742,7 +740,7 @@ export function planMemberRemove(id, projectPath, git = LIVE_GIT) {
   const entry = entryOrThrow(id);
   const want = typeof projectPath === 'string' ? normalizeProjectPath(projectPath) : null;
   if (!want) throw err('name the member project to remove', 'BAD_REQUEST');
-  const removed = entry.projectPaths.find((p) => p === want || git.rootOf(p) === git.rootOf(want));
+  const removed = entry.projectPaths[indexOfFolder(entry.projectPaths, want, git.rootOf)];
   if (!removed) throw err(`not a member of this workspace: ${want}`, 'BAD_REQUEST');
   const next = entry.projectPaths.filter((p) => p !== removed);
   if (next.length < 2) throw err('a workspace needs at least 2 distinct member projects', 'BAD_REQUEST');
@@ -999,7 +997,7 @@ export async function removeWorkspaceMember(id, projectPath, { git = memoGitProb
   try {
     if (_testing.beforeRemoveTx) await _testing.beforeRemoveTx();
     out = tx(() => {
-      const p = planMemberRemove(id, projectPath, git);
+      const p = planMemberRemove(id, p0.removed, git);   // as the workspace has it: finding it by another spelling asks the disk
       const key = keyOf.get(p.removed) ?? projectKey(p.removed);
       const map = p.entry.mapDoc && p.entry.mapDoc.map;
       const lockGraph = storedGraphFile(id, map);

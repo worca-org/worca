@@ -15,7 +15,7 @@ import { createTicket, listTickets } from '../src/core/scheduler.mjs';
 import { gitDir as makeGitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, root, rootDisplay, runs;
 const made = [];                                                  // fixtures outside homeDir, removed in after()
@@ -40,7 +40,7 @@ before(async () => {
   rootDisplay = displayPath(root);
   _resetForTests();
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -239,6 +239,15 @@ test('DELETE /api/projects: a New Folder project goes with its folder only on de
       const r = await del('rm-busy', true);
       assert.equal(r.status, 200, 'stopped: the removal goes through');
       assert.equal(existsSync(p.path), false);
+    } },
+    { name: '409 PROJECT_BUSY while a run of it runs that has its folder in another spelling', run: async () => {
+      const { disk, typed } = respelledTmpDir('worca-cc-pcapi-typed-');
+      assert.equal((await post('/api/projects', { name: 'rm-typed', path: disk })).status, 200);
+      for (const { how, path } of typed) {
+        runs.set('rm-typed', { id: 'rm-typed', kind: 'run', projectDir: path, status: 'running', events: [] });
+        try { assert.equal((await del('rm-typed')).status, 409, how); } finally { runs.delete('rm-typed'); }
+      }
+      assert.equal((await del('rm-typed')).status, 200);
     } },
     { name: 'a settled paused entry holds only while its saved row is parked: an archived or interrupted run (Stop refuses both) no longer blocks', run: async () => {
       const settles = [

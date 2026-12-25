@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { cssRules } from './helpers/css-rules.mjs';
+import { discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
 import {
   createDesignExport, exportMenuItems, decodeProblems, dispositionName, saveBlob, filmPercent,
 } from '../ui/public/design/export-dialog.mjs';
@@ -305,6 +306,18 @@ test('copy into a project: editing the folder or the project drops the collision
   go().click();
   assert.equal(doc.querySelector('.viewer-modal'), null);
 });
+test('copy into a project: once the files are copied Escape closes unasked, also after a typed folder', async () => {
+  const { exp, doc, win, tick } = rig({ design: WEB, routes: { projects: { projects: [{ key: 'p1', name: 'One', exists: true }] },
+    export: json(200, { ok: true, target: 'site/x', files: 12, projectKey: 'p1' }) } });
+  await exp.openProject(); await tick();
+  const dlg = doc.querySelector('.viewer-modal');
+  const folder = dlg.querySelector('input[type=text]');
+  folder.value = 'site/x'; folder.dispatchEvent(new win.Event('input', { bubbles: true }));
+  [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Copy').click(); await tick();
+  assert.equal(dlg.querySelector('.dlg-status').textContent, 'Copied 12 files to site/x');
+  pressEscape(win);
+  assert.deepEqual([discardPrompt(doc), doc.querySelector('.viewer-modal')], [null, null]);
+});
 test('copy into a project: a refusal shows its words and Copy can run again', async () => {
   const { exp, doc, tick } = rig({ design: WEB, routes: { projects: { projects: [{ key: 'p1', name: 'One', exists: true }] },
     export: json(422, { error: 'Pick a folder inside the project.', code: 'outside-project' }) } });
@@ -343,6 +356,27 @@ test('copy into a project: a collision answer for one folder never replaces file
   dlg.querySelector('input.dsx-replace').click();
   go().click(); await tick();
   assert.deepEqual(posts.at(-1).body, { format: 'project', projectKey: 'p1', subdir: 'design/c' }, 'the answer for design/b replaces nothing in design/c');
+});
+test('copy into a project: a folder typed before the projects came is a change; once it is put back Escape closes', async () => {
+  let answer = null;
+  const { exp, doc, win, tick } = rig({ design: WEB, routes: { projects: () => new Promise((r) => {
+    answer = () => r(json(200, { projects: [{ key: 'p1', name: 'One', exists: true }] }));
+  }) } });
+  const opened = exp.openProject();
+  await tick();
+  const dlg = doc.querySelector('.viewer-modal');
+  const folder = dlg.querySelector('input[type=text]');
+  const start = folder.value;
+  const type = (words) => { folder.value = words; folder.dispatchEvent(new win.Event('input', { bubbles: true })); };
+  type('site/landing');
+  answer(); await opened; await tick();
+  assert.equal(dlg.querySelector('select').value, 'p1', 'the projects are there');
+  pressEscape(win);
+  assert.ok(discardPrompt(doc) && dlg.isConnected, 'the typed folder is not dropped unasked');
+  keepEditing(doc); await tick();
+  type(start);
+  pressEscape(win);
+  assert.deepEqual([discardPrompt(doc), dlg.isConnected], [null, false]);
 });
 test('copy into a project: while the copy runs nothing closes the dialog, so its answer is always shown', async () => {
   let release = null;

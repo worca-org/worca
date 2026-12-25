@@ -2,7 +2,8 @@
 // Team policy page, the policy line of New run with its questions, and the plugins and MCP servers a team asks for.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { usePage, LOST } from './helpers/fake-host.mjs';
+import { openTypedForm } from './helpers/popups.mjs';
+import { held, usePage, LOST } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
@@ -17,7 +18,6 @@ const page = usePage({ beforeEach, afterEach });
 const $ = (sel) => page.$(sel);
 const text = (sel) => $(sel)?.textContent ?? null;
 const toasts = () => [...page.document.querySelectorAll('.toast')].map((t) => t.textContent);
-const held = (body) => { let release; const gate = new Promise((r) => { release = r; }); return [async () => { await gate; return body; }, release]; };
 const reads = (path) => page.calls.filter((c) => c.method === 'GET' && c.url.split('?')[0] === path).length;
 const change = (node, value) => { if (value !== undefined) node.value = value; node.dispatchEvent(new page.window.Event('change', { bubbles: true })); };
 
@@ -484,6 +484,106 @@ test('an MCP server that needs a yes: the dialog asks, two presses send once, an
   assert.ok($('#plugin-modal').classList.contains('hidden'));
   assert.equal(page.window.location.hash, '#connectors/sets/team-one');
   assert.ok(!names().includes('mcpTab'));
+});
+
+test('an update preview or the setup checklist read while the person typed in a form opened since stays away from it', async () => {
+  const [preview, release] = held({ preview: { commits: [], access: [] } });
+  page.answers['POST /api/plugins/jira/update'] = preview;
+  const [loadTpScopes, scopes] = held({ requirements: [], mcpRequirements: [] });
+  const { required, dialogs } = requiredRig({}, { loadTpScopes });
+  const update = page.document.createElement('button');
+  update.className = 'pl-policy-update'; update.dataset.name = 'jira';
+  const updating = required.handlePolicyPluginClick({ target: update, stopPropagation() {} });
+  const checklist = required.openSetupChecklist();
+  await page.settle(2);
+  const form = openTypedForm(page.document);
+  release(); scopes();
+  await Promise.all([updating, checklist]);
+  assert.equal(page.sent('POST').length, 1);
+  assert.deepEqual(dialogs, []);
+  form.close();
+});
+
+test('an MCP server or a skill a team asks for: answers that come while the person types elsewhere open nothing, and a refusal is said', async () => {
+  const skill = { home: 'acme/one', skillId: 'skill:plugin:acme/notes', name: 'notes', plugin: 'acme', state: 'off', hash: 'h2', setId: 'team-one', setName: 'Team · acme/one', files: 1, bytes: 9, scripts: [], shellBlocks: 0 };
+  const post = 'POST /api/mcp/teams/acme%2Fone/members/linear/turn-on';
+  const skillUrl = '/api/sets/teams/acme%2Fone/skills/skill%3Aplugin%3Aacme%2Fnotes';
+  const refusal = { status: 409, body: { error: 'the definition changed' } };
+  await checkRows([
+    { name: 'MCP consent', button: 'mcp', consent: true, late: 'scopes' },
+    { name: 'MCP refusal', button: 'mcp', late: post, answer: refusal, said: /Linear: the definition changed/ },
+    { name: 'skill consent', button: 'skill', consent: true, late: `GET ${skillUrl}/consent`, answer: { ...skill, skillMd: '# Notes', allowedTools: null } },
+    { name: 'skill refusal', button: 'skill', late: `POST ${skillUrl}/turn-on`, answer: refusal, said: /notes: the definition changed/ },
+    { name: 'a row that moved on, from the checklist', button: 'mcp', late: 'scopes', moved: true },
+  ].flatMap((row) => [true, false].map((typing) => ({ name: `${row.name}, ${typing ? 'typing' : 'nothing typed'}`, run: async () => {
+    const { required, dialogs, asked, scopes } = requiredRig({ mcpRequirements: [{ ...MCP, def: { type: 'http', url: 'https://example.com', fields: [] }, values: {} }], skillRequirements: [skill] }, { loadTpScopes: async () => { await gate?.(); return scopes; } });
+    let gate = null;
+    await required.openSetupChecklist();
+    dialogs.length = 0;
+    const press = $(row.button === 'mcp' ? '.tp-mcp-act' : '.tp-skill-act');
+    if (row.consent) press.dataset.consent = '1'; else delete press.dataset.consent;
+    const [late, release] = held(row.answer);
+    if (row.late === 'scopes') gate = late; else page.answers[row.late] = late;
+    page.click(press);
+    await page.settle(3);
+    if (row.moved) scopes.mcpRequirements = [{ ...MCP, state: 'ok' }];
+    const form = typing ? openTypedForm(page.document) : null;
+    release();
+    await page.settle(8);
+    assert.equal(dialogs.length > 0, !typing);
+    if (row.said) assert.equal(lines(asked).some(([text]) => row.said.test(text)), typing);
+    form?.close();
+  } }))));
+});
+
+test('Install, or Set a field, answered once the person is on another page does not take them to the Team set', async () => {
+  for (const state of ['not-installed', 'skipped']) for (const moves of [true, false]) {
+    let read = null;
+    const { required, scopes } = requiredRig({ mcpRequirements: [{ ...MCP, state, def: { type: 'http', url: 'https://example.com', fields: [] }, values: {} }] }, { loadTpScopes: async () => { await read?.(); return scopes; } });
+    await required.openSetupChecklist();
+    const button = $('.tp-mcp-act');
+    delete button.dataset.consent;
+    const [late, release] = held({ setId: 'team-one' });
+    if (state === 'not-installed') page.answers['POST /api/mcp/teams/acme%2Fone/members/linear/install'] = late; else read = late;
+    page.window.location.hash = 'team-policy';
+    page.click(button);
+    await page.settle(4);
+    if (moves) page.window.location.hash = 'workflows/agents/tester/edit';
+    release();
+    await page.settle(6);
+    assert.equal(page.window.location.hash, moves ? '#workflows/agents/tester/edit' : '#connectors/sets/team-one');
+  }
+});
+
+test('Update all: a refusal is said and the chain goes on; a preview that stayed away from a typed form opens once that is closed', async () => {
+  const { required, dialogs, asked } = requiredRig({ requirements: [['gone', 'outdated'], ['jira', 'missing'], ['notes', 'outdated'], ['slack', 'outdated']].map(([name, state]) => ({ name, state })) }, { openInstallConsent: (entry) => dialogs.push({ title: `Install ${entry.name}` }) });
+  $('#plugin-modal').classList.add('hidden');
+  const preview = { preview: { commits: [], access: [] } };
+  const [gone, answerGone] = held({ status: 500, body: { error: 'remote is gone' } });
+  const [notes, answerNotes] = held(preview);
+  Object.assign(page.answers, { 'POST /api/plugins/gone/update': gone, 'POST /api/plugins/notes/update': notes, 'POST /api/plugins/slack/update': preview });
+  const all = page.document.createElement('button'); all.className = 'pl-policy-all';
+  const done = required.handlePolicyPluginClick({ target: all, stopPropagation() {} });
+  await page.settle(4);
+  const form = openTypedForm(page.document);
+  answerGone();
+  await page.settle(4);
+  assert.deepEqual(lines(asked), [['remote is gone', 'err']]);
+  assert.deepEqual(dialogs, [], 'no preview over the form');
+  form.close();
+  await waitFor(() => dialogs.length === 1, 'the next dialog opens once the form is closed');
+  await waitFor(() => page.sent('POST').some((p) => JSON.stringify(p).includes('notes')), 'then the next preview is asked for');
+  const next = openTypedForm(page.document);
+  answerNotes();
+  await page.settle(4);
+  assert.equal(dialogs.length, 1, 'nor over one typed in while it was asked for');
+  next.close();
+  await waitFor(() => dialogs.length === 2, 'it is not skipped');
+  $('#plugin-modal').classList.add('hidden');
+  await waitFor(() => dialogs.length === 3, 'and the last after it');
+  $('#plugin-modal').classList.add('hidden');
+  await done;
+  assert.deepEqual(dialogs.map((d) => d.title), ['Install jira', 'Update notes', 'Update slack']);
 });
 
 test('Install all opens one dialog after another; two pages keep their own', async () => {

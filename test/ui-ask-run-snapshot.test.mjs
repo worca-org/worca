@@ -1,7 +1,7 @@
 // test/ui-ask-run-snapshot.test.mjs — chat flow plan C7: the REST snapshot (snapshotFromState over GET /api/ask/runs/:id)
 // keeps the run facts it used to drop, and the response's `live` (what the server holds of a live run) fills in what a
 // saved row cannot know: the open question, what each agent does now, why a start failed, the wait and the clock. A
-// card beside the chat reads them from `snap.run`, as it reads a run the tab holds (app.js askRunSnapshot: `run: r`).
+// card beside the chat reads them from `snap.run`, as it reads a run the tab holds (chat/run-snapshots.mjs askRunSnapshot: `run: r`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { snapshotFromState } from '../ui/public/ask-run-card.mjs';

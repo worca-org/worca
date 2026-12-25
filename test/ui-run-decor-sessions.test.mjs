@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decorFromState, applyDecor } from '../ui/public/graph/run-decor.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const SID = 's_aaaaaaaa';
@@ -23,8 +24,11 @@ test('the nine states', async () => {
   await checkRows([
     { name: '1 active', run: () => { const s = S({ steps: [row('n_impl', 'running', 2)], active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }] });
       assert.deepEqual([s.status, s.text], ['active', 'One session · Claude Code · Implementation · cycle 2']); } },
-    { name: '2 paused (usage limit)', run: () => { const s = S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: '2026-10-28T14:00:00', steps: [row('n_impl', 'paused')] });
-      assert.match(s.text, /^One session · Claude Code · Paused · usage limit · resets \d\d:\d\d$/); } },
+    { name: '2 paused (usage limit)', run: () => { const limitResetAt = new Date(Date.now() + 40 * 86_400_000).toISOString();
+      assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt, steps: [row('n_impl', 'paused')] }).text,
+        `One session · Claude Code · Paused · usage limit · resets ${clockTime(limitResetAt, { now: Date.now() })}`); } },
+    { name: '2b paused, the limit has reset', run: () => { const limitResetAt = new Date(Date.now() - 60_000).toISOString();
+      assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt, steps: [row('n_impl', 'paused')] }).text, 'One session · Claude Code · Paused · usage limit'); } },
     { name: '3 error', run: () => assert.equal(S({ status: 'error', steps: [row('n_impl', 'error')] }).text, 'One session · Claude Code · Failed in Implementation') },
     { name: '4 stopped', run: () => assert.equal(S({ status: 'stopped', steps: [row('n_impl', 'stopped')] }).status, 'stopped') },
     { name: '5 interrupted', run: () => assert.equal(S({ status: 'interrupted', steps: [row('n_impl', 'running')] }).text, 'One session · Claude Code · Interrupted · resume continues this session') },
@@ -77,8 +81,8 @@ test('a member\'s own dispatch is never a fan square; applyDecor writes the chro
 // ── v2: the rows the master leaves open ──
 const plainStepper = { ...STEPPER, graph: { ...STEPPER.graph, nodes: STEPPER.graph.nodes.map((n) => ({ ...n, config: {} })) } };
 
-test('v2 — interrupted wins live and frozen; a usage-limit reset is a local 24-hour clock; ×N slices wait', async () => {
-  const at = new Date(2026, 9, 28, 14, 5).toISOString();      // 14:05 local, whatever the locale prints
+test('v2 — interrupted wins live and frozen; a usage-limit reset is on the clock of the reader; ×N slices wait', async () => {
+  const at = new Date(Date.now() + 26 * 3_600_000).toISOString();
   await checkRows([
     { name: 'interrupted, frozen (History reads the row as stopped)', run: () => {
       const d = decorFromState({ stepper: STEPPER, status: 'interrupted', runEngine: 'claude', steps: [row('n_impl', 'running')], active: [], sessionHosts: host() }, { live: false, now: 0, sessionVerified: OPEN });
@@ -92,7 +96,7 @@ test('v2 — interrupted wins live and frozen; a usage-limit reset is a local 24
       const d = decorFromState({ stepper: STEPPER, status: 'interrupted', runEngine: 'claude', steps: [row('n_impl', 'done'), row('n_review', 'done')], active: [], sessionHosts: host() }, { live: false, now: 0, sessionVerified: OPEN });
       assert.equal(d.sessions[SID].status, 'done');
     } },
-    { name: 'usage limit', run: () => assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: at, steps: [row('n_impl', 'paused')] }).text, 'One session · Claude Code · Paused · usage limit · resets 14:05') },
+    { name: 'usage limit', run: () => assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: at, steps: [row('n_impl', 'paused')] }).text, `One session · Claude Code · Paused · usage limit · resets ${clockTime(at, { now: Date.now() })}`) },
     { name: 'a plain pause', run: () => assert.equal(S({ status: 'paused', steps: [row('n_impl', 'paused')] }).text, 'One session · Claude Code · Paused · resumes in this session') },
     { name: '×N slices of a member', run: () => {
       const slice = row('n_impl', 'running', 1, { kind: 'task', executionId: 'x:n_impl:1:t1', key: 'x:n_impl:1:t1', parentExecutionId: 'x:n_impl:1', title: 'Add schema' });

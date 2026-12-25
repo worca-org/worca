@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { showFiles, parseShownPath, credentialReason, showFileKindFor, shownKindOf, SHOW_FILE_KINDS, imageSize, kindOf, revealTargetOf, REVEAL_GONE } from '../src/core/ask/show-files.mjs';
 import { mimeForPath } from '../src/shared/artifact-kinds.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { threadFolder } from '../src/core/ask/store.mjs';
+import { worktreesDir } from '../src/core/ask/worktrees.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), Buffer.from([0, 0, 2, 128, 0, 0, 1, 224]), Buffer.alloc(16)]);
 const L = ASK_LIMITS.showFiles;
@@ -353,4 +356,23 @@ test('show_files: a link in place of the output or the worktrees folder is no ro
   const r = await showFiles({ rowFor: f.rowFor, files: [{ path: '$WORCA_ASK_OUT/x.png' }, { path: 'x.png' }, { path: join(f.outside, 'x.png') }] }, deps);
   assert.deepEqual(r.refused.map((x) => /not found inside/.test(x.reason)), [true, true, true]);
   assert.equal(f.stored.length, 0);
+});
+
+test('show_files: a Worca home typed in another spelling still shows the chat\'s own files, and no other chat\'s', RESPELLED, async () => {
+  const T = 'ask_0a0b0c0d';
+  const { disk, typed } = respelledTmpDir('sf-typed-');
+  for (const { how, path } of typed) {
+    await withEnv({ WORCA_HOME: path }, async () => {
+      const f = fixture();
+      const deps = { ...f.deps, outDir: () => threadFolder(T, 'out'), worktreesDir: () => worktreesDir(T) };
+      const ask = join(disk, '.worca-cc', 'ask');
+      for (const d of [join(ask, T, 'out'), join(ask, T, 'wt', 'wt_00000001'), join(ask, 'ask_0000beef', 'out')]) mkdirSync(d, { recursive: true });
+      for (const d of [join(ask, T, 'out'), join(ask, 'ask_0000beef', 'out')]) writeFileSync(join(d, 'home.png'), PNG);
+      writeFileSync(join(ask, T, 'wt', 'wt_00000001', 'notes.md'), '# notes\n');
+      const r = await showFiles({ rowFor: f.rowFor, files: [{ path: '$WORCA_ASK_OUT/home.png' }, { path: 'wt_00000001/notes.md' },
+        { path: join(path, '.worca-cc', 'ask', T, 'out', 'home.png') }, { path: join(path, '.worca-cc', 'ask', 'ask_0000beef', 'out', 'home.png') }] }, deps);
+      assert.deepEqual([r.ok, r.items?.map((i) => i.name)], [true, ['home.png', 'notes.md']], how);
+      assert.deepEqual(r.refused.map((x) => x.reason.slice(0, 16)), ['not found inside'], `${how}: another chat's file`);
+    });
+  }
 });

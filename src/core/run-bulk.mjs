@@ -13,7 +13,8 @@ export async function runBulk({ action, targets = [], groups = [] }, deps) {
   });
   const plan = planBulk(action, [...grouped.map((g) => ({ id: `group:${g.id}`, title: g.title, members: g.members })), ...resolved]);
   const out = { ok: true, action, done: [], cancelled: [], skipped: plan.skip.map(({ id, title, reason }) => ({ id, title, reason })) };
-  const fail = (t, e) => out.skipped.push({ id: t.id, title: t.title, reason: String(e && e.message ? e.message : e) });
+  // `lost`: what of its work would go for good (LOST_KINDS). The page asks about it, and then sends the run again.
+  const fail = (t, e) => out.skipped.push({ id: t.id, title: t.title, reason: String(e && e.message ? e.message : e), ...(e?.lost ? { lost: e.lost } : {}) });
   // Waiting members first (D17): a Run-after ticket can never fire off a member stopped a moment earlier.
   for (const t of plan.cancel) {
     try { if (deps.cancel(t)) out.cancelled.push({ id: t.id, title: t.title }); else fail(t, 'could not cancel: it is starting'); } catch (e) { fail(t, e); }

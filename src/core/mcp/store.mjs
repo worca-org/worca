@@ -32,7 +32,8 @@ export class McpStoreError extends Error {
 // A vault refusal (SettingsVaultError) as the store's error: a pasted reference is 400, an unusable vault 503.
 const vaultRefusal = (err) => (err?.name === 'SettingsVaultError'
   ? new McpStoreError(err.code === 'VAULT_REF_REFUSED' ? 400 : 503, err.message, err.code) : err);
-const fail = (status, message) => { throw new McpStoreError(status, message); };
+const fail = (status, message, code) => { throw new McpStoreError(status, message, code); };
+const NEEDS_NEWER = 'MCP registry files need a newer Worca';
 
 export function mcpDir() { return join(worcaHome(), 'mcp'); }
 /** A stored tool's name: a Test result holds names (older) or records (workflow tests D35); '' for anything else. */
@@ -71,7 +72,7 @@ const damaged = (name) => fail(409, `MCP registry file mcp/${name}.json is damag
 function readJson(name, strict) {
   let text;
   try { text = readFileSync(join(mcpDir(), `${name}.json`), 'utf8'); } catch (e) {
-    if (strict && e.code !== 'ENOENT') throw e;
+    if (strict && e.code !== 'ENOENT') fail(409, `MCP registry file mcp/${name}.json cannot be read (${e.code || 'error'})`, e.code);
     return map();
   }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
@@ -255,7 +256,7 @@ export function withMcpLock(fn, lockOpts) {
       try {
         const before = vault ? secretRefs(readJson('secrets', true)) : null;
         const { s, orphans } = load(true);
-        if (s.newer) fail(409, 'MCP registry files need a newer Worca');
+        if (s.newer) fail(409, NEEDS_NEWER);
         const tx = {
           snapshot: s,
           vault,
@@ -332,9 +333,11 @@ export function migrateMcpSecretLiterals(move, { beforeWrite = () => {} } = {}) 
   });
 }
 
-/** Every vault reference secrets.json holds (orphans left out), with its owner field. No lock; never writes. */
-export function mcpSecretRefs() {
-  const { s } = load();
+/** Every vault reference secrets.json holds (orphans left out), with its owner field. No lock; never writes. `strict`:
+ *  for a caller that deletes what no file names any more; a file that cannot be read, or a newer one, throws. */
+export function mcpSecretRefs({ strict = false } = {}) {
+  const { s } = load(strict);
+  if (strict && s.newer) fail(409, NEEDS_NEWER);
   const out = [];
   for (const [setId, bySet] of Object.entries(s.secrets)) {
     for (const [serverId, entry] of Object.entries(bySet)) {

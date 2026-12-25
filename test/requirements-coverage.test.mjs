@@ -6,7 +6,6 @@ import {
   COVERAGE_ROLE, REQUIREMENTS_COVERAGE_CHECKLIST as P, uncoveredTitle,
 } from '../src/shared/review/requirements-coverage.mjs';
 import { genericRoleBrief } from '../src/shared/graph/role-review-step.mjs';
-import { criterionIds } from '../src/shared/review/coverage.mjs';
 
 const REQ = '# Requirements\n\n- **R-po-1** People see the chart\n- **R-ux-1** It reads well\n- **R-ops-1** It rolls back\n';
 

@@ -2,7 +2,7 @@
 // The small texts and marks the run harness and its parts share: one line out of an error, a clipped text, the mark on a
 // line that came from a program's stderr, and the answer a run with nobody watching gives. It imports no harness code, so
 // a part can use it without a cycle.
-import { redactHead } from './ask/redact.mjs';
+import { redactHead, redactTail } from './ask/redact.mjs';
 
 /**
  * `attr` marking a log line whose text came from a subprocess's stderr.
@@ -18,10 +18,10 @@ export const ERR_STREAM = Object.freeze({ stream: 'err' });
 /** The `: <stderr>` suffix for a failed subprocess result, or '' when it said
  *  nothing. runGraphifyUpdate already returns its child's stderr and the log
  *  line used to drop it — tagging a line as stderr-derived while discarding the
- *  stderr would make the tag a lie. Clipped: a build failure can be verbose. */
+ *  stderr would make the tag a lie. Clipped in the middle: a build failure can be verbose, and says why last. */
 export function errDetail(res, max = 200) {
   const text = (res?.stderr || '').trim().replace(/\s+/g, ' ');
-  return text ? `: ${clip(text, max)}` : '';
+  return text ? `: ${clipMiddle(text, max)}` : '';
 }
 
 /** attr for a log line whose text embeds subprocess output: ERR_STREAM only
@@ -47,6 +47,18 @@ export function clip(text, n) {
   if (!text) return '';
   const s = String(text).replace(/\s+/g, ' ').trim();
   return s.length > n ? redactHead(s, n - 1) + '…' : s;
+}
+
+/** clip(), but keeping HEAD and TAIL with an ellipsis between when over budget.
+ *  For runner exit details the frame ("claude exited with code N") leads and
+ *  the terminal cause sits at the END — the runner tail-caps for that reason —
+ *  so a head-only clip discards exactly the cause. Tail gets the larger share. */
+export function clipMiddle(text, n) {
+  if (!text) return '';
+  const s = String(text).replace(/\s+/g, ' ').trim();
+  if (s.length <= n) return s;
+  const head = Math.floor((n - 1) / 3);
+  return redactHead(s, head) + '…' + redactTail(s, n - 1 - head);
 }
 
 /** The --yes pick: the agent's recommendation when it is a real option, else the first non-blank option. */

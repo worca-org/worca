@@ -154,7 +154,7 @@ const JS_CHECKBOX_OK = [
   ['script-bench-view.mjs', 'expect:fired', 'picks expectations'], ['ask/widgets-input.mjs', "multi ? 'checkbox'", 'a question\'s multi-choice list'], ['projects/folder-browser.mjs', 'folder-pick', 'picks folders'],
   ['workspace-map/wizard.mjs', 'wiz-proj-cb', 'picks projects'], ['workspace-map/wizard.mjs', 'wiz-import-cb', 'picks imports'], ['workspace-map/rescan.mjs', 'wd-add-row', 'picks rows'],
   ['projects/bulk-add.mjs', 'pb-include', 'picks items'], ['history/ship-it-group.mjs', 'shipit-repo-pick', 'picks repos'], ['history/publish-dialog.mjs', 'publish-pick', 'picks items'],
-  ['app.js', 'cb.value = opt', 'picks chips'],
+  ['workflows/agent-wizard.mjs', 'cb.value = opt', 'picks chips'],
   ['memory-view.mjs', 'mem-seed-all', 'picks: select every note to share'], ['memory-view.mjs', 'mem-seed-check', 'picks notes to share'],
   ['marketplace/browse.mjs', 'mk-hide-installed', 'Hide installed: an opt-in filter next to the list'],
   ['requirements/import-dialogs.mjs', 'ipv-crit-', 'picks the ticket criteria to start from'], ['requirements/import-dialogs.mjs', 'ipv-com-', 'picks the ticket comments to take'],

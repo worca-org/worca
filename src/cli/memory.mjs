@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import process from 'node:process';
 import { listProjects } from '../core/projects.mjs';
 import { projectKey } from '../core/store.mjs';
+import { gitReasonLine } from '../shared/error-text.mjs';
 import { argsWith } from './shared.mjs';
 
 const MEMORY_HELP = `worca memory: agent memory
@@ -85,7 +86,7 @@ export async function cmdMemory(argv, { out, c, fail }) {
       if (a.json) { out(JSON.stringify(st, null, 2)); return 0; }
       out(c('bold', `team memory for ${project.name}: ${st.enabled ? `on; runs and chats load ${st.load === 'team' ? 'team notes only' : 'local and team notes'}` : 'off'}`));
       if (!st.enabled) return 0;
-      out(`  branch ${st.branch}: ${st.remote.exists === false ? 'not on origin yet' : (st.remote.headSha || '').slice(0, 7) || 'not fetched yet'}${st.remote.lastError ? c('yellow', ` · last push failed: ${st.remote.lastError.split('\n')[0]}`) : ''}`);
+      out(`  branch ${st.branch}: ${st.remote.exists === false ? 'not on origin yet' : (st.remote.headSha || '').slice(0, 7) || 'not fetched yet'}${st.remote.lastError ? c('yellow', ` · last push failed: ${gitReasonLine(st.remote.lastError)}`) : ''}`);
       out(`  ${Object.entries(st.counts).map(([k, n]) => `${n} ${k}`).join(' · ') || 'no notes'}`);
       for (const n of st.notes.filter((x) => x.state === 'blocked')) out(c('yellow', `  ! ${n.name}: ${n.reason}`));
       for (const n of st.notes.filter((x) => x.state === 'held')) out(c('yellow', `  ~ ${n.name}: differs from the team's version; held until you keep yours or take theirs (\`worca memory team resolve ${n.name}\`)`));
@@ -127,7 +128,7 @@ export async function cmdMemory(argv, { out, c, fail }) {
     const fetchError = refresh?.error || null;
     if (a.json) out(JSON.stringify({ flush, followed: refresh?.followed || [], removed: refresh?.removed || [], untracked: refresh?.untracked || [], ...(fetchError ? { fetchError } : {}) }, null, 2));
     else {
-      out(flush.ok ? `pushed ${flush.pushed} change(s)` : c('red', `push failed (${flush.code}): ${String(flush.stderr).split('\n')[0]}${flush.hint ? `\nhint: ${flush.hint}` : ''}`));
+      out(flush.ok ? `pushed ${flush.pushed} change(s)` : c('red', `push failed (${flush.code}): ${gitReasonLine(flush.stderr)}${flush.hint ? `\nhint: ${flush.hint}` : ''}`));
       if (fetchError) out(c('yellow', `could not fetch the team's notes (${fetchError}); the last fetched ones stay in use`));
     }
     return flush.ok && !(verb === 'sync' && fetchError) ? 0 : 1;
@@ -167,7 +168,7 @@ async function resolveTeamNote(team, { key, project, name, a }, { out, c }) {
   if (r.tookTeam.length) out(`${name}: took the team's version; your text stays in the project's Memory History`);
   for (const b of r.blocked) out(c('yellow', `${b.name}: not shared: ${b.reason}`));
   if (r.shared.length) {
-    if (r.flush?.ok === false) { out(c('red', `${name}: queued, but the push failed (${r.flush.code}): ${String(r.flush.stderr).split('\n')[0]}; it is retried later`)); return 1; }
+    if (r.flush?.ok === false) { out(c('red', `${name}: queued, but the push failed (${r.flush.code}): ${gitReasonLine(r.flush.stderr)}; it is retried later`)); return 1; }
     out(`${name}: shared; your version replaces the team's`);
   }
   return r.blocked.length ? 1 : 0;

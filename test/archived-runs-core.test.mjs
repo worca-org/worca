@@ -5,16 +5,18 @@
 // (an archived predecessor is gone/"was archived"; a restored one is ok again).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { listAllPipelines, readPipelineByKey } from '../src/core/artifacts.mjs';
 import { archivePipeline, restorePipeline } from '../src/core/pipeline-delete.mjs';
 import { predecessorState } from '../src/core/scheduler.mjs';
 import { projectKey, NO_PROJECT_KEY } from '../src/core/store.mjs';
 import { addProject, removeProject, runOnboarded } from '../src/core/projects.mjs';
-import { createWorkspace } from '../src/core/workspaces.mjs';
+import { createWorkspace, deleteWorkspace } from '../src/core/workspaces.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, projectDir, key;
 
@@ -168,6 +170,23 @@ test('runOnboarded: a run without a project always is; a workspace run needs its
     await rm(other, { recursive: true, force: true });
     await rm(dropped, { recursive: true, force: true });
   }
+});
+
+test('runOnboarded: a member that was added again with its path typed in another spelling is still the run\'s member', RESPELLED, async (t) => {
+  const { disk, typed } = respelledTmpDir('worca-cc-ws-typed-');
+  mkdirSync(join(disk, 'Shop')); mkdirSync(join(disk, 'Shop 2'));
+  await addProject({ name: 'ws-typed', path: join(disk, 'Shop') });
+  for (const { how, path } of typed) await addProject({ name: `ws-typed ${how}`, path: join(path, 'Shop') });
+  for (const { how, path } of typed) for (const [ran, now] of [[disk, path], [path, disk]]) {
+    const ws = await createWorkspace({ name: `Typed ${how} ${now === disk}`, projectPaths: [projectDir, join(now, 'Shop')] });
+    const row = (name) => ({ id: 'w', project_key: key, target: 'workspace', workspace_key: ws.id, workspace_meta: JSON.stringify({ projects: [{ projectDir }, { projectDir: join(ran, name) }] }) });
+    const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+    assert.deepEqual([runOnboarded(row('Shop')), runOnboarded(row('Shop 2'))], [true, false], how);
+    asked.mock.restore();
+    assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => p === projectDir || p.endsWith('Shop 2')), [], 'the disk is asked about none that is spelled the same, or has another name: it can be one that does not answer');
+    await deleteWorkspace(ws.id);
+  }
+  for (const name of ['ws-typed', ...typed.map(({ how }) => `ws-typed ${how}`)]) await removeProject(name, { pruneWaitMs: 0 });
 });
 
 test('E2/2.3: open issues and End-not-reached survive the row: rowToState and the History list both carry them', async () => {

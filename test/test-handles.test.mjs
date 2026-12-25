@@ -89,6 +89,22 @@ test('the preload acts in the test file\'s own process only: a forked child and 
   } finally { rmSync(dir, rmOpts); }
 });
 
+test('what a file wrote arrives whole, also when it exits at once and its reader is slow', async () => {
+  const { preloadUrl } = await H();
+  const { spawn } = await import('node:child_process');
+  const dir = tmpDir('worca-cc-handles-');
+  try {
+    writeFileSync(join(dir, 'main.mjs'), "process.stdout.write('x'.repeat(400_000)); process.exit();\n");
+    const child = spawn(process.execPath, ['--import', preloadUrl(dir), join(dir, 'main.mjs')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let got = 0;
+    child.stdout.on('data', (d) => { got += d.length; });
+    const closed = new Promise((r) => child.on('close', r));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);   // busy meanwhile, and a pipe holds less than that text
+    await closed;
+    assert.equal(got, 400_000);
+  } finally { rmSync(dir, rmOpts); }
+});
+
 test('readHandles: a sidecar naming anything but plain handle type names is ignored', async () => {
   const { readHandles, sidecarName } = await H();
   const dir = tmpDir('worca-cc-handles-');

@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
-import { saveProxyLogin, readProxyLogin, proxyLoginReads, proxyLoginFile, savedLoginRefusal } from '../src/core/proxy-credentials.mjs';
+import { saveProxyLogin, readProxyLogin, proxyLoginFile, savedLoginRefusal } from '../src/core/proxy-credentials.mjs';
 import { INTERNAL_KEY } from '../src/core/settings-errors.mjs';
 import { ntHash } from '../src/core/ntlm.mjs';
 import { startLiveEgress, isWorcaProxy } from '../src/core/egress-policy.mjs';

@@ -22,7 +22,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
@@ -43,7 +43,7 @@ async function seeded(state = {}) {
 function wired({ id, dir }, overrides = {}) {
   const entry = { id: 'uuid-LIVE', pipelineId: id, orch: new EventEmitter(), projectDir: dir, title: 't', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, ...overrides };
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(entry.id, entry);
   mod._testing.wireRun(entry);
   return entry;
 }
@@ -81,7 +81,7 @@ test('a live run answers what each agent does now, the question it asks, its set
         pauseReason: null, limitResetAt: null, elapsedMs: 4200, elapsedSince: 1764900000000,
       }, key);
     }
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 test("a question's words: a form has no text, and the saved row's manifest names the step when the entry holds none", async () => {
@@ -97,7 +97,7 @@ test("a question's words: a form has no text, and the saved row's manifest names
       questions: [{ id: 'a', question: 'Keep the old seats?' }, { id: 'b', question: 'And the invites?' }] });
     assert.deepEqual((await liveOf(id)).asking, { id: 'q3', kind: 'questions', heading: '2 questions from Build',
       text: 'Keep the old seats?', count: 2, nodeId: 'n_impl', executionId: 'x:n_impl:1' });
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 test('a failed start keeps its message in live.error: the first line, at most 200 characters', async () => {
@@ -113,7 +113,7 @@ test('a failed start keeps its message in live.error: the first line, at most 20
     assert.equal((await liveOf(id)).error, 'x'.repeat(200));
     entry.orch.emit('error', { message: 'cannot fetch https://user:s3cretpw@git.example.test/o/r.git' });
     assert.equal((await liveOf(id)).error, 'cannot fetch https://***@git.example.test/o/r.git', 'the chat reads it: no login');
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 test('a stray error on a parked run demotes nothing and keeps no message', async () => {
@@ -125,7 +125,7 @@ test('a stray error on a parked run demotes nothing and keeps no message', async
     const live = await liveOf(id);
     assert.equal(live.status, 'paused');
     assert.equal(live.error, null);
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 test('an entry with no state answers nulls', async () => {
@@ -135,7 +135,7 @@ test('an entry with no state answers nulls', async () => {
   const entry = wired(row, { pauseReason: 'cost_pipeline', lastAction: { kind: 'pause', by: 'local', at: '2026-12-05T10:00:00.000Z' } });
   try {
     assert.deepEqual(await liveOf(id), { runId: 'uuid-LIVE', status: 'running', ...NULLS });
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 test('a run whose entry has settled still answers live with its status, its limit and its stopped clock', async () => {
@@ -152,7 +152,7 @@ test('a run whose entry has settled still answers live with its status, its limi
     const live = await liveOf(id);
     assert.equal(live.status, 'done');
     assert.equal(live.limitResetAt, null, 'a later finish clears the reset time');
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
 });
 
 test('a run with no entry answers live === null', async () => {
@@ -176,7 +176,7 @@ test('finishing: true from the saved ending until the run settles; false for a r
     assert.equal(await finishingOf('uuid-LIVE'), true, 'by the live id too');
     entry.settled = true;
     assert.equal(await finishingOf(ended.id), false, 'settled');
-  } finally { mod.runs.delete(entry.id); }
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
   assert.equal(await finishingOf(ended.id), false, 'no entry: a boolean, false');
 
   const working = await seeded();
@@ -185,13 +185,13 @@ test('finishing: true from the saved ending until the run settles; false for a r
     assert.equal(await finishingOf(working.id), false, 'a run that still works');
     w.status = 'done';                                  // _setStatus('done') comes before the row is saved
     assert.equal(await finishingOf(working.id), false, 'a live entry already done whose row still says running');
-  } finally { mod.runs.delete(w.id); }
+  } finally { mod._testing.ctx.runs.delete(w.id); }
 
   const stopped = await seeded({ status: 'Stopped' });
   const s = wired(stopped, { status: 'stopped' });
   try {
     assert.equal(await finishingOf(stopped.id), true, 'the saved status is read lower-cased');
-  } finally { mod.runs.delete(s.id); }
+  } finally { mod._testing.ctx.runs.delete(s.id); }
 });
 
 // #1659 / #1493: a stop's frames are state:stopped … exec:error … state:stopped. An `exec` of a settled or pausing run
@@ -204,7 +204,7 @@ test('an exec frame never revives a settled or pausing entry; a starting one bec
       entry.orch.emit('state', { status: was, id: row.id });
       entry.orch.emit('exec', { executionId: 'x1', status: 'error' });
       assert.equal(entry.status, want, `exec after state(${was})`);
-    } finally { mod.runs.delete(entry.id); }
+    } finally { mod._testing.ctx.runs.delete(entry.id); }
   }
 });
 

@@ -571,9 +571,14 @@ test('Escape or × on an agent editor with unsaved changes asks first: Cancel ke
   doc.getElementById('wfv-sheet-close').click();
   await tick(4);
   assert.equal(asking(), true, '× asks too');
+  const picker = doc.querySelector('#agents-list .aip-root').__picker;
+  const destroy = picker.destroy;
+  let ended = 0;
+  picker.destroy = () => { ended += 1; destroy(); };
   doc.getElementById('confirm-ok').click();
   await tick(6);
   assert.equal(doc.getElementById('wfv-sheet').hidden, true, 'Discard closes the sheet');
+  assert.equal(ended, 1, 'and ends the editor in it: its icon picker no longer listens on the page');
   assert.equal(w.location.hash, '#workflows');
   await go(w, 'workflows/scripts/new/node');          // another sheet: the agent editor left behind is not its loss
   doc.getElementById('wfv-sheet-close').click();
@@ -915,6 +920,20 @@ test('Export…: a backdrop click never closes it; while a Preview or an Export 
       assert.equal(discardPrompt(doc), null, 'back where it started');
       assert.equal(modal.classList.contains('hidden'), true);
     } },
+    { name: 'a look at Marketplace, whose list loads then, and back to JSON: Escape closes', run: async () => {
+      const { win, doc, modal } = await openExport({ fetchHandler: (url) => (url.includes('/api/marketplaces/publish-targets')
+        ? okJson({ targets: [{ id: 'team', name: 'Team', repo: 'o/m', ref: null }], skipped: [] }) : null) });
+      const pickDest = (d) => doc.querySelector(`#export-plugin-dest .seg-btn[data-pdest="${d}"]`).click();
+      pickFormat(win, doc, 'plugin');
+      pickDest('marketplace');
+      await tick(3);
+      assert.equal(doc.getElementById('export-marketplace').value, 'team');
+      pickDest('folder');
+      pickFormat(win, doc, 'json');
+      pressEscape(win);
+      assert.equal(discardPrompt(doc), null);
+      assert.equal(modal.classList.contains('hidden'), true);
+    } },
     { name: 'the Done view after a skill export: Escape asked over the typed slug before; now it closes without asking', run: async () => {
       const { win, doc, modal } = await openExport({ fetchHandler: (url) => (url.endsWith('/export') ? exportReply() : null) });
       pickFormat(win, doc, 'skill');
@@ -991,6 +1010,68 @@ test('MAJ-6 (ported): a Library Open asks before discarding unsaved edits; Cance
   assert.notEqual(c.template().id, 'wf_g');
 });
 
+/** The Tests page of wf_g, booted, with a new example and a name typed into it. */
+async function typedExample() {
+  const overview = { workflowId: 'wf_g', name: 'Graph one', ctx: { liveVersionNo: 1, latestVersionNo: 1 }, columns: [], examples: [], running: null, latest: null, pastRuns: [] };
+  const { window: w } = await bootVersions({ workflows: [DEFAULT_ROW, V2_ROW, { ...V2_ROW, id: 'wf_h', name: 'Graph two' }],
+    extra: (url) => (/\/wf_g\/tests$/.test(url) ? okJson(overview) : null) });
+  await go(w, 'workflows/wf_g/tests');
+  await tick(4);
+  const doc = w.document;
+  clickEl(w, [...doc.querySelectorAll('#wfv-tests button')].find((b) => b.textContent.trim() === 'New example' || /write .*yourself/i.test(b.textContent)));
+  await tick(6);
+  const name = doc.querySelector('#wft-ex-name');
+  name.value = 'Typed by hand';
+  name.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const row = (id) => { w.__wfv.library().open('workflows'); doc.querySelector(`.wfl-wf[data-id="${id}"] .wfl-main`).click(); return tick(4); };
+  const asks = () => !doc.getElementById('confirm-modal').classList.contains('hidden');
+  const answer = (yes) => { doc.getElementById(yes ? 'confirm-ok' : 'confirm-cancel').click(); return tick(4); };
+  const shows = () => [doc.querySelector('#wft-ex-name')?.value, w.__gv().c.template().id];
+  // As the browser does it: one hashchange, which go() fires a second time.
+  const visit = (h) => { w.location.hash = h; return tick(10); };
+  return { w, doc, row, asks, answer, shows, visit };
+}
+
+test('opening another workflow over an example with unsaved changes asks first; kept, the example and its address stay', async () => {
+  const { w, row, asks, answer, shows, visit } = await typedExample();
+  const address = w.location.hash;
+  assert.match(address, /wf_g\/tests/);
+  await row('wf_h');
+  assert.equal(asks(), true, 'a Library Open asks');
+  await answer(false);
+  assert.deepEqual([shows(), w.location.hash], [['Typed by hand', 'wf_g'], address]);
+  await visit('workflows/wf_h');
+  assert.equal(asks(), true, 'so does its address');
+  await answer(false);
+  assert.deepEqual([shows(), w.location.hash], [['Typed by hand', 'wf_g'], address]);
+  await row('wf_h');
+  await answer(true);
+  assert.deepEqual([asks(), w.__gv().c.template().id], [false, 'wf_h'], 'Discard opens it');
+});
+
+test('opening the workflow that is open already: its row leaves the example alone, Versions… and another Tests page ask, its address asks once and Discard shows the canvas', async () => {
+  const { w, doc, row, asks, answer, shows, visit } = await typedExample();
+  await row('wf_g');
+  assert.deepEqual([asks(), shows()], [false, ['Typed by hand', 'wf_g']]);
+  const versions = async () => {
+    w.__wfv.library().open('workflows');
+    clickEl(w, doc.querySelector('.wfl-wf[data-id="wf_g"] .wfl-more'));
+    clickEl(w, [...doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent === 'Versions…'));
+    await tick(6);
+  };
+  const address = w.location.hash;
+  for (const [name, opens] of [['its Versions…', versions], ['another of its Tests pages', () => visit('workflows/wf_g/tests/run/2')]]) {
+    await opens();
+    assert.equal(asks(), true, `${name} asks`);
+    await answer(false);
+    assert.deepEqual([shows(), doc.getElementById('wfv-tests').hidden, w.location.hash], [['Typed by hand', 'wf_g'], false, address], `${name}, kept`);
+  }
+  await visit('workflows/wf_g');
+  assert.equal(asks(), true);
+  await answer(true);
+  assert.deepEqual([asks(), doc.getElementById('wfv-tests').hidden, w.location.hash], [false, true, '#workflows']);
+});
+
 test('closing the Library hands focus to its toggle, never <body>', async () => {
   const { window: w } = await boot();
   await go(w, 'workflows');
@@ -1023,6 +1104,7 @@ test('Duplicate on the agent sheet (View on a built-in) moves the sheet to the c
     doc.querySelector('#agents-list .agent-duplicate').click();
     await tick(8);
     assert.equal(w.location.hash, '#workflows/agents/plannerCopy/edit');
+    assert.ok(doc.querySelector('#wfv-library .wfl-item[data-item="agent:plannerCopy"]').classList.contains('is-flash'), 'the Library points at the copy');
     assert.deepEqual([...doc.querySelectorAll('#agents-list .agent-card')].map((c) => c.dataset.agentKey), ['plannerCopy']);
     assert.equal(doc.querySelector('#agents-list .agent-edit-pane').hidden, false);
   } finally { globalThis.fetch = real; }
@@ -2499,6 +2581,37 @@ test('a restore answered after another workflow opened: the toast names the work
   assert.equal(lastToast(doc).title, 'Restored v1 into the draft of "Graph one"');
 });
 
+test('a restore answered after the canvas was edited asks about those edits; keeping them keeps the canvas', async () => {
+  const start = async () => {
+    let release;
+    const { window: w } = await bootVersions({
+      extra: (url, init) => (/\/history\/1\/restore$/.test(url) && init.method === 'POST'
+        ? new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ workflow: { ...V2_ROW, name: 'Restored' }, warnings: [], overview: VERSIONS_OVERVIEW }) }); })
+        : null) });
+    await go(w, 'workflows/wf_g');
+    await tick(4);
+    clickEl(w, w.document.querySelector('#wfv-pages [data-page="versions"]'));
+    await tick(4);
+    clickEl(w, w.document.querySelector('#wfv-versions [data-focus-key="vp:restore:1"]'));
+    await tick(2);
+    w.__gv().c.spawn({ key: 'planner' });
+    release();
+    await tick(6);
+    assert.equal(w.document.getElementById('confirm-modal').classList.contains('hidden'), false, 'it asks');
+    return w;
+  };
+  const kept = await start();
+  const nodes = kept.__gv().c.template().nodes.length;
+  kept.document.getElementById('confirm-cancel').click();
+  await tick(4);
+  assert.deepEqual([kept.__gv().c.template().nodes.length, kept.__gv().c.isDirty()], [nodes, true]);
+  assert.equal(lastToast(kept.document).title, 'Restored v1 into the draft of "Graph one"');
+  const gone = await start();
+  gone.document.getElementById('confirm-ok').click();
+  await tick(4);
+  assert.deepEqual([gone.__gv().c.template().name, gone.__gv().c.isDirty()], ['Restored', false]);
+});
+
 test('the Versions page\'s undo guard holds only in the Workflows view: elsewhere ⌘Z is left alone', async () => {
   const { window: w } = await bootVersions();
   await go(w, 'workflows/wf_g');
@@ -2676,6 +2789,20 @@ test('Export… while the versions read is out: Download, Preview and Export wai
   await tick(4);
   assert.deepEqual(posts.map((p) => [p.use, !!p.dryRun]), [[1, true], [1, false]]);
   assert.deepEqual(Object.keys(posts[0]).filter((k) => k !== 'dryRun').sort(), Object.keys(posts[1]).filter((k) => k !== 'resolutions').sort());
+});
+
+test('Export… a format picked and picked back before the versions come: the version they start on is no change', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { win, doc, g, select } = await openExportUse({ versions: () => held.then(() => okJson(EXPORT_OVERVIEW)) });
+  pickFormat(win, doc, 'skill');
+  pickFormat(win, doc, 'json');
+  release();
+  await tick(4);
+  assert.equal(select.value, '1');
+  pressEscape(win);
+  assert.equal(discardPrompt(doc), null);
+  assert.equal(g('export-modal').classList.contains('hidden'), true);
 });
 
 test('Export… a failed or empty versions read gives the buttons back at once (the draft, as before)', async () => {
@@ -3286,6 +3413,63 @@ test('#1127: Edit opens your row in place, Use as template opens a built-in (or 
   assert.deepEqual([c.template().id, badge.dataset.kind], ['wf_g', 'edit'], 'your own address opens it to Edit');
   await go(w, 'workflows/wf_gone');
   assert.match(lastToast(doc).detail, /"wf_gone" was deleted or renamed/);
+});
+
+test('a workflow opened again while its own Save is out opens as it was saved, and its next Save keeps that', async () => {
+  const sent = [];
+  let land;
+  const { window: w } = await boot({ fetchHandler: (url, init) => {
+    if (!url.endsWith('/api/workflows') || init.method !== 'POST') return null;
+    sent.push(JSON.parse(init.body));
+    return new Promise((r) => { land = () => { const row = w.__rows.find((x) => x.id === 'wf_g'); Object.assign(row, sent.at(-1)); r({ ok: true, status: 200, json: async () => ({ workflow: { ...row } }) }); }; });
+  } });
+  await go(w, 'workflows/wf_g');
+  const doc = w.document;
+  const c = w.__gv().c;
+  const save = async (name) => {
+    const dlg = c.openSaveDialog();
+    if (name) dlg.querySelector('.sd-name').value = name;
+    dlg.querySelector('.sd-confirm').click();
+    await tick(2);
+  };
+  await save('Renamed');
+  doc.querySelector('#wfv-library .wfl-wf[data-id="wf_g"] .wfl-main').click();
+  await tick(8);
+  land();
+  await tick(8);
+  assert.deepEqual([c.template().id, c.template().name, c.isDirty()], ['wf_g', 'Renamed', false]);
+  await save();
+  assert.deepEqual(sent.map((b) => [b.id, b.name]), [['wf_g', 'Renamed'], ['wf_g', 'Renamed']]);
+  land();
+  await tick(2);
+});
+
+test('a workflow that is slow to come does not take the canvas from what was opened after it: another workflow, New canvas', async () => {
+  let land = null;
+  const { window: w } = await boot({ fetchHandler: (url, init) => {
+    if (!url.endsWith('/api/workflows/wf_g') || (init.method && init.method !== 'GET')) return null;
+    return new Promise((r) => { land = () => r({ ok: true, status: 200, json: async () => structuredClone(w.__rows.find((x) => x.id === 'wf_g')) }); });
+  } });
+  const doc = w.document;
+  const c = w.__gv().c;
+  const slow = async () => { land = null; doc.querySelector('#wfv-library .wfl-wf[data-id="wf_g"] .wfl-main').click(); await tick(8); assert.ok(land, 'asked for'); };
+  const name = () => doc.getElementById('wfv-name').value;
+  await go(w, 'workflows');
+  await slow();
+  await go(w, 'workflows/wf_default');
+  assert.equal(name(), 'Default copy');
+  land();
+  await tick(8);
+  assert.equal(name(), 'Default copy');
+  await c.newCanvas();
+  await slow();
+  clickEl(w, doc.getElementById('wfv-wf-menu'));
+  clickEl(w, [...doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent.trim() === 'New canvas'));
+  await tick(4);
+  const blank = name();
+  land();
+  await tick(8);
+  assert.deepEqual([c.template().id, name()], ['', blank]);
 });
 
 // ------------------------------------------------- U-T14 (F35): the address names the Tests page that shows

@@ -23,6 +23,9 @@ import { normalizeProjectPath } from './projects.mjs';
 import { readRegularText } from './regular-file.mjs';
 import { mapLimit } from './async-util.mjs';
 import { runGit } from './git-run.mjs';
+import { GIT_MISSING, gitAvailable } from './git-available.mjs';
+import { firstLine } from '../shared/error-text.mjs';
+import { capital } from '../shared/text.mjs';
 import { projectKey } from './store.mjs';
 
 /** Paths one request may name (picked plus pasted lines); the route answers 400 past it. */
@@ -153,15 +156,19 @@ export function parsePathList(text, max = Infinity) {
 const statOrNull = (p) => stat(p).catch(() => null);
 // True when the folder cannot be listed: git cannot even enter it.
 const closed = (p) => readdir(p).then(() => false, denied);
-// The promise realpath, which is realpath(3), as scanMemberProblems compares.
+// The promise realpath, which is realpath(3), as the harness compares.
 const realOrSelf = (p) => realpath(p).catch(() => resolve(p));
 
 // Read-only git: GIT_OPTIONAL_LOCKS=0 keeps even an index refresh from writing into the repository. No guard: rev-parse
 // runs no program a repository can name, and a repository whose config the guard refuses must not read as "not a git
-// repository".
+// repository". git's own "no" is null. A git that gave no answer (too slow and ended, or it could not start) throws, with
+// the words that follow the folder's name: read as "no", it would call a good repository none.
 async function git(cwd, args) {
   const r = await runGit(cwd, args, { timeout: GIT_TIMEOUT_MS, env: { GIT_OPTIONAL_LOCKS: '0' }, kill: 'close', guard: false });
-  return r.ok ? r.stdout.trim() : null;
+  if (r.code >= 0) return r.ok ? r.stdout.trim() : null;
+  if (!gitAvailable()) throw new Error(`could not be checked: ${GIT_MISSING.message}`);
+  if (await closed(cwd)) throw new Error('cannot be read: permission denied');
+  throw new Error(`could not be checked: ${r.timedOut ? `git did not answer within ${GIT_TIMEOUT_MS / 1000} seconds` : firstLine(r.stderr) || 'git gave no answer'}. Try again`);
 }
 
 // One request's git probes, memoized by folder: inputs that name one folder probe it once. The workspace scan's
@@ -174,7 +181,8 @@ export async function probeContext(projects, outsideProblem = null) {
   // stored as `…/API` keys apart from the folder `…/Api` that a picker or the disk names.
   const reals = await Promise.all(registered.map((p) => realpath(p.path).catch(() => null)));
   return {
-    // { top, superproject } of the repository `dir` is in (superproject: set inside a submodule), or null.
+    // { top, superproject } of the repository `dir` is in (superproject: set inside a submodule), or null. Both probes
+    // throw where git gave no answer: the message is why, worded to follow the folder's name.
     repo: memo(async (dir) => {
       const out = await git(dir, ['rev-parse', '--show-toplevel', '--show-superproject-working-tree']);
       if (!out) return null;
@@ -261,6 +269,10 @@ async function describeInput(path, ctx, depth) {
   }
   if (st.isFile()) return { path, isFile: true, size: st.size };
   if (!st.isDirectory()) return { path, problem: 'Not a folder or a .code-workspace file' };
+  try { return await describeFolder(path, ctx, depth); } catch (err) { return { path, problem: capital(err.message) }; }
+}
+
+async function describeFolder(path, ctx, depth) {
   const repo = await ctx.repo(path);
   // A folder inside a repository stands for that repository (a monorepo package, a folder of the
   // repository's own submodules), unless it is not the top folder and holds repositories of its
@@ -268,24 +280,32 @@ async function describeInput(path, ctx, depth) {
   // repositories nested inside. That one is a folder of repositories (D17).
   let holdsRepos = false;
   if (repo && (await realOrSelf(path)) !== (await realOrSelf(repo.top))) {
+    let silent = null;
     for (const p of await reposUnder(path, depth, ctx.probe)) {
-      const r = await ctx.repo(p);
+      let r;
+      try { r = await ctx.repo(p); } catch (err) { silent = err; continue; }   // one of the others can still tell
       if (r && !r.superproject) { holdsRepos = true; break; }
     }
+    if (silent && !holdsRepos) throw silent;
   }
   return { path, isDir: true, repo, holdsRepos };
 }
 
 // ── Classification ────────────────────────────────────────────────────────────
 
-// The workspace scan's member rule (workspaces.mjs scanMemberProblems) for one folder, async: an
-// existing folder that is the top of its own git repository and has a commit. → why not, or null.
+/** The workspace scan's member rule for one folder: the top of its own git repository, with a commit. → why not (`notOwn`,
+ *  `noCommit`, or that git gave no answer, which says nothing about the folder), or null. */
+export async function ownRepoProblem(dir, ctx, { notOwn, noCommit }) {
+  try {
+    const repo = await ctx.repo(dir);
+    if (!repo || (await realOrSelf(repo.top)) !== (await realOrSelf(dir))) return notOwn;
+    return (await ctx.head(dir)) ? null : noCommit;
+  } catch (err) { return err.message; }
+}
+
 async function memberProblem(dir, ctx) {
   if (!(await statOrNull(dir))?.isDirectory()) return 'does not exist';
-  const repo = await ctx.repo(dir);
-  if (!repo || (await realOrSelf(repo.top)) !== (await realOrSelf(dir))) return 'is not the top folder of its own git repository';
-  if (!(await ctx.head(dir))) return 'has no commit yet';
-  return null;
+  return ownRepoProblem(dir, ctx, { notOwn: 'is not the top folder of its own git repository', noCommit: 'has no commit yet' });
 }
 
 async function classify(row, ctx) {
@@ -296,7 +316,8 @@ async function classify(row, ctx) {
   let st;
   try { st = await stat(row.path); } catch (e) { return problem(row.path, denied(e) ? PERMISSION_DENIED : 'Does not exist'); }
   if (!st.isDirectory()) return problem(row.path, 'Not a folder');
-  const repo = await ctx.repo(row.path);
+  let repo;
+  try { repo = await ctx.repo(row.path); } catch (err) { return problem(row.path, capital(err.message)); }
   if (!repo) return problem(row.path, (await closed(row.path)) ? PERMISSION_DENIED : 'Not in a git repository');
   const real = await realOrSelf(row.path);
   const top = await realOrSelf(repo.top);   // the folder the member path below opens
@@ -320,7 +341,7 @@ async function classify(row, ctx) {
     return { path: reg.path, name: reg.name, key: reg.key, status: 'registered', problem: null, liftedFrom };
   }
   const why = await memberProblem(path, ctx);
-  if (why) return problem(path, why.charAt(0).toUpperCase() + why.slice(1), { name, liftedFrom });
+  if (why) return problem(path, capital(why), { name, liftedFrom });
   return { path, name, key, status: 'new', problem: null, liftedFrom };
 }
 

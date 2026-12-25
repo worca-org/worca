@@ -19,7 +19,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- a one-commit git project + the app server in process: the run monitor is fed by the WebSocket the app opens on
 // the server's own port.
 const proj = await proof.tempDir('worca-rm-proj-');
-const { mod: { runs }, base, load } = await startProofServer({ home: await proof.tempDir('worca-rm-home-'),
+const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-rm-home-'),
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -502,7 +502,7 @@ check('9b', "the drawer's Open in Logs narrows the log to `Label #ordinal` on th
 
 // ================ PHASE 2 — answer, finish, settle =========================
 // A finished run hands the page over to its saved run (#history/…) as soon as History lists
-// its finished row (app.js rdSavedRoute). (4b) measures the terminal Running page itself, so
+// its finished row (run-page/hand-off.mjs rdSavedRoute). (4b) measures the terminal Running page itself, so
 // the page's /api/history reads leave this pipeline out until (4b) is done.
 await ev(`(()=>{const pid=${JSON.stringify(entry.pipelineId)};const f=window.fetch.bind(window);
   window.__realFetch=f;

@@ -210,7 +210,7 @@ test('an armed card shows the gear beside the model, its panel opening up and en
   _resetDesignStartSettings();
 });
 
-test('the gear\'s Lead model and Pictures reach POST /api/design through app.js\'s startDesign forward', async () => {
+test('the gear\'s Lead model and Pictures reach POST /api/design through the page\'s startDesign forward', async () => {
   _resetDesignStartSettings();
   const bodies = [];
   const ctx = await bootChat({ design: created(bodies), gear: true }, { designOn: true });

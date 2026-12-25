@@ -9,6 +9,7 @@ import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { pressEscape } from './helpers/popups.mjs';
 import { waitFor } from './helpers/wait.mjs';
+import { held } from './helpers/fake-host.mjs';
 
 const PROJECT = '/Users/me/dev/gateway';
 const DAY = 86400000;
@@ -58,7 +59,7 @@ const app = useSharedApp({ before, beforeEach, after }, {
     if (u.includes('/api/policy/scopes') || u.includes('/api/policy/discover')) return json(scopes);
     if (u.includes('/api/policy/notes')) return json(NOTES);
     if (u.includes('/api/policy/validate')) return json({ ok: true, warnings: [] });
-    if (u.startsWith('/api/policy?')) return policy ? json(policy) : json({ error: 'no team policy', code: 'NOT_ENABLED' }, 404);
+    if (u.startsWith('/api/policy?')) return policy ? json(structuredClone(policy)) : json({ error: 'no team policy', code: 'NOT_ENABLED' }, 404);
     if (u.includes('/api/budget')) return json(budget());
     if (u.includes('/api/settings')) return json({ root: '', projectsRoot: '', pipelineCostLimitUsd: 25, totalCostLimitUsd: 120, costLimitResetPeriod: 'monthly', askMaxTurns: 40, askMaxBudgetUsd: 2, theme: 'system', app: {}, chat: {}, models: [] });
     if (u.includes('/api/team-metrics/scopes')) return json({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
@@ -225,6 +226,181 @@ test('Team policy page: scope select, effective table, Edit policy â†’ editor â†
   assert.ok(doc.querySelector('#tp-body table.tp-tbl'), 'back in read mode after a publish');
   assert.deepEqual(lastToast(doc), { tone: 'ok', title: 'Policy published', detail: 'Commit abc1234', action: '' });
   assert.equal(doc.querySelector('#tp-body .form-msg.ok'), null, 'the result is a toast, not a line the next repaint drops');
+});
+
+test('Team policy page: Publish writes the policy the editor holds to its own scope, and its late answer leaves the scope opened since alone', async () => {
+  const BILLING = { id: 'project:billing-00000002', label: 'acme/billing-api', name: 'billing-api', home: 'acme/billing-api', follows: null };
+  const scopes = { ...SCOPES, scopes: { ...SCOPES.scopes, projects: [...SCOPES.scopes.projects, BILLING] } };
+  const billing = { ...POLICY, scope: { kind: 'project', id: 'billing-00000002', name: 'billing-api' } };
+  const published = { ok: true, sha: 'abc1234def', unchanged: false };
+  const page = async ({ policy = async () => billing, answer = async () => json(published), check = null, read = () => null, refresh = null } = {}) => {
+    const puts = [];
+    let gateway = POLICY;
+    const { doc, window, go, settle } = await boot({ scopes, fetchHandler: (u, opts) => {
+      if (check && u === '/api/policy/validate') return check().then((body) => json(body));
+      if (refresh && u === '/api/policy/discover') return refresh().then((body) => json(body));
+      if (u === '/api/policy' && opts.method === 'PUT') {
+        const put = JSON.parse(opts.body);
+        puts.push(put);
+        return answer().then((r) => { if (r.ok && /gateway/.test(put.scope)) gateway = { ...POLICY, rows: [], policy: { ...POLICY.policy, doc: put.doc } }; return r; });
+      }
+      if (u.includes('/api/policy?scope=project%3Agateway')) return Promise.resolve(read()).then(() => json(structuredClone(gateway)));
+      if (u.includes('/api/policy?scope=project%3Abilling')) return policy().then((p) => json(structuredClone(p)));
+      return null;
+    } });
+    const pick = async (id) => {
+      const sel = doc.getElementById('tp-scope');
+      sel.value = id;
+      sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+      await settle();
+    };
+    const write = async (value) => {
+      doc.querySelector('#tp-body .tp-edit').click();
+      await settle();
+      const title = doc.querySelector('#tp-body .tp-title');
+      title.value = value;
+      title.dispatchEvent(new window.Event('input', { bubbles: true }));
+      await settle();
+    };
+    await go('team-policy');
+    await pick('project:gateway-00000001');
+    await write('Typed for gateway');
+    const title = () => doc.querySelector('#tp-body .tp-title');
+    const typeTitle = (value) => { title().value = value; title().dispatchEvent(new window.Event('input', { bubbles: true })); };
+    const press = async () => { doc.querySelector('#tp-body .tp-edit').click(); await settle(); };
+    return { doc, settle, pick, write, puts, title, typeTitle, press, publish: () => doc.querySelector('#tp-body .tp-publish').click() };
+  };
+  await checkRows([
+    { name: 'pressed while another scope loads', run: async () => {
+      const [policy, release] = held(billing);
+      const { doc, settle, pick, puts, publish } = await page({ policy });
+      await pick(BILLING.id);
+      publish();
+      await settle(8);
+      assert.deepEqual(puts.map((p) => [p.scope, p.doc.title]), [['project:gateway-00000001', 'Typed for gateway']]);
+      release();
+      await settle(8);
+      assert.equal(doc.getElementById('tp-scope').value, BILLING.id, 'the scope picked stays picked');
+    } },
+    { name: 'done after the other scope was opened and edited', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const { doc, settle, pick, write, publish } = await page({ answer });
+      publish();
+      await settle();
+      await pick(BILLING.id);
+      await write('Typed for billing');
+      release();
+      await settle(8);
+      assert.equal(lastToast(doc).title, 'Policy published');
+      assert.equal(doc.querySelector('#tp-body .tp-title')?.value, 'Typed for billing');
+    } },
+    ...[['Cancel editing, then Edit again', async ({ press }) => { await press(); await press(); }],
+      ['another scope and back', async ({ pick }) => { await pick(BILLING.id); await pick('project:gateway-00000001'); }]].flatMap(([name, leave]) => ['answer', 'check'].map((step) => ({ name: `the same policy opened again while Publish waits for its ${step}: ${name}`, run: async () => {
+      const [late, release] = held(step === 'answer' ? () => json(published) : { ok: true, warnings: [] });
+      const p = await page({ [step]: late });
+      p.publish();
+      await p.settle();
+      await leave(p);
+      await p.settle(8);
+      if (name.startsWith('Cancel')) assert.equal(p.title(), null, 'no editor with the text from before Publish');
+      release();
+      await p.settle(8);
+      if (!p.title()) await p.press();
+      assert.equal(p.title().value, 'Typed for gateway');
+    } }))),
+    { name: 'Cancel editing after text typed since Publish: the page shows what was published', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const { doc, settle, publish, typeTitle, press } = await page({ answer });
+      publish();
+      await settle();
+      typeTitle('Typed since');
+      release();
+      await settle(8);
+      await press();
+      await settle(8);
+      assert.match(doc.querySelector('#tp-body').textContent, /Typed for gateway/);
+      assert.equal(doc.querySelector('#tp-body .tp-tabs [data-sec="policy"] .tp-tab-badge')?.textContent || '0', '0', 'the rows are the published ones, not those read before');
+    } },
+    { name: 'the page read anew after Publish: until it comes nothing is typed into the editor it replaces', run: async () => {
+      const [slow, release] = held();
+      let read = () => null;
+      const { doc, settle, publish, title } = await page({ read: () => read() });
+      read = slow;
+      publish();
+      await settle(8);
+      assert.deepEqual([title().value, doc.querySelector('#tp-body .tp-editor').inert], ['Typed for gateway', true]);
+      release();
+      await settle(8);
+      assert.equal(title(), null);
+    } },
+    { name: 'text typed in the same editor since Publish', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const { doc, settle, puts, publish, title, typeTitle } = await page({ answer });
+      publish();
+      await settle();
+      typeTitle('Typed since');
+      release();
+      await settle(8);
+      assert.equal(lastToast(doc).title, 'Policy published');
+      assert.equal(title()?.value, 'Typed since');
+      publish();
+      await settle(8);
+      assert.equal(puts.at(-1).doc.title, 'Typed since');
+    } },
+    { name: 'Edit pressed while Cancel editing reads the page anew', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const reads = { next: null };
+      const { settle, publish, title, typeTitle, press } = await page({ answer, read: () => reads.next?.() });
+      publish();
+      await settle();
+      typeTitle('Typed since');
+      release();
+      await settle(8);
+      const [slow, show] = held();
+      reads.next = slow;
+      const goes = title();
+      await press();
+      await press();
+      assert.equal(title(), goes, 'no new editor to type in, which the page on its way would replace');
+      show();
+      await settle(8);
+      await press();
+      assert.equal(title().value, 'Typed for gateway', 'the button opens the editor once the page is there');
+    } },
+    ...[['typed', 'Typed since'], ['nothing typed', null]].map(([name, text]) => ({ name: `Refresh, then Edit policy before its answer: ${name}`, run: async () => {
+      const [late, release] = held({ ok: true });
+      const [slow, show] = held();
+      let [reads, read] = [0, () => null];
+      const { doc, settle, press, title, typeTitle } = await page({ refresh: late, read: () => { reads += 1; return read(); } });
+      await press();
+      doc.querySelector('#tp-sync .tp-check-now').click();
+      await press();
+      if (text) typeTitle(text);
+      const before = reads;
+      if (!text) read = slow;
+      release();
+      await settle(8);
+      if (!text) assert.equal(doc.querySelector('#tp-body .tp-editor').inert, true, 'nothing is typed into the editor the page on its way replaces');
+      show();
+      await settle(8);
+      assert.equal(doc.querySelector('#tp-sync .tp-check-now').disabled, false);
+      assert.deepEqual([title()?.value, reads - before], text ? [text, 0] : [undefined, 1]);
+      if (!text) return;
+      await press();
+      await settle(8);
+      assert.deepEqual([title(), reads - before], [null, 1], 'Cancel editing shows what the check found');
+    } })),
+    { name: 'refused after the other scope was opened', run: async () => {
+      const [answer, release] = held(() => json({ error: 'push rejected' }, 409));
+      const { doc, settle, pick, publish } = await page({ answer });
+      publish();
+      await settle();
+      await pick(BILLING.id);
+      release();
+      await settle(8);
+      assert.deepEqual(lastToast(doc), { tone: 'err', title: 'Policy not published', detail: 'push rejected', action: '' });
+    } },
+  ]);
 });
 
 test('Team policy page: a publish rejection is printed verbatim under the bar', async () => {

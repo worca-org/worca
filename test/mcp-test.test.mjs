@@ -15,6 +15,7 @@ import { testMembership, retestInBackground, probe, killProbe, materializeForTes
 import { createSet, addManualServer, putMember as storePut, readMcpStore, mcpDir } from '../src/core/mcp/store.mjs';
 import { getSetView } from '../src/core/mcp/views.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
+import { createRedactor } from '../src/core/redact.mjs';
 import { copyName, secretEnvName } from '../src/core/mcp/identity.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -252,6 +253,39 @@ test('stderr is redacted before its last 2000 characters are cut: no piece of a 
   assert.equal(r.ok, false);
   assert.match(r.error, /redacted\]m{1990}$/);
   assert.equal(r.error.includes(SECRET.slice(-6)), false);
+});
+
+test('a token that two chunks of stderr share is redacted whole, wherever it is split', async () => {
+  const token = `wbt_${'A1b2C3d4E5'.repeat(4)}`;
+  const said = `the broker refused ${token}\n`;
+  for (let at = 1; at < said.length; at++) {
+    const dies = () => {
+      const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new EventEmitter() });
+      c.stdin.once('data', () => { c.stderr.emit('data', said.slice(0, at)); c.stderr.emit('data', said.slice(at)); c.emit('close', 1, null); });
+      return c;
+    };
+    await assert.rejects(probe({ command: 'x', args: [], env: {} }, { spawnImpl: dies, redact: createRedactor([]).text, timeoutMs: 5000 }),
+      /: the broker refused wbt_\[redacted\]$/, `split at ${at}`);
+  }
+});
+
+test('a secret is redacted when two chunks of stderr share one of its characters', async () => {
+  const said = Buffer.from('refused pässwort-geheim-QWERTZ\n');
+  const dies = () => {
+    const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+    const at = said.indexOf(Buffer.from('ä')) + 1;
+    c.stdin.once('data', () => { c.stderr.once('end', () => c.emit('close', 1, null)); c.stderr.write(said.subarray(0, at)); c.stderr.end(said.subarray(at)); });
+    return c;
+  };
+  await assert.rejects(probe({ command: 'x', args: [], env: {} }, { spawnImpl: dies, redact: createRedactor(['pässwort-geheim-QWERTZ']).text, timeoutMs: 5000 }),
+    /: refused \[redacted\]$/);
+});
+
+test('a server that crashes below a long stack still says why, not the end of the stack', async () => {
+  const frames = Array.from({ length: 10 }, (_, i) => `    at step${i} (/srv/${'deep/'.repeat(50)}x.mjs:${i}:1)\n`).join('');
+  const crash = `x.mjs:1\nthrow e;\n^\n\nError: the token has expired\n${frames}\nNode.js v24.1.0\n`;
+  await assert.rejects(probe({ command: process.execPath, args: ['-e', `process.stderr.write(${JSON.stringify(crash)}, () => process.exit(1))`] }),
+    /Connection closed: Error: the token has expired$/);
 });
 
 test('a Test runs as the acting person\'s agent user under isolation (agentIdentityFor(currentOwner()))', async () => {

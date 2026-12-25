@@ -331,6 +331,24 @@ test('a slow top-level after() hook is hook time, not a tail: no tail line under
   } finally { rmSync(dir, rmOpts); }
 });
 
+test('a file whose last results never arrived is red and named, and listed as failed, also when none of them did', () => {
+  const dir = tmpDir('worca-cc-runner-cut-');
+  try {
+    const w = (name, body) => { const f = join(dir, name); writeFileSync(f, body); return f; };
+    const cut = w('cut.test.mjs', "import { test } from 'node:test';\ntest('arrives', () => {});\ntest('ends the process', async () => { await new Promise((r) => setTimeout(r, 200)); process.reallyExit(0); });\n");
+    const good = w('good.test.mjs', "import { test } from 'node:test';\ntest('passes', () => {});\n");
+    const out = join(dir, 'failures.json');
+    const atOnce = w('at-once.test.mjs', "import { test } from 'node:test';\ntest('ends the process', () => { process.reallyExit(0); });\n");
+    w('lib.mjs', "import { test } from 'node:test';\nexport const check = () => test('from a helper', () => {});\n");
+    const helped = w('helped.test.mjs', "import { check } from './lib.mjs';\ncheck();\n");
+    const r = runTools(['--failures-out', out, cut, good, atOnce, helped]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.deepEqual(r.stderr.split('\n').filter((l) => /results/.test(l)).map((l) => l.replace(/^.*\//, '')).sort(),
+      ['at-once', 'cut'].map((f) => `${f}.test.mjs ended before all its results arrived: tests may be missing above`));
+    assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).files.map((f) => f.replace(/^.*\//, '')), ['at-once.test.mjs', 'cut.test.mjs']);
+  } finally { rmSync(dir, rmOpts); }
+});
+
 test('a red file under forceExit still reports red and still gets its handle line', () => {
   const dir = tmpDir('worca-cc-runner-redforce-');
   try {

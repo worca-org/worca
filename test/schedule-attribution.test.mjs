@@ -7,7 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { getDb, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import {
-  createTicket, getTicket, updateTicket, cancelTicket, requestRunNow, createSchedule, getSchedule, updateSchedule,
+  createTicket, updateTicket, cancelTicket, requestRunNow, createSchedule, getSchedule, updateSchedule,
   pauseSchedule, resumeSchedule, skipNext, runScheduleNow, runDueTickets, lastChangedSuffix,
 } from '../src/core/scheduler.mjs';
 import { listNotifications } from '../src/core/notifications.mjs';

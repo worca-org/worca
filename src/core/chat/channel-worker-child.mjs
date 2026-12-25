@@ -22,7 +22,7 @@
 
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { encodeFrame, decodeFrame, isValidIncoming, isValidMessage, isValidInteraction, isValidSendOptions, CONNECTION_STATES, withoutInboundContext, FILE_LIMITS } from './channel-protocol.mjs';
+import { encodeFrame, decodeFrame, isValidIncoming, isValidMessage, isValidInteraction, CONNECTION_STATES, withoutInboundContext, FILE_LIMITS } from './channel-protocol.mjs';
 import { useEnvProxy, proxyNotice } from '../env-proxy.mjs';
 
 const CHECK_MODE = process.argv.includes('--check');

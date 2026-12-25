@@ -1,6 +1,6 @@
 // test/split-by-feature-after-split.test.mjs — the post-split guards (#919): a movable route left in the residual
-// ui/server.mjs, a route above its static mount that is not central, a route a function registers, an export no list
-// names, and a monolith kept next to ui/public/parts.json all fail.
+// ui/server.mjs, a route above its static mount that is not central, a route a function registers, an export beside
+// the server's three names, and a monolith kept next to ui/public/parts.json all fail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -73,19 +73,13 @@ test('a route at the top level, in a loop there, a method of another object or a
   assert.deepEqual(functionRouteProblems(src, MAP, CMD), []);
 });
 
-const LIST = 'tools/split-by-feature/server-exports.json';
-test('an export of ui/server.mjs that no list names fails, however it is written', () => {
-  const src = "import { helper } from './x.mjs';\nconst app = {}, server = {}, runs = new Map();\nexport { app, server, runs, helper as renamed };\n"
+test('an export of ui/server.mjs besides app, server and _testing fails, however it is written', () => {
+  const src = "import { helper } from './x.mjs';\nconst app = {}, server = {}, runs = new Map();\nexport { app, server, helper as renamed, runs };\n"
     + "export const _testing = {};\nexport const [first, { second }] = [1, { second: 2 }];\nexport function third() {}\nexport class Fourth {}\n"
     + "export { fifth } from './y.mjs';\nexport * from './z.mjs';\nexport default app;\n";
-  const say = (name, line) => `ui/server.mjs exports ${name} (ui/server.mjs:${line}), which ${LIST} does not list: put it on the context (ui/server/context.mjs) and read it there, or move it to the module that uses it`;
-  assert.deepEqual(serverExportProblems(src, []), [say('renamed', 3), say('first', 5), say('second', 5), say('third', 6), say('Fourth', 7), say('fifth', 8), say('*', 9), say('default', 10)]);
-  assert.deepEqual(serverExportProblems(src, ['renamed', 'first', 'second', 'third', 'Fourth', 'fifth', '*', 'default']), []);
-});
-
-test('a listed name ui/server.mjs no longer exports leaves the list', () => {
-  assert.deepEqual(serverExportProblems('export const runs = new Map();\nexport const kept = 1;\n', ['gone', 'kept']),
-    [`${LIST} lists gone, which ui/server.mjs no longer exports: remove it from the list`]);
+  const say = (name, line) => `ui/server.mjs exports ${name} (ui/server.mjs:${line}), but it exports only app, server, _testing: put it on the context (ui/server/context.mjs) and read it there, or move it to the module that uses it`;
+  assert.deepEqual(serverExportProblems(src), [say('renamed', 3), say('runs', 3), say('first', 5), say('second', 5), say('third', 6), say('Fourth', 7), say('fifth', 8), say('*', 9), say('default', 10)]);
+  assert.deepEqual(serverExportProblems('const app = {}, server = {};\nexport { app, server };\nexport const _testing = {};\n'), []);
 });
 
 test('a kept ui/public/style.css next to parts.json is not served and names the catch-up command', (t) => {

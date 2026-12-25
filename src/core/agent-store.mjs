@@ -7,6 +7,7 @@
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFileAtomic } from './fs-atomic.mjs';
+import { assertNothingAt } from './json-store.mjs';
 import { loadAgentRegistry, normalizeMeta, userAgentsDir } from './agent-registry.mjs';
 import { listWorkflows } from './workflows.mjs';
 import { validateMetaV2 } from '../shared/graph/agent-meta.mjs';
@@ -184,6 +185,8 @@ export async function createAgent({ meta: rawMeta, markdown } = {}) {
     throw err(`an agent "${twin}" already exists; agent keys differ only in case, and one file holds both on macOS and Windows`, 'DUPLICATE');
   }
   const dir = requireUserDir();
+  // An agent of the person's with a mistake in its sidecar is not in the registry: its files must not be taken for free.
+  assertNothingAt(join(dir, `${key}.meta.json`), { beside: `${key}.md` });
   await mkdir(dir, { recursive: true });
   await writeFileAtomic(join(dir, `${key}.md`), markdown);
   await writeFileAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');

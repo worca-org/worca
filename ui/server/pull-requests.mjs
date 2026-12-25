@@ -139,7 +139,7 @@ async function shipSequenceNow(id, mode, { actor, title, body, draft, watch }) {
     // The finisher's own gate (commit failed, no commits), before any PR: a refusal never leaves a half-shipped stack.
     for (const m of todo) {
       const st = readPipelineStateById(m.pipelineId);
-      const reason = commitFailedReason(st) || await noWorkReason(st);
+      const reason = commitFailedReason(st) || await noWorkReason(st).catch((err) => err.message);
       if (reason) return { status: 409, body: { error: `run ${numberOf(m.pipelineId)} cannot get a pull request: ${reason}. Create its PR from its own page.` } };
     }
   }

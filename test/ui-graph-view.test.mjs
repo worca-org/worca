@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { boot, fixture, loopFixture, portsFn, AGENTS } from './helpers/graph-view-fixture.mjs';
 import { nodeSize, portAnchor, LABEL_H } from '../src/shared/graph/geometry.mjs';
-import { portsOf } from '../src/shared/graph/ports.mjs';
 import { FLOW_PAD_Y, flowPerRow } from '../src/shared/graph/flow-layout.mjs';
 import { routeGraph } from '../src/shared/graph/lanes.mjs';
 import { classifyLoops } from '../src/shared/graph/loops.mjs';

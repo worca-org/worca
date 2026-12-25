@@ -16,7 +16,7 @@ function world({ routes = {}, page = fakePage(), confirm = true } = {}) {
   const doc = window.document;
   const { api, calls } = fakeApi(routes);
   const notes = [];
-  const deps = { api, notify: (n) => { notes.push(n); }, confirmModal: async () => confirm, gitOn: () => true,
+  const deps = { api, notify: (n) => { notes.push(n); }, confirmModal: async () => confirm,
     invalidateAgentCaches: () => { calls.push(['invalidate']); } };
   return { window, doc, page, calls, notes, sheet: createInstallSheet({ doc, win: window, page, deps }) };
 }

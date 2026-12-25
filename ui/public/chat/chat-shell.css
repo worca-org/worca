@@ -94,7 +94,7 @@ body.view-chat .main{display:flex;flex-direction:column;overflow:hidden;padding:
 .chat-page .ask-composer{--ask-box-top:calc(100% - 10px);}
 .chat-page .ask-composer > .ask-pop{max-height:min(420px,calc(100vh - 240px));}
 .chat-page[data-view="home"] .ask-composer > .ask-pop{bottom:auto;top:calc(100% + 6px);max-height:min(420px,calc(78vh - 260px));}
-/* Ask worca beside the page: the same chat page in the side column (app.js moves it, ask-panel.mjs setHost). The Chat
+/* Ask worca beside the page: the same chat page in the side column (side-column.mjs moves it, ask-panel.mjs setHost). The Chat
    page keeps its head, home and History column; the column shows its own head, an empty state and the
    History column as a dropdown under its head. */
 .chat-page:not([data-host="dock"]) :is(.ask-side-thread,.ask-side-btn,.chat-history-foot,.ask-side-empty){display:none;}

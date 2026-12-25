@@ -13,11 +13,13 @@
  * it on would do the opposite of what was typed. A caller whose switches always counted, whatever stood after the `=`,
  * answers `true` to keep that.
  * @param {string[]} argv
- * @param {{value?: string[], bool?: string[], repeat?: string[]}} flags  `repeat` keeps every occurrence, as an array
+ * @param {{value?: string[], bool?: string[], repeat?: string[], strict?: boolean}} flags  `repeat` keeps every occurrence,
+ *   as an array. `strict`: a word that starts with `--` is the next flag, so the flag before it is `missing` its value
+ *   (`--k=--v` still gives one).
  * @param {(error: {kind: 'unknown'|'missing'|'inline', flag: string, word: string}) => (boolean|void)} onError
  *   `flag` is the flag alone, `word` the whole word as typed
  */
-export function flagArgs(argv, { value = [], bool = [], repeat = [] }, onError) {
+export function flagArgs(argv, { value = [], bool = [], repeat = [], strict = false }, onError) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i];
@@ -30,7 +32,8 @@ export function flagArgs(argv, { value = [], bool = [], repeat = [] }, onError) 
     }
     const name = a.slice(2);
     if (repeat.includes(a) || value.includes(a)) {
-      const v = inline !== undefined ? inline : argv[++i];
+      const next = inline === undefined && !(strict && argv[i + 1]?.startsWith('--')) ? argv[++i] : undefined;
+      const v = inline ?? next;
       if (v === undefined) onError({ kind: 'missing', flag: a, word });
       if (repeat.includes(a)) (out[name] || (out[name] = [])).push(v);
       else out[name] = v;
@@ -43,4 +46,18 @@ export function flagArgs(argv, { value = [], bool = [], repeat = [] }, onError) 
     }
   }
   return out;
+}
+
+/**
+ * The words with each `--k=v` of the named flags as two words, `--k` and `v`. For a command that hands the words it does
+ * not know on to another program and so walks them itself; from a bare `--` on they are that program's, and stay.
+ * @param {string[]} argv
+ * @param {string[]} flags
+ * @returns {string[]}
+ */
+export function splitInline(argv, flags) {
+  const end = argv.indexOf('--');
+  const own = end === -1 ? argv : argv.slice(0, end);
+  const split = own.flatMap((w) => (flags.some((f) => w.startsWith(`${f}=`)) ? [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] : [w]));
+  return [...split, ...argv.slice(own.length)];
 }

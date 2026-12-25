@@ -22,6 +22,7 @@ import { READY_CHECKS, START_AGAIN_TEXT, liveStart } from './feature-pull/labels
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { sizeLabel } from '../../src/shared/format.mjs';
 import { andList, plural } from '../../src/shared/text.mjs';
+import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 import {
   whoInterviews, recommendationNote, defaultLine, fallbackLine, harnessLine, modelButton, modelDialog, switchConfirm, stepMeta,
   stepNotices, costDialog, totalCostWord,
@@ -51,9 +52,8 @@ const NOTE_CLAMP = 200;   // a start's note longer than this is clamped in the r
 // The long lists the spec card folds behind one link.
 const FOLDED = ['flow', 'edgeCases', 'rules', 'outOfScope'];
 const KEYS = ['A', 'B', 'C', 'D'];
-const AUTO_WORKFLOW = 'wf_auto';
-// Workflows a feature never starts with: the memory defragment is a maintenance run, not a build.
-const NOT_FOR_BUILDS = ['wf_auto', 'wf_memory_defrag'];
+// The Workflow menu's list: Auto stands above it by itself, and the memory defragment is a maintenance run, not a build.
+const forBuilds = (id) => { const { decidesTopology, takesMemoryScope } = capabilitiesOf(id); return !decidesTopology && !takesMemoryScope; };
 const ITEM_MAX = 10000;    // one spec item: the goal, the measure, a criterion (spec.mjs LIMITS.item); a list line past it is refused
 
 export { age, sizeLabel as sizeText, uploadBatches };
@@ -414,7 +414,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', { class: 'card req-rows' }, g.items.map(listRow)))),
       spend && typeof spend.windowUsd === 'number'
         ? h('p', { class: 'hint req-spend', text: `Spent on requirements this ${spend.resetPeriod === 'weekly' ? 'week' : 'month'}: ${usd(spend.windowUsd)}${
-          typeof spend.totalLimitUsd === 'number' ? ` of your $${spend.totalLimitUsd.toFixed(2)} limit` : ''}${
+          typeof spend.totalLimitUsd === 'number' ? ` of your ${usd(spend.totalLimitUsd)} limit` : ''}${
           spend.unknownSteps > 0 ? ` plus ${plural(spend.unknownSteps, 'step')} with cost unknown` : ''}.` })
         : null,
     );
@@ -1180,7 +1180,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     let c = choices.get(f.seq);
     if (!c) {
       const last = (f.starts || [])[0];
-      c = { workflowId: (last && last.workflowId) || AUTO_WORKFLOW, sourceBranch: (last && last.sourceBranch) || '', open: false };
+      c = { workflowId: (last && last.workflowId) || AUTO_WORKFLOW_ID, sourceBranch: (last && last.sourceBranch) || '', open: false };
       choices.set(f.seq, c);
     }
     return c;
@@ -1192,7 +1192,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   // project key, which the server lists first) — as the run itself resolves its graph. Null when none is known.
   const setupProjectDir = (f) => (f.scopeType === 'workspace'
     ? (targets.workspaces.find((w) => w.id === f.scopeKey)?.projectPaths || [])[0] || null : projectPath(f));
-  const workflowName = (id) => (id === AUTO_WORKFLOW ? 'Auto' : (Array.isArray(workflows) && workflows.find((w) => w.id === id)?.name) || id);
+  const workflowName = (id) => (id === AUTO_WORKFLOW_ID ? AUTO_WORKFLOW_NAME : (Array.isArray(workflows) && workflows.find((w) => w.id === id)?.name) || id);
   // Repaint for a list that just arrived, only while the Ready to build card is on screen.
   const redrawBuild = () => { if (current && host.querySelector('.req-build')) redraw(); };
   // The workflow list, loaded once; the promise lets a Start pressed while it loads wait for the answer. An answer that
@@ -1200,7 +1200,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   function loadWorkflows() {
     if (workflows == null) {
       workflows = 'loading';
-      workflowsP = api('GET', '/api/workflows').then((d) => { workflows = d.workflows.filter((w) => w && w.id && !NOT_FOR_BUILDS.includes(w.id)); workflowsFailed = false; })
+      workflowsP = api('GET', '/api/workflows').then((d) => { workflows = d.workflows.filter((w) => w && w.id && forBuilds(w.id)); workflowsFailed = false; })
         .catch(() => { workflows = []; workflowsFailed = true; }).finally(() => { workflowsP = null; redrawBuild(); });
     }
     return workflowsP || Promise.resolve();
@@ -1216,14 +1216,14 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     }
   }
   // The workflow a start uses: the remembered choice, or Auto while the list could not be loaded (the card says so).
-  const effectiveWorkflow = (c) => (workflowsFailed ? AUTO_WORKFLOW : c.workflowId || AUTO_WORKFLOW);
+  const effectiveWorkflow = (c) => (workflowsFailed ? AUTO_WORKFLOW_ID : c.workflowId || AUTO_WORKFLOW_ID);
   function buildChoices(f, c, chipBranch) {
     const opt = (value, text) => h('option', { value, text });
     const wfs = Array.isArray(workflows) ? workflows : [];
-    const wf = h('select', { id: 'req-build-wf', 'data-ui': 'build-workflow' }, opt(AUTO_WORKFLOW, 'Auto'), ...wfs.map((w) => opt(w.id, w.name || w.id)),
-      c.workflowId !== AUTO_WORKFLOW && !wfs.some((w) => w.id === c.workflowId) ? opt(c.workflowId, c.workflowId) : null);
+    const wf = h('select', { id: 'req-build-wf', 'data-ui': 'build-workflow' }, opt(AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME), ...wfs.map((w) => opt(w.id, w.name || w.id)),
+      c.workflowId !== AUTO_WORKFLOW_ID && !wfs.some((w) => w.id === c.workflowId) ? opt(c.workflowId, c.workflowId) : null);
     wf.value = c.workflowId;
-    wf.addEventListener('change', () => { c.workflowId = wf.value || AUTO_WORKFLOW; redraw(); });
+    wf.addEventListener('change', () => { c.workflowId = wf.value || AUTO_WORKFLOW_ID; redraw(); });
     let branch;
     if (f.scopeType === 'workspace') {
       branch = h('input', { type: 'text', id: 'req-build-branch', 'data-ui': 'build-branch', value: c.sourceBranch,
@@ -1296,7 +1296,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   function buildCard(f) {
     const c = choiceOf(f);
     if (c.open) loadBuildOptions(f);
-    else if (c.workflowId !== AUTO_WORKFLOW) void loadWorkflows();   // a remembered workflow the list may no longer offer
+    else if (c.workflowId !== AUTO_WORKFLOW_ID) void loadWorkflows();   // a remembered workflow the list may no longer offer
     const version = nextVersion(f);
     const total = (f.readiness && f.readiness.total) || READY_CHECKS;
     const chipBranch = h('span', { class: 'chip', text: `Branch from · ${c.sourceBranch || 'default'}` });
@@ -1530,7 +1530,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   async function startFlow(f, { override = false, trigger = null } = {}) {
     if (starting || dialog) return;
     // Auto needs no list: it is what a failed list falls back to as well. Another remembered workflow waits for the answer.
-    if (choiceOf(f).workflowId !== AUTO_WORKFLOW && (workflows == null || workflows === 'loading')) {
+    if (choiceOf(f).workflowId !== AUTO_WORKFLOW_ID && (workflows == null || workflows === 'loading')) {
       await loadWorkflows();
       if (starting || dialog || seqShown !== f.seq) return;
       if (workflowsFailed) return;   // the list failed while we waited: the card now says only Auto is offered; the person presses again
@@ -1698,7 +1698,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
    *  model pick, labels drawn as chips), `isDirty` replaces the check, and while `stops()` (the guard's) Escape closes it unasked.
    *  A6 (`page`): an export dialog — a full-screen sheet on a phone — makes every other child of <body> inert too, released on close.
    *  Returns markClean() (what it holds now is no change) and refill(fn): fn draws what a load brought, which is no change
-   *  either, unless the person had edited by then. */
+   *  either; what the person had edited by then still is one. */
   function openModal(card, { kind = 'form', trigger = null, first = null, canClose = () => true, page = false, onClose = null, state = () => '', isDirty = null, stops = () => false } = {}) {
     const wrap = h('div', { class: `viewer-modal req-dlg-wrap${page ? ' req-dlg-sheet' : ''}` }, card);
     const triggerUi = trigger && trigger.getAttribute ? trigger.getAttribute('data-ui') : null;
@@ -1706,7 +1706,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const dirty = isDirty || (() => guard.changed() || state() !== clean);
     const guard = guardModal(wrap, { kind, close: () => closeDialog(true), busy: () => !canClose(), isDirty: dirty, stops });
     const markClean = () => { guard.markClean(); clean = state(); };
-    const refill = (fn) => { const edited = dirty(); fn(); if (!edited) markClean(); };
+    const refill = (fn) => { const same = state() === clean; guard.fill(fn); if (same) clean = state(); };
     // On the document: Tab works wherever the focus is, even after a click on the scrim left it on <body>. Removed on close.
     const onKey = (e) => {
       if (!guard.isTop()) return;   // a question over it (Discard changes?, the app's confirm) has the keys

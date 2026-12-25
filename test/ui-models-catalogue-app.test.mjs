@@ -317,6 +317,86 @@ test('10: #models/model/<id> opens it, also a built-in, with filters cleared', a
   assert.equal(side(doc)?.getAttribute('aria-label'), 'GPT-6.1 Sol');
   assert.equal(toggle(doc, 'codex').getAttribute('aria-expanded'), 'true');
   assert.ok(row(doc, 'gpt-6.1-sol', 'codex').classList.contains('is-found'));
+
+  // Back from another page the row is there from the last visit: the page's fresh read does not go to it a second time.
+  await go(window, 'chat');
+  const { scrollIntoView } = window.Element.prototype;
+  let scrolls = 0;
+  window.Element.prototype.scrollIntoView = () => { scrolls += 1; };
+  try {
+    window.location.hash = 'models/model/gpt-6.1-sol';   // one route, as in a browser (go() makes two)
+    await settle();
+  } finally { window.Element.prototype.scrollIntoView = scrollIntoView; }
+  assert.equal(scrolls, 1);
+  assert.equal(doc.activeElement, row(doc, 'gpt-6.1-sol', 'codex'));
+  assert.equal(side(doc)?.getAttribute('aria-label'), 'GPT-6.1 Sol');
+});
+
+test('10b: the fresh read of a linked model: a new harness is gone to, a group folded meanwhile stays folded', async () => {
+  let answer = modelsBody();
+  const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models', () => ok(answer)]] });
+  const link = async () => {   // from another page, with one route, as in a browser (go() makes two)
+    await go(window, 'chat');
+    window.location.hash = 'models/model/gw-claude';
+    await settle();
+  };
+  let read;
+  answer = new Promise((r) => { read = r; });
+  await link();
+  assert.equal(doc.activeElement, row(doc, 'gw-claude'));
+  press(window, toggle(doc, 'claude'));
+  read(modelsBody());
+  await settle();
+  assert.equal(toggle(doc, 'claude').getAttribute('aria-expanded'), 'false');
+  press(window, toggle(doc, 'claude'));
+
+  const moved = modelsBody();
+  answer = { ...moved, models: moved.models.map((m) => (m.id === 'gw-claude' ? { id: m.id, label: m.label, efforts: m.efforts, engine: 'codex' } : m)) };
+  await link();
+  const there = row(doc, 'gw-claude', 'codex');
+  assert.ok(there, 'its new group is unfolded');
+  assert.equal(doc.activeElement, there);
+  assert.ok(there.classList.contains('is-found'));
+});
+
+test('10c: the fresh read brings a linked model to another harness, or without it: a person who went on is not taken back', async () => {
+  const body = modelsBody();
+  const elsewhere = { ...body, models: body.models.map((m) => (m.id === 'gw-claude' ? { id: m.id, label: m.label, efforts: m.efforts, engine: 'codex' } : m)) };
+  const gone = { ...body, models: body.models.filter((m) => m.id !== 'gw-claude') };
+  let answer = body;
+  const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models', () => ok(answer)]] });
+  const at = (sel) => doc.querySelector(`#models-list ${sel}`);
+  const enter = (node, type, value) => { node.focus(); node.value = value; node.dispatchEvent(new window.Event(type, { bubbles: true })); };
+  const goOn = {
+    search: () => enter(at('.mv-search'), 'input', 'opus'),
+    chip: () => press(window, at('.mv-filters .filter-chip[data-filter]:not([data-filter="all"])')),
+    source: () => enter(at('.mdl-source'), 'change', at('.mdl-source').options[1].value),
+    row: () => press(window, row(doc, 'claude-opus-5-5')),
+    focus: () => at('.mv-search').focus(),
+    fold: () => { press(window, toggle(doc, 'codex')); doc.activeElement.blur(); },   // where a clicked button takes no focus
+  };
+  const state = () => [at('.mv-search').value, at('.mv-filters .filter-chip[aria-pressed="true"]')?.dataset.filter, at('.mdl-source').value,
+    side(doc)?.getAttribute('aria-label')];
+  for (const [what, fresh] of Object.entries({ elsewhere, gone })) {
+    for (const [how, act] of Object.entries(goOn)) {
+      answer = body;
+      await go(window, 'chat');
+      await go(window, 'models');
+      await go(window, 'chat');
+      let read;
+      answer = new Promise((r) => { read = r; });
+      window.location.hash = 'models/model/gw-claude';
+      await settle();
+      assert.equal(doc.activeElement, row(doc, 'gw-claude'));
+      act();
+      const left = state();
+      const focus = doc.activeElement.className;
+      read(fresh);
+      await settle();
+      if (what === 'gone' && how !== 'row') left[3] = undefined;   // the panel of a model that is no more closes
+      assert.deepEqual([...state(), doc.activeElement.className], [...left, focus], `${what}, ${how}`);
+    }
+  }
 });
 
 test('11: leaving the tab closes the panel; so does leaving the page', async () => {

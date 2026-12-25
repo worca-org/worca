@@ -172,7 +172,8 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       if (focusUi) { const el = card.querySelector(`[data-ui="${focusUi}"]`); if (el && !el.disabled) el.focus(); }
     }
 
-    async function load(from) {
+    /** `draw`: a load that the person's own pick asked for draws a change of theirs; the first one does not (openSetup's end). */
+    async function load(from, draw = sync) {
       const n = ++st.loads;
       st.ready = false;
       alertEl.textContent = '';
@@ -202,11 +203,11 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
         }
         if (st.tooOld) alertEl.textContent = `This ${(trackerNow() || {}).name || 'tracker'} is too old for export setup.`;
         st.ready = !!(st.project && st.type) && !st.tooOld;
-        dlg.refill(sync);
+        draw();
       } catch (err) {
         if (!live(g) || n !== st.loads) return;
         alertEl.textContent = errText(err, { asks: true });
-        dlg.refill(sync);
+        draw();
       }
     }
 
@@ -238,13 +239,14 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       st.trackers = r.trackers || [];
       const s = r.setup;
       st.conn = s ? { plugin: s.plugin, sourceId: s.sourceId, profile: s.profile } : (r.defaultProfile || null);
-      if (s) Object.assign(st, { project: s.trackerProject, type: s.issueType, prio: s.priority, labels: s.labels || [], crit: s.criteria || { target: 'description' } });
       dlg.refill(() => {
+        // in here, as `state` reads the labels: what was saved is where the dialog starts, not a change of the person's
+        if (s) Object.assign(st, { project: s.trackerProject, type: s.issueType, prio: s.priority, labels: s.labels || [], crit: s.criteria || { target: 'description' } });
         build();
         // the focus goes on to the Connection only while it is still where the dialog put it (never taken from the user)
         sync(document.activeElement === title ? 'setup-conn' : null);
       });
-      if (connKnown()) await load('projects');
+      if (connKnown()) await load('projects', () => dlg.refill(sync));
     } catch (err) {
       if (live(g)) { alertEl.textContent = errText(err, { asks: true }); sync(); }
     }

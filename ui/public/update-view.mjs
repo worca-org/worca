@@ -1,6 +1,8 @@
 // ui/public/update-view.mjs
 // Manual update, About card (issue #841). Pure models + one controller that resolves DOM by id on
 // every call (sibling modules are evaluated once per jsdom test process: never cache a node here).
+import { clockTime } from '../../src/shared/format.mjs';
+
 // Reasons where nobody here can update: the buttons stay visible but disabled, and no command is offered.
 const SHARED_REASONS = new Set(['shared', 'agent', 'mock']);
 export const manualCommand = (v) => `npm install -g @worca/app@${v} && worca ui restart`;
@@ -210,7 +212,7 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     const sched = p?.scheduled || [];
     $('updateConfirmSched').hidden = !sched.length;
     $('updateConfirmSched').textContent = sched.length
-      ? `${sched.length} scheduled start${sched.length === 1 ? '' : 's'} (${sched.map((t) => new Date(t.runAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })).join(', ')}) wait${sched.length === 1 ? 's' : ''} until Worca is back.` : '';
+      ? `${sched.length} scheduled start${sched.length === 1 ? '' : 's'} (${sched.map((t) => clockTime(t.runAt, { now: Date.now() })).join(' · ')}) wait${sched.length === 1 ? 's' : ''} until Worca is back.` : '';
     $('updateConfirmManual').hidden = auto;
     $('updateConfirmStartCmd').textContent = p?.startCommand || info?.startCommand || 'worca ui';
     $('updateConfirmGo').disabled = !p;

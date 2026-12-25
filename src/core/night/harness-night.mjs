@@ -34,6 +34,7 @@ import { nightNeverDecides, NIGHT_ACTOR, NIGHT_TOGGLES } from './config.mjs';
 import { runsOn } from '../../shared/connections.mjs';
 import { autoAnswerPayload } from '../run-text.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
+import { fmtUsd } from '../../shared/format.mjs';
 
 /** The Away mode desk of a run harness.
  * @param {object} host the run harness, or an object with the parts of it the call needs */
@@ -288,7 +289,7 @@ export function createNightDesk(host) {
     if (n >= config.maxDecisions) return { code: 'maxDecisions', detail: `Paused: worca answered ${n} times on this run, the limit you set. Resume to continue, or raise the limit in Settings › Away mode › Limits.` };
     if (config.spendCapUsd != null) {
       const spent = host._nightSpentUsd(config);
-      if (spent >= config.spendCapUsd) return { code: 'spendCap', detail: `Paused: spending while away reached $${config.spendCapUsd.toFixed(2)}. Resume to continue, or raise the cap.` };
+      if (spent >= config.spendCapUsd) return { code: 'spendCap', detail: `Paused: spending while away reached ${fmtUsd(config.spendCapUsd, { round: 'fixed' })}. Resume to continue, or raise the cap.` };
     }
     return null;
   }

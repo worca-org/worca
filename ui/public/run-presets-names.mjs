@@ -2,11 +2,12 @@
 // workflow's name and the engine's label, never their ids. The one source for Settings › Presets, New run's
 // picker, the Chat home chips and the Save dialog. Pure: callers pass the workflow names they hold.
 import { ENGINES } from '../../src/shared/engine-switch.mjs';
+import { AUTO_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME } from '../../src/shared/workflow-capabilities.mjs';
 
 export const AUTO_WORKFLOW_LABEL = 'Auto workflow';
 export const WORKFLOW_REMOVED_LABEL = 'Workflow removed';
 export const UNKNOWN_ENGINE_LABEL = 'Unknown engine';
-const BUILTIN_WORKFLOW_NAMES = Object.freeze({ wf_default: 'Default' });   // the picker's own fallback (app.js loadWorkflowsInto)
+const BUILTIN_WORKFLOW_NAMES = Object.freeze({ [DEFAULT_WORKFLOW_ID]: DEFAULT_WORKFLOW_NAME });   // the picker's own fallback (new-run/workflow-picker.mjs)
 
 /** GET /api/workflows rows → { id: name }, or null when the list is not known (a failed fetch). */
 export function workflowNamesFrom(list) {
@@ -21,8 +22,8 @@ export function workflowNamesFrom(list) {
  * no longer holds is removed. With no list (null) a non-built-in id names nothing: null, never a false "removed".
  */
 export function presetWorkflowName(workflowId, names) {
-  const id = workflowId || 'wf_default';
-  if (id === 'wf_auto') return { text: AUTO_WORKFLOW_LABEL, removed: false };
+  const id = workflowId || DEFAULT_WORKFLOW_ID;
+  if (id === AUTO_WORKFLOW_ID) return { text: AUTO_WORKFLOW_LABEL, removed: false };
   if (names && Object.hasOwn(names, id)) return { text: names[id], removed: false };
   if (Object.hasOwn(BUILTIN_WORKFLOW_NAMES, id)) return { text: BUILTIN_WORKFLOW_NAMES[id], removed: false };
   return names ? { text: WORKFLOW_REMOVED_LABEL, removed: true } : null;

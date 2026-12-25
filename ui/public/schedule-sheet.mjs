@@ -144,7 +144,7 @@ export function openScheduleSheet({
     const modal = h('div', { id: 'schedule-modal', class: 'viewer-modal confirm-modal sched-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sched-title' }, card);
 
     // ── state -> DOM ─────────────────────────────────────────────────────────
-    dateIn.value = state.date; timeIn.value = state.time;
+    dateIn.value = state.date; timeIn.value = state.time; tzIn.value = tz;
 
     const onceInstant = () => {
       const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(state.date);
@@ -203,7 +203,7 @@ export function openScheduleSheet({
       state.candsLoading = true;
       Promise.resolve().then(candidates).then((c) => { state.cands = { runs: c && Array.isArray(c.runs) ? c.runs : [], tickets: c && Array.isArray(c.tickets) ? c.tickets : [] }; })
         .catch(() => { state.cands = { runs: [], tickets: [] }; state.candsError = 'The list of runs could not be loaded.'; })
-        .then(() => { state.candsLoading = false; fillAfter(); paint(); });
+        .then(() => { state.candsLoading = false; guard.fill(() => { fillAfter(); paint(); }); });
     }
 
     function paint() {
@@ -294,10 +294,12 @@ export function openScheduleSheet({
 
     openSheet = finish;
     document.body.append(modal);
+    const anyAtOpen = state.afterAny;   // a switch that is no form control: the guard does not see it
+    const guard = guardModal(modal, { kind: 'form', close: () => finish(null), isDirty: () => guard.changed() || state.afterAny !== anyAtOpen });
     paint();
     // A form: a backdrop click never closes it; Escape closes it untouched and asks once the time, the kind or
     // the missed policy changed (the run list it loads later is not a change). Cancel discards at once.
-    guardModal(modal, { kind: 'form', close: () => finish(null) }).opened();
+    guard.opened();
     (showKind ? kindSeg.querySelector('button.on') : dateIn)?.focus();
   });
 }

@@ -86,7 +86,7 @@ export function defaultBranchDeps({ workspaceMs = ASK_LIMITS.branchListWorkspace
           const base = await chipBase(p.path);
           if (!base) return null;
           const s = await syncStatus(p.path, { base, remote: effectiveSyncSettings(p.key).remote });
-          return s.ok && s.hasRemote ? { base, ahead: s.ahead, behind: s.behind, dirty: s.dirty, fetchedAt: s.fetchedAt } : null;
+          return s.ok && s.hasRemote && !s.uncompared ? { base, ahead: s.ahead, behind: s.behind, dirty: s.dirty, fetchedAt: s.fetchedAt } : null;
         });
         return new Map(live.map((p, i) => [p.key, rows[i]]));
       },

@@ -3,7 +3,7 @@
 // (D19), then run the side effects in order and report one result each. A failed step keeps the earlier
 // writes and names itself as the step to retry; a credential-broker refusal is a result, never a stop (AC-3.6).
 import {
-  readSettings, writeSettingsKeys, assertCostLimitInputs, assertModelRolesInput, assertAskModelsInput, assertTestSettingsAccess,
+  settingsToChange, writeSettingsKeys, assertCostLimitInputs, assertModelRolesInput, assertAskModelsInput, assertTestSettingsAccess,
   nextUsdCap, nextCostLimitResetPeriod, nextUiLevel, nextAutoGeneratePrDescription, nextSmartNaming, nextRunEngine,
   nextModelRoles, nextAskModels, nextNetworkProxy, nextProviders,
   nextSyncSettings, nextNetworkWait, assertHideBuiltinModelsInput, DEFAULT_HIDE_BUILTIN_MODELS, assertExecEnvInput, sealSecrets,
@@ -140,7 +140,7 @@ async function sealProviderKey(name, patch, current) {
  */
 export async function planSetupApply(body, deps = {}) {
   // checkProxy has no default on purpose: a caller that forgets it must not skip the UNTESTED gate (fail closed).
-  const d = { readSettings, listFlags, brokerRefusal, checkProxy: null, checkModelRoles: async (p) => p, checkAskModels: async (p) => p,
+  const d = { readSettings: settingsToChange, listFlags, brokerRefusal, checkProxy: null, checkModelRoles: async (p) => p, checkAskModels: async (p) => p,
     endpointModels: (o) => endpointModelsForImport(o),
     fixedPortNow: () => null, ...deps };
   if (!isObj(body)) throw new SetupFieldError(null, 'Send the setup as one JSON object.');
@@ -179,7 +179,7 @@ export async function planSetupApply(body, deps = {}) {
   let networkProxy = isObj(current.networkProxy) ? current.networkProxy : undefined;
   if (own(network, 'networkProxy')) {
     if (typeof d.checkProxy !== 'function') throw new Error('setup apply: the proxy gate (checkProxy) is required for network.networkProxy');
-    networkProxy = await check('network', 'networkProxy', () => nextNetworkProxy(network.networkProxy));
+    networkProxy = await check('network', 'networkProxy', () => nextNetworkProxy(current.networkProxy, network.networkProxy));
     // Nothing new would be sent when the planned value is already stored (a proxy-swap retry after the
     // 10-minute test pass expired): the gate guards a write, so it is skipped then (architect-2-2).
     // The login this apply saves rides along: the pass must be for that account (D9).
@@ -348,7 +348,7 @@ export async function planSetupApply(body, deps = {}) {
  */
 export async function commitSetupPlan(plan, deps = {}) {
   if (!plan.written.length) return [];
-  const fresh = (deps.readSettings || readSettings)();
+  const fresh = (deps.readSettings || settingsToChange)();
   const moved = plan.written.filter((k) => !sameValue(fresh[k], plan.before[k]));
   if (moved.length) throw new SetupConflictError(moved);
   // After a plain fallback in Plan, a vault or a reference that appeared since refuses the plain write (D9).

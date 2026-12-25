@@ -48,6 +48,16 @@ test('two branches touching different files combine clean; nothing is checked ou
   assert.equal(heads0[3], '', 'the checkout is clean');
 });
 
+test('a git that gives no answer about a branch has not said that it is missing, or free', async () => {
+  const w = groupWorld([['f.txt', 'one from b1\n'], ['g.txt', 'g from b2\n']]);
+  const combine = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  _testing.setRunner((args, opts) => (args.some((a) => /^refs\/heads\/(?:b2|both)\^/.test(a))
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : _testing.defaultRun(args, opts)));
+  const c = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  assert.deepEqual([c.status, c.kind, /^git gave no answer in /.test(c.error)], ['error', 'failed', true]);
+  assert.equal((await writeCombinedBranch(w.a, { branch: 'both', combine, message: 'x' })).kind, 'failed');
+});
+
 test('two branches editing the same line report a conflict naming the file', async () => {
   const w = groupWorld([['f.txt', 'b1 says\n'], ['f.txt', 'b2 says\n']]);
   const c = await checkCombine(w.a, { branches: ['b1', 'b2'] });

@@ -1,8 +1,8 @@
 // The run statuses every screen, route and job reads: which mean "still going", which mean "has ended", and the wider list
 // the browser accepts for a run that is over.
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { LIVE, LIVE_SET, ENDED, ENDED_SET, TERMINAL, TERMINAL_SET, PARKED, PARKED_SET, openQuestion, endedByRow } from '../src/shared/run-status.mjs';
+import { LIVE, LIVE_SET, ENDED, ENDED_SET, TERMINAL, TERMINAL_SET, PARKED, PARKED_SET, openQuestion, endedByRow, sqlStatuses } from '../src/shared/run-status.mjs';
 import { DRAIN_ACTIVE_STATUSES } from '../src/core/drain.mjs';
 import { PROJECT_HOLD_STATUSES } from '../src/core/project-remove.mjs';
 import { OPEN_PIPELINE } from '../src/core/scheduler.mjs';
@@ -12,6 +12,12 @@ import { RUN_CARD_FINISHED } from '../src/core/ask/run-card-extras.mjs';
 import { RERUN_ENDED } from '../src/shared/run-rerun.mjs';
 import { RUN_LIVE } from '../ui/public/feature-pull/labels.mjs';
 import { TERMINAL_RUN_STATUS } from '../ui/public/ask-run-card.mjs';
+import { dbPipelineCounts } from '../src/core/platform-heartbeat.mjs';
+import { getStats } from '../src/core/stats.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+
+useTempHome(after);
 
 const same = (got, want) => assert.deepEqual([...got].sort(), [...want].sort());
 
@@ -73,4 +79,15 @@ test('a saved ended row ends only a parked copy', () => {
 
 test('no status both keeps and removes a run root', () => {
   for (const s of RUN_ROOT_KEEP) assert.equal(RUN_ROOT_REMOVE.has(s), false, s);
+});
+
+test('a query asks for the lists themselves, so its counts are theirs', () => {
+  assert.equal(sqlStatuses(PARKED), "'paused', 'interrupted'");
+  for (const [i, status] of [...LIVE, ...PARKED, ...ENDED].entries()) {
+    seedPipelineRow({ id: `st${String(i).padStart(6, '0')}`, status, projectKey: 'p-00000001', startedAt: '2026-08-06T10:00:00.000Z' });
+  }
+  const { totals } = getStats({ range: 'all' });
+  assert.deepEqual([totals.running, totals.paused, totals.runs], [LIVE.length, PARKED.length, LIVE.length + PARKED.length + ENDED.length]);
+  const counts = dbPipelineCounts();
+  assert.deepEqual([counts.done, counts.failed, counts.stopped], [1, 1, LIVE.length + PARKED.length + 1], 'a row no live entry holds waits, whatever it says');
 });

@@ -4,6 +4,7 @@
 // bars/marks per status, the data-source notice, and the item popover.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
 import { JSDOM } from 'jsdom';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { buildWorkItems } from '../src/shared/team-metrics/timeline.mjs';
@@ -109,6 +110,7 @@ test('popover: status, reason, PR links (http only), runs', () => {
   const fail = items.find((i) => i.title === 'Flaky reconnect');
   const fp = renderTimelinePopover(fail, { doc, now: NOW });
   assert.equal(fp.querySelector('.tl-reason').textContent, 'The last attempt failed.');
+  assert.ok(fp.querySelector('.tl-att').textContent.includes(`, ${clockTime(local(2026, 9, 18, 9))}1h`), fp.querySelector('.tl-att').textContent);
   assert.match(fp.textContent, /Pull requestNone opened/);
   const evil = { ...ship, prs: [{ ...ship.prs[0], url: 'javascript:alert(1)' }] };
   assert.equal(renderTimelinePopover(evil, { doc, now: NOW }).querySelector('a'), null);

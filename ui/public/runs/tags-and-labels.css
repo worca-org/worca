@@ -68,7 +68,11 @@
 .tg-val{grid-template-columns:16px minmax(0,1fr);}
 .tg-val:hover,.tg-val:focus-visible{background:var(--hover);}
 .tg-radio{width:14px;height:14px;border:1px solid var(--line-2);border-radius:50%;box-sizing:border-box;background:var(--field);}
-.tg-val[aria-checked="true"] .tg-radio{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 3.5px var(--tick);}
+.tg-val[aria-checked="true"] .tg-radio{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 3.5px var(--panel);}
+/* As the native radio: an edge at full strength with more contrast; with forced colours, which leave no shadow and no fill of
+   ours, the picked one fills. */
+@media (prefers-contrast:more){.tg-radio{border-color:CanvasText;}}
+@media (forced-colors:active){.tg-val[aria-checked="true"] .tg-radio{background-color:Highlight;border-color:Highlight;}}
 .tg-sep{margin:6px 0;border:0;border-top:1px solid var(--line);}
 .tg-note{margin:6px 4px;color:var(--ink-2);font-size:var(--fs-caption);}
 .tg-near{display:block;margin:0 4px 6px;}

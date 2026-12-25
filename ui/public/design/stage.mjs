@@ -7,7 +7,7 @@
 import {
   KIND_STAGE, LIVE_BUILD, initialStage, reduceFrame, reduceBridge, reduceUser, cameraStep, selectLayout, selectCursors,
   placeCursors, selectMarks, pruneGuides, selectHud, selectAgentRows, selectPlanRows, selectKindChrome, selectStandby, crewOf, viewSig,
-  VIEWPORTS,
+  VIEWPORTS, CAMERA_SETTLE_MS,
 } from './stage-model.mjs';
 import { createFrameHost } from './frame-host.mjs';
 import { createKindChrome } from './kind-chrome.mjs';
@@ -448,7 +448,8 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
   }
 
   // The camera's move: the box eases by `--cam-ms`, the frame scrolls in the bridge's own tween (L4.27). A box growing
-  // takes its height at once; one shrinking keeps the taller height until the ease ends.
+  // takes its height at once; one shrinking keeps the taller height until the ease has ended, which starts
+  // with a later frame than this.
   function applyCamera(e) {
     const ms = Number.isFinite(e.ms) && e.ms > 0 ? e.ms : 0;
     const layout = selectLayout(state);
@@ -459,7 +460,7 @@ export function createStage({ doc, win, host, design, fetch: fetchFn, sendWs, on
         settleId = null;
         easeH = null;
         if (!destroyed) writeHeight(selectLayout(state).viewH);
-      }, ms);
+      }, ms + CAMERA_SETTLE_MS);
     } else {
       easeH = null;
     }

@@ -84,7 +84,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     const secondary = button(doc, null, { variant: 'quiet', cls: 'mk-add-secondary' });
     const primary = button(doc, null, { variant: 'primary', cls: 'mk-add-primary' });
     const u = { dlg: d, title, tile: kindTile(doc, 'mkt', { size: 'md' }), field, input, git, progress, secondary, primary,
-      view: 'idle', kind: 'form', onPrimary: null, onSecondary: null };
+      view: 'idle', onPrimary: null, onSecondary: null };
     d.replace({ head: [u.tile, title, close], body: [field, git], foot: [secondary, primary] });
     input.addEventListener('input', () => { if (u.view !== 'adding') paintIdle(u); });
     input.addEventListener('keydown', (e) => {
@@ -103,7 +103,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   function frame(u, view, { kind, title = 'Add marketplace', ok = false }) {
     u.view = view;
     u.dlg.panel.dataset.state = view === 'exists' ? 'error' : view;
-    if (u.kind !== kind) { u.kind = kind; u.dlg.setKind(kind); }   // only on a change: opened() takes a new clean baseline
+    u.dlg.setKind(kind);
     u.title.textContent = title;
     const want = ok ? 'mk-t-ok' : 'mk-t-mkt';
     if (!u.tile.classList.contains(want)) {
@@ -140,7 +140,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   function paintIdle(u) {
     u.input.readOnly = false;
     u.git.replaceChildren();
-    formBody(u);   // first: frame()'s setKind takes the guard's clean baseline, which must hold the field (Add another)
+    formBody(u);
     frame(u, 'idle', { kind: 'form' });
     foot(u, 'Cancel', ['Add'], { disabled: !u.input.value.trim() });
     u.onSecondary = cancel(u);
@@ -205,6 +205,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
       // takes the focus when that paint lands.
       if (!known) void page.load({ background: true });
     };
+    u.dlg.markClean();           // its marketplace is there: no address is left to lose
     u.primary.focus();
   }
 
@@ -290,9 +291,11 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
       u.input.value = '';
       clearFieldErrors(u.field);
       paintIdle(u);
+      u.dlg.markClean();         // the form is there again, empty
       u.input.focus();
     };
     u.onPrimary = () => { u.dlg.close(); if (n) page.act('browse', { from: m.id }); };
+    u.dlg.markClean();           // the address is used
     u.primary.focus();
   }
 
@@ -312,6 +315,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     foot(u, null, ['Done']);
     u.onSecondary = null;
     u.onPrimary = () => u.dlg.close();
+    u.dlg.markClean();
     u.primary.focus();
   }
 

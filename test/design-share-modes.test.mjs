@@ -156,19 +156,19 @@ test('C4: a claim closes dist/ and versions/ to worca, and a rebuilt dist/ is ma
   assert.equal(worcaOnly(versionsDir(d.id)), '0', 'versions/ made by a snapshot');
   // A design made before: both group read-write, as the share umask left them.
   for (const p of [distDir(d.id), versionsDir(d.id)]) chmodSync(p, 0o2770);
-  const own = mod.designBuilds._claimDir;
-  mod.designBuilds._claimDir = () => {};
+  const own = mod._testing.ctx.designBuilds._claimDir;
+  mod._testing.ctx.designBuilds._claimDir = () => {};
   try {
-    mod.designBuilds.claim(d.id, { owner: 'local' });
+    mod._testing.ctx.designBuilds.claim(d.id, { owner: 'local' });
     for (const p of [distDir(d.id), versionsDir(d.id)]) assert.equal(worcaOnly(p), '0', `${relative(designDir(d.id), p)} after a claim`);
     await underShareUmask(async () => {
-      await mod.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1', by: 'local' });
-      await mod.designBuilds.settled();
+      await mod._testing.ctx.designBuilds.start({ designId: d.id, brief: 'MOCK_SECTIONS=1', by: 'local' });
+      await mod._testing.ctx.designBuilds.settled();
     });
     assert.ok(statSync(join(distDir(d.id), 'index.html')).isFile(), 'the build wrote dist/');
     assert.equal(worcaOnly(distDir(d.id)), '0', 'the rebuilt dist/ is worca\'s alone');
   } finally {
-    mod.designBuilds._claimDir = own;
+    mod._testing.ctx.designBuilds._claimDir = own;
   }
 });
 
@@ -252,8 +252,8 @@ test('a Design chat turn claims its design for the turn\'s person; a refused cla
   ];
   const seen = [];
   let fail = null;
-  const own = mod.designBuilds._claimDir;
-  mod.designBuilds._claimDir = (dir, opts) => { seen.push([dir, opts]); if (fail) throw fail; };
+  const own = mod._testing.ctx.designBuilds._claimDir;
+  mod._testing.ctx.designBuilds._claimDir = (dir, opts) => { seen.push([dir, opts]); if (fail) throw fail; };
   try {
     const ok = await send();
     assert.equal(ok.status, 202, JSON.stringify(ok.body));
@@ -274,6 +274,6 @@ test('a Design chat turn claims its design for the turn\'s person; a refused cla
     await settled(threadId);
     assert.deepEqual(seen, claimsFor('ada@example.com'));
   } finally {
-    mod.designBuilds._claimDir = own;
+    mod._testing.ctx.designBuilds._claimDir = own;
   }
 });

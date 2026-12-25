@@ -3,6 +3,275 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Archive and Delete ask before work is lost
+
+**Archive and Delete no longer throw away work that you never applied or committed. They ask first, and name the
+runs.**
+
+Before, archiving an interrupted run deleted its uncommitted changes without a word. Now the question says what would
+go: changes that nobody committed, changes in a Folder project that you didn't apply, or files that are only in the
+run's own folder. In the Runs list, the selection bar archives the runs that lose nothing first, then asks once about
+the runs with uncommitted changes, by name. You can archive, delete or tag more than 500 runs at once. The daily
+clean-up of old runs leaves a run with such work alone.
+
+A script that calls `DELETE /api/runs/<id>` for such a run now gets a 409 with the code `UNAPPLIED_CHANGES`, and
+`lost` names the kinds: `unapplied`, `uncommitted` or both. Add `unapplied=1`, `uncommitted=1` or both to the address
+to go on. `POST /api/runs/bulk` still answers 200 and lists such a run under `skipped`, with the same `lost`.
+
+Archive used to delete a run's local branch also when a person's commits were on it and nowhere else. Now such a
+branch stays when somebody committed on it after the run ended or while it was paused, or when Worca cannot tell whose
+the commits are, as with some interrupted runs and runs from an older Worca. The page says which branch stayed and
+why. A commit that you made while the run worked counts as the run's, so that branch still goes. If you miss a commit,
+**Restore** on the run's page names each deleted branch and the commit it was at, so `git branch <new name> <commit>`
+brings it back for as long as git keeps it.
+
+The patch that **Discard** saves from a checkout is now in `actions/patches/<run id>/` in the Worca folder, and the
+patches of kept work are copied there when the run goes. Before, Archive deleted them with the run. Worca never
+removes them.
+
+When Discard of a checkout cannot save the changes, it leaves the run's checkouts as they were. Before, all changes
+could end up staged, and for a run in several projects the checkouts before the one that failed were already gone.
+
+Chips: Runs · Git
+
+Read it: [Archive](../runs-list.md#archive)
+
+Pull requests (add each number when it opens):
+
+- Archive and Delete ask before work is lost
+
+## A typing error no longer costs you your settings
+
+**When `settings.json` has a mistake in it, Worca says where and leaves the file alone.**
+
+A missing comma used to make the whole file read as empty, and the next save, or only the next start of Worca, wrote a
+new file over it: keys, models and limits were gone. Now nothing is written over a file that is there but cannot be
+read. The change is refused with the name of the file, and with the line when it is known. The start of Worca, the
+`worca` commands and the Settings page say so too. Correct the file and go on, without a restart. The same holds for
+the other JSON files that keep what you set, such as the list of installed plugins and a plugin's keys.
+
+The network sidecar keeps its proxy and its saved login when its settings file is damaged. If it starts with a damaged
+file, it uses the proxy from `.env`, or refuses every connection and says why. Before, it forgot the proxy set in
+Worca, and with none in `.env` it connected past the proxy.
+
+A project's memory note that a run could not read is no longer taken as deleted.
+
+Chips: Settings · Memory · Network
+
+Read it: [A JSON file with a typing error](../storage.md#a-json-file-with-a-typing-error)
+
+Pull requests (add each number when it opens):
+
+- A typing error no longer costs you your settings
+
+## Sandbox links are checked, and a git remote's login stays on the server
+
+**A symbolic link can no longer bring agent settings or git hooks out of a sandbox unseen, and a login in a git
+remote's address no longer reaches the pull request dialogs and the team pages.**
+
+A step in a sandbox could turn `.mcp.json`, `package.json` or `.cursor` into a link, or change a file that the
+project's own hooks folder links to, and the check of what may come home did not notice. The check also missed a file
+whose name has a special letter that a Mac's disk takes for a plain one, such as `ſ` for `s`, and a `.gitattributes`
+that makes git write another text than the one checked. Now such a change stops the run, names the file, and nothing
+of that step is applied. A link that a project already has keeps working, and so do links to pages and code.
+
+A remote such as `https://<token>@host/shop.git` reached the browser with its token, in the pull request dialogs and
+in the error texts of team metrics, team policy and team memory. It no longer does. `GET /api/pr/remotes` has no
+`fetchUrl` and `pushUrl` any more.
+
+Chips: Sandboxes · Security
+
+Read it: [E2B](../e2b.md)
+
+Pull requests (add each number when it opens):
+
+- Sandbox links are checked, and a git remote's login stays on the server
+
+## Your own Cursor and Antigravity files stay
+
+**A step never deletes your project's own MCP file, and what an agent writes there is committed.**
+
+When a project has its own `.agents/mcp_config.json`, a step on Antigravity that needs MCP servers is refused. The
+refused step then deleted that file from the run's checkout, and the deletion could reach the branch. The file stays
+now. A `.cursor/cli.json`, `.cursor/mcp.json` or `.agents/mcp_config.json` that a merge brings in during a step stays
+too.
+
+**Apply to branch** also commits such a file when an agent wrote it, as the end of a run does. When git may not read a
+new file in a run's checkout, Worca keeps the checkout and says how to get past it. A folder that git may not open is
+no longer deleted later without a question.
+
+Where agents run as another user, a step on Cursor or Antigravity stops when the repository's `.git/info/exclude` is a
+link out of its git folder. The message names the lines to add to that file yourself.
+
+Chips: Cursor · Antigravity · Runs
+
+Read it: [Run results](../actions.md)
+
+Pull requests (add each number when it opens):
+
+- Your own Cursor and Antigravity files stay
+
+## A slow git is not a wrong answer
+
+**When git does not answer in time, Worca says so. It no longer takes silence for a "no".**
+
+A git that was only slow made Worca say that a branch did not exist, that a project was up to date, or that a run had
+committed no work, and Watch PR could end for good. Now the branch shows **Status unknown**, nothing is moved, a
+scheduled run tries again, and the message says that git did not answer. A slow disk no longer makes a project look
+like one without git, and a run that cannot tell which skills belong to the project adds none and says so.
+
+A worktree whose disk is not connected is no longer dropped from git's list. Check out then says which folder has the
+branch and what to do. A worktree folder that you deleted by hand still frees its branch.
+
+When you stop a run in its first moments, Worca changes nothing more in the project's folder. Before, a Stop that came
+while Worca asked git about the folder could stage and commit everything in it, or set another author in its git config.
+The base branch no longer moves either once you have pressed Stop.
+
+When another git is at work in a run's checkout, **Update branch** and **Check out** name its lock file and say what to do.
+In a workspace run's list of pull requests, a repository whose git did not answer no longer reads "Branch no longer
+exists".
+
+Errors show the line that says why. Before, a failed team sync in the terminal, a failed clone and a chat channel that
+crashed showed only the first or the last line, such as `To https://…` or `Node.js v…`.
+
+Chips: Git · Runs
+
+Read it: [Sync before a run](../sync-before-run.md) · [Run results](../actions.md)
+
+Pull requests (add each number when it opens):
+
+- A slow git is not a wrong answer
+
+## What you typed stays on the page
+
+**Late answers and closed dialogs no longer take your text, and "Discard changes?" comes only when there is something
+to lose.**
+
+Save or delete one agent, open another and start typing: the answer to the first one used to wipe the second. This is
+fixed for agents, scripts and their test cases, workflow test examples, memory files, team policy and MCP servers, and
+for a provider's key on the Models page.
+
+When you went from one script to another and pressed Save before the second one had loaded, the first one's program
+was written over the second one. Save, Delete and Publish now act on the script, memory file or team policy that you
+see. An agent, workflow, script, memory file or team policy that you open again while its Save is still running shows
+what you saved. Before, it could show the old text, and in a script the next Save wrote that back. In Workflows, the
+workflow that you opened last stays on the canvas.
+
+When you change something in a plugin's Settings while its Save is still running, the dialog stays open and says so.
+
+Several dialogs asked "Discard changes?" though you had changed nothing: Create PR, a workflow's export, Add project,
+a model's dialog and the schedule dialogs. Others closed without a question and dropped what you had typed or picked,
+such as Save version, Test a version, an address that Add marketplace had refused and a PR description you had asked
+for. Both are fixed.
+
+Chips: Agents · Scripts · Workflows
+
+Pull requests (add each number when it opens):
+
+- What you typed stays on the page
+
+## Links end at their card, and one clock on every page
+
+**A link into Settings or Models ends at its card, also when the rest of the page loads later.**
+
+A link from search, a hint or the side menu used to stop above or below its card when something else on the page
+loaded after it. Now the page holds the place until you scroll, click or press a key. A link that is still loading no
+longer takes you away from another field that you went on to.
+
+Times of day are written with 12 or 24 hours, as your browser's language does, also in Runs, on the page of a run
+group and in the Sessions tab. A time to come on another day names its weekday, and from a week away its date. The run
+page names the day on which a usage limit reset, when that was not today. A finished group shows when its last run
+ended. Schedules, Away mode and logs keep 24 hours.
+
+A run group that waits for a usage limit says that it resumes by itself only when a resume is planned. Before, it said
+so whenever the reset time was known, also with **Resume runs automatically when a usage limit resets** turned off, as
+it is by default.
+
+From $1,000 up, a cost and its limit have their comma in the terminal and in the reason of a pause too:
+`$2,150.40 of $2,000.00`.
+
+The picked value in the tag picker has its ring again. With "Increase contrast" on macOS, a picked checkbox, radio
+button and tag keep their strong fill and are no longer pale blue. When the system forces its own colours on the page,
+a half-checked box, a ticked box that you cannot change and the tick in a menu can be seen.
+
+Chips: Settings · Models · Runs
+
+Pull requests (add each number when it opens):
+
+- Links end at their card, and one clock on every page
+
+## New run starts what you asked for
+
+**New run starts from the branch that a chat card or a preset asks for, also when the list of branches loads slowly.**
+
+When the branches came late, or you pressed Start before they were there, the run could start from the current branch
+instead. Now the branch that was asked for shows at once and stays until you pick another one or change the project.
+When the project's list does not have it, it reads "(not found)".
+
+After you picked another workflow or project, the agent rows of the one before stay on screen until the new one has
+loaded. A change to a row, Reset or **Save as workflow defaults** in that moment was written to the new one. It now
+goes to the workflow and the project that the rows belong to. While a preset is on, such a change is not taken.
+
+Picking a preset on a workspace always ended with "Could not check the preset". It is now checked against the projects
+of the workspace, and what does not fit there is said before you start.
+
+Chips: New run · Presets
+
+Read it: [Run presets](../run-presets.md)
+
+Pull requests (add each number when it opens):
+
+- New run starts what you asked for
+
+## Smaller fixes in the terminal, plugins and the server
+
+**The terminal names a pause as the app does, and removed feature switches in your settings no longer bring a
+warning.**
+
+`worca runs`, `worca runs <id>` and `worca schedule log` now say `usage limit`, `cost limit`, `total budget`,
+`team cap`, `team total`, `restart` or `confirm model`. Before, they showed the code of the reason, such as
+`cost pipeline`. `worca runs --json` still has the codes.
+
+A removed feature switch that is still in your settings brings no warning in the terminal any more.
+`worca flags reset <key>` clears a stored one, also a misspelt one. `worca flags on` right after an upgrade no longer
+forgets your Keep awake choice or turns your automation rules off.
+
+`worca container` and `worca readiness` take `--option=value` as well as `--option value`. A value for a switch, such
+as `up --hardened=true`, is refused. Before, it started the plain box. When another project has the folder's name,
+`worca add` says how to give another one.
+
+`worca --project <folder> "…"` with a folder that is not there is refused at once. Before, the run started, paused and
+offered a resume that could not work. `worca proxy status` without a proxy says that none is in use. When Worca's list of
+plugins or marketplaces, or the settings of `worca container`, are damaged, every command names the file. Before,
+`worca plugin update` said that the plugin was not installed, and `worca container build` built for the plain box.
+
+The Azure Boards plugin is 0.3.0: nested lists, tables and code blocks of a work item stay whole. Update it on the
+Marketplace page. On macOS and Linux, updating a plugin in the terminal while the server does the same no longer makes
+one of the two fail.
+
+On macOS and Windows, Worca now recognises a folder in more places when you typed its path in other upper or lower
+case letters. For example, an MCP server for Antigravity that you approved on the page counts in the terminal too. On
+macOS the same goes for accents.
+
+On Node 26, closing the page while a session trace was still opening could stop the Worca server with every run in it.
+It no longer does.
+
+One file or folder that git cannot add in a sandbox no longer costs the whole step: the rest comes back, and the run log
+names it. The log also names a separate git repository that an agent made in a subfolder, because its files do not come
+back. A run continues in a new sandbox after a folder became a file or a link, and a deleted file stays deleted there.
+
+A change that kept a file's length, in the same second in which git had looked at the file, could be missing from a diff,
+and a resumed run could overlook it. Both see it now. In Design, the page no longer ends a pixel short for a moment when
+the stage zooms in.
+
+Chips: CLI · Plugins · Server · Sandboxes
+
+Read it: [Command line](../cli.md) · [Feature flags](../feature-flags.md) · [E2B](../e2b.md)
+
+Pull requests (add each number when it opens):
+
+- Smaller fixes in the terminal, plugins and the server
+
 ## Safer sandboxes, one NO_PROXY and one mock switch
 
 **A sandbox no longer gets your passwords, and NO_PROXY and `WORCA_MOCK` mean the same thing everywhere.**
@@ -65,7 +334,11 @@ the same thing after the card was made. Ask Chat again for a new card.
 An engine's error text is masked wherever a chat or a chat platform shows it. A server error (500) in the page no
 longer shows a login, and most of them no longer name a local path. Usernames that are tokens (`https://TOKEN@host`),
 `nats://` logins and short JWTs are masked too. So is a credential in a run's name, a branch name or a question, and
-ordinary words there stay as they are. A refused push now shows the end of what git printed, where the server says why.
+ordinary words there stay as they are.
+
+The login of an npm registry (`//registry/:_authToken=…`) is masked too, in chat and in the errors of git and npm. The
+server's log names a damaged entry of `models` in `settings.json` by its place in the list. Before, it wrote the whole entry,
+with the key in it.
 
 On a shared server an agent could put a link or a pipe where Worca keeps a run's files, and Worca would copy another
 file's text or wait forever. Worca now opens a finished run's files, the run's record and a workspace scan's results
@@ -74,9 +347,6 @@ import a file from outside the project, and approving a project's MCP server or 
 a project no longer writes through a link that leaves its folder. When a project's own `.claude` is a link, the end of a
 run removes only the files Worca put behind it. A `.claude` that a branch commits as a link into your own project folder
 gets no skills and no notes from Worca, and the run says so.
-
-A git that takes longer than 10 seconds to answer is no longer read as "this is not a git project". A project keeps its
-identity on a slow disk, and a run that cannot tell which skills belong to the project adds none and says so.
 
 Saving an agent now replaces its file in one step, so a reader never sees half of it. If you linked an agent file to a
 copy elsewhere, saving in Worca puts a plain file in the link's place.

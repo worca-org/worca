@@ -31,7 +31,7 @@ test('open() shows the page and focuses the composer; close() hides it, moves no
   const { panel, doc } = makePanel();
   const input = doc.querySelector('textarea.ask-input');
   assert.equal(panel.appendToComposer('note'), true);
-  assert.equal(panel.isOpen(), false, 'appending routes nowhere: app.js openChat() routes to #chat first');
+  assert.equal(panel.isOpen(), false, 'appending routes nowhere: chat/chat-route.mjs openChat() routes to #chat first');
   panel.open();
   assert.equal(panel.isOpen(), true);
   assert.equal(doc.activeElement, input);

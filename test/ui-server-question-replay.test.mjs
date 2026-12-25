@@ -23,7 +23,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs; srv = mod.server;
+  runs = mod._testing.ctx.runs; srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
 });

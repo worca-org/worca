@@ -11,7 +11,7 @@ test('appendToComposer appends on its own line, focuses, never opens the page or
       const { panel, doc, fetchCalls } = makePanel();
       assert.equal(panel.isOpen(), false);
       assert.equal(panel.appendToComposer('[diff comment dc_00000001 — a.js:2 (new)] "one"'), true);
-      assert.equal(panel.isOpen(), false, 'appending opens nothing — app.js openChat() routes to #chat first');
+      assert.equal(panel.isOpen(), false, 'appending opens nothing — chat/chat-route.mjs openChat() routes to #chat first');
       const ta = doc.querySelector('.ask-input');
       assert.equal(ta.value, '[diff comment dc_00000001 — a.js:2 (new)] "one"');
       panel.appendToComposer('[diff comment dc_00000002 — a.js:3 (new)] "two"');

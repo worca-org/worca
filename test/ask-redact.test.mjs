@@ -5,8 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { sep } from 'node:path';
+import { scrubGitText } from '../src/core/git-text.mjs';
+import { redactCredentialShapes } from '../src/shared/secret-redact.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { proseHead, redactAskText, redactAskLines, redactCutText, redactHead, redactLastLines, redactProse, redactTail } from '../src/core/ask/redact.mjs';
+import { CUT_AHEAD, proseHead, redactAskText, redactAskLines, redactCutText, redactHead, redactLastLines, redactProse, redactTail, streamTail } from '../src/core/ask/redact.mjs';
 
 test('null/undefined → "", plain text untouched; anthropic, github, aws keys redacted', async () => {
   await checkRows([
@@ -130,6 +132,23 @@ test('the credential shapes the messenger patterns miss: an npm token, a databas
   assert.equal(redactAskText('ssh git@github.com and see ?sig=abc'), 'ssh git@github.com and see ?sig=abc');
 });
 
+test('the login of an npm registry goes, in chat, git and error text alike; the same names in code and prose stay', () => {
+  const login = Buffer.from('svc:hunter2-pass').toString('base64');   // made here, so that no scanner takes the file for a leak
+  for (const [line, shown = line] of [
+    ['npm error //reg.corp/:_authToken=0paque-t0ken rest', 'npm error //reg.corp/:_authToken=*** rest'],
+    [`-//localhost:4873/:_auth=${login}\n+//reg.corp/npm/:_password=${login}`, '-//localhost:4873/:_auth=***\n+//reg.corp/npm/:_password=***'],
+    ['npm config set "//reg.corp/:_authToken=0paque"', 'npm config set "//reg.corp/:_authToken=***"'],
+    ['//reg.corp/:_password="aHVudGVyMg=="', '//reg.corp/:_password="***"'],   // as npm itself writes it
+    ['if (line.startsWith("//reg.corp/:_authToken=")) return;'], ['"//reg.corp/:_authToken="+token+"\\n"'],
+    ['//registry.npmjs.org/:_authToken=${NPM_TOKEN}'], ['//reg.corp/:username=svc'],
+    [`_auth=${login}`], ['this._password = value1;'], ['constructor(private readonly _auth: OAuth2Client) {}'], ['connect(_auth=auth1)'],
+    ['Authorization: Basic authentication is off'], ["headers: { 'x-api-key': key1, 'x-api-version': '2' },"],
+  ]) for (const mask of [redactCredentialShapes, scrubGitText, redactAskText, redactProse]) {
+    assert.equal(mask(line), shown, mask.name);
+    assert.equal(mask(shown), shown, `${mask.name} twice`);
+  }
+});
+
 test('a token glued after an AWS key id is masked in the same pass as the key id', () => {
   const glued = 'AKIAIOSFODNN7EXAMPLEghp_abcdefghijklmnopqrstuvwxyz0123456789';
   assert.equal(redactAskText(glued), 'AKIA***ghp_***');
@@ -155,6 +174,31 @@ test('a text is masked before it is cut: no part of a login or of a private key 
   assert.deepEqual(redactLastLines(['a', ...KEY, 'b'].join('\n'), 3), ['<redacted>', '<redacted>', 'b']);
   assert.deepEqual(redactLastLines(['1', '2', '3'], 2), ['2', '3']);
   assert.deepEqual(redactLastLines([...KEY.slice(0, 3), 'x'], 2), ['<redacted>', '<redacted>'], 'the first line of the key stands above them, the last is not there');
+});
+
+test('streamTail: a credential shows no part, wherever two chunks share it and wherever the stream is cut', () => {
+  // Joined at run time: GitHub's push protection refuses a commit with a token-shaped literal.
+  const key = ['xoxb', '1234567890', 'ABCDEFGHIJKLMNOPQRSTUVWX'].join('-');
+  const mask = (s) => s.replace(/xoxb-[A-Za-z0-9-]+/g, '<key>');
+  const said = `refused for ${key} today`;
+  for (let at = 1; at < said.length; at++) {
+    const t = streamTail(100, mask);
+    t.add(said.slice(0, at)); t.add(said.slice(at));
+    assert.equal(t.text(), 'refused for <key> today', `split at ${at}`);
+  }
+  // Both cuts, one character at a time: where the raw text is let go, and where the shown one starts.
+  for (const kept of [CUT_AHEAD + 100, 100]) {
+    for (let of = 0; of <= key.length + 1; of++) {
+      const t = streamTail(100, mask);
+      t.add(said); t.add('\n'); t.add('x '.repeat(kept).slice(0, kept - ' today\n'.length - of));
+      assert.doesNotMatch(t.text(), /[A-X]{2}|\d{2}/, `${of} characters of it kept, of ${kept}`);
+      assert.ok(t.text().length <= 100);
+    }
+  }
+  // A mask that makes the text much shorter brings the raw cut into what is shown.
+  const short = streamTail(100, (s) => mask(s).replace(/(?:x )+/g, ''));
+  short.add(`${said}\n${'x '.repeat((CUT_AHEAD + 80) / 2)}`); short.add('end');
+  assert.equal(short.text(), 'end');
 });
 
 test('a first or a last line of a private key that stands alone hides as many lines as a key has, not the whole log', () => {
@@ -227,4 +271,29 @@ test('text that was cut before it came loses the word at the cut and the rest of
   assert.equal(redactCutText('hkiG9w0B\n-----END PRIVATE KEY-----\nnext', { head: true }), '<redacted>\nnext');
   assert.equal(redactCutText('one\n-----BEGIN PRIVATE KEY-----\nMIIEvQ', { tail: true }), 'one\n<redacted>');
   assert.equal(redactCutText('whole text'), 'whole text');
+});
+
+test('a key of 32 characters or more that starts with sk- is masked, one a person made of plain words too', () => {
+  const mixed = 'aB3dE5gH7jK9mN1pQ3sT5vW7xY9zA2cD4fG6hJ8kL0nP2rS4';   // 48 characters
+  const keys = {
+    OpenAI: `sk-${mixed}`,
+    'OpenAI, a project': `sk-proj-${mixed}_${mixed}-T3BlbkFJ${mixed}`,
+    'OpenAI, a service account': `sk-svcacct-${mixed}-T3BlbkFJ${mixed}`,
+    'OpenAI, an administrator': `sk-admin-${mixed}-T3BlbkFJ${mixed}`,
+    Anthropic: `sk-ant-api03-${mixed}-${mixed}AA`,
+    'Claude Code sign-in': `sk-ant-oat01-${mixed}-${mixed}AA`,
+    OpenRouter: `sk-or-v1-${'0a1b2c3d4e5f6789'.repeat(4)}`,
+    'DeepSeek, Qwen': `sk-${'0a1b2c3d4e5f6789'.repeat(2)}`,
+    'a provider of lower-case letters only': `sk-${'abcdefghijklmnopqrstuvwx'.repeat(2)}`,
+    Langfuse: 'sk-lf-1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d',
+    'a LiteLLM gateway, chosen by a person': 'sk-acme-gateway-master-key-for-production',
+  };
+  for (const [who, key] of Object.entries(keys)) {
+    for (const text of [`401: the key ${key} was refused`, `{"key":"${key}"}`, `--key=${key}\n`]) {
+      const shown = redactAskText(text);
+      assert.match(shown, /sk-[a-z0-9-]*(?:\*\*\*|<redacted>)/, `${who}: ${shown}`);
+      for (let i = 12; i + 8 <= key.length; i += 4) assert.ok(!shown.includes(key.slice(i, i + 8)), `${who}: ${shown}`);
+    }
+  }
+  assert.equal(redactAskText('.sk-spinner { } .task-list-with-a-very-long-name-that-goes-on-and-on { }'), '.sk-spinner { } .task-list-with-a-very-long-name-that-goes-on-and-on { }');
 });

@@ -189,6 +189,34 @@ test('a wire into the engine params port is a live reference while the card opte
   await deleteScript('lint');
 });
 
+test('a damaged file of saved cases is not written over: the script keeps its cases until the file is corrected', async () => {
+  const kase = { id: 'c1', name: 'smoke', params: { command: 'echo hi' } };
+  await writeCases('shell', [kase]);
+  const file = join(userScriptsDir(), 'shell.tests.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  await fails(() => writeCases('shell', [{ ...kase, id: 'c2' }]), 'JSON_UNREADABLE', /shell\.tests\.json is not valid JSON/);
+  await fails(() => writeCases('shell', []), 'JSON_UNREADABLE');
+  assert.equal(readFileSync(file, 'utf8'), good.slice(0, -4));
+  writeFileSync(file, good);
+  assert.deepEqual((await writeCases('shell', [])).cases, []);
+});
+
+test('a script whose sidecar is damaged keeps its name: neither a new script nor a copy is written over its program', async () => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const at = (name) => join(userScriptsDir(), name);
+  const good = readFileSync(at('lint.meta.json'), 'utf8');
+  for (const [damaged, problem] of [[good.slice(0, -4), /lint\.meta\.json is not valid JSON.* or move it and the other lint\.\* files away/], [JSON.stringify({ ...JSON.parse(good), runtime: 'nod' }), /lint\.meta\.json is there already/]]) {
+    writeFileSync(at('lint.meta.json'), damaged);
+    await fails(() => createScript({ meta: NODE_META, source: '// another\n', by: 'ui' }), 'JSON_UNREADABLE', problem);
+    await fails(() => duplicateScript('shell', 'lint', 'ui'), 'JSON_UNREADABLE');
+    assert.equal(readFileSync(at('lint.meta.json'), 'utf8'), damaged);
+  }
+  assert.equal(readFileSync(at('lint.mjs'), 'utf8'), SRC);
+  writeFileSync(at('lint.meta.json'), good);
+  await deleteScript('lint');
+});
+
 test('duplicate: any layer -> a user copy, cases included', async () => {
   await writeCases('shell', [{ id: 'c1', name: 'smoke', params: { command: 'echo hi' },
     ports: { inputs: [], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'shell-{cycle}.md' }] } }]);

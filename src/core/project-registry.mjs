@@ -3,10 +3,11 @@
 
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { realOnDisk, spelledAlike } from './fs-scope.mjs';
 import { getDb, prepare } from './db.mjs';
 import { projectKey, isNoProjectKey } from './store.mjs';
 import { normalizeVcs } from './project-kind.mjs';
-import { WORKSPACE_SCAN_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { capabilitiesOf } from './graph/builtin-workflows.mjs';
 
 /** True when the path exists and is a directory. */
 export function isDir(p) {
@@ -64,11 +65,12 @@ export function runOnboarded(row) {
     if (!prepare('SELECT 1 FROM workspaces WHERE id = ?').get(row.workspace_key)) {
       const wf = row.id ? prepare(`SELECT json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.workflowId') AS wf
         FROM pipelines WHERE id = ?`).get(row.id)?.wf : null;
-      return wf === WORKSPACE_SCAN_WORKFLOW_ID && dirs.every(isDir);
+      const { needsWorkspace, startsFromStoredMap } = capabilitiesOf(wf);
+      return needsWorkspace && !startsFromStoredMap && dirs.every(isDir);
     }
-    const inWs = new Set(prepare('SELECT project_key AS path FROM workspace_projects WHERE workspace_id = ?')
-      .all(row.workspace_key).map((r) => resolve(r.path)));
-    return dirs.every((d) => inWs.has(d));
+    const inWs = prepare('SELECT project_key AS path FROM workspace_projects WHERE workspace_id = ?')
+      .all(row.workspace_key).map((r) => resolve(r.path));
+    return dirs.every((d) => inWs.includes(d) || inWs.some((p) => spelledAlike(p, d) && realOnDisk(p) === realOnDisk(d)));
   }
   const rows = readRows();
   if (rows.some((r) => r.key === row.project_key)) return true;

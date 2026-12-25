@@ -7,6 +7,7 @@ import { phaseLines, createAddMarketplaceDialog, ADD_POLL_MS } from '../ui/publi
 import { kindCounts, addsSummary, secretsSummary } from '../ui/public/marketplace/kinds.mjs';
 import { OFFICIAL, EXAMPLE, NOTE0, row } from './helpers/mk-marketplaces-fixtures.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { typedSince } from '../ui/public/modal-guard.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
 const doc = window.document;
@@ -24,7 +25,7 @@ function harness({ answers = {}, plugins = [], onLoad = null } = {}) {
   let loads = 0;
   const page = { state: { marketplaces: [OFFICIAL], plugins }, act: (...a) => acts.push(a), setTab: () => {},
     load: async () => { loads += 1; onLoad?.(page); } };
-  const deps = { notify: () => {}, openMenu: () => {}, gitOn: () => true,
+  const deps = { notify: () => {}, openMenu: () => {},
     api: async (method, url, body) => {
       calls.push([method, url, body]);
       const a = answers[`${method} ${url}`];
@@ -257,7 +258,9 @@ test('a single plugin folder is linked at once; the dialog reports it (U4, L1)',
   const h = harness({ answers: { 'POST /api/marketplaces': R(200, { ok: true, linked: true,
     plugin: { name: 'release-notes', dir: '/Users/dp/exports/release-notes', workflows: { imported: ['Release notes'], skipped: [] } } }) },
     onLoad: (page) => { page.state.plugins = [ROW]; } });
+  const typed = typedSince(doc);
   h.dlg.open(); type('/Users/dp/exports/release-notes'); await submit();
+  assert.equal(typed(), false, 'the added one holds nothing back that opens now');
   assert.deepEqual([h.loads(), D().dataset.state, q('#mk-add-title').textContent], [1, 'linked', 'Added release-notes']);
   assert.deepEqual([...q('.mk-add-meta').children].map((c) => c.textContent).filter(Boolean), ['/Users/dp/exports/release-notes']);
   assert.equal(q('.mk-add-meta > .mk-add-path').textContent, '/Users/dp/exports/release-notes', 'only the path wraps');
@@ -345,10 +348,41 @@ test('focus, the guard kind, late answers and leaving the page stay right (refin
       ask?.querySelector('.discard-keep').click(); t.dlg.close();
     } },
     { name: 'Add another: a field typed in and cleared again is no change, so Escape closes without asking (cycle 4)', run: async () => {
-      const h = harness({ answers: { 'POST /api/marketplaces': ACCEPTED() } });
-      await toResult(h);
-      q('.mk-add-secondary').click();
-      type('a'); type('');
+      for (const url of ['', 'acme/m']) {   // the first address typed here, or brought by the page
+        const h = harness({ answers: { 'POST /api/marketplaces': ACCEPTED() } });
+        const typed = typedSince(doc);
+        if (url) {
+          h.dlg.open({ url }); await settle();
+          h.dlg.onJob(job({ state: 'done', phase: 'saved', marketplace: ADDED })); await settle();
+        } else await toResult(h);
+        assert.equal(typed(), false, 'the added one holds nothing back that opens now');
+        q('.mk-add-secondary').click();
+        type('a'); type('');
+        esc(); await settle();
+        assert.deepEqual([h.dlg.isOpen(), doc.querySelector('dialog.discard-modal')], [false, null], url);
+      }
+    } },
+    { name: 'a refused address is still what the person typed: Escape asks, unless its marketplace is there already', run: async () => {
+      const refusals = [
+        ['refused at once', { 'POST /api/marketplaces': R(400, { error: 'not a repository' }) }, null, true],
+        ['git is missing', { 'POST /api/marketplaces': R(409, { error: 'git is not installed', code: 'GIT_MISSING' }) }, null, true],
+        ['failed on the way', { 'POST /api/marketplaces': ACCEPTED() }, job({ state: 'error', error: 'no access', code: 'UNREACHABLE' }), true],
+        ['there already', { 'POST /api/marketplaces': EXISTS }, null, false],
+      ];
+      for (const [name, answers, ended, asks] of refusals) {
+        const h = harness({ answers });
+        h.dlg.open(); type('acme/m'); await submit();
+        if (ended) { h.dlg.onJob(ended); await settle(); }
+        assert.equal(doc.getElementById('mk-add-url').value, 'acme/m', name);
+        esc(); await settle();
+        const ask = doc.querySelector('dialog.discard-modal');
+        assert.deepEqual([h.dlg.isOpen(), !!ask], [asks, asks], name);
+        ask?.querySelector('.discard-keep').click(); h.dlg.close();
+      }
+    } },
+    { name: 'an address the page itself brought is no change, refused or not', run: async () => {
+      const h = harness({ answers: { 'POST /api/marketplaces': R(400, { error: 'not a repository' }) } });
+      h.dlg.open({ url: 'acme/m' }); await settle();
       esc(); await settle();
       assert.deepEqual([h.dlg.isOpen(), doc.querySelector('dialog.discard-modal')], [false, null]);
     } },

@@ -5,11 +5,11 @@
 // reconcileSchema), and the plugin layer is machine-global like ~/.worca-cc/agents.
 // Lock shape: { [name]: { repo, subdir, pinnedSha, version, enabled,
 // installedAt, linked?: true, ...unknown keys preserved verbatim } }.
-// Sync IO mirrors settings.mjs: reads never throw; the write is atomic.
+// Sync IO mirrors settings.mjs: reads never throw; the write is atomic, and refuses a lock that cannot be read.
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeJsonAtomic } from './fs-atomic.mjs';
+import { readJsonFileSync } from './json-file.mjs';
+import { readJsonToChange, rewriteJson } from './json-store.mjs';
 import { worcaHome } from './projects.mjs';
 
 /** Anti-traversal guard: a plugin name is a bare kebab dir stem, never a path. */
@@ -38,12 +38,13 @@ export function pluginsLockFile() { return join(pluginsRoot(), 'plugins.lock.jso
 /** Read the lock; missing/corrupt/non-object -> {}. Entries are NOT normalized:
  *  unknown keys written by newer worca-cc versions survive read-modify-write cycles. */
 export function readPluginsLock() {
-  try {
-    const v = JSON.parse(readFileSync(pluginsLockFile(), 'utf8'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-  } catch {
-    return {};
-  }
+  return readJsonFileSync(pluginsLockFile(), {}, { accept: 'record' });
+}
+
+/** The lock for an operation that changes it, or that deletes what it does not name: one that cannot be read throws
+ *  (json-store.mjs) before anything is done, where readPluginsLock would say that no plugin is installed. */
+export function pluginsLockToChange() {
+  return readJsonToChange(pluginsLockFile());
 }
 
 /**
@@ -60,6 +61,6 @@ export function enabledPlugins({ blank = false } = {}) {
 
 /** Atomic write. Creates the plugins root on first use. */
 export function writePluginsLock(lock) {
-  writeJsonAtomic(pluginsLockFile(), lock ?? {});
+  rewriteJson(pluginsLockFile(), lock ?? {});
   return lock ?? {};
 }

@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { assembleDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_TOTAL_BYTES } from '../src/core/design/assemble.mjs';
+import { assembleDesign, lintDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_TOTAL_BYTES } from '../src/core/design/assemble.mjs';
 import { classifyRef, scanCssUrls } from '../src/core/design/html-scan.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 // The world, SHELL, BASE and PLAN shapes of test/design-assemble.test.mjs (Task 10).
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><main><!--worca:sections--></main><!--worca:foot--></body></html>';
@@ -202,4 +202,24 @@ test('standalone: a work folder typed in another Unicode form than on disk keeps
   const stored = join(dirname(work), 'E\u0301te\u0301');
   renameSync(work, stored);
   assert.match(assembleDesign({ workDir: stored.normalize('NFC'), plan: PLAN, mode: 'standalone' }).html, new RegExp(`src="data:image/png;base64,${B64}"`));
+});
+
+test('standalone: a picture that is an absolute link is embedded, however the link and the work folder are typed; one that leads out is not', { skip: process.platform === 'win32' && 'links' }, () => {
+  const { disk, typed } = respelledTmpDir('dasmi-typed-');
+  for (const { how, path } of [{ how: 'as on the disk', path: disk }, ...typed]) {
+    const work = world({ ...BASE, 'sections/hero/index.html': '<section data-section="hero"><img src="assets/link.png" alt="a"><img src="assets/out.png" alt="b"></section>', 'assets/logo.png': PNG });
+    const stored = join(disk, `work-${how.length}`);
+    renameSync(work, stored);
+    writeFileSync(join(disk, 'out.png'), PNG);
+    const as = (p) => join(path, p.slice(disk.length));
+    symlinkSync(as(join(stored, 'assets', 'logo.png')), join(stored, 'assets', 'link.png'));
+    symlinkSync(as(join(disk, 'out.png')), join(stored, 'assets', 'out.png'));
+    for (const workDir of new Set([stored, as(stored)])) {
+      const { html } = assembleDesign({ workDir, plan: PLAN, mode: 'standalone' });
+      assert.ok(html.includes(`<img src="data:image/png;base64,${B64}" alt="a">`), `${how}: the picture is in the page`);
+      assert.ok(html.includes('<img src="assets/out.png" alt="b">'), `${how}: what is outside work/ is not read`);
+      const absent = lintDesign({ workDir, plan: PLAN }).findings.filter((f) => f.rule === 'missing-file').map((f) => f.message).join('\n');
+      assert.deepEqual(['link.png', 'out.png'].map((name) => absent.includes(name)), [false, true], how);
+    }
+  }
 });

@@ -26,6 +26,7 @@ import {
 } from './cost-budget.mjs';
 import { REAL_RUN_SQL } from './real-run.mjs';
 import { savedUsd } from '../shared/human-estimate.mjs';
+import { LIVE, PARKED, sqlStatuses } from '../shared/run-status.mjs';
 import { effectiveHumanRateUsd } from './human-rate.mjs';
 import { aggregateReviewQuality, REVIEW_STATS_VERSION } from '../shared/review/quality.mjs';
 
@@ -104,8 +105,8 @@ const TOTALS_COLUMNS = `COUNT(*) AS runs,
       COALESCE(SUM(status = 'done'), 0)                                      AS finished,
       COALESCE(SUM(status = 'stopped'), 0)                                   AS stopped,
       COALESCE(SUM(status = 'error'), 0)                                     AS failed,
-      COALESCE(SUM(status IN ('paused','interrupted')), 0)                   AS paused,
-      COALESCE(SUM(status IN ('created','starting','running','pausing')), 0) AS running,
+      COALESCE(SUM(status IN (${sqlStatuses(PARKED)})), 0)                    AS paused,
+      COALESCE(SUM(status IN (${sqlStatuses(LIVE)})), 0)                      AS running,
       COALESCE(SUM(pr_url IS NOT NULL), 0)                                   AS prsOpened,
       COALESCE(SUM(pr_state = 'MERGED'), 0)                                  AS prsMerged,
       COALESCE(SUM(CASE WHEN p.total_cost_usd  > 0 THEN p.total_cost_usd  ELSE COALESCE(s.sc, 0) END), 0) AS spend,

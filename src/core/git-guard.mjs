@@ -390,6 +390,10 @@ export function guardedGitEnvSync(cwd, { env = process.env, hooks = false, timeo
     : { stdout, error: error ? listFailure(error, error?.stderr) : null });
 }
 
+/** The answer for a git that is not started, because its signal is aborted already: a child gets the signal only after its
+ *  start, and can have done its work by then. */
+export const abortedGit = () => ({ ok: false, code: -1, stdout: '', stderr: 'The operation was aborted' });
+
 export const _testing = {
   listings: () => listings,
   joined: () => joined,
@@ -423,7 +427,9 @@ export async function guardedWorktreeAdd(projectDir, dir, commitish, {
   const failed = (stderr) => ({ ok: false, code: -1, stdout: '', stderr });
   const run = async (cwd, args, { place = {}, ready = async () => {} } = {}) => {
     let guarded;
+    if (signal?.aborted) return abortedGit();   // before the guard too: it asks git for the config
     try { guarded = await guardedGitEnv(cwd, { env }); await ready(); } catch (err) { return failed(err.message); }
+    if (signal?.aborted) return abortedGit();
     return new Promise((done) => {
       execFile('git', [...configArgs, ...args], { cwd, env: { ...guarded, ...place }, timeout, signal, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
         (err, stdout, stderr) => done({

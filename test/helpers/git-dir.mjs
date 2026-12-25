@@ -1,5 +1,5 @@
 // test/helpers/git-dir.mjs
-import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { tmpDir } from './tmp.mjs';
@@ -140,4 +140,18 @@ export function templateWorld(key, build /* (root) => void, runs once */, tag = 
     }
   }
   return dir;
+}
+
+/** Writes `text` over the committed `file` of `dir`, of the same length, so that only the time of the index can tell git
+ *  about it: git goes by size and time in this repository, the file keeps its time, and the index was written in that second. */
+export function editInTheIndexSecond(dir, file, text) {
+  const at = Math.floor(Date.now() / 1000) - 3600;
+  const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); };
+  git('config', 'core.trustctime', 'false');
+  git('config', 'core.checkStat', 'minimal');
+  utimesSync(join(dir, file), at, at);
+  git('update-index', '--refresh');
+  utimesSync(join(dir, '.git', 'index'), at, at);
+  writeFileSync(join(dir, file), text);
+  utimesSync(join(dir, file), at, at);
 }

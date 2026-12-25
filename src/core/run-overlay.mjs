@@ -11,6 +11,7 @@ import { engineLabel, MODEL_ENGINE_NAMES } from '../shared/engine-switch.mjs';
 import { subagentModelIssue } from './model-env.mjs';
 import { roleReviewOf, ROLE_KEY_RE } from '../shared/graph/role-review-step.mjs';
 import { cleanPick } from '../shared/graph/role-slots.mjs';
+import { capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 
 /** The keys a run overlay's node entry may carry (resolveGraph reads exactly these from it). */
 export const OVERLAY_KEYS = Object.freeze(['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel', 'engine']);
@@ -178,7 +179,7 @@ export function parseRunOverlay(raw) {
 
 /** Why a workflow takes no per-run overlay, or null: Auto decides its agents at start; the workspace scan pins its own. */
 export function overlayWorkflowRefusal(workflow, { scan = false } = {}) {
-  if (!workflow || workflow.auto === true || workflow.id === 'wf_auto') return OVERLAY_ERRORS.auto;
+  if (!workflow || workflow.auto === true || capabilitiesOf(workflow.id).decidesTopology) return OVERLAY_ERRORS.auto;
   if (scan) return OVERLAY_ERRORS.scan;
   return null;
 }

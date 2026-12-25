@@ -7,6 +7,7 @@ import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
 
 const noTimers = { setTimer: () => null, clearTimer: () => {} };
 const VP = { width: 1, height: 1 };
+const chrome = (await loadFindTools()).findChrome({ env: process.env });
 
 test('padClip: padded, clamped to the viewport, null when nothing is left', () => {
   const vp = { width: 800, height: 600 };
@@ -87,7 +88,6 @@ test('a load failure, no Chrome, a full queue and a closed capture are CaptureEr
   await assert.rejects(slow.capture({ url: 'x', allow: () => true, viewport: VP }), { code: 'CLOSED' });
 });
 
-const chrome = (await loadFindTools()).findChrome({ env: process.env });
 test('real Chrome: a local page is captured, its text and console error read, a blocked request never leaves, a refused redirect hop refuses the capture', { skip: !chrome, timeout: 90_000 }, async () => {
   let blockedHit = false;
   const blocked = http.createServer((q, s) => { blockedHit = true; s.end('x'); });

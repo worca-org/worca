@@ -7,11 +7,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, utimes, realpath, rm } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-import { clearStaleGitLocks, staleGitLockNote, STALE_INDEX_LOCK_MS } from '../src/core/git-lock.mjs';
+import { clearStaleGitLocks, onIndexCopy, staleGitLockNote, STALE_INDEX_LOCK_MS } from '../src/core/git-lock.mjs';
 import { snapshotWorktreePatch, commitStagedWork } from '../src/core/worktree.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -158,6 +158,98 @@ test('HEAD and branch ref locks in a linked worktree: stale ones are removed and
       await plantLock(refLock, STALE);
       assert.deepEqual((await clearStaleGitLocks(wt)).map((l) => l.path), [headLock]);
       assert.equal(existsSync(refLock), true);
+    } },
+  ]);
+});
+
+test('onIndexCopy: the changes are saved while the index is held, and it stays as it was', async () => {
+  const { wt, lock } = await linkedWorktree();
+  const index = lock.slice(0, -'.lock'.length);
+  const seed = join(wt, 'seed.txt');
+  /** Saves as Discard does. `during` runs right before the save. */
+  const save = async (during = () => {}) => {
+    const out = join(await tmp(), 'a.patch');
+    const now = () => (existsSync(index) ? readFileSync(index) : null);
+    const before = now();
+    const res = await onIndexCopy(wt, `${out}.index`, async (gitEnv) => { await during(gitEnv); return snapshotWorktreePatch(wt, out, { gitEnv }); });
+    assert.deepEqual(now(), before, 'the index');
+    assert.equal(existsSync(`${out}.index`), false, 'the copy goes');
+    return { ...res, patch: res.file ? readFileSync(res.file, 'utf8') : null };
+  };
+  await writeFile(join(wt, 'staged.txt'), 'staged\n');
+  g(wt, ['add', 'staged.txt']);
+  await writeFile(join(wt, 'new.txt'), 'new\n');
+  await checkRows([
+    { name: 'no other git can stage or commit meanwhile, and the lock goes at the end', run: async () => {
+      const { patch } = await save(() => {
+        for (const args of [['add', 'new.txt'], ['commit', '-qm', 'staged']]) assert.match(g(wt, args).stderr, /index\.lock': File exists/);
+      });
+      assert.deepEqual(patch.match(/^\+(?:staged|new)$/gm), ['+new', '+staged']);
+      assert.equal(existsSync(lock), false);
+      assert.equal(g(wt, ['status', '--porcelain']).stdout, 'A  staged.txt\n?? new.txt\n');
+    } },
+    { name: 'also when the save throws', run: async () => {
+      await assert.rejects(save(() => { throw new Error('no'); }), { message: 'no' });
+      assert.equal(existsSync(lock), false);
+    } },
+    { name: 'also when the server stops in the middle of it, and once it is done a stop leaves the lock of another git alone', run: async () => {
+      const copy = join(await tmp(), 'copy');
+      /** What the lock and the copy are after a process that runs `then`, which has `onIndexCopy`, `lock` and its `args`. */
+      const leftBy = (then) => {
+        const child = `import { writeFileSync } from 'node:fs';
+          const { onIndexCopy } = await import(${JSON.stringify(new URL('../src/core/git-lock.mjs', import.meta.url).href)});
+          const [lock, ...args] = ${JSON.stringify([lock, wt, copy])};
+          ${then}`;
+        const { status, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', child], { encoding: 'utf8' });
+        assert.equal(status, 7, stderr);
+        return [lock, copy].map((p) => existsSync(p));
+      };
+      assert.deepEqual(leftBy('await onIndexCopy(...args, () => process.exit(7));'), [false, false]);
+      assert.deepEqual(leftBy("await onIndexCopy(...args, () => ({})); writeFileSync(lock, ''); process.exit(7);"), [true, false]);
+      await rm(lock);
+    } },
+    { name: 'another git holds the index: nothing is saved, and its lock stays', run: async () => {
+      await plantLock(lock, 0);
+      const res = await save(() => assert.fail('it must not come to this'));
+      assert.deepEqual([res.ok, res.message], [false, `another git is at work there, it holds ${lock}`]);
+      assert.equal(existsSync(lock), true);
+      await rm(lock);
+    } },
+    { name: 'a lock left by a killed git goes, and is reported', run: async () => {
+      await plantLock(lock, STALE);
+      const res = await save();
+      assert.deepEqual([res.ok, res.clearedLocks.map((l) => l.path)], [true, [lock]]);
+    } },
+    { name: 'a file that changed, at the same size, in the second the index was written is saved too', run: async () => {
+      const second = (p) => Math.floor(statSync(p).mtimeMs / 1000);
+      do {
+        writeFileSync(seed, 'seed\n');
+        assert.equal(g(wt, ['add', 'seed.txt']).status, 0);
+        writeFileSync(seed, 'SEED\n');
+      } while (second(seed) !== second(index));
+      while (second(index) === Math.floor(Date.now() / 1000)) await new Promise((r) => { setTimeout(r, 20); });
+      assert.match((await save()).patch, /^\+SEED$/m);
+    } },
+    { name: 'a split index still finds the file that it shares, though git throws old ones away at once', run: async () => {
+      for (const args of [['config', 'splitIndex.sharedIndexExpire', 'now'], ['update-index', '--split-index']]) assert.equal(g(wt, args).status, 0);
+      for (let i = 0; i < 30; i++) writeFileSync(join(wt, `many-${i}.txt`), `${i}\n`);
+      assert.match((await save()).patch, /many-29\.txt/);
+      assert.match(g(wt, ['status', '--porcelain']).stdout, /^A  staged\.txt$/m);
+    } },
+    ...(process.platform === 'win32' ? [] : [{ name: 'an index that is a link is read through it, and stays one', run: async () => {
+      renameSync(index, `${index}.real`);
+      symlinkSync(`${index}.real`, index);
+      assert.match((await save()).patch, /^\+SEED$/m);
+      assert.equal(lstatSync(index).isSymbolicLink(), true);
+    } }]),
+    { name: 'no index: the changes are saved, and there is none afterwards', run: async () => {
+      rmSync(index);
+      assert.match((await save()).patch, /^\+SEED$/m);
+    } },
+    { name: 'no checkout there: git says so', run: async () => {
+      const dir = await tmp();
+      const res = await onIndexCopy(dir, join(dir, 'copy'), (gitEnv) => snapshotWorktreePatch(dir, join(dir, 'a.patch'), { gitEnv }));
+      assert.match(res.message, /^fatal: not a git repository/);
     } },
   ]);
 });

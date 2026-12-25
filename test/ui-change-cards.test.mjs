@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { CARD_TYPES } from '../src/shared/chat-card-types.mjs';
+import { CARD_TYPES, PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { registerChatCard, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
-import { CHANGE_CARD_TYPES, CHANGE_CARD_BUILDERS } from '../ui/public/chat/change-cards.mjs';
+import { CHANGE_CARD_TYPES } from '../ui/public/chat/change-cards.mjs';
 import { registerChatActionCards } from '../ui/public/chat/action-cards.mjs';
 import { registerEnvironmentCard } from '../ui/public/chat/environment-card.mjs';
 import { registerRunQuestionCard } from '../ui/public/chat/run-question-card.mjs';
@@ -312,8 +312,8 @@ test('a card type named like an object member is no change card', async () => {
 const NOT_DRAWN = { 'canvas-edit': 'the Workflows chat, where the canvas is' };
 
 test('every card type the assistant can name has something that draws it, or is stated to have nothing', async () => {
-  assert.deepEqual(Object.keys(CHANGE_CARD_BUILDERS).sort(), [...CHANGE_CARD_TYPES].sort(), 'one builder per change card');
-  assert.deepEqual(CHANGE_CARD_TYPES.filter((type) => !CARD_TYPES.has(type)), []);
+  const own = ['environment', 'script-approval'];   // settings cards with a look of their own
+  assert.deepEqual([...CHANGE_CARD_TYPES, ...own].sort(), [...PROPOSAL_CARD_TYPES].sort(), 'every kind the chat can propose has its row on the page');
   registerChatActionCards();
   registerScopeSwitchCard();
   registerEnvironmentCard();

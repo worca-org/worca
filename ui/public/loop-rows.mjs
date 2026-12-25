@@ -1,5 +1,5 @@
 // ui/public/loop-rows.mjs — PURE row builders for a workflow's per-loop cycle budgets (no DOM, no fetch, no
-// module globals). New Pipeline's panel (app.js) and the requirements run-setup overlay both build their loop
+// module globals). The New run form (new-run/) and the requirements run-setup overlay both build their loop
 // rows here; the caller passes the scripts index and the ports function explicitly.
 import { FLOW_LABEL, KEYED_KINDS } from '../../src/shared/graph/constants.mjs';
 import { classifyLoops } from '../../src/shared/graph/loops.mjs';

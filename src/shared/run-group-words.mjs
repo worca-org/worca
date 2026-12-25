@@ -3,6 +3,7 @@
 // from groupHeadline. `row` is runs-list.mjs groupRow's output: { model (groupModel), members[] (each with `model`,
 // `title`, `position`, `plans?`, `run?`, `startedAt?`), groupKind, stop?, grow? }.
 import { NOTHING_CHANGED } from './run-model.mjs';
+import { stopAfter } from './text.mjs';
 import { pauseWord } from './pause-words.mjs';
 import { CREATE_PR_LABEL, VIEW_PR_LABEL, VIEW_PRS_LABEL, doneStatusWord } from './ship-words.mjs';
 import { reviewReasonText, reviewerStopSentence, REVIEWER_STOP_WORDS } from './reviewer-stop-words.mjs';
@@ -187,7 +188,7 @@ function waitingLine(mb, at) {
   return String(mb.model.line || '').replace(/^Waiting\s*·\s*/, '').replace(/^Waiting$/, '');
 }
 
-/** The headline and its sub-line. `at(iso)`: the page's clock for a start time; without it the shared 24-hour one. */
+/** The headline and its sub-line. `at(iso)`: the page's clock for a start time; without it the one the row was built with. */
 export function groupHeadline(row, { at = null } = {}) {
   const m = row.model;
   const runs = runsOf(row);
@@ -257,11 +258,13 @@ function retryHelp(k, facts) {
 
 /** @typedef {{ icon:string, title:string, help:string, verbs:string[], labels:Record<string,string> }} ActionRow */
 
-/** The group card's words. `ctx`: { now, clock(ms)→string, at(iso)→'HH:MM', facts? }. */
+/** The group card's words. `ctx`: { now, clock(ms)→string, facts?, and the page's clocks, each (iso)→string: `at` a waiting run's
+ *  start, `due` a limit's reset, `when` a stop, which is over (both as `at` unless given) }. */
 export function groupCard(row, ctx = {}) {
   const m = row.model;
   const clock = ctx.clock || groupClock;
   const at = ctx.at || ((iso) => iso);
+  const { due = at, when: over = at } = ctx;
   const facts = ctx.facts || {};
   const runs = runsOf(row);
   const total = runs.length;
@@ -269,7 +272,8 @@ export function groupCard(row, ctx = {}) {
   const k = cur && !cur.plans ? runs.indexOf(cur) + 1 : 0;
   const { headline, sub } = groupHeadline(row, { at: ctx.at });
   const line = runsLineOf(row);
-  const time = clock(groupTime(row, ctx.now ?? Date.now()));
+  const now = ctx.now ?? Date.now();
+  const time = clock(groupTime(row, now));
   const state = m.state;
   const kind = row.groupKind;
   const stop = row.stop && !isGrowStop(row.stop) ? row.stop : null;
@@ -329,14 +333,15 @@ export function groupCard(row, ctx = {}) {
     const waiting = stop.waiting ?? 0;
     const alsoN = Array.isArray(stop.alsoSkips) ? stop.alsoSkips.length : 0;
     card.tone = stopTone(stop);
-    const when = cur.run && cur.run.stoppedAt ? at(cur.run.stoppedAt) : '';
+    const when = cur.run && cur.run.stoppedAt ? over(cur.run.stoppedAt) : '';
+    const stopped = when ? `Stopped at ${when}` : 'Stopped';
     const where = stepOf(cur);
     const reviewReason = stop.reason === 'stopped' ? reviewReasonFor(row, cur) : '';
     card.help = stop.reason === 'no-changes' ? `Nothing was committed.${waiting === 0 ? ' No run is queued after it.' : ''}`
       : reviewReason ? `${reviewerStopSentence(reviewReason)}${waiting === 0 ? ' No run is queued after it.' : ''}`
       : stop.reason === 'stopped'
-      ? waiting === 0 ? `Stopped${when ? ` at ${when}` : ''}. No run is queued after it.`
-        : `Stopped${when ? ` at ${when}` : ''}${where ? `${when ? ',' : ''} in ${where}` : ''}.`
+      ? waiting === 0 ? `${stopped}${stopAfter(stopped)} No run is queued after it.`
+        : where ? `${stopped}${when ? ',' : ''} in ${where}.` : `${stopped}${stopAfter(stopped)}`
       : stop.reason === 'not-started' ? 'It could not start.' : failureSentence(cur);
     const retry = retryHelp(k, facts);
     if (waiting === 0) {
@@ -384,10 +389,14 @@ export function groupCard(row, ctx = {}) {
     }
     case 'paused': {
       const r = cur.run || {};
-      const resets = r.limitResetAt ? at(r.limitResetAt) : '';
-      card.help = r.pauseReason === 'usage_limit' && resets ? `The usage limit was reached. Run ${k} goes on by itself at ${resets}.`
+      // It goes on by itself only with a resume that is planned; the words are the run page's (limit-notice.mjs).
+      const planned = r.pauseReason === 'usage_limit' && new Date(cur.resumesAt).getTime() > now;
+      const gone = new Date(r.limitResetAt).getTime() <= now;
+      const time = planned ? due(cur.resumesAt) : r.limitResetAt ? (gone ? over : due)(r.limitResetAt) : '';
+      card.help = r.pauseReason === 'usage_limit' && time
+        ? `The usage limit was reached. ${planned ? `Run ${k} resumes automatically` : gone ? 'It reset' : 'It resets'} at ${time}${stopAfter(time)}`
         : `Run ${k} is paused: ${pauseWord(r.pauseReason, 'group') || 'it was paused'}.`;
-      act('paused', resets ? `Goes on at ${resets}` : 'Paused', '', ['resume'], { resume: 'Resume now' });
+      act('paused', planned ? `Resumes at ${time}` : 'Paused', '', ['resume'], { resume: 'Resume now' });
       break;
     }
     case 'waiting': {
@@ -400,9 +409,10 @@ export function groupCard(row, ctx = {}) {
   return card;
 }
 
-/** One member row of the Runs tab. */
+/** One member row of the Runs tab. `ctx`: groupCard's. */
 export function memberLine(row, mb, ctx = {}) {
   const at = ctx.at || ((iso) => iso);
+  const { when: over = at } = ctx;
   const clock = ctx.clock || groupClock;
   const now = ctx.now ?? Date.now();
   const m = mb.model || {};
@@ -413,7 +423,7 @@ export function memberLine(row, mb, ctx = {}) {
   if (mb.plans) return { ...base, mark: m.state === 'working' ? 'working' : 'done', status: 'Planning' };
   const r = mb.run || {};
   if (stop) {
-    if (stop.reason === 'stopped') return { ...base, mark: 'stopped', status: `${reviewReasonFor(row, mb) ? REVIEWER_STOP_WORDS : 'Stopped'}${r.stoppedAt ? ` at ${at(r.stoppedAt)}` : ''}` };
+    if (stop.reason === 'stopped') return { ...base, mark: 'stopped', status: `${reviewReasonFor(row, mb) ? REVIEWER_STOP_WORDS : 'Stopped'}${r.stoppedAt ? ` at ${over(r.stoppedAt)}` : ''}` };
     const step = stepOf(mb);
     const rounds = Number(m.progress && m.progress.passes) || 0;
     return { ...base, mark: stop.reason === 'failed' ? 'failed' : 'stopped',
@@ -428,7 +438,7 @@ export function memberLine(row, mb, ctx = {}) {
       const rounds = Number(m.progress && m.progress.passes) || 0;
       return { ...base, mark: 'failed', status: `Failed${step ? ` at ${step}` : ''}${rounds > 1 ? ` · ${rounds} rounds` : ''}` };
     }
-    case 'stopped': return { ...base, mark: 'stopped', status: `${reviewReasonFor(row, mb) ? REVIEWER_STOP_WORDS : 'Stopped'}${r.stoppedAt ? ` at ${at(r.stoppedAt)}` : ''}` };
+    case 'stopped': return { ...base, mark: 'stopped', status: `${reviewReasonFor(row, mb) ? REVIEWER_STOP_WORDS : 'Stopped'}${r.stoppedAt ? ` at ${over(r.stoppedAt)}` : ''}` };
     case 'waiting': {
       const held = !!(m.held || (r.ticket && r.ticket.held));
       const a = r.ticket && r.ticket.after;

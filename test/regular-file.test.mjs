@@ -3,12 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, constants as fsc, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants as fsc, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { appendRegularFile, appendRegularFileSync, copyRegularFile, openFolderIn, readRegularBytes, readRegularText, readRegularTextSync, regularFileUnder } from '../src/core/regular-file.mjs';
+import { appendRegularFile, appendRegularFileSync, copyRegularFile, openFolderIn, readAtMost, readRegularBytes, readRegularText, readRegularTextSync, regularFileUnder } from '../src/core/regular-file.mjs';
 import { gitPointerIn } from '../src/core/git-pointer.mjs';
 import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
+import { watchOpens } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
@@ -37,6 +39,28 @@ test('a file swapped for a pipe after the check is refused, not waited on', POSI
   }
 });
 
+test('a small file takes a small buffer however much may be read, and what it says it holds is no limit', async () => {
+  const p = join(tmpDir('worca-regular-'), 'f');
+  writeFileSync(p, 'abc');
+  const small = await readRegularBytes(p, { maxBytes: 8 << 20 });
+  assert.equal(String(small), 'abc');
+  assert.ok(small.buffer.byteLength < 1 << 20, `${small.buffer.byteLength} bytes for 3`);
+  await assert.rejects(readRegularBytes(p, { maxBytes: 2 }), { code: 'EFBIG' });
+  const fh = await open(p);
+  try {
+    for (const [limit, size, text] of [
+      [10, 3, 'abc'], [10, 2, 'abc'], [10, 1, 'abc'],   // it grew since it was asked
+      [10, 0, 'abc'],                                   // it says 0, as a file under /proc
+      [10, 9, 'abc'],                                   // it was cut
+      [2, 3, 'ab'], [2, 0, 'ab'], [3, 3, 'abc'], [10, undefined, 'abc'],
+    ]) assert.equal(String(await readAtMost(fh, limit, size)), text, `${limit}, ${size}`);
+  } finally { await fh.close(); }
+  const firstReadOnly = { read: async (buf, at, length, from) => ({ bytesRead: from ? 0 : buf.write('4194304\n', at, length) }) };
+  assert.equal(String(await readAtMost(firstReadOnly, 65537, 0)), '4194304\n', 'as a number under /proc/sys');
+  writeFileSync(p, '');
+  assert.equal((await readRegularBytes(p, { maxBytes: 10 })).length, 0);
+});
+
 test('regularFileUnder: the file itself, never one behind a link at any level below the base', POSIX, () => {
   const base = tmpDir('worca-regular-');
   mkdirSync(join(base, 'a'));
@@ -47,7 +71,7 @@ test('regularFileUnder: the file itself, never one behind a link at any level be
   for (const rel of ['linked/f', 'f', 'a', 'none', '../x']) assert.equal(regularFileUnder(base, rel), null, rel);
 });
 
-test('a file added to is the file itself, never one behind a link; a copy takes the mode only when asked', POSIX, async () => {
+test('a file added to is the file itself, never one behind a link; a copy takes the mode and the time only when asked', POSIX, async () => {
   const dir = tmpDir('worca-regular-');
   const at = (n) => join(dir, n);
   writeFileSync(at('theirs'), 'x');
@@ -63,10 +87,28 @@ test('a file added to is the file itself, never one behind a link; a copy takes 
   await copyRegularFile(at('theirs'), at('plain'));
   await copyRegularFile(at('theirs'), at('kept'), { keepMode: true });
   assert.deepEqual([statSync(at('plain')).mode & 0o100, statSync(at('kept')).mode & 0o777], [0, 0o700]);
+  utimesSync(at('theirs'), 1000.7, 1000.7);
+  await copyRegularFile(at('theirs'), at('timed'), { keepTime: true });
+  assert.equal(statSync(at('timed')).mtimeMs, 1000_000, 'the time, in whole seconds');
   writeFileSync(at('empty'), '');
   writeFileSync(at('over'), 'older text');
   await copyRegularFile(at('empty'), at('over'));
   assert.equal(readFileSync(at('over'), 'utf8'), '', 'an empty file is copied as one, over what was there');
+});
+
+test('a copy whose source cannot be sized once it is open fails, and leaves neither an open file nor a copy', async () => {
+  const dir = tmpDir('worca-regular-');
+  const src = join(dir, 'unsized');
+  writeFileSync(src, 'x');
+  const files = watchOpens((file) => file === src, (fh) => {
+    const stat = fh.stat.bind(fh);
+    let looks = 0;   // the first is the open's own check
+    fh.stat = async () => { if ((looks += 1) > 1) throw Object.assign(new Error('EIO: i/o error, fstat'), { code: 'EIO' }); return stat(); };
+  });
+  try {
+    await assert.rejects(copyRegularFile(src, join(dir, 'unsized-copy')), { code: 'EIO' });
+    assert.deepEqual([files.opened, files.leftOpen, existsSync(join(dir, 'unsized-copy'))], [1, 0, false]);
+  } finally { await files.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 // One read of each kind the server makes while nothing else can run: a pipe there would stop Worca for everybody.

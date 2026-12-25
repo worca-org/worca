@@ -125,7 +125,7 @@ app.put('/api/projects/:key/house-brief/pinned', async (req, res) => {
   try {
     const p = await ctx.tmProject(req, res); if (!p) return;
     try { writeHouseBriefPins(p.key, req.body?.pinned); }
-    catch (err) { if (err?.code === 'EPINS') return badRequest(res, err.message); throw err; }
+    catch (err) { if (err?.code === 'EPINS') return badRequest(res, err.message); if (err?.code === 'JSON_UNREADABLE') return sendError(res, err); throw err; }
     res.json(await houseBriefOf(p));
   } catch (err) { res.status(500).json({ error: scrubGitText(err?.message || '') || 'house brief could not be built' }); }
 });

@@ -60,7 +60,7 @@ const LEGACY_LABELS = {
 
 /**
  * Ordered unique domain list for UI section headers. Registry is already sorted
- * by .order (loadAgentRegistry sorts at line 260), so first-seen order is stable.
+ * by .order (loadAgentRegistry sorts it), so first-seen order is stable.
  * 'general' is pinned LAST (fail-safe bucket renders last); 'shared' is EXCLUDED —
  * it is injected into every section, never a header of its own. 'general' is always
  * present so the fail-safe bucket is reachable.

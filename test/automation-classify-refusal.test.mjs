@@ -50,7 +50,7 @@ before(async () => {
 });
 after(async () => {
   config?._resetRoleAuthForTests();
-  await stopAndSettle(server.runs, () => true).catch(() => {});
+  await stopAndSettle(server._testing.ctx.runs, () => true).catch(() => {});
   if (srv) await new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); });
   gitInfo?.reset();
   for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

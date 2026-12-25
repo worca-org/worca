@@ -4,9 +4,9 @@
 // recomputed on read. Members must be real git repos (createWorkspace validates).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import {
@@ -84,7 +84,7 @@ test('listWorkspaces marks a vanished member exists=false but keeps the workspac
 });
 
 // ---- Task 2.10: updateWorkspace (+ thin setters) and deleteWorkspace ----
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import {
   updateWorkspace, updateWorkspaceDescription, renameWorkspace, deleteWorkspace,
 } from '../src/core/workspaces.mjs';
@@ -320,6 +320,36 @@ test('createWorkspace metricsProject: stored and returned, null when omitted, a 
   ]);
 });
 
+test('a member typed in another spelling is the same member: it does not count twice, and it can be the metrics project', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-wsdb-typed-');
+  const b = await freshRepo();
+  renameSync(await freshRepo(), join(disk, 'Shop'));
+  for (const { how, path } of typed) for (const [one, other] of [[disk, path], [path, disk]]) {
+    await assert.rejects(createWorkspace({ name: 'Twice', projectPaths: [join(one, 'Shop'), join(other, 'Shop')] }), /at least 2 distinct/, how);
+    await freshHome();
+    const ws = await createWorkspace({ name: 'Homed', projectPaths: [join(one, 'Shop'), b], metricsProject: join(other, 'Shop') });
+    assert.equal(ws.metricsProject, join(one, 'Shop'), `${how}: the path the workspace has it by`);
+  }
+});
+
+test('a member typed in another spelling is not added a second time, and is the one that is removed', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-wsdb-typed-');
+  const [b, c] = [await freshRepo(), await freshRepo()];
+  renameSync(await freshRepo(), join(disk, 'Shop'));
+  const above = join(tmpDir('worca-cc-wsdb-above-'), 'above'); symlinkSync(dirname(disk), above);
+  for (const { how, path } of typed) for (const [one, other] of [[disk, path], [path, disk]]) {
+    await freshHome();
+    const ws = await createWorkspace({ name: 'Grown', projectPaths: [join(one, 'Shop'), b, c] });
+    await assert.rejects(addWorkspaceMembers(ws.id, [join(other, 'Shop')]), /already a member/, how);
+    // An older Worca let the folder in twice: the path that is named is the member that is meant.
+    getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, 3)').run(ws.id, join(other, 'Shop'));
+    const linked = (top) => join(above, basename(top), 'Shop');
+    for (const top of [one, other]) for (const p of [join(top, 'Shop'), linked(top)]) assert.equal((await updateWorkspace(ws.id, { metricsProject: p })).metricsProject, join(top, 'Shop'), how);
+    assert.deepEqual([...(await removeWorkspaceMember(ws.id, linked(other))).projectPaths].sort(), [join(one, 'Shop'), b, c].sort(), how);
+    assert.deepEqual([...(await removeWorkspaceMember(ws.id, join(other, 'Shop'))).projectPaths].sort(), [b, c].sort(), how);
+  }
+});
+
 test('updateWorkspace metricsProject: round-trips, omitted keeps it, null clears it, non-member/blank are BAD_REQUEST', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
@@ -358,7 +388,7 @@ test('updateWorkspace metricsProject: round-trips, omitted keeps it, null clears
 
 // ---- membership changes: addWorkspaceMembers / removeWorkspaceMember ----
 import { addWorkspaceMembers, removeWorkspaceMember } from '../src/core/workspaces.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 test('addWorkspaceMembers appends new members, keeps the frozen id, stamps updatedAt', async () => {
   const a = await freshRepo();
@@ -373,6 +403,20 @@ test('addWorkspaceMembers appends new members, keeps the frozen id, stamps updat
   const rows = getDb().prepare('SELECT project_key, ordinal FROM workspace_projects WHERE workspace_id = ? ORDER BY ordinal').all(ws.id);
   assert.deepEqual(rows.map((r) => r.project_key), [a, b, c], 'appended after the existing ordinals');
   assert.deepEqual([...(await readWorkspace(ws.id)).projectPaths].sort(), [a, b, c].sort(), 'persisted');
+});
+
+test('adding or removing a member asks the disk nothing while it holds the database: a slow disk would hold up every other write', async (t) => {
+  const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
+  const ws = await createWorkspace({ name: 'Locked', projectPaths: [a, b] });
+  const asked = []; const native = realpathSync.native;
+  t.mock.method(realpathSync, 'native', (p) => { asked.push({ p, locked: getDb().isTransaction }); return native(p); });
+  const underLock = () => { const all = asked.splice(0); assert.notEqual(all.length, 0); return all.filter((x) => x.locked).map((x) => x.p); };
+  await addWorkspaceMembers(ws.id, [c]);
+  assert.deepEqual(underLock(), [], 'adding');
+  await rm(c, { recursive: true, force: true });   // not there: every disk takes the other letter case for it
+  await removeWorkspaceMember(ws.id, join(dirname(c), basename(c).toUpperCase()));
+  assert.deepEqual(underLock(), [], 'removing');
+  assert.deepEqual([...(await readWorkspace(ws.id)).projectPaths].sort(), [a, b].sort());
 });
 
 test('addWorkspaceMembers refuses an existing member, a non-dir, a non-git dir and an unknown id', async () => {

@@ -48,7 +48,7 @@ export async function cmdConfig(argv, { out, fail }) {
     const b = budgetStatus();
     if (b.totalLimitUsd != null) {
       const periodWord = b.resetPeriod === 'weekly' ? 'week' : 'month';
-      out(`window\t${fmtUsd(b.windowSpendUsd, { round: 'fixed' })} of $${b.totalLimitUsd.toFixed(2)} spent this ${periodWord}; `
+      out(`window\t${fmtUsd(b.windowSpendUsd, { round: 'fixed' })} of ${fmtUsd(b.totalLimitUsd, { round: 'fixed' })} spent this ${periodWord}; `
         + `resets ${fmtLocal(b.windowEndMs)} (in ${fmtIn(b.msUntilReset)})`);
     }
     return 0;

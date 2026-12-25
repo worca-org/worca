@@ -5,12 +5,27 @@
 // tokens. A caller that must keep some from git passes the environment it wants as `fullEnv`.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { gitAvailable, gitMissingResult } from './git-available.mjs';
-import { guardedGitEnv } from './git-guard.mjs';
+import { existsSync } from 'node:fs';
+import { ENGLISH_GIT, gitAvailable, gitMissingResult, wholeAnswer } from './git-available.mjs';
+import { abortedGit, guardedGitEnv } from './git-guard.mjs';
 
 /** The keys that point git at another repository than the one in `cwd`. A caller whose folder alone must decide takes
  *  them out of its `fullEnv`. Never dropped here: a temporary GIT_INDEX_FILE is how some calls work. */
 export const GIT_ENV_DROP = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX']);
+
+/** Whether a failed runGit result says nothing about `dir`: git was ended (too slow, held by a pipe) or never started, so
+ *  it is not git's "no". A machine without git and a folder that is gone are answers: they stay the same when asked again. */
+export const gaveNoAnswer = (r, dir = null) => !r.ok && r.code < 0 && gitAvailable() && (!dir || existsSync(dir));
+
+/** An error that says git did not tell: whoever asked may ask again, and must not act on a guess. */
+export const unsaid = (message) => Object.assign(new Error(message), { code: 'NO_ANSWER' });
+export const noAnswerError = (r, dir) => unsaid(`git gave no answer in ${dir}: ${r.stderr.trim() || 'it was ended'}`);
+
+/** The result, or a throw when it is no answer, for a caller that would act on a "no" (delete, move, refuse for good). */
+export function mustAnswer(r, dir) {
+  if (gaveNoAnswer(r, dir)) throw noAnswerError(r, dir);
+  return r;
+}
 
 const WIN = process.platform === 'win32';
 const TERM_GRACE_MS = 1_000;
@@ -32,11 +47,14 @@ function trackGroup(pid) {
 /**
  * Run `git args` in `cwd`. Never throws: { ok, stdout, stderr, code }, code -1 when git did not end by itself, plus
  * `timedOut: true` past `timeout` and `truncated: true` past `maxBytes` (then ok, with what fits: the caller decides
- * whether a cut answer is one). Without git on this machine: gitMissingResult(), and nothing is started.
+ * whether a cut answer is one). `ok: false` with code 0: git left out a folder that it could not open (wholeAnswer).
+ * Without git on this machine: gitMissingResult(), and nothing is started. Nor is it once `signal` is aborted
+ * (abortedGit). `startSignal` instead of it only keeps git from starting: a call that runs by then ends by itself, for a
+ * write that must not stop half-way.
  *
  * `env` is merged over process.env. `fullEnv` replaces it, so a key taken out stays out (`env` is then not read).
- * `timeout: 0` is no limit. `hooks: true` keeps the repository's hooks; `guard: false` skips the guard, for read-only
- * plumbing whose caller cannot treat a refused repository config as an answer.
+ * `timeout: 0` is no limit. `hooks: true` keeps the repository's hooks; `guard: false` skips the guard, for plumbing
+ * that runs no program a repository can name (test/git-raw-spawn-lint.test.mjs lists each such call, with why).
  *
  * `kill` says how a call past a limit ends:
  *  - 'now': SIGKILL, answer at once.
@@ -51,14 +69,17 @@ function trackGroup(pid) {
  * console, and the time limit ends the tree with `taskkill /T /F`, as script-runner.mjs `killTree` does.
  */
 export async function runGit(cwd, args, {
-  timeout = 30_000, env, fullEnv, hooks = false, maxBytes = 0, group = false, kill = 'now', signal, guard = true,
+  timeout = 30_000, env, fullEnv, hooks = false, maxBytes = 0, group = false, kill = 'now', signal, startSignal = signal, guard = true,
 } = {}) {
   if (!gitAvailable()) return gitMissingResult();
+  if (startSignal?.aborted) return abortedGit();   // before the guard too: it asks git for the config
   let childEnv = fullEnv ? { ...fullEnv } : { ...process.env, ...env };
   if (guard) {
     try { childEnv = await guardedGitEnv(cwd, { env: childEnv, hooks, timeout: guardBudget(timeout) }); }
     catch (err) { return { ok: false, stdout: '', stderr: err.message, code: -1 }; }
   }
+  if (!hooks) childEnv = { ...childEnv, ...ENGLISH_GIT };   // a person's hook speaks their language
+  if (startSignal?.aborted) return abortedGit();
   return new Promise((done) => {
     const ownGroup = group && !WIN;
     let child;
@@ -105,6 +126,6 @@ export async function runGit(cwd, args, {
     child.stderr?.on('data', (b) => { err.push(b); });
     // A group past its limit stays in liveGroups until it really closes, so an exit in that second is covered.
     child.on('error', (e) => { liveGroups.delete(child.pid); finish(stopped || { ok: false, stdout: text(out), stderr: text(err) || e.message, code: -1 }); });
-    child.on('close', (code) => { liveGroups.delete(child.pid); finish(stopped || { ok: code === 0, stdout: text(out), stderr: text(err), code: code ?? -1 }); });
+    child.on('close', (code) => { liveGroups.delete(child.pid); finish(stopped || wholeAnswer({ ok: code === 0, stdout: text(out), stderr: text(err), code: code ?? -1 })); });
   });
 }

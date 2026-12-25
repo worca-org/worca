@@ -74,23 +74,17 @@ export function createBulkAdd({ host: el, deps }) {
     el.projBulkList.textContent = '';
     if (!projBulk) return;
     for (const row of projBulk.rows) {
-      const added = row.status === 'added';
       const li = document.createElement('li');
-      li.className = 'pb-row' + (added ? ' added' : '') + (row.status === 'skipped' ? ' skipped' : '');
       li.dataset.path = row.path;
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.className = 'pb-include';
-      cb.checked = row.include && !added;
-      cb.disabled = added;
       cb.setAttribute('aria-label', `Add ${basenameOf(row.path)}`);
       cb.addEventListener('change', () => { row.include = cb.checked; syncProjBulkSave(); });
       const name = document.createElement('input');
       name.type = 'text';
       name.className = 'input pb-name';
       name.spellcheck = false;
-      name.value = row.name;
-      name.disabled = added;
       name.setAttribute('aria-label', `Project name for ${row.path}`);
       name.addEventListener('input', () => { row.name = name.value; });
       name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void saveProjectBulk(); } });
@@ -98,13 +92,25 @@ export function createBulkAdd({ host: el, deps }) {
       path.className = 'pb-path';
       path.textContent = row.path;
       path.title = row.path;
-      const status = document.createElement('small');
-      status.className = 'pb-status' + (row.status === 'skipped' ? ' err' : added ? ' ok' : '');
-      status.textContent = added ? 'Added' : row.reason;
-      li.append(cb, name, path, status);
+      li.append(cb, name, path, document.createElement('small'));
+      paintProjectBulkRow(li, row);
       el.projBulkList.appendChild(li);
     }
     syncProjBulkSave();
+  }
+
+  /** What became of a row, into the row as it stands: its fields stay the same ones. */
+  function paintProjectBulkRow(li, row) {
+    const added = row.status === 'added';
+    const [cb, name, , status] = li.children;
+    li.className = 'pb-row' + (added ? ' added' : '') + (row.status === 'skipped' ? ' skipped' : '');
+    li.toggleAttribute('data-dirty-ignore', added);        // nothing of it is left to lose
+    cb.checked = row.include && !added;
+    cb.disabled = added;
+    name.value = row.name;
+    name.disabled = added;
+    status.className = 'pb-status' + (row.status === 'skipped' ? ' err' : added ? ' ok' : '');
+    status.textContent = added ? 'Added' : row.reason;
   }
 
   async function saveProjectBulk() {
@@ -137,7 +143,7 @@ export function createBulkAdd({ host: el, deps }) {
       if (projBulk !== bulk) return;                      // closed while the request was in flight
       const skipped = bulk.rows.filter((r) => r.status === 'skipped');
       if (!skipped.length) { closeProjectBulkModal(); return; }
-      renderProjectBulkRows();
+      projBulkGuard.fill(() => [...el.projBulkList.children].forEach((li, i) => paintProjectBulkRow(li, bulk.rows[i])));   // the answer's own ticks
       projBulkAlert('Not every project was added',
         `${addedNow ? `Added ${addedNow}. ` : ''}${skipped.length} could not be added. See the reason on each row. Rename and press Add again, or close.`);
     } catch (e) {

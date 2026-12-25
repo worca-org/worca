@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
-  projectTmState, renderProjectTmCell, renderEnableDialogBody, renderMetricsHomePicker, renderWsMetricsRow, renderRouteResults } from '../ui/public/team-metrics-surfaces.mjs';
+  projectTmState, projectTmSummary, renderProjectTmCell, renderEnableDialogBody, renderMetricsHomePicker, renderWsMetricsRow, renderRouteResults } from '../ui/public/team-metrics-surfaces.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
@@ -67,6 +67,9 @@ test('cell copy, actions and the Include my runs switch', () => {
   assert.match(rej.textContent, /Push rejected · branch protection/);
   assert.match(rej.querySelector('.tm-hint').textContent, /remote: protected branch hook declined/);
   assert.equal(rej.querySelector('button.tm-push').textContent, 'Retry');
+  const moved = { ...base, pending: 1, lastError: 'To github.com:acme/shop.git\n ! [rejected] HEAD -> worca-metrics (fetch first)\nhint: Updates were rejected', lastErrorCode: 'PUSH_REJECTED' };
+  assert.equal(projectTmSummary(moved).detail, '! [rejected] HEAD -> worca-metrics (fetch first)');
+  assert.equal(renderProjectTmCell(moved, { doc }).querySelector('.tm-hint').textContent, '! [rejected] HEAD -> worca-metrics (fetch first)');
 
   const del = renderProjectTmCell({ ...base, delegateTo: 'acme/gateway', delegateState: 'ok', runs: 12 }, { doc });
   assert.match(del.textContent, /On · recorded in acme\/gateway · 12 runs/);

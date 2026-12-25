@@ -103,7 +103,9 @@ export async function projectSyncBlock({ dir, projectKey = null, base = null, mo
   const nc = head && head.noCommits ? { noCommits: true } : {};   // an unborn repo (Use git, no commit yet)
   const info = await remoteInfo(dir, settings.remote);
   const pub = { beforeRun: settings.beforeRun, onDiverged: settings.onDiverged };
-  if (!info.ok) return { base: explicit ? base : b, remote: null, state: 'unknown', settings: pub, ...nc };
+  // Any other failure is git's silence: the project may well have the remote.
+  const noRemote = info.kind === 'no-remote' || info.kind === 'bad-remote';
+  if (!info.ok) return { base: explicit ? base : b, remote: noRemote ? null : settings.remote, state: 'unknown', settings: pub, ...nc };
   if (explicit && !b) return { base, remote: info.name, remoteLabel: info.label, state: 'unknown', settings: pub, ...nc };
   if (!b) return { base: null, remote: info.name, remoteLabel: info.label, state: 'unknown', settings: pub, ...nc };
   if (mode === 'ff') await forgetDeletedCheckouts({ projectDir: dir, branch: b });

@@ -157,3 +157,8 @@ test('the relay end to end: an allowed host is reached through the proxy, others
   await open.stop();
   await exited;
 });
+
+test('a relay that dies before it is ready says why, not the version Node ends a crash with', async () => {
+  const relay = new EgressRelay({ network: { allowOut: [], denyOut: [] }, env: {}, exec: async () => spawn(process.execPath, [`${RELAY}.gone`], { stdio: 'pipe' }) });
+  await assert.rejects(relay.start(), /^Error: the sandbox network relay exited \(1\) before it was ready: Error: Cannot find module '.*\.gone'$/);
+});

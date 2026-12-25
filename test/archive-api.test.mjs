@@ -12,10 +12,12 @@ import { appServer } from './helpers/app-server.mjs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, runs, STOPS_IN_FLIGHT } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs, STOPS_IN_FLIGHT } = _testing.ctx;
 
 let srv, base, home, prevHome, seededProjectDir;
 

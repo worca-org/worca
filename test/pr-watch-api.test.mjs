@@ -3,8 +3,10 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
+import { existsSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { app, runs, _testing as server } from '../ui/server.mjs';
+import { basename } from 'node:path';
+import { app, _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as serverPr from '../src/core/pr/bitbucket-server.mjs';
@@ -18,6 +20,8 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { editRunLabels } from '../src/core/run-labels-store.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = server.ctx;
 
 const GH = 'https://github.com/me/repo/pull/7';
 const WK = 'wks-team-w-00000001';
@@ -279,6 +283,7 @@ test('a paused run on the exact project and branch makes the branch busy; anothe
   assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), false);
   const paused = await seedRun('Paused', { status: 'paused' });
   assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), true);
+  if (existsSync(repo.toUpperCase())) assert.equal(server.liveRunOnBranch({ projectDir: repo.toUpperCase(), branch: 'worca-cc/watch-me' }), true, 'the same folder typed in another letter case');
   assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/other' }), false);
   assert.equal(server.liveRunOnBranch({ projectDir: apiDir, branch: 'worca-cc/watch-me' }), false);
   getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(paused.id);
@@ -288,6 +293,15 @@ test('a paused run on the exact project and branch makes the branch busy; anothe
   try {
     assert.equal(server.liveRunOnBranch({ projectDir: webDir, branch: 'worca-cc/feat-web' }), true);
     assert.equal(server.liveRunOnBranch({ projectDir: webDir, branch: 'worca-cc/feat-api' }), false);
+  } finally { getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(wsId); }
+});
+
+test('the folder of a paused run on another branch is not looked at: it can be on a disk that does not answer', async (t) => {
+  getDb().prepare("UPDATE pipelines SET status='paused' WHERE id=?").run(wsId);
+  const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+  try {
+    assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), false);
+    assert.deepEqual(asked.mock.calls.map((c) => String(c.arguments[0])).filter((p) => [apiDir, webDir].some((d) => p.includes(basename(d)))), []);
   } finally { getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(wsId); }
 });
 

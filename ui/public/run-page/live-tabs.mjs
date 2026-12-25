@@ -9,7 +9,9 @@ import { tagLevel } from '../ui-level.mjs';
 import { renderChecklistGroups } from '../runs/review-checklists.mjs';
 import { taskSubWord } from './task-tab.mjs';
 import { projectName } from '../page-util.mjs';
-import { RD_TERMINAL, startedLabel } from '../runs/step-model.mjs';
+import { RD_TERMINAL } from '../runs/step-model.mjs';
+import { clockTime } from '../../../src/shared/format.mjs';
+import { stopAfter } from '../../../src/shared/text.mjs';
 
 // ── Saved run data (results, clarify record) ────────────────────────────────
 // One fetch of the saved pipeline per run status: the glance's result sheet, the Q&A
@@ -168,9 +170,8 @@ export function createLiveTabs({ deps }) {
       // finishedAtMs is stamped by finishRun. Absent on a run this tab
       // never saw finish (hello-seeded lingerer) -> the sentence is simply omitted
       // rather than guessed from startedAt.
-      const at = r.finishedAtMs
-        ? ` Finished at ${startedLabel(new Date(r.finishedAtMs).toISOString())}.`
-        : '';
+      const end = clockTime(r.finishedAtMs);
+      const at = end ? ` Finished at ${end}${stopAfter(end)}` : '';
       if (r.status === 'stopped' && r.reviewStop && r.reviewStop.reason) return `${reviewerStopSentence(String(r.reviewStop.reason))}${at}`;
       const by = r.status === 'stopped' && r.lastAction && r.lastAction.kind === 'stop' ? personLabel(r.lastAction.by) : '';
       return `${runStatusMeta(r).word}${by ? ` by ${by}` : ''}.${at}`;

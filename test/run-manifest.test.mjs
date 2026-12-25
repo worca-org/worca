@@ -7,6 +7,7 @@ import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readF
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import {
   CLAUDE_MD_FENCE_END, _resetManifestWarnsForTests, appendRunManifestWarnings, claudeMdFenceBegin, copyRunManifestTo, readRunManifest,
@@ -331,6 +332,15 @@ test('a manifest without a list of warnings gets one with the first warning; no 
     assert.equal(await appendRunManifestWarnings(none, ['x']), false);
     assert.equal(await updateRunManifest(none, { a: 1 }), false);
   }
+});
+
+test('an update of a run.json that cannot be read for now writes nothing: what it says stays', async () => {
+  const root = tmpDir('worca-run-manifest-');
+  await writeRunManifest(root, { workMode: 'none', warnings: ['one'] });
+  const unread = (fn) => withUnopenable((name) => name === 'run.json', fn, { call: 'open' });
+  assert.equal(await unread(() => updateRunManifest(root, { retain: null })), false);
+  assert.equal(await unread(() => appendRunManifestWarnings(root, ['two'])), false);
+  assert.deepEqual(await readRunManifest(root), { workMode: 'none', warnings: ['one'] });
 });
 
 test('an update that cannot be written answers false and holds the next one up for nothing', async () => {

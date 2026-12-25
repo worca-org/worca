@@ -43,6 +43,7 @@ export async function cmdMarketplace(argv, { out, c, fail }) {
       case 'list': {
         const entries = mkt.listMarketplaces();
         if (!entries.length) {
+          mkt.readMarketplaces({ toChange: true });   // a damaged list lists nothing: say that
           out('No marketplaces registered. Add one with `worca marketplace add <repo-url>`.');
           return 0;
         }

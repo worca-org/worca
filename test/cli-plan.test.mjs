@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { respelledTmpDir } from './helpers/tmp.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { getTicket, listSchedules, listTickets, scheduleStageDir } from '../src/core/scheduler.mjs';
@@ -73,6 +74,12 @@ test('planFromFlags: --plan relative to the shell, kept inside the project; --pl
   const link = join(scratchDir('worca-cc-cliplan-link-'), 'proj');
   symlinkSync(proj, link);
   assert.deepEqual(planFromFlags({ plan: join(proj, 'plans', 'a.md') }, { projectDir: link, cwd: proj }), { plan: { file: 'plans/a.md' } });
+  // One of the two typed in another spelling than on the disk; a folder beside the project stays outside.
+  const { disk, typed } = respelledTmpDir('worca-cc-cliplan-typed-');
+  for (const { how, path } of typed) for (const [from, dir] of [[disk, path], [path, disk]]) {
+    assert.deepEqual(planFromFlags({ plan: join(from, 'plans', 'a.md') }, { projectDir: dir, cwd: from }), { plan: { file: 'plans/a.md' } }, how);
+    assert.deepEqual(planFromFlags({ plan: join(`${from} 2`, 'a.md') }, { projectDir: dir, cwd: from }), { error: E.filePath }, how);
+  }
   // --plan-run: the run id, then the path in that run (a colon in the path stays in the path).
   assert.deepEqual(planFromFlags({ planRun: 'ab12cd34:plans/a:b.md' }, { projectDir: proj, cwd: proj }),
     { plan: { artifact: { run: 'ab12cd34', path: 'plans/a:b.md' } } });

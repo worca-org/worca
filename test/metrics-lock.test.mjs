@@ -6,6 +6,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { watchOpens } from './helpers/fs-gate.mjs';
 
 const CHILD = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/team-metrics/lock-child.mjs');
 const dir = tmpDir('worca-lock-');
@@ -42,6 +43,18 @@ test('lock file serializes critical sections across two processes', async () => 
     const [x, tagX] = lines[i + 1].split(' ');
     assert.equal(e, 'enter'); assert.equal(x, 'exit'); assert.equal(tagE, tagX, `interleaved: ${lines.join(' | ')}`);
   }
+});
+
+test('a full disk while the lock is written: the error comes out, no open file and no empty lock stay, and the next caller gets it', async () => {
+  const lock = join(dir, 'full.lock');
+  const files = watchOpens((file) => file === lock, (fh) => {
+    fh.writeFile = async () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
+  });
+  try {
+    await assert.rejects(acquireLock(lock, { timeoutMs: 0 }), { code: 'ENOSPC' });
+    assert.deepEqual([files.opened, files.leftOpen, existsSync(lock)], [1, 0, false]);
+  } finally { await files.stop(); }
+  await (await acquireLock(lock, { timeoutMs: 0 }))();
 });
 
 test('a lock left by a dead pid is taken over', async () => {

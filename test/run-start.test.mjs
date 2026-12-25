@@ -54,10 +54,10 @@ before(async () => {
   earlier = (await seedPipeline(repo, { title: 'spent', status: 'done' })).id;
   recordCostDelta({ pipelineId: earlier, amountUsd: 5, tsMs: Date.now() });
 });
-beforeEach(() => mod.runs.clear());   // the runs of the row before are held for good
+beforeEach(() => mod._testing.ctx.runs.clear());   // the runs of the row before are held for good
 after(async () => {
   Object.assign(RunHarness.prototype, { run: real.run, resume: real.resume, engineStartRefusal: real.gate });
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   await new Promise((r) => srv.close(r));
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
@@ -78,7 +78,7 @@ async function startInside(body, fields = {}, headers = {}) {
 /** The started run's entry and options; fails with the refusal when there is none. */
 function started(r) {
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const entry = mod.runs.get(r.body.runId);
+  const entry = mod._testing.ctx.runs.get(r.body.runId);
   assert.ok(entry, 'the run is registered');
   return { entry, opts: entry.orch.opts };
 }
@@ -112,10 +112,10 @@ async function withTeamCap(fields, fn) {
 }
 
 test('a draining server refuses a start before it looks at it', async () => {
-  mod.DRAIN.on = true;
+  mod._testing.ctx.DRAIN.on = true;
   try {
     assert.deepEqual(await start({ noProject: 'yes' }), { status: 503, body: { error: 'draining', message: 'worca is stopping: start this again once it is back' } });
-  } finally { mod.DRAIN.on = false; }
+  } finally { mod._testing.ctx.DRAIN.on = false; }
 });
 
 test('the checks every target shares are asked in one order', async () => {
@@ -264,13 +264,13 @@ test('a Folder project: neither a start nor a resume looks for its team policy w
 
 test('one live defragment per scope, whichever target asks for it', async () => {
   const live = { id: 'held-defrag', orch: { memoryScope: 'global', pause: () => ({}) }, projectDir: repo, kind: 'run', status: 'running', events: [], pendingQuestion: null };
-  mod.runs.set(live.id, live);
+  mod._testing.ctx.runs.set(live.id, live);
   try {
     for (const target of [{ projectDir: repo }, { noProject: true }]) {
       const r = await start({ ...target, prompt: 'tidy', workflowId: 'wf_memory_defrag', memoryScope: 'global' });
       assert.deepEqual(r, { status: 409, body: { error: 'a defragment run for this memory scope is already live', runId: 'held-defrag' } }, JSON.stringify(target));
     }
-  } finally { mod.runs.delete(live.id); }
+  } finally { mod._testing.ctx.runs.delete(live.id); }
 });
 
 const PLAN = '# Billing page\n\nAdd a billing page to settings. It lists invoices.\n';
@@ -439,8 +439,8 @@ test('the tag rule holds for a person, whatever their name, and not for what the
 test('a run that ends or fails: its entry, the frames tabs get, and the run that never came to be', async (t) => {
   const frames = [];
   const sock = { readyState: 1, OPEN: 1, bufferedAmount: 0, send: (m) => frames.push(JSON.parse(m)) };
-  mod.sockets.add(sock);
-  t.after(() => { mod.sockets.delete(sock); run = () => new Promise(() => {}); });
+  mod._testing.ctx.sockets.add(sock);
+  t.after(() => { mod._testing.ctx.sockets.delete(sock); run = () => new Promise(() => {}); });
   const about = (runId) => frames.filter((x) => x.runId === runId && x.type === 'error').map((x) => x.message);
   const settled = (runId) => frames.some((x) => x.type === 'pipelines-changed' && x.settledRunId === runId);
   run = async () => { throw new Error('no disk'); };
@@ -457,10 +457,10 @@ test('a run that ends or fails: its entry, the frames tabs get, and the run that
   await ended.launch;
   assert.deepEqual([ended.status, ended.settled, about(ended.id), settled(ended.id)], ['starting', true, [], true]);
   // The test runner may refuse the run it is handed: nothing of it stays.
-  const count = mod.runs.size;
+  const count = mod._testing.ctx.runs.size;
   const refused = await startInside({ noProject: true, prompt: 'x' }, { _workflowTest: { use: 'draft', onOrch: () => { throw new Error('the test is over'); } } });
   assert.deepEqual([refused.status, refused.body], [500, { error: 'the test is over' }]);
-  assert.equal(mod.runs.size, count);
+  assert.equal(mod._testing.ctx.runs.size, count);
 });
 
 test('a chat card taken while its start is checked: the start is withdrawn', async () => {
@@ -473,14 +473,14 @@ test('a chat card taken while its start is checked: the start is withdrawn', asy
   };
   const link = card('proposed');
   const body = { projectDir: repo, prompt: 'x', sourceBranch: undefined, ...link };
-  const set = mod.runs.set;
+  const set = mod._testing.ctx.runs.set;
   let seen = null;
-  mod.runs.set = function (id, entry) { seen = id; store.updateCardBlock(link.askThreadId, link.askCardId, { state: 'dismissed' }); return set.call(this, id, entry); };
+  mod._testing.ctx.runs.set = function (id, entry) { seen = id; store.updateCardBlock(link.askThreadId, link.askCardId, { state: 'dismissed' }); return set.call(this, id, entry); };
   let r;
-  try { r = await start(body); } finally { delete mod.runs.set; }
+  try { r = await start(body); } finally { delete mod._testing.ctx.runs.set; }
   assert.deepEqual([r.status, r.body], [409, { error: 'card is no longer proposed (dismissed)' }]);
   assert.ok(seen, 'the run was registered');
-  assert.equal(mod.runs.has(seen), false, 'and taken back');
+  assert.equal(mod._testing.ctx.runs.has(seen), false, 'and taken back');
 
   const ok = card('proposed');
   const { entry } = started(await start({ ...body, ...ok }));
@@ -518,7 +518,7 @@ test('startRun needs no server and no request: a body, an origin and a small con
   assert.deepEqual([entry.orch.opts.startedBy, entry.orch.opts.startedBySource, entry.orch.opts.prWatchRunId], [ANA, 'header', 'w1']);
   assert.deepEqual(own.told.map(([name]) => name), ['wired', 'announced'], 'registered, wired and announced once');
   assert.deepEqual(body.tags, ['client:acme'], 'the body itself is put right: a schedule stores it');
-  assert.equal(mod.runs.has('given-id'), false, 'the server knows nothing of it');
+  assert.equal(mod._testing.ctx.runs.has('given-id'), false, 'the server knows nothing of it');
   const shared = { projectDir: repo, prompt: 'x' };
   assert.equal((await own.startRun(shared, { caller: callerOf(ANA), startedBy: 'watch', startedBySource: 'operator', runId: 'b' })).status, 200);
   assert.deepEqual([own.ctx.runs.get('b').orch.opts.startedBy, own.ctx.runs.get('b').orch.opts.startedBySource], ['watch', 'operator']);

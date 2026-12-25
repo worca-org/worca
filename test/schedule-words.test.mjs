@@ -7,7 +7,7 @@ import {
   inWords, durationWords, dayKey, dayTitle, timeOf, dayWord, chipWords, groupOf, onceSentence, closedRule, graceWords,
   ruleLines, lastRunLine, outcomeWords, afterWord, memberWhen, memberChip, cancelWaitingLabel,
   lineSpot, afterName, runningWords, headWords, timeHeadWords, stopTitle, behindWords, headline, SCHEDULE_EXAMPLES, KIND, plainFeedMessage,
-  MEMORY_DEFRAG_WORKFLOW_ID, defragRunText, defragRowWords, defragScopeDetail, defragSchedulePick,
+  defragRunText, defragRowWords, defragScopeDetail, defragSchedulePick,
 } from '../ui/public/scheduled-runs/schedule-words.mjs';
 
 const tz = 'Europe/Sofia';
@@ -286,7 +286,6 @@ test('KIND and plainFeedMessage are the feed\'s words, copied unchanged', () => 
 });
 
 test('defragRunText: the Memory page\'s brief and title, global and project', () => {
-  assert.equal(MEMORY_DEFRAG_WORKFLOW_ID, 'wf_memory_defrag');
   assert.deepEqual(defragRunText('global', 'alpha'), { prompt: 'Defragment global memory.', title: 'Memory defragment (global)' });
   assert.deepEqual(defragRunText('project', 'alpha'), { prompt: 'Defragment the memory of project alpha.', title: 'Memory defragment: alpha' });
   assert.deepEqual(defragRunText('both', 'alpha'), defragRunText('global', 'alpha'), 'an unknown scope reads as global');

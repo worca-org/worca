@@ -16,6 +16,7 @@ import process from 'node:process';
 
 import { DEFAULT_ALLOW } from '../core/egress-proxy.mjs';
 import { dotenvValue, isLoopbackProxy, boxProxyEnv, gitConfigValue, composeValue } from './container.mjs';
+import { splitInline } from './args.mjs';
 import { readHidden } from './proxy.mjs';
 
 /** The overlays after compose.yml, in order. compose.ca.yml (with a CA) goes after `hardened`, compose.proxy.yml last. */
@@ -78,7 +79,8 @@ const VALUE_FLAGS = { '--model-key-file': 'modelKeyFile', '--git-host': 'gitHost
 const BOOL_FLAGS = { '--no-proxy': 'noProxy', '--no-proxy-login': 'noProxyLogin', '--yes': 'yes', '-y': 'yes', '--json': 'json' };
 
 /** The setup flags among the tokens container.mjs did not take. @returns {{flags: object, rest: string[]} | {error: string}} */
-export function parseHardenedFlags(tokens = []) {
+export function parseHardenedFlags(words = []) {
+  const tokens = splitInline(words, Object.keys(VALUE_FLAGS));
   const flags = {};
   const rest = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -417,7 +419,7 @@ export function postureRows({ containers = {}, networks = [], sidecar = null, lo
   else if (sidecar.state === 'ready') row('proxy-login', 'Proxy login in the sidecar', 'on', `the sidecar holds the login for ${sidecar.upstream}${sidecar.login?.label ? ` (${sidecar.login.label})` : ''}${sidecar.managed ? ', managed by the operator' : ''}`);
   else if (sidecar.state === 'needs-login') row('proxy-login', 'Proxy login in the sidecar', 'off', `the proxy ${sidecar.upstream} asks for a login and none works`,
     sidecar.managed ? 'the operator manages this login: replace the login file (WORCA_EGRESS_LOGIN_FILE) with a working one' : 'worca container proxy login');
-  else row('proxy-login', 'Proxy login in the sidecar', 'off', `the proxy setting has an error${sidecar.error ? `: ${sidecar.error}` : ''}`, 'fix HTTPS_PROXY in .env, then worca container up --hardened');
+  else row('proxy-login', 'Proxy login in the sidecar', 'off', `the proxy setting has an error${sidecar.error ? `: ${sidecar.error}` : ''}`, sidecar.source ? 'fix HTTPS_PROXY in .env, then worca container up --hardened' : 'correct that file on the sidecar\'s volume, then run status again');
 
   // The allow-list: Worca on internal networks only, the sidecar in allow-list mode, Worca pointed at it.
   const nets = Object.keys(w?.NetworkSettings?.Networks || {});

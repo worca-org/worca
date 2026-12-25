@@ -27,7 +27,7 @@ const ONCE_CARD = Object.freeze({ ...SCHEDULED_CARD, schedule: { kind: 'once', r
 
 beforeEach(() => _resetChatExtensions());
 
-/** A live run as app.js's askRunStore hands it out: the raw run rides on `run`. */
+/** A live run as chat/run-snapshots.mjs's askRunStore hands it out: the raw run rides on `run`. */
 function liveSnap(status = 'running', extra = {}) {
   return { source: 'live', runId: RUN_ID, pipelineId: PID, title: 'Fix duplicate invites on the share sheet', status,
     terminal: status !== 'running', run: { status, active: status === 'running' ? [{ nodeId: 'n_impl' }] : [] }, ...extra };

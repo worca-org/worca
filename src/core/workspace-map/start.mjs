@@ -7,7 +7,7 @@ import { errText } from '../../shared/error-text.mjs';
 import { LIVE_SET } from '../../shared/run-status.mjs';
 import { configuredClaudeBin } from '../cli-resolve.mjs';
 import { modelHasBaseUrlRouting } from '../config.mjs';
-import { WORKSPACE_RESYNTH_WORKFLOW_ID, WORKSPACE_SCAN_DEFAULT_MODELS, WORKSPACE_SCAN_WORKFLOW_ID, capabilitiesOf } from '../graph/builtin-workflows.mjs';
+import { WORKSPACE_SCAN_DEFAULT_MODELS, WORKSPACE_SCAN_WORKFLOW_ID, capabilitiesOf } from '../graph/builtin-workflows.mjs';
 import { jobScanModels, modelForJob, resolveJobModel, roleAuthState } from '../model-roles.mjs';
 import { CLAUDE_SIGNED_OUT_MESSAGE, probeClaudeAuth } from '../preflight.mjs';
 import { resolveRunEngine } from '../settings-cascade.mjs';
@@ -102,7 +102,7 @@ export function createScanStarter({ runs, startRun, listModels, mockMode }) {
     const held = [rootsHash(projectPaths), id];
     for (const key of held) pendingScans.add(key);
     try {
-      const partial = workflowId === WORKSPACE_RESYNTH_WORKFLOW_ID;
+      const partial = capabilitiesOf(workflowId).startsFromStoredMap;
       return await startRun({
         body: {
           workspaceId: id,

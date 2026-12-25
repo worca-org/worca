@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { backdropClick, discardPrompt, pressEscape } from './helpers/popups.mjs';
 import { openSaveVersionDialog, openUseVersionDialog, statusText } from '../ui/public/workflows/version-dialogs.mjs';
 
 const dom = () => { const d = new JSDOM('<!doctype html><body></body>'); return { doc: d.window.document, win: d.window }; };
@@ -55,6 +56,17 @@ test('Save version with nothing changed since the latest version: says so, shows
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(doc.querySelector('.wfv-dlg-error').textContent, 'nothing changed since version 1');
   assert.ok(doc.querySelector('#mk-dialog'));
+});
+
+test('Save version keeps a typed note: a click beside it does nothing, Escape asks', () => {
+  const { doc, win } = dom();
+  openSaveVersionDialog({ doc, win, nextNo: 5, sinceNo: 4, changes: ['x'], onSubmit: async () => ({ ok: true }) });
+  const note = doc.querySelector('#wfv-sv-note');
+  note.value = 'Cheaper drafting';
+  note.dispatchEvent(new win.Event('input', { bubbles: true }));
+  backdropClick(win, doc.querySelector('#mk-dialog-host'));
+  pressEscape(win);
+  assert.ok(discardPrompt(doc) && doc.querySelector('#mk-dialog'));
 });
 
 test('Save version 1: "This is the first version." and no comparison', () => {

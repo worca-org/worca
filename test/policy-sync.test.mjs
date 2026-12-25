@@ -8,6 +8,7 @@ import { rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, branchFiles, rejectAllPushes, useGitSandbox } from './helpers/metrics-git.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createWorkspace, updateWorkspace, readWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
@@ -108,6 +109,13 @@ test('follow: a marker branch on billing; the resolver returns the home doc; bil
   await assert.rejects(publishPolicy(billing, res.doc), { code: 'NOT_HOME' });
   const s = await projectPolicyStatus({ key: projectKey(billing), name: 'billing', path: billing, exists: true });
   assert.equal(s.delegateState, 'ok'); assert.equal(s.home, 'gateway'); assert.equal(s.homeKey, projectKey(gw)); assert.equal(s.caps.pipeline.value, 10); assert.equal(s.fieldCount, 4);
+  const twice = join(root, 'M', 'gateway');
+  if (existsSync(twice)) {   // where letter case does not count: an older Worca let the folder be registered twice
+    getDb().prepare("INSERT INTO projects (key, name, path, created_at) VALUES ('gateway-00000002', 'GATEWAY 2', ?, '2001-01-01')").run(twice);
+    const own = await projectPolicyStatus({ key: projectKey(gw), name: 'gateway', path: gw, exists: true });
+    getDb().prepare("DELETE FROM projects WHERE key = 'gateway-00000002'").run();
+    assert.equal(own.homeKey, projectKey(gw), 'the project with just the path of the home');
+  }
   // No chains: edge may not follow billing.
   await assert.rejects(enableTeamPolicy(edge, { mode: 'follow', delegateTo: 'billing' }), { code: 'DELEGATE_INVALID' });
 });
@@ -165,6 +173,20 @@ test('discovery: TTL-gated, offline keeps the verdict, a moved head refetches an
   teamGit.setGit(async (cwd, args) => (args[0] === 'ls-remote' ? { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access' } : teamGit.defaultGit(cwd, args)));
   const off = await discoverPolicy(gw, { force: true });
   assert.equal(off.present, true); assert.equal(off.checkedAt, fresh.checkedAt); assert.match(off.lastDiscoveryError, /unable to access/);
+});
+
+test('discovery: a policy git was too slow to show is not a missing one: the last read stays and is read again', { skip }, async () => {
+  const prev = await discoverPolicy(gw, { force: true });
+  const other = cloneAs(root, 'slow', gwBare, 'gateway');
+  git(other, 'fetch', '-q', 'origin', POLICY_BRANCH); git(other, 'checkout', '-q', '--detach', `origin/${POLICY_BRANCH}`);
+  const doc = policyOn(gwBare); doc.fields['cost.pipelineLimitUsd'].value = 14;
+  writeFileSync(join(other, POLICY_FILE), JSON.stringify(doc, null, 2) + '\n');
+  git(other, 'add', '-A'); git(other, 'commit', '-qm', 'teammate'); git(other, 'push', '-q', 'origin', `HEAD:refs/heads/${POLICY_BRANCH}`);
+  teamGit.setGit(async (cwd, args) => (args[0] === 'show' ? { ok: false, code: -1, stdout: '', stderr: '' } : teamGit.defaultGit(cwd, args)));
+  const slow = await discoverPolicy(gw, { force: true });
+  assert.deepEqual([slow.docKnown, slow.headSha, slow.doc, slow.lastDiscoveryError], [true, prev.headSha, prev.doc, 'git gave no answer']);
+  teamGit.reset();
+  assert.equal((await discoverPolicy(gw, { force: true })).doc.fields['cost.pipelineLimitUsd'].value, 14);
 });
 
 test('workspace: home pointer, resolve through a following member, autoPolicyHome, route all members', { skip }, async () => {

@@ -8,6 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { _testing as gitSync } from '../src/core/git-sync.mjs';
 
 useTempHome(after);   // outer isolation: the mock run below works ASYNC in-process
 
@@ -46,7 +47,7 @@ before(async () => {
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -110,6 +111,11 @@ test('a refused conflict-fix start gives its round number back', { timeout: 1200
   const r = await post('/api/run', { projectDir: project.path, mock: true, prompt: 'demo task', featureBranch: 'feat/refused', title: 'Resolve the conflicts with dev', sourceBranch: 'no-such-branch-x' });
   assert.ok(r.status >= 400, `refused (${r.status})`);
   await r.arrayBuffer();
+  // A git that gives no answer about the branch is not the caller's mistake: a scheduled start tries again, and a
+  // workflow test does not take it for a shutdown (503).
+  gitSync.setRunner((args, o) => (args.includes('no-such-branch-x^{commit}') ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSync.defaultRun(args, o)));
+  const silent = await post('/api/run', { projectDir: project.path, mock: true, prompt: 'demo task', sourceBranch: 'no-such-branch-x' }).finally(() => gitSync.reset());
+  assert.deepEqual([silent.status, /^git gave no answer in /.test((await silent.json()).error)], [500, true]);
   const branch = await start({ featureBranch: 'feat/refused', title: 'Resolve the conflicts with dev' });
   assert.equal(branch.roundOf?.round, 2, 'the refused start held no number');
 });

@@ -7,7 +7,8 @@ import { applyBarModel, changesCounts, discardChanges, filesWord, openApplyDialo
 import { applyConfirmMessage, applyOutcome, recoveryPatchKind, retainedCommands, worktreeNoticeModel } from '../worktree-notice.mjs';
 import { releaseCheckout } from '../actions-view.mjs';
 import { notify } from '../feedback.mjs';
-import { runScopeQuery } from '../page-util.mjs';
+import { runScopeQuery, viewApi } from '../page-util.mjs';
+import { gitReasonLine } from '../../../src/shared/error-text.mjs';
 
 function shellSingleQuote(value) {
   return `'${String(value == null ? '' : value).replaceAll("'", "'\"'\"'")}'`;
@@ -83,10 +84,16 @@ export function hdRetainedFor(record, st) {
 
 export function createRetainedWork({ deps }) {
   const {
-    state, writeHistoryCache, confirmModal, refreshActionsModel, paintHistory, showViewer, rdRepaintOpenGlance,
-    paintHdGlance, pokeAskRuns, actionsCall, actionsRunUrl, hdCurrentRecord, hdCanTry, paintActionsRowValue,
+    state, historyRowsEdited, writeHistoryCache, confirmModal, refreshActionsModel, paintHistory, showViewer, rdRepaintOpenGlance,
+    paintHdGlance, pokeAskRuns, actionsRunUrl, hdCurrentRecord, hdCanTry, paintActionsRowValue,
     paintHdHead,
   } = deps;
+
+  /** After a row was changed in place: this tab's lists, and the copy kept for the next start. */
+  function keepEditedRows() {
+    historyRowsEdited();
+    writeHistoryCache(deps.historyCache.historyAll, state.ghAvailable, state.adoAvailable);
+  }
 
   /** A refused merge back's holder (checkout.mjs fastForwardSource): the run whose local copy (Worca's checkout) has the
    *  source branch checked out, by its stored `holder`, else by the folder git named. Its title, '' when no listed run
@@ -198,7 +205,7 @@ export function createRetainedWork({ deps }) {
       }
       p.retainedWork = null;
       hdForgetRetained(p);
-      writeHistoryCache(deps.historyCache.historyAll, state.ghAvailable, state.adoAvailable);
+      keepEditedRows();
       paintHistory();
       // The Actions model offered the retained worktree as "Use that folder" (it held the branch): refetch it.
       void refreshActionsModel(p.id, qs);
@@ -242,7 +249,7 @@ export function createRetainedWork({ deps }) {
       btn.title = `${title}: ${error}`;
       if (failed.length) {
         const text = failed.map((f) => `${f.projectKey ? `${f.projectKey}\n` : ''}git ${f.step} failed:\n${f.message}`).join('\n\n');
-        notify({ tone: 'err', title: 'The commit failed again', detail: String(failed[0].message || '').split('\n')[0], key: 'wt-apply',
+        notify({ tone: 'err', title: 'The commit failed again', detail: gitReasonLine(failed[0].message), key: 'wt-apply',
           action: { label: 'Details', run: () => showViewer('The commit failed again', text) } });
       } else {
         notify({ tone: 'err', title, detail: error, key: 'wt-apply',
@@ -254,7 +261,7 @@ export function createRetainedWork({ deps }) {
     if (!failed.length) {
       p.retainedWork = null;
       hdForgetRetained(p);
-      writeHistoryCache(deps.historyCache.historyAll, state.ghAvailable, state.adoAvailable);
+      keepEditedRows();
       if (typeof onApplied === 'function') onApplied(data);
     }
     paintHistory();
@@ -346,7 +353,7 @@ export function createRetainedWork({ deps }) {
         const d = r._rdData && r._rdData.data;
         if (d && d.state) d.state = inBranches(d.state);
       }
-      writeHistoryCache(deps.historyCache.historyAll, state.ghAvailable, state.adoAvailable); paintHistory();
+      keepEditedRows(); paintHistory();
       if (!matched && hs && hs.id === pipelineId && hs.screen && hs.data && hs.record) paintHdGlance(hs.screen, hs.record, hs.data);
       rdRepaintOpenGlance(pipelineId); pokeAskRuns(null, 'folder-changes');
       return;
@@ -361,7 +368,7 @@ export function createRetainedWork({ deps }) {
       if (d && d.state) d.state = { ...d.state, changes: { ...(d.state.changes || {}), state: settled } };
       if (r.branch && typeof r.branch === 'object' && r.branch.changes) r.branch = { ...r.branch, changes: { ...r.branch.changes, state: settled } };
     }
-    writeHistoryCache(deps.historyCache.historyAll, state.ghAvailable, state.adoAvailable); paintHistory();
+    keepEditedRows(); paintHistory();
     if (!matched && hs && hs.id === pipelineId && hs.screen && hs.data && hs.record) paintHdGlance(hs.screen, hs.record, hs.data);   // refreshHdFromRow returns early without a row
     rdRepaintOpenGlance(pipelineId); pokeAskRuns(null, 'folder-changes');
   }
@@ -374,7 +381,7 @@ export function createRetainedWork({ deps }) {
     btn.disabled = true;
     let r;
     try {
-      r = await releaseCheckout({ api: actionsCall, url: actionsRunUrl(p.id, '/checkout', scope), members: [m.projectKey],
+      r = await releaseCheckout({ api: viewApi, url: actionsRunUrl(p.id, '/checkout', scope), members: [m.projectKey],
         external: !!m.external, dir: m.dir, confirm: confirmModal });
     } finally {
       if (btn.isConnected) btn.disabled = false;
@@ -387,7 +394,7 @@ export function createRetainedWork({ deps }) {
       return;
     }
     dropCheckoutMembers(p, [m.projectKey]);
-    writeHistoryCache(deps.historyCache.historyAll, state.ghAvailable, state.adoAvailable);
+    keepEditedRows();
     paintHistory();
     rdRepaintOpenGlance(p.id);
     void refreshActionsModel(p.id, scope);

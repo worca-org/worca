@@ -9,10 +9,11 @@
 // writes random bytes to the home's own probe item (`osProbeItemName`, never the key item), reads them back, compares
 // and deletes; it throws code locked | unavailable | probe-mismatch | probe-missing | probe-delete.
 import { createHash } from 'node:crypto';
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
+import { realOnDisk } from '../fs-scope.mjs';
 import { isWsl } from '../system-proxy.mjs';
 import { WRAPPED_KEY_FILE } from './files.mjs';
 import { keyringOsStore, loadKeyring } from './keyring-backend.mjs';
@@ -52,18 +53,7 @@ export function unavailableOsStore() {
  * created, also under a symlinked parent (macOS `/var` → `/private/var`). Nothing resolvable: the resolved path. Never
  * throws. A missing ancestor later created as a symlink, or a dangling symlink home, still changes the result.
  */
-export function canonicalHomePath(p) {
-  let cur = resolve(p);
-  const rest = [];
-  for (;;) {
-    try { return join(realpathSync.native(cur), ...rest); } catch {
-      const parent = dirname(cur);
-      if (parent === cur) return resolve(p);
-      rest.unshift(basename(cur));
-      cur = parent;
-    }
-  }
-}
+export const canonicalHomePath = (p) => realOnDisk(p);
 
 function homeHash(home, platform) {
   let canonical = canonicalHomePath(home);

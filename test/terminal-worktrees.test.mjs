@@ -2,8 +2,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { openBranchWorktree, removeBranchWorktree, releaseBranchWorktree, enforceBranchWorktreeCap, sweepBranchWorktrees, branchCheckoutName } from '../src/core/terminal/worktrees.mjs';
 import { listBranchWorktrees, insertBranchWorktree, deleteBranchWorktree } from '../src/core/terminal/store.mjs';
@@ -82,6 +82,7 @@ test('so does one held by the checkout of an archived run that the person moved 
   await archivePipeline({ key, id });
   const w = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/moved' });
   assert.deepEqual([w.detached, isRegistered(repo, m.worktreeDir)], [true, true]);
+  assert.ok(w.warning.includes(`${m.worktreeDir}, a folder that cannot be found now`), w.warning);
   await removeBranchWorktree(w.dir, { force: true, projectDirOf });
 });
 
@@ -108,6 +109,33 @@ test('keep never releases a clean folder, never a dirty one, never a busy one; t
   assert.deepEqual(await releaseBranchWorktree(y.dir, { keep: 'never', busyDirs: new Set(), projectDirOf }), { removed: true });
   assert.equal(existsSync(y.dir), false);
   assert.match(git(repo, 'branch', '--list', 'feat/y').stdout, /feat\/y/, 'the branch is never deleted');
+});
+
+test('new files that a setting of git hides keep the folder, as other changes do', async () => {
+  git(repo, 'branch', 'feat/hidden');
+  const w = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/hidden' });
+  git(repo, 'config', 'status.showUntrackedFiles', 'no');
+  try {
+    writeFileSync(join(w.dir, 'mine.txt'), 'unsaved\n');
+    assert.equal(git(w.dir, 'status', '--porcelain').stdout, '');
+    assert.deepEqual(await releaseBranchWorktree(w.dir, { keep: 'never', projectDirOf }), { removed: false, reason: 'dirty' });
+    assert.ok(existsSync(join(w.dir, 'mine.txt')));
+    rmSync(join(w.dir, 'mine.txt'));
+    assert.deepEqual(await releaseBranchWorktree(w.dir, { keep: 'never', projectDirOf }), { removed: true });
+  } finally { git(repo, 'config', '--unset', 'status.showUntrackedFiles'); }
+});
+
+test('a folder in it that git may not open: only force removes it, and until then it is a whole checkout', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  git(repo, 'branch', 'feat/shut');
+  const w = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/shut' });
+  const shut = join(w.dir, 'notes');
+  mkdirSync(shut); writeFileSync(join(shut, 'only-copy.txt'), 'mine\n'); chmodSync(shut, 0);
+  try {
+    assert.deepEqual(await releaseBranchWorktree(w.dir, { keep: 'never', projectDirOf }), { removed: false, reason: 'dirty' });
+    assert.deepEqual([isRegistered(repo, w.dir), git(w.dir, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim()], [true, 'feat/shut']);
+  } finally { chmodSync(shut, 0o755); }
+  assert.equal((await removeBranchWorktree(w.dir, { projectDirOf, force: true })).removed, true);
+  assert.equal(existsSync(w.dir), false);
 });
 
 test('force removes a dirty folder; the cap evicts the least recently used clean one', async () => {
@@ -169,6 +197,8 @@ test('the project\'s own folder is never removed, even if a row ever named it: r
     assert.ok(!(await enforceBranchWorktreeCap({ max: 0, busyDirs: new Set(), projectDirOf })).evicted.includes(repo));
     await sweepBranchWorktrees({ keep: 'never', maxCheckouts: 0, busyDirs: new Set(), projectDirOf });
     assert.deepEqual(await removeBranchWorktree(repo, { force: true, projectDirOf }), { removed: false, reason: 'project-dir' });
+    const typed = join(dirname(repo), basename(repo).toUpperCase());
+    if (existsSync(typed)) assert.deepEqual(await removeBranchWorktree(repo, { force: true, projectDirOf: async () => typed }), { removed: false, reason: 'project-dir' }, 'the project is typed in another spelling');
     assert.ok(existsSync(join(repo, 'a.txt')), 'the checkout and its files are there');
     assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim(), 'main');
   } finally {

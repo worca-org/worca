@@ -9,8 +9,9 @@ import { closeSync, constants as fsc, existsSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { uncommittedPatch } from '../src/core/git-info.mjs';
-import { templateRepo } from './helpers/git-dir.mjs';
+import { editInTheIndexSecond, templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
 
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
@@ -40,6 +41,14 @@ test('edits, deletions and untracked files land in the patch; the real index is 
   assert.equal(existsSync(`${out}.part`), false);
 });
 
+test('an edit of the same length in the second the index was written lands in the patch', async () => {
+  const dir = repo();
+  editInTheIndexSecond(dir, 'a.txt', 'two\n');
+  const out = join(await outDir(), 'u.patch');
+  assert.equal((await uncommittedPatch(dir, { base: 'refs/heads/main', outFile: out })).ok, true);
+  assert.match(await readFile(out, 'utf8'), /-one\n\+two/);
+});
+
 test('a pipe an agent put in the index\'s place is not waited on: the patch starts from the base', { skip: process.platform === 'win32' }, async () => {
   const dir = repo();
   await writeFile(join(dir, 'a.txt'), 'one\ntwo\n');
@@ -59,8 +68,16 @@ test('a pipe an agent put in the index\'s place is not waited on: the patch star
 test('a clean folder yields no file', async () => {
   const dir = repo();
   const out = join(await outDir(), 'u.patch');
-  assert.deepEqual(await uncommittedPatch(dir, { base: 'HEAD', outFile: out }), { ok: true, file: null, bytes: 0 });
+  assert.deepEqual(await uncommittedPatch(dir, { base: 'HEAD', outFile: out }), { ok: true, file: null, bytes: 0, missed: '' });
   assert.equal(existsSync(out), false);
+});
+
+test('a patch that cannot be looked at for now is no clean folder', async () => {
+  const dir = repo();
+  await writeFile(join(dir, 'new.txt'), 'brand new\n');
+  const outFile = join(await outDir(), 'u.patch');
+  const r = await withUnopenable((name) => name.endsWith('.part'), () => uncommittedPatch(dir, { base: 'HEAD', outFile }), { call: 'stat' });
+  assert.deepEqual([r.ok, r.step], [false, 'io']);
 });
 
 test('a checkout left mid-merge keeps its unresolved conflicts', async () => {

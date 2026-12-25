@@ -6,7 +6,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { realpathSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { execFile, spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { envProxy, guardEntries, guardedGitEnv } from '../src/core/git-guard.mjs';

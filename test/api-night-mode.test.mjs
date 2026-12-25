@@ -45,7 +45,7 @@ async function until(pred, what) {
 test('POST /api/run passes the nightMode opt-in; POST /api/run/night decides; the card is resolved by night-mode', async () => {
   const r = await api('POST', '/api/run', { projectDir: await projectDir(), prompt: 'demo task', workflowId: 'wf_default', mock: true, nightMode: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const entry = mod.runs.get(r.body.runId);
+  const entry = mod._testing.ctx.runs.get(r.body.runId);
   assert.equal(entry.orch._night.optIn, true);
   const pq = await until(() => entry.pendingQuestion, 'the clarify question');
   assert.equal(pq.kind, 'clarify');
@@ -64,18 +64,18 @@ test('POST /api/run validates nightMode; POST /api/run/night validates the mode'
   assert.equal(bad.status, 400);
   const orch = new EventEmitter();
   orch.setNightOverride = (mode) => { if (!['auto', 'on', 'off'].includes(mode)) throw Object.assign(new Error('mode must be auto | on | off'), { code: 'BAD_NIGHT_MODE' }); };
-  mod.runs.set('night-fake', { id: 'night-fake', kind: 'run', orch, events: [], status: 'running' });
+  mod._testing.ctx.runs.set('night-fake', { id: 'night-fake', kind: 'run', orch, events: [], status: 'running' });
   try {
     assert.equal((await api('POST', '/api/run/night', { runId: 'night-fake', mode: 'maybe' })).status, 400);
     assert.equal((await api('POST', '/api/run/night', { runId: 'nope', mode: 'on' })).status, 400);
-  } finally { mod.runs.delete('night-fake'); }
+  } finally { mod._testing.ctx.runs.delete('night-fake'); }
 });
 
 test('a guardrail night-decision keeps the card; a decided one resolves it', async () => {
   const orch = new EventEmitter();
   orch.state = { steps: [], subAgents: [] };
   const entry = { id: 'night-wire', kind: 'run', orch, events: [], status: 'running', pendingQuestion: null };
-  mod.runs.set('night-wire', entry);
+  mod._testing.ctx.runs.set('night-wire', entry);
   try {
     mod._testing.wireRun(entry);
     orch.emit('question', { id: 'q1', kind: 'clarify' });
@@ -85,7 +85,7 @@ test('a guardrail night-decision keeps the card; a decided one resolves it', asy
     assert.equal(entry.pendingQuestion, null);
     assert.equal(entry.nightDecisions.length, 2);
     assert.ok(entry.events.some((e) => e.type === 'night-decision'), 'the frame is recorded for live clients');
-  } finally { mod.runs.delete('night-wire'); }
+  } finally { mod._testing.ctx.runs.delete('night-wire'); }
 });
 
 test('settings: GET/POST nightMode + nightModeToggle', async () => {

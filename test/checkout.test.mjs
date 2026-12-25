@@ -1,18 +1,19 @@
 // test/checkout.test.mjs — check out, discard and cap for finished runs (issue #529).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, rm, symlink, realpath } from 'node:fs/promises';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile, rm, symlink, realpath } from 'node:fs/promises';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { agentWorktree, worktreeOutOfReach } from './helpers/own-worktree.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkoutNameIn, createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
@@ -20,9 +21,12 @@ import { readRunManifest, updateRunManifest } from '../src/core/run-manifest.mjs
 import { checkoutRecordsFor, findPipelineRowById, lookupPipelineRow, runRootSweepLookups } from '../src/core/artifacts.mjs';
 import { archivePipeline, purgePipeline, restorePipeline } from '../src/core/pipeline-delete.mjs';
 import { pruneOldRuns } from '../src/core/run-retention.mjs';
-import { canon, checkoutRun, discardCheckout, enforceCheckoutCap, membersOfRow, setSetupState, withRunLock } from '../src/core/checkout.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { canon, checkoutRun, discardCheckout, enforceCheckoutCap, membersOfRow, releaseCheckoutForArchive, setSetupState, uncommittedCheckoutsOf, withRunLock } from '../src/core/checkout.mjs';
+import { _testing as gitInfo } from '../src/core/git-info.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { patchFs, withUnopenable } from './helpers/fs-gate.mjs';
+import { withGitOutOfHandles } from './helpers/git-off.mjs';
 
 useTempHome(after, 'worca-cc-checkout-');
 
@@ -37,7 +41,7 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 
 async function seedDoneRun(repo, feature, { status = 'done', runRootMode = 'detached' } = {}) {
   const { id, dir, key } = await seedPipeline(repo, { status,
-    branch: { source: 'main', feature, runRootMode, worktreeRemoved: true, branchKept: true } });
+    branch: { source: 'main', feature, runRootMode, workSettled: true, worktreeRemoved: true, branchKept: true } });
   const worktreeDir = runRootMode === 'detached'
     ? join(worcaHome(), 'runs', id, 'repos', checkoutNameIn(key, repo))   // the name createWorktree gives it (#411)
     : join(await realpath(repo), '.worca-cc', 'worktrees', id);
@@ -72,7 +76,7 @@ async function seedWorkspaceDoneRun(n) {
     const repo = await freshRepo(); const feature = `worca-cc/w${i}`; git(repo, ['branch', feature]);
     const pk = projectKey(repo);
     members.push({ projectKey: pk, projectDir: repo, projectName: basename(repo),
-      br: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true,
+      br: { source: 'main', feature, runRootMode: 'detached', workSettled: true, worktreeRemoved: true, branchKept: true,
             worktreeDir: join(worcaHome(), 'runs', id, 'repos', pk) } });
   }
   seedPipelineRow({ id, projectKey: members[0].projectKey, workspaceKey: 'wks-test-0cea65fb', target: 'workspace', status: 'done',
@@ -135,6 +139,8 @@ test('missing local branch: restored from the remote-tracking ref, else BRANCH_M
   assert.equal(r.members[0].state, 'checked-out');
   const { id: id2 } = await seedDoneRun(await freshRepo(), 'worca-cc/gone');
   await assert.rejects(checkoutRun({ id: id2 }), (e) => e.code === 'BRANCH_MISSING');
+  gitInfo.setRunner(async () => ({ ok: false, stdout: '', stderr: 'spawn git EACCES', code: -1 }));
+  try { await assert.rejects(checkoutRun({ id: id2 }), (e) => e.code === 'NO_ANSWER' && /^The branch worca-cc\/gone could not be checked: git gave no answer in .*: spawn git EACCES\. Try again\.$/.test(e.message)); } finally { gitInfo.reset(); }
 });
 
 test('a restored run that is checked out again has its branch back: the next Archive takes it', async () => {
@@ -218,6 +224,20 @@ test('discard snapshots dirty work, removes the checkout, clears the marker, kee
   assert.equal(dirname(rep.patches[0]), join(worcaHome(), 'actions', 'patches', id), 'where no Archive of the run removes it');
 });
 
+test('discard: a file beside the checkout that cannot be copied out for now keeps the run root, and the next sweep takes both', async () => {
+  const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/stray']);
+  const { id, dir } = await seedDoneRun(repo, 'worca-cc/stray');
+  const { members: [m] } = await checkoutRun({ id });
+  const root = join(worcaHome(), 'runs', id);
+  await writeFile(join(root, 'oops-notes.md'), 'valuable\n');
+  await withUnopenable((name) => name === 'oops-notes.md', () => discardCheckout({ id }), { call: 'open' });
+  assert.deepEqual([existsSync(m.worktreeDir), await readFile(join(root, 'oops-notes.md'), 'utf8')], [false, 'valuable\n']);
+  const said = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((e) => e.text);
+  assert.ok(said.some((t) => t.startsWith('unexpected entry `oops-notes.md`')) && said.some((t) => t.includes(`${root} stays until the next start of Worca: oops-notes.md`)), said.join('\n'));
+  await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+  assert.deepEqual([existsSync(root), await readFile(join(dir, 'stray', 'oops-notes.md'), 'utf8')], [false, 'valuable\n']);
+});
+
 test('the patches in a run\'s folder that can be all that is left of its work outlive the folder: Archive, Delete and the daily clean-up keep them and say where', async () => {
   await checkRows([
     ['Archive', (key, id) => archivePipeline({ key, id })],
@@ -296,6 +316,23 @@ test('a second checkout of a symlinked or non-canonical recorded path is idempot
   const r2 = await checkoutRun({ id });                // must not answer BRANCH_CHECKED_OUT
   assert.equal(r2.members[0].worktreeDir, r1.members[0].worktreeDir);
   assert.equal(r1.members[0].worktreeDir, await realpath(r1.members[0].worktreeDir));
+});
+
+test('a branch checked out in the recorded folder is that checkout, however the Worca home was typed then and now; no other folder is', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-co-typed-');
+  try {
+    for (const { how, path } of typed) await withEnv({ WORCA_HOME: path }, async () => {
+      _resetForTests();
+      const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/c']); git(repo, ['branch', 'worca-cc/d']);
+      const { id, key } = await seedDoneRun(repo, 'worca-cc/c');
+      git(repo, ['worktree', 'add', '-q', join(disk, '.worca-cc', 'runs', id, 'repos', checkoutNameIn(key, repo)), 'worca-cc/c']);
+      const { members } = await checkoutRun({ id });
+      assert.deepEqual([members[0].state, members[0].external], ['checked-out', undefined], `${how}: not BRANCH_CHECKED_OUT`);
+      const other = await seedDoneRun(repo, 'worca-cc/d');
+      git(repo, ['worktree', 'add', '-q', join(disk, `mine-${how.length}`), 'worca-cc/d']);
+      await assert.rejects(checkoutRun({ id: other.id }), { code: 'BRANCH_CHECKED_OUT' }, how);
+    });
+  } finally { _resetForTests(); }
 });
 
 // D30: status reads 'done' before the harness's finally-teardown has removed the run's own worktree.
@@ -406,9 +443,13 @@ async function seedCutShortRun(feature) {
 
 test('3.7: the boot sweep keeps a terminal run root whose checkout still holds uncommitted work, its run.json there or gone', async () => {
   const sweep = () => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
-  await checkRows([['with its run.json', () => {}], ['its run.json gone', (root) => rm(join(root, 'run.json'))]].map(([name, more], i) => ({ name, run: async () => {
-    const { root, wt } = await seedCutShortRun(`worca-cc/fin${i}`);
-    await more(root);
+  await checkRows([
+    ['with its run.json', () => {}],
+    ['its run.json gone', ({ root }) => rm(join(root, 'run.json'))],
+    ['in a repository where git says nothing of new files', ({ repo }) => git(repo, ['config', 'status.showUntrackedFiles', 'no'])],
+  ].map(([name, more], i) => ({ name, run: async () => {
+    const { root, wt, repo } = await seedCutShortRun(`worca-cc/fin${i}`);
+    await more({ root, repo });
     const kept = await sweep();
     assert.ok(existsSync(join(wt, 'work.txt')), 'the uncommitted work survives the sweep');
     assert.ok(kept.keep.includes(root), JSON.stringify(kept));
@@ -425,8 +466,126 @@ test('the daily clean-up leaves a run alone whose work nobody committed, and tak
   assert.deepEqual((await pruneOldRuns({ days: 30 })).skipped.filter((x) => x.id === id), [{ id, reason: `uncommitted work in ${wt}` }]);
   assert.ok(existsSync(join(wt, 'work.txt')));
   git(wt, ['add', '-A']); git(wt, ['commit', '-qm', 'work']); git(repo, ['merge', '-q', 'worca-cc/old']);
+  git(repo, ['config', 'remote.origin.uploadpack', 'touch x; git-upload-pack']);
+  assert.deepEqual((await pruneOldRuns({ days: 30 })).skipped.filter((x) => x.id === id), [{ id, reason: `git cannot tell whether all changes in ${wt} are committed` }]);
+  git(repo, ['config', '--unset', 'remote.origin.uploadpack']);
   assert.ok((await pruneOldRuns({ days: 30 })).archived.includes(id));
   assert.equal(existsSync(wt), false);
+});
+
+const MAY_NOT_OPEN = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
+/** Makes the folder `rel` of the checkout `wt` with a file in it that is nowhere else, then takes the right to open it (`mode`).
+ *  @returns {{file:string, open:() => void}} */
+function shutFolder(wt, rel, { mode = 0, name = 'only-copy.txt' } = {}) {
+  const shut = join(wt, rel);
+  mkdirSync(shut, { recursive: true });
+  writeFileSync(join(shut, name), 'the only copy\n');
+  chmodSync(shut, mode);
+  return { file: join(shut, name), open: () => { if (existsSync(shut)) chmodSync(shut, 0o755); } };
+}
+
+test('a folder of the checkout that git may not open may hold work: every clean-up leaves the run, then and once the folder can be opened', MAY_NOT_OPEN, async () => {
+  const sweep = () => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+  let n = 0;
+  await checkRows([
+    { name: 'a new folder', rel: 'notes' },
+    { name: 'a folder in a new one', rel: 'notes/deep' },
+    { name: 'a folder of the project, with a changed file: git may list it, not look at the files', rel: 'src', mode: 0o644, before: 'as committed\n' },
+  ].map(({ name, rel, mode, before }) => ({ name, run: async () => {
+    const { id, root, wt } = await seedCutShortRun(`worca-cc/shut${n++}`);
+    await rm(join(wt, 'work.txt'));
+    if (before) {
+      mkdirSync(join(wt, rel));
+      writeFileSync(join(wt, rel, 'only-copy.txt'), before);
+      git(wt, ['add', '-A']); assert.equal(git(wt, ['commit', '-qm', 'before']).status, 0);
+    }
+    const { file, open } = shutFolder(wt, rel, { mode });
+    try {
+      const untold = new Set();
+      assert.deepEqual([await uncommittedCheckoutsOf(findPipelineRowById(id), { untold }), [...untold]], [[wt], [wt]]);
+      assert.deepEqual((await pruneOldRuns({ days: 30 })).skipped.filter((x) => x.id === id), [{ id, reason: `git cannot tell whether all changes in ${wt} are committed` }]);
+      assert.ok((await sweep()).keep.includes(root));
+      open();
+      assert.ok((await sweep()).keep.includes(root));
+      assert.equal(readFileSync(file, 'utf8'), 'the only copy\n');
+    } finally { open(); }
+  } })));
+});
+
+test('what git may not open and has nothing to do with the work holds no run back: an ignored folder, the ignore file of the person', MAY_NOT_OPEN, async () => {
+  await checkRows([
+    { name: 'an ignored folder', feature: 'worca-cc/quiet-folder', closed: ({ wt }) => { const at = join(wt, 'cache'); mkdirSync(at); return at; } },
+    { name: 'the ignore file of the person', feature: 'worca-cc/quiet-file', closed: ({ repo }) => {
+      const at = join(tmpDir('worca-cc-co-ignore-'), 'ignore');
+      created.push(dirname(at));
+      writeFileSync(at, '*.log\n');
+      git(repo, ['config', 'core.excludesFile', at]);
+      return at;
+    } },
+  ].map(({ name, feature, closed }) => ({ name, run: async () => {
+    const { id, wt, repo } = await seedCutShortRun(feature);
+    writeFileSync(join(wt, '.gitignore'), 'cache/\n');
+    git(wt, ['add', '-A']); assert.equal(git(wt, ['commit', '-qm', 'work']).status, 0);
+    const at = closed({ wt, repo });
+    chmodSync(at, 0);
+    try { assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(id)), []); } finally { chmodSync(at, 0o755); }
+  } })));
+});
+
+test('what a program writes where the checkout of a finished run stood is no work of the run: the boot sweep and the daily clean-up take it, unless it may be work', async () => {
+  const sweep = () => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+  const asked = (id) => uncommittedCheckoutsOf(findPipelineRowById(id));
+  /** The run committed its work and removed its checkouts; a dev server that its agent had started writes into the last one still. */
+  const leftBehind = async (seed) => {
+    const { id } = await seed();
+    const dir = membersOfRow(findPipelineRowById(id)).at(-1).br.worktreeDir;
+    await mkdir(join(dir, '.next'), { recursive: true });
+    await writeFile(join(dir, '.next', 'trace'), 'x');
+    getDb().prepare("UPDATE pipelines SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(id);
+    return { id, dir, root: join(worcaHome(), 'runs', id) };
+  };
+  let n = 0;
+  const single = async (more = {}) => { const repo = await freshRepo(); const feature = `worca-cc/late${n++}`; git(repo, ['branch', feature]); return seedDoneRun(repo, feature, more); };
+  await checkRows([
+    ...[['a project run', single], ['a workspace run', () => seedWorkspaceDoneRun(2)]].map(([name, seed]) => ({ name: `the boot sweep: ${name}`, run: async () => {
+      const { id, root } = await leftBehind(seed);
+      assert.deepEqual(await asked(id), []);
+      const out = await sweep();
+      assert.deepEqual([out.removed.includes(root), out.warnings.filter((w) => w.includes(id)), existsSync(root)], [true, [], false], JSON.stringify(out));
+    } })),
+    { name: 'the daily clean-up', run: async () => {
+      const { id, dir } = await leftBehind(single);
+      assert.ok((await pruneOldRuns({ days: 30 })).archived.includes(id));
+      assert.equal(existsSync(dir), false);
+    } },
+    { name: 'a run from before run folders: git answers for the project around the folder', run: async () => {
+      const { id, dir } = await leftBehind(() => single({ runRootMode: 'legacy' }));
+      assert.deepEqual([await asked(id), existsSync(dir)], [[], true]);
+    } },
+    // Not known to be left behind: it stays, and Archive asks.
+    ...Object.entries({
+      'the record does not say that the work was committed': ({ id }) => { getDb().prepare("UPDATE pipelines SET branch = json_remove(branch, '$.workSettled') WHERE id = ?").run(id); },
+      'it has a .git of its own': async ({ dir }) => { git(dir, ['init', '-q']); },
+      'its .git cannot be looked at': async ({ dir }) => patchFs('lstat', (real) => async (p, ...a) => {
+        if (String(p) === join(dir, '.git')) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+        return real(p, ...a);
+      }),
+      'a person had it checked out since, and their editor saved a file after it was discarded': [async () => {
+        const seeded = await single();
+        await checkoutRun({ id: seeded.id }); await discardCheckout({ id: seeded.id });
+        return seeded;
+      }, () => {}],
+    }).map(([name, make]) => ({ name, run: async () => {
+      const [seed, change] = Array.isArray(make) ? make : [single, make];
+      const run = await leftBehind(seed);
+      const restore = await change(run);
+      try {
+        assert.deepEqual(await asked(run.id), [run.dir]);
+        const out = await sweep();
+        assert.deepEqual([out.keep.includes(run.root), existsSync(run.dir)], [true, true], JSON.stringify(out));
+      } finally { restore?.(); await rm(run.root, { recursive: true, force: true }); }
+    } })),
+  ]);
 });
 
 test('Discard of one checkout keeps the run folder while another project\'s work in it was never committed', async () => {
@@ -437,6 +596,151 @@ test('Discard of one checkout keeps the run folder while another project\'s work
   await writeFile(join(b.worktreeDir, 'work.txt'), 'x');
   await discardCheckout({ id, members: [a.projectKey] });
   assert.deepEqual([existsSync(a.worktreeDir), existsSync(join(b.worktreeDir, 'work.txt')), members.length], [false, true, 2]);
+});
+
+test('Discard of one checkout leaves the edits in another one of the run, also when run.json, which names it, cannot be read for now', async () => {
+  const { id } = await seedWorkspaceDoneRun(2);
+  const [a, b] = (await checkoutRun({ id })).members;
+  await writeFile(join(b.worktreeDir, 'edit.txt'), 'x');
+  await withUnopenable((name) => name === 'run.json', () => discardCheckout({ id, members: [a.projectKey] }), { call: 'open' });
+  assert.deepEqual([existsSync(a.worktreeDir), existsSync(join(b.worktreeDir, 'edit.txt'))], [false, true]);
+  await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+  assert.ok(existsSync(join(b.worktreeDir, 'edit.txt')), 'and the next start still knows of it');
+});
+
+test('a checkout whose edits cannot all be saved for now stays: Discard says why, and an Archive does not take it for a clean one', async () => {
+  const statFails = (fn) => withUnopenable((name) => name.endsWith('.part'), fn, { call: 'stat' });
+  await checkRows([
+    { name: 'the disk errors at the patch', during: statFails },
+    ...(process.platform === 'win32' ? [] : [{ name: 'git cannot open the folder with the edit', during: withGitOutOfHandles, archive: true }]),
+  ].map(({ name, during, archive }, i) => ({ name, run: async () => {
+    const repo = await freshRepo(); git(repo, ['branch', `worca-cc/save-${i}`]);
+    const { id } = await seedDoneRun(repo, `worca-cc/save-${i}`);
+    const { members: [m] } = await checkoutRun({ id });
+    const edit = join(m.worktreeDir, 'deep', 'edit.txt');
+    await mkdir(dirname(edit)); await writeFile(edit, 'theirs\n');
+    if (archive) await assert.rejects(during(() => releaseCheckoutForArchive({ id })), { code: 'RETAINED_WORKTREE' });
+    await assert.rejects(during(() => discardCheckout({ id })), { code: 'SNAPSHOT_FAILED' });
+    assert.equal(await readFile(edit, 'utf8'), 'theirs\n');
+    const { patches } = await discardCheckout({ id });
+    assert.match(await readFile(patches[0], 'utf8'), /^\+theirs$/m);
+  } })));
+});
+
+test('Discard of a checkout with a folder that git may not open: only a yes to losing it takes it, the cap leaves the checkout whole, and the other edits are saved', MAY_NOT_OPEN, async () => {
+  const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/shut']);
+  const { id } = await seedDoneRun(repo, 'worca-cc/shut');
+  const { members: [m] } = await checkoutRun({ id });
+  const wt = m.worktreeDir;
+  await writeFile(join(wt, 'edit.txt'), 'an edit\n');
+  const { file, open } = shutFolder(wt, 'notes');
+  const patches = () => readdirSync(join(worcaHome(), 'actions', 'patches', id));
+  try {
+    await assert.rejects(discardCheckout({ id }), { code: 'SNAPSHOT_FAILED',
+      message: `Could not save uncommitted changes (could not open directory 'notes/': Permission denied. Make it and its folder accessible or delete it in ${wt}, then try again.). Discard anyway to lose them.` });
+    const busy = new Set(getDb().prepare('SELECT id FROM pipelines WHERE id <> ?').all(id).map((r) => r.id));
+    assert.deepEqual((await enforceCheckoutCap({ max: 0, busy })).evicted, []);
+    assert.deepEqual([existsSync(join(wt, '.git')), readFileSync(join(wt, 'edit.txt'), 'utf8'), patches()], [true, 'an edit\n', []], 'the checkout is whole, and no try leaves a patch behind');
+    await assert.rejects(discardCheckout({ id, force: true }), { code: 'REMOVE_FAILED' }, 'nobody may delete what is in it');
+    const said = getDb().prepare("SELECT text FROM pipeline_events WHERE pipeline_id = ? AND text LIKE '%uncommitted changes%'").all(id).map((r) => r.text);
+    assert.deepEqual(said, [`Could not remove the checkout; its uncommitted changes are saved as ${join(worcaHome(), 'actions', 'patches', id, patches()[0])}.`], 'the record names the patch');
+    await assert.rejects(discardCheckout({ id }), (e) => e.code === 'SNAPSHOT_FAILED' && e.message.startsWith(`Could not save uncommitted changes in ${wt} (fatal: not a git repository`), 'and the next try the folder');
+    assert.match(readFileSync(join(worcaHome(), 'actions', 'patches', id, patches()[0]), 'utf8'), /^\+an edit$/m);
+    open();
+    assert.equal(readFileSync(file, 'utf8'), 'the only copy\n');
+  } finally { open(); }
+});
+
+test('a refused Discard leaves what is staged as it was, in every checkout that it looked at', async () => {
+  await checkRows([
+    { name: 'one checkout', n: 1, refuses: 0 },
+    { name: 'two, and the second one refuses', n: 2, refuses: 1 },
+    { name: 'two, and the second one refuses only when its turn comes', n: 2, refuses: 1, later: true },
+  ].map(({ name, n, refuses, later }) => ({ name, run: async () => {
+    const { id } = await seedWorkspaceDoneRun(n);
+    const all = (await checkoutRun({ id })).members;
+    const look = (m) => [['status', '--porcelain'], ['diff'], ['ls-files', '-s']].map((args) => git(m.worktreeDir, args).stdout);
+    for (const { worktreeDir: wt } of all) {
+      await writeFile(join(wt, 'both.txt'), 'base\n'); git(wt, ['add', 'both.txt']); git(wt, ['commit', '-qm', 'base']);
+      git(wt, ['switch', '-qc', `other-${basename(wt)}`]); await writeFile(join(wt, 'both.txt'), 'theirs\n'); git(wt, ['commit', '-qam', 'theirs']);
+      git(wt, ['switch', '-q', '-']); await writeFile(join(wt, 'both.txt'), 'ours\n'); git(wt, ['commit', '-qam', 'ours']);
+      git(wt, ['merge', `other-${basename(wt)}`]);
+      await writeFile(join(wt, 'staged.txt'), 'staged\n'); git(wt, ['add', 'staged.txt']); await writeFile(join(wt, 'staged.txt'), 'and changed\n');
+      await writeFile(join(wt, 'new.txt'), 'new\n');
+    }
+    const before = all.map(look);
+    assert.deepEqual(before.map(([status]) => status), all.map(() => 'UU both.txt\nAM staged.txt\n?? new.txt\n'));
+    let saves = 0;
+    const refused = (file) => file.startsWith(`checkout-discard-${all[refuses].projectKey}`) && file.endsWith('.part') && (!later || ++saves > 1);
+    await assert.rejects(withUnopenable(refused, () => discardCheckout({ id }), { call: 'stat' }), { code: 'SNAPSHOT_FAILED' });
+    const stay = later ? [1] : all.map((_, i) => i);
+    assert.deepEqual(stay.map((i) => look(all[i])), stay.map((i) => before[i]));
+    assert.equal((await discardCheckout({ id })).removed.length, stay.length, 'and the next try saves and takes them');
+  } })));
+});
+
+test('Discard of several projects\' checkouts: an edit in one of them while the next one is being looked at is saved too', async () => {
+  const { id } = await seedWorkspaceDoneRun(2);
+  const [a, b] = (await checkoutRun({ id })).members;
+  await writeFile(join(b.worktreeDir, 'edit.txt'), 'theirs\n');
+  const { patchFs } = await import('./helpers/fs-gate.mjs');
+  let late = 0;
+  const restore = patchFs('rename', (real) => async (from, to) => {
+    if (String(to).includes(`checkout-discard-${b.projectKey}`) && !late++) writeFileSync(join(a.worktreeDir, 'late.txt'), 'late\n');
+    return real(from, to);
+  });
+  let out;
+  try { out = await discardCheckout({ id }); } finally { restore(); }
+  assert.deepEqual([late, existsSync(a.worktreeDir), out.removed], [2, false, [a.projectKey, b.projectKey]]);
+  assert.deepEqual(out.patches.map((file) => readFileSync(file, 'utf8').match(/^\+(?!\+).+$/gm)), [['+late'], ['+theirs']]);
+  assert.deepEqual(readdirSync(join(worcaHome(), 'actions', 'patches', id)).length, 2, 'and the look before leaves no patch');
+});
+
+test('Discard of several projects\' checkouts: one that cannot be saved any more when its turn comes stays, and the answer names the patches of those before it', MAY_NOT_OPEN, async () => {
+  const { id } = await seedWorkspaceDoneRun(2);
+  const [a, b] = (await checkoutRun({ id })).members;
+  await writeFile(join(a.worktreeDir, 'edit.txt'), 'theirs\n');
+  const { patchFs } = await import('./helpers/fs-gate.mjs');
+  let saves = 0; let shut = null; let lost = null;
+  const restore = patchFs('rename', (real) => async (from, to) => {
+    if (String(to).includes(`checkout-discard-${a.projectKey}`) && ++saves === 2) shut = shutFolder(b.worktreeDir, 'notes');
+    return real(from, to);
+  });
+  try {
+    lost = await discardCheckout({ id }).catch((e) => e);
+    const [patch, ...more] = readdirSync(join(worcaHome(), 'actions', 'patches', id));
+    assert.deepEqual([lost.code, more], ['SNAPSHOT_FAILED', []]);
+    assert.ok(lost.message.endsWith(`Discard anyway to lose them. Saved patches: ${join(worcaHome(), 'actions', 'patches', id, patch)}`), lost.message);
+    const { branches } = JSON.parse(findPipelineRowById(id).workspace_meta);
+    assert.deepEqual([a, b].map((m) => [!!branches[m.projectKey].checkout, branches[m.projectKey].worktreeRemoved]), [[false, true], [true, false]], 'the first one is recorded as gone');
+    assert.deepEqual([existsSync(a.worktreeDir), existsSync(join(b.worktreeDir, '.git'))], [false, true]);
+  } finally { restore(); shut?.open(); }
+});
+
+test('Discard of several projects\' checkouts: none goes before the changes of each are saved, and a yes to losing them names the patches of those that went', MAY_NOT_OPEN, async () => {
+  const { id } = await seedWorkspaceDoneRun(3);
+  const all = (await checkoutRun({ id })).members;
+  for (const [i, m] of all.entries()) await writeFile(join(m.worktreeDir, 'edit.txt'), `edit ${i}\n`);
+  const { open } = shutFolder(all[1].worktreeDir, 'notes');
+  const patches = () => readdirSync(join(worcaHome(), 'actions', 'patches', id)).sort();
+  const markers = () => (checkoutRecordsFor(findPipelineRowById(id))?.members || []).map((m) => m.projectKey);
+  const whole = () => all.map((m) => existsSync(join(m.worktreeDir, '.git')) && existsSync(join(m.worktreeDir, 'edit.txt')));
+  const keys = all.map((m) => m.projectKey);
+  try {
+    await assert.rejects(discardCheckout({ id }), { code: 'SNAPSHOT_FAILED' });
+    const busy = new Set(getDb().prepare('SELECT id FROM pipelines WHERE id <> ?').all(id).map((r) => r.id));
+    assert.deepEqual((await enforceCheckoutCap({ max: 0, busy })).evicted, []);
+    assert.deepEqual([whole(), markers(), patches()], [[true, true, true], keys, []]);
+    const lost = await discardCheckout({ id, force: true }).catch((e) => e);
+    assert.equal(lost.code, 'REMOVE_FAILED');
+    assert.deepEqual([existsSync(all[0].worktreeDir), whole()[2], markers()], [false, true, keys.slice(1)]);
+    assert.equal(patches().length, 2, 'none of the third: its checkout stays');
+    for (const name of patches()) assert.ok(lost.message.includes(name), name);
+    open();
+    const { removed } = await discardCheckout({ id, force: true });
+    assert.deepEqual([removed, all.map((m) => existsSync(m.worktreeDir)), markers()], [keys.slice(1), [false, false, false], []]);
+    assert.ok(patches().some((name) => /^\+edit 2$/m.test(readFileSync(join(worcaHome(), 'actions', 'patches', id, name), 'utf8'))));
+  } finally { open(); }
 });
 
 test('a person\'s commit on the branch of a run whose archive could not delete it stays at the next Archive too, though the run was restored and checked out since', async () => {

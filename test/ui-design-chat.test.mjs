@@ -315,9 +315,12 @@ test('Back to before this: Stay posts nothing, two presses ask once, and a build
 test('a pin landing twice stays one chip, with P4\'s label; a landed pin turns Point off', async () => {
   const { dock, host, tick, unpins } = await rigDock({});
   const p = { id: 'hero', path: 'main > h1', tag: 'h1', text: 't', html: '<h1>', label: 'Hero · h1' };
-  host.querySelector('.dsc-point').click();
+  const point = host.querySelector('.dsc-point');
+  const pressed = () => [point.getAttribute('aria-pressed'), point.classList.contains('is-picked')];
+  point.click();
+  assert.deepEqual(pressed(), ['true', true], 'the library\'s pressed look');
   dock.addPin(p);
-  assert.equal(host.querySelector('.dsc-point').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(pressed(), ['false', false]);
   dock.addPin({ ...p });
   await tick();
   assert.equal(host.querySelectorAll('.dsc-pin').length, 1);

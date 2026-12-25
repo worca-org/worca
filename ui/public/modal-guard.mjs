@@ -28,7 +28,7 @@
 // each open stacks nothing — and the state is per document: like feedback.mjs, this module stays cached
 // while the app.js jsdom suites boot a fresh document per test.
 import { h } from './dom.mjs';
-import { controlSnapshot } from './feedback.mjs';
+import { controlValues } from './feedback.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 
 export const DISCARD_MESSAGE = 'Your changes in this dialog will be lost.';
@@ -40,12 +40,14 @@ function isShown(m) {
   return m.tagName !== 'DIALOG' || m.hasAttribute('open');
 }
 
-// What "changed" compares: every control's value, plus each toggle button's aria-pressed (time
-// presets, weekdays, the export format) — those hold choices too.
+// What "changed" compares: every control's value, plus what holds a choice without one: a toggle button's aria-pressed (time
+// presets, weekdays, the export format), a pick-one button's aria-checked (good or not good enough) and the files picked.
+const CHOICES = 'button[aria-pressed], button[aria-checked], input[type="file"]';
+const choiceOf = (n) => (n.type === 'file' ? [...n.files].map((f) => f.name) : n.getAttribute('aria-pressed') ?? n.getAttribute('aria-checked'));
 function snapshot(m) {
-  const pressed = [...m.querySelectorAll('button[aria-pressed]')].map((b) => b.getAttribute('aria-pressed'));
-  return controlSnapshot(m) + JSON.stringify(pressed);
+  return new Map([...controlValues(m), ...[...m.querySelectorAll(CHOICES)].map((n) => [n, `choice=${choiceOf(n)}`])]);
 }
+const differ = (a, b) => JSON.stringify([...a.values()]) !== JSON.stringify([...b.values()]);
 
 function topOf(r) {
   r.stack = r.stack.filter((x) => isShown(x.modal));   // hidden or removed by code: off the stack
@@ -111,9 +113,13 @@ function routerFor(doc) {
  * Put `modal` (the overlay element itself, or a native <dialog>) under the rules; returns its handle.
  *   opened(more)  call every time it is shown, AFTER the open filled it in: it goes on top, and its
  *                 "unchanged" baseline is taken now. `more` overrides `base` for this open only.
+ *   rules(more)   other options for a pop-up that is on screen: what the person changed so far still counts
  *   cancel()      its own Cancel / Close / Hide: closes at once, never asks — unless busy()
  *   markClean()   the current state becomes the baseline (after a save, or a fresh load of its content)
- *   changed()     touched since opened()/markClean() AND a control or a pressed toggle differs
+ *   fill(fn)      `fn` draws what a load or a setting brought, at once: no change of the person's. A field they had changed
+ *                 by then keeps the start it had, so it still asks, and not once they put it back. What a button they pressed
+ *                 brings later (a description they asked for) is a change once it is there: until then a close only stops it
+ *   changed()     touched since opened()/markClean() AND a control, a pressed or picked button or a picked file differs
  *   touched       read-only: the user typed, picked or pressed a button in it since opened()/markClean()
  *   isTop()       it is the pop-up on top: a key handler of its own on the document or the window acts only then
  *   release()     off the stack while still on screen (an unbind)
@@ -125,8 +131,8 @@ function routerFor(doc) {
 export function guardModal(modal, base = {}) {
   const r = routerFor(modal.ownerDocument);
   const entry = {
-    modal, opts: null, touched: false, baseline: '',
-    opened(more = {}) {
+    modal, opts: null, touched: false, baseline: new Map(),
+    rules(more = {}) {
       entry.opts = {
         kind: 'form',
         close: () => {},
@@ -137,6 +143,9 @@ export function guardModal(modal, base = {}) {
         ...base,
         ...more,
       };
+    },
+    opened(more = {}) {
+      entry.rules(more);
       entry.markClean();
       r.stack = r.stack.filter((x) => x.modal !== modal);
       r.stack.push(entry);
@@ -144,11 +153,33 @@ export function guardModal(modal, base = {}) {
     },
     cancel() { if (entry.opts && !entry.opts.busy()) entry.opts.close(); },
     markClean() { entry.touched = false; entry.baseline = snapshot(modal); },
-    changed() { return entry.touched && snapshot(modal) !== entry.baseline; },
+    fill(fn) {
+      if (!entry.changed()) { fn(); entry.baseline = snapshot(modal); return; }   // still `touched`: a press can be at work
+      const start = [...entry.baseline.values()];
+      const held = [...snapshot(modal)];
+      const mine = new Map();                                  // each field the person changed -> its start
+      held.forEach(([field, value], i) => { if (value !== start[i]) mine.set(field, start[i]); });
+      fn();
+      const now = snapshot(modal);
+      // They added or removed a row, or their field was drawn anew: which start is whose is not known, so all of it stays. One
+      // that `fn` put under [data-dirty-ignore] (its row is sent) has nothing left to lose.
+      if (held.length !== start.length || [...mine.keys()].some((field) => !now.has(field) && !field.closest('[data-dirty-ignore]'))) return;
+      entry.baseline = new Map([...now].map(([field, value]) => [field, mine.has(field) ? mine.get(field) : value]));
+    },
+    changed() { return entry.touched && differ(snapshot(modal), entry.baseline); },
     isTop() { return topOf(r) === entry; },
     release() { r.stack = r.stack.filter((x) => x !== entry); },
   };
   return entry;
+}
+
+/** For an action that reads something before it shows its pop-up. Call it at the click; what it gives answers whether a
+ *  pop-up shown since then holds changes not saved. Then the late one stays away: it would take them along. */
+export function typedSince(doc) {
+  const r = routerFor(doc);
+  topOf(r);
+  const known = new Map(r.stack.map((x) => [x, x.baseline]));   // the same element can be shown anew with another content
+  return () => { topOf(r); return r.stack.some((x) => known.get(x) !== x.baseline && x.opts.isDirty()); };
 }
 
 /** "Discard changes?" — Keep editing (focused; also Escape, a backdrop click or a page change, which may have closed the

@@ -3,6 +3,7 @@
 import { PRESET_LIMITS, checkPresetName } from '../../src/shared/run-presets.mjs';
 import { presetEngineName, UNKNOWN_ENGINE_LABEL } from './run-presets-names.mjs';
 import { overPick } from '../../src/shared/graph/role-slots.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
 
 export const BROKEN_SCOPE_HINT = 'Edit the preset\'s scope in Settings › Presets';
 // Below Advanced the Presets tab is hidden (docs/ui-levels.md): point at New run's ⋯ menu instead.
@@ -95,7 +96,7 @@ export function renderBrokenCard(doc, broken, { onReset, canEditScope = true, ti
 }
 
 /** Apply a Reset to a setup (returns a new setup): drop the pick so the project default applies. */
-export function resetItem(setup, item, { projectWorkflowId = 'wf_default', defaultEngine = 'claude' } = {}) {
+export function resetItem(setup, item, { projectWorkflowId = DEFAULT_WORKFLOW_ID, defaultEngine = 'claude' } = {}) {
   const next = structuredClone(setup);
   if (item.item === 'guardrails') delete next.guardrailsId;
   else if (item.item === 'engine') next.engine = defaultEngine;
@@ -109,7 +110,7 @@ export function resetItem(setup, item, { projectWorkflowId = 'wf_default', defau
  *  A node's model, effort and engine come from overPick (a preset model without an engine leaves none of the stored one). */
 export function configWithPreset(config, workflowId, setup) {
   const out = structuredClone(config || {});
-  const wf = workflowId || 'wf_default';
+  const wf = workflowId || DEFAULT_WORKFLOW_ID;
   out.workflows = out.workflows || {};
   const cur = out.workflows[wf] || { nodes: {}, feedbacks: {} };
   const nodes = { ...(cur.nodes || {}) };

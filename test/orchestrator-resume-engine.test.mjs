@@ -9,27 +9,18 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { outsOf } from './helpers/orchestrator-runners.mjs';
+import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
 /** Records every spawn's model and engine; pauses the run once, on the first producer. */
 function recording(getOrch, seen) {
   const note = (ctx) => { seen.models.push(ctx.claudeOpts?.model ?? null); seen.engines.push(ctx.claudeOpts?.engine ?? null); };
-  const done = (ctx, verdict) => ({ outputs: outsOf(ctx), verdict, summary: '' });
+  const producer = pausingOnce(getOrch, seen, { session: false });
   return {
-    clarifier: async (ctx) => { note(ctx); return done(ctx, null); },
-    verifier: async (ctx) => { note(ctx); return done(ctx, { issues: [], summary: '' }); },
-    producer: async (ctx) => {
-      note(ctx);
-      if (seen.paused) return done(ctx, null);
-      seen.paused = true;
-      queueMicrotask(() => getOrch().pause());
-      return new Promise((_r, rej) => {
-        const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-        if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-      });
-    },
+    clarifier: async (ctx) => { note(ctx); return okClarifier(ctx); },
+    verifier: async (ctx) => { note(ctx); return { outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' }; },
+    producer: async (ctx) => { note(ctx); return producer(ctx); },
   };
 }
 

@@ -171,6 +171,9 @@ test('sendMapped: the route\'s own status and fields, with the text scrubbed as 
   assert.deepEqual(answer(new Error('no such agent'), 404), [404, { error: 'no such agent' }]);
   assert.deepEqual(answer(leak, 409, { code: 'DIRTY' }), [409, { error: 'push https://***@git.example/r failed', code: 'DIRTY' }]);
   assert.deepEqual(answer(leak, 502, { code: 'FETCH_FAILED' }), [502, { error: 'push https://***@git.example/r failed', code: 'FETCH_FAILED' }]);
+  const npm = new Error(`Command failed: npm ci\n${'npm warn deprecated left-pad@1.0.0: old\n'.repeat(100)}npm error code E404\nnpm error 404 https://me:pw@npm.example/x - Not found`);
+  const [, { error: said }] = answer(npm, 500);
+  assert.match(said, /^Command failed: npm ci\n[\s\S]*\nnpm error code E404\nnpm error 404 https:\/\/\*\*\*@npm\.example\/x - Not found$/, 'a program that prints a lot still says why it failed');
   assert.deepEqual(answer(leak, 500, { code: 'ERROR' }), [500, { error: 'push https://***@git.example/r failed', code: 'ERROR' }]);
   assert.deepEqual(answer(fsFail, 500), [500, { error: 'the data could not be read or saved (EACCES)', code: 'EACCES' }], 'a file error never names its path');
   assert.deepEqual(answer(fsFail, 503), [503, { error: 'the data could not be read or saved (EACCES)', code: 'EACCES' }]);

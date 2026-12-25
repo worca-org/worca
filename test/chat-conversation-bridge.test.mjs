@@ -6,6 +6,7 @@ import { parseChatMembers } from '../src/core/chat/allowlist.mjs';
 import { createReceipts, commandOutcome, MARK, REACT_RETRY_MS, ACTION_DONE } from '../src/core/chat/receipts.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import * as askStore from '../src/core/ask/store.mjs';
+import * as C from '../src/core/chat/conversations.mjs';
 
 useTempHome(after);   // the stub-deps bridge cases below bind conversations in a throwaway store
 
@@ -413,7 +414,6 @@ function liveBridge(ask = {}, { host = {}, live = true, gate = null, hold = null
   const editsOf = (id) => posts.filter((p) => p.options?.edit?.messageId === id);
   return { ...s, posts, threads, msgs, typingCalls, intervals, tick, reply, conv, statusPost, statusId, editsOf };
 }
-const C = await import('../src/core/chat/conversations.mjs');
 
 test('live status: posted at turn start with typing; progress edits are throttled to the tick and carry no arguments', async () => {
   const L = liveBridge();

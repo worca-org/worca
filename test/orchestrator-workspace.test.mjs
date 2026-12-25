@@ -4,8 +4,8 @@
 // never the product repo), tracked in `created[]`, force-removed in after(); an
 // isolated WORCA_HOME so the workspace store lands in temp. Every worktree lives
 // INSIDE its member's temp repo (<repo>/.worca-cc/worktrees/<id>/), so rm -rf of the
-// repo reaps the worktree and the branch with it. After this file runs, the product
-// repo's `git worktree list` + `git branch --list worca-cc/*` are unchanged.
+// repo reaps the worktree and the branch with it. No git command of this file runs in
+// the product repo.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir, readFile } from 'node:fs/promises';
@@ -24,7 +24,9 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { recordGit } from './helpers/git-record.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { pausingOnce } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after); // workspace store writes -> isolated temp home, not real ~/.worca-cc
 
@@ -47,23 +49,13 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 
 // ── Leak guard (M2 regression watchdog) ──────────────────────────────────────
 // Every workspace run creates REAL git worktrees + branches inside the throwaway
-// temp repos (reaped by the `created` cleanup above). Capture the PRODUCT repo's
-// worktree + worca-cc/* branch state at module load and assert, after every test in
-// this file, that it is unchanged — so a future regression that points an
-// orchestrator at the real repo fails loudly instead of silently polluting it.
-const PRODUCT_REPO = process.cwd();
-function gitLines(args) {
-  return spawnSync('git', ['-C', PRODUCT_REPO, ...args]).stdout.toString()
-    .split(/\r?\n/).map((s) => s.trim()).filter(Boolean).sort();
-}
-const baselineWorktrees = gitLines(['worktree', 'list']);
-const baselineBranches = gitLines(['branch', '--list', 'worca-cc/*']);
-after(() => {
-  assert.deepEqual(gitLines(['worktree', 'list']), baselineWorktrees,
-    'workspace tests must not add/remove a worktree in the PRODUCT repo');
-  assert.deepEqual(gitLines(['branch', '--list', 'worca-cc/*']), baselineBranches,
-    'workspace tests must not add a worca-cc/* branch to the PRODUCT repo');
-});
+// temp repos (reaped by the `created` cleanup above). None of them may be made or
+// taken away in the PRODUCT repo, so no git command of these tests may run there: a
+// future regression that points an orchestrator at the real repo fails loudly instead
+// of silently polluting it. What other sessions do in that repo is not looked at.
+const git = recordGit();
+after(() => assert.deepEqual(git.ranIn(process.cwd()), [],
+  'workspace tests must not touch the PRODUCT repo: no worktree or worca-cc/* branch may come or go there'));
 
 /** A fresh throwaway git repo with one commit, on branch `main`. */
 async function freshRepo(prefix = 'worca-cc-ws-') {
@@ -607,20 +599,9 @@ test('detached workspace: §8.21, §8.19 and §5.1 warnings survive pause -> res
 
   // A producer that pauses the run mid-node once, then succeeds after the resume.
   let orchRef = null;
-  let hangOnce = true;
+  const seen = {};
   const mkRunners = () => ({
-    producer: async (ctx) => {
-      ctx.onEvent({ type: 'session', sessionId: `sess-${ctx.nodeId}` });
-      if (hangOnce) {
-        hangOnce = false;
-        queueMicrotask(() => orchRef.pause());
-        return new Promise((_r, rej) => {
-          const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-          if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-        });
-      }
-      return { status: 'ok', summary: 'ok' };
-    },
+    producer: pausingOnce(() => orchRef, seen),
     verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
   });
 

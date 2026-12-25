@@ -73,7 +73,7 @@ before(async () => {
 
 after(async () => {
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  await stopAndSettle(mod.runs).catch(() => {});
+  await stopAndSettle(mod._testing.ctx.runs).catch(() => {});
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -104,7 +104,7 @@ async function until(pred, ms = 20000) {
 /** The stored card once the reply ended and no start is under way. */
 async function settledCard(threadId, headers = {}) {
   return until(async () => {
-    if (mod.askInFlight(threadId)) return null;
+    if (mod._testing.ctx.askInFlight(threadId)) return null;
     const snap = await snapshot(threadId, headers);
     const card = cardsOf(snap).at(-1);
     return card && !card.starting ? { card, snap } : null;
@@ -119,9 +119,9 @@ async function ask(text, { headers = {}, thread = null } = {}) {
   assert.equal(r.status, 202, await r.text());
   return { thread: t, ...(await settledCard(t.id, headers)) };
 }
-const stopRun = (runId) => stopAndSettle(mod.runs, (e) => e === mod.runs.get(runId));
-const runIdsNow = () => new Set(mod.runs.keys());
-const addedRuns = (before) => [...mod.runs.keys()].filter((k) => !before.has(k));
+const stopRun = (runId) => stopAndSettle(mod._testing.ctx.runs, (e) => e === mod._testing.ctx.runs.get(runId));
+const runIdsNow = () => new Set(mod._testing.ctx.runs.keys());
+const addedRuns = (before) => [...mod._testing.ctx.runs.keys()].filter((k) => !before.has(k));
 
 test('one message of the person: one started card, one link with origin card, one run, started by the person (local install)', async () => {
   const before = runIdsNow();
@@ -131,7 +131,7 @@ test('one message of the person: one started card, one link with origin card, on
   assert.equal(snap.runLinks.length, 1);
   assert.deepEqual([snap.runLinks[0].runId, snap.runLinks[0].cardId, snap.runLinks[0].origin], [card.runId, card.id, 'card']);
   assert.deepEqual(addedRuns(before), [card.runId], 'exactly one run');
-  assert.equal(mod.runs.get(card.runId).startedBy, 'local', 'the request a click from this machine makes');
+  assert.equal(mod._testing.ctx.runs.get(card.runId).startedBy, 'local', 'the request a click from this machine makes');
   await stopRun(card.runId);
 });
 
@@ -172,7 +172,7 @@ test('behind a shared sign-in: the run is started by the person who wrote the me
     const { card } = await ask('propose a run for this project', { headers: AS_ALICE });
     assert.equal(card.state, 'started');
     assert.deepEqual(addedRuns(before), [card.runId]);
-    assert.equal(mod.runs.get(card.runId).startedBy, ALICE);
+    assert.equal(mod._testing.ctx.runs.get(card.runId).startedBy, ALICE);
     await stopRun(card.runId);
   } finally {
     delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
@@ -191,7 +191,7 @@ test('enforced tags: the person\'s last-used tags fill the start, as for a click
   try {
     const { card } = await ask('propose a run for this project');
     assert.equal(card.state, 'started', JSON.stringify(card.held || null));
-    assert.deepEqual(mod.runs.get(card.runId).tags, ['team:web']);
+    assert.deepEqual(mod._testing.ctx.runs.get(card.runId).tags, ['team:web']);
     await stopRun(card.runId);
   } finally {
     await post('/api/settings', { tagDimensions: [], enforceTags: false });
@@ -211,15 +211,15 @@ test('a preset of the person\'s own: Worca\'s start reads it as that person; as 
   };
   const before = runIdsNow();
   const mine = seed();
-  const out = await mod.autoStarter.start({ threadId: thread.id, cardId: mine.id, card: mine.card, viewer: ALICE, actor: ALICE });
+  const out = await mod._testing.ctx.autoStarter.start({ threadId: thread.id, cardId: mine.id, card: mine.card, viewer: ALICE, actor: ALICE });
   assert.deepEqual(out, { started: true });
   const started = store.findCard(thread.id, mine.id).block;
   assert.equal(started.state, 'started');
   assert.deepEqual(addedRuns(before), [started.runId]);
-  assert.equal(mod.runs.get(started.runId).startedBy, ALICE);
+  assert.equal(mod._testing.ctx.runs.get(started.runId).startedBy, ALICE);
   await stopRun(started.runId);
   const bob = seed();
-  const refused = await mod.autoStarter.start({ threadId: thread.id, cardId: bob.id, card: bob.card, viewer: 'bob@example.com', actor: 'bob@example.com' });
+  const refused = await mod._testing.ctx.autoStarter.start({ threadId: thread.id, cardId: bob.id, card: bob.card, viewer: 'bob@example.com', actor: 'bob@example.com' });
   assert.equal(refused.started, false);
   const held = store.findCard(thread.id, bob.id).block;
   assert.equal(held.state, 'proposed');
@@ -236,7 +236,7 @@ test('Start pressed while Worca starts the card: one run, the other start is ref
     store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', starting: true, card }] });
     const before = runIdsNow();
     const click = () => post('/api/run', { projectDir, prompt: card.brief, workflowId: 'wf_default', title: card.title, sourceBranch: 'main', askThreadId: thread.id, askCardId: id });
-    const auto = () => mod.autoStarter.start({ threadId: thread.id, cardId: id, card, viewer: null, actor: 'local' });
+    const auto = () => mod._testing.ctx.autoStarter.start({ threadId: thread.id, cardId: id, card, viewer: null, actor: 'local' });
     const [a, b] = clickFirst ? await Promise.all([click(), auto()]).then(([c, s]) => [s, c]) : await Promise.all([auto(), click()]);
     const clickOk = b.status === 200;
     assert.equal(Number(a.started === true) + Number(clickOk), 1, `exactly one start went through (clickFirst=${clickFirst})`);
@@ -270,7 +270,7 @@ async function pickProject(threadId) {
   const r = await post(`/api/ask/threads/${threadId}/cards/${SCOPE_CARD}`, { choice: projectKey });
   assert.equal(r.status, 200, await r.clone().text());
   return until(async () => {
-    if (mod.askInFlight(threadId)) return null;
+    if (mod._testing.ctx.askInFlight(threadId)) return null;
     const run = cardsOf(await snapshot(threadId)).find((b) => b.id !== SCOPE_CARD);
     return run && !run.starting ? run : null;
   });
@@ -283,7 +283,7 @@ test('the project card of the person\'s own message: picking the project continu
   assert.deepEqual([card.state, Boolean(card.starting), Boolean(card.held)], ['started', false, false]);
   assert.deepEqual(addedRuns(before), [card.runId], 'exactly one run');
   assert.equal(store.listRunLinks(id).find((l) => l.cardId === card.id).origin, 'card');
-  assert.equal(mod.runs.get(card.runId).startedBy, 'local');
+  assert.equal(mod._testing.ctx.runs.get(card.runId).startedBy, 'local');
   await stopRun(card.runId);
 });
 
@@ -325,14 +325,14 @@ test('a press of a button the person\'s own turn wrote starts it, as the person'
   assert.equal(card.state, 'started');
   assert.deepEqual(addedRuns(before), [card.runId]);
   assert.equal(store.listRunLinks(id).find((l) => l.cardId === card.id).origin, 'card');
-  assert.equal(mod.runs.get(card.runId).startedBy, 'local');
+  assert.equal(mod._testing.ctx.runs.get(card.runId).startedBy, 'local');
   await stopRun(card.runId);
 });
 
 test('chat flow C4: a press Worca starts holds its button as starting, never as waiting for an answer; after a restart the button waits with its card', async () => {
   const id = chatWith([P()], 'person');
-  const start = mod.autoStarter.start;
-  mod.autoStarter.start = async () => ({ started: false, code: 'held-for-test' });   // the start is still under way
+  const start = mod._testing.ctx.autoStarter.start;
+  mod._testing.ctx.autoStarter.start = async () => ({ started: false, code: 'held-for-test' });   // the start is still under way
   let cardId;
   try {
     const r = await post(`/api/ask/threads/${id}/widgets/plans/buttons/build/press`, {});
@@ -342,9 +342,9 @@ test('chat flow C4: a press Worca starts holds its button as starting, never as 
     assert.equal(store.findCard(id, cardId).block.starting, true, 'precondition: Worca is starting the card');
     assert.deepEqual(widgets.readWidgetDoc(id).holds['plans/build'], { card: cardId, state: 'starting' });
   } finally {
-    mod.autoStarter.start = start;
+    mod._testing.ctx.autoStarter.start = start;
   }
-  await mod.bootMaintenance();
+  await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   const block = store.findCard(id, cardId).block;
   assert.deepEqual([block.state, block.starting, block.held && block.held.code], ['proposed', null, 'refused'], 'precondition: the sweep held the card');
   assert.deepEqual(widgets.readWidgetDoc(id).holds['plans/build'], { card: cardId, state: 'waiting' });
@@ -393,7 +393,7 @@ test('a press behind a shared sign-in starts the run as the person who pressed, 
     // As the press's person: their own preset is found, and the run is theirs (never "local").
     assert.equal(card.state, 'started', JSON.stringify(card.held || null));
     assert.deepEqual(addedRuns(before), [card.runId]);
-    assert.equal(mod.runs.get(card.runId).startedBy, ALICE);
+    assert.equal(mod._testing.ctx.runs.get(card.runId).startedBy, ALICE);
     await stopRun(card.runId);
     // The proposal is checked as the press's person too: a preset someone else saved is not theirs to name.
     const theirs = createPreset({ name: 'Not hers', scope: { kind: 'project', ref: projectKey }, setup: { workflowId: 'wf_default', guardrailsId: 'normal' } }, { owner: 'bob@example.com' });
@@ -437,18 +437,18 @@ test('a button a woken turn wrote again while its proposal was checked posts the
 test('a press whose chat-app binding cannot be read posts the card: a failed read counts as bound', async () => {
   const { getDb } = await import('../src/core/db.mjs');
   const id = chatWith([P()], 'person');
-  const verdict = mod.autoStarter.verdict;
+  const verdict = mod._testing.ctx.autoStarter.verdict;
   const seen = [];
   let renamed = false;
   const restore = () => { if (renamed) { getDb().exec('ALTER TABLE chat_conversations_off RENAME TO chat_conversations'); renamed = false; } };
   // The channel is read as the verdict's argument: the table is gone from the window until the verdict is called.
-  mod.autoStarter.verdict = function (a) { restore(); seen.push(a.channel); return verdict.call(this, a); };
+  mod._testing.ctx.autoStarter.verdict = function (a) { restore(); seen.push(a.channel); return verdict.call(this, a); };
   const before = runIdsNow();
   let out;
   try {
     out = await pressDuring(id, () => { getDb().exec('ALTER TABLE chat_conversations RENAME TO chat_conversations_off'); renamed = true; });
   } finally {
-    mod.autoStarter.verdict = verdict;
+    mod._testing.ctx.autoStarter.verdict = verdict;
     restore();
   }
   assert.deepEqual(seen, [true]);
@@ -516,7 +516,7 @@ test('a reply that read a web page, an extension message and a quoted file each 
   assert.deepEqual([conf.card.state, conf.card.held], ['proposed', { code: 'confirm', why: 'This deletes the old tables.' }]);
   for (const extra of [{ client: 'browser-extension' }, { files: [{ name: 'quote.txt', kind: 'text', mime: 'text/plain', text: 'from someone else', quoted: true }] }]) {
     const thread = store.createThread({ title: 'outside' });
-    const r = await mod.startAskTurn({ threadId: thread.id, thread: store.getThread(thread.id), ctx: { projectKey }, ...MODEL,
+    const r = await mod._testing.ctx.startAskTurn({ threadId: thread.id, thread: store.getThread(thread.id), ctx: { projectKey }, ...MODEL,
       text: 'propose a run for this project', ...extra });
     assert.equal(r.ok, true, JSON.stringify(r));
     const { card } = await settledCard(thread.id);
@@ -574,14 +574,14 @@ test('chat flow C2: a tracker run that wakes the chat marks it, and the person\'
   orch.state = { id: pid, title: 'Fix PROJ-7', status: 'running' };
   orch.getState = () => ({ ...orch.state });
   orch.answer = () => true;
-  mod.runs.set(runId, { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: 'Fix PROJ-7', status: 'running',
+  mod._testing.ctx.runs.set(runId, { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: 'Fix PROJ-7', status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, projectDir });
   await settings.setChatPrefs({ replyToRuns: true });
   try {
     mod._testing.attachAskFollower(orch, { threadId: thread.id, runId, cardId });
     orch.emit('done', { status: 'done' });
     await until(() => store.listMessages(thread.id).some((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.event === 'run')));
-    await until(() => !mod.askInFlight(thread.id));
+    await until(() => !mod._testing.ctx.askInFlight(thread.id));
     assert.ok(store.getThread(thread.id).readOutside, 'the wake marked the chat');
     const before = runIdsNow();
     const { card } = await ask('propose a run for this project', { thread: store.getThread(thread.id) });
@@ -589,7 +589,7 @@ test('chat flow C2: a tracker run that wakes the chat marks it, and the person\'
     assert.deepEqual(addedRuns(before), []);
   } finally {
     await settings.setChatPrefs({ replyToRuns: false });
-    mod.runs.delete(runId);
+    mod._testing.ctx.runs.delete(runId);
   }
 });
 
@@ -612,7 +612,7 @@ test('the chat\'s cards line reads starting for a run card and a card for severa
 
 test('the boot sweep, before its first await, turns a card left starting into one that waits for Start with the restart reason', async () => {
   const id = seedStarting();
-  const boot = mod.bootMaintenance();
+  const boot = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   const blocks = store.listMessages(id).flatMap((m) => m.blocks || []);
   assert.deepEqual(blocks.map((b) => [b.id, b.state, b.starting ?? null, b.held ? b.held.why : null]), [
     ['card_0a0a0a01', 'proposed', null, 'Not started by itself: Worca restarted. Look at Runs before you press Start.'],

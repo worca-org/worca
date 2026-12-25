@@ -51,6 +51,7 @@ test('flags: values, booleans, and no secret on the command line', () => {
   const r = parseHardenedFlags(['--git-host', 'azure', '--allow', 'pypi.org', '--yes', '--no-proxy', '--model-key-file', '/k', 'extra']);
   assert.deepEqual(r.flags, { gitHost: 'azure', allow: 'pypi.org', yes: true, noProxy: true, modelKeyFile: '/k' });
   assert.deepEqual(r.rest, ['extra']);
+  assert.deepEqual(parseHardenedFlags(['--git-host=azure', '--proxy=http://p:1/?a=b']).flags, { gitHost: 'azure', proxy: 'http://p:1/?a=b' }, 'the = form, cut at the first =');
   for (const bad of ['--model-key', '--git-token=x', '--password', '--proxy-password']) assert.match(parseHardenedFlags([bad, 'v']).error, /ps shows it/, bad);
   assert.match(parseHardenedFlags(['--proxy']).error, /needs a value/);
   assert.match(parseHardenedFlags(['--proxy', 'p:1', '--no-proxy']).error, /contradict/);
@@ -393,6 +394,8 @@ test('posture: each protection that is off says so and how to fix it', () => {
   assert.match(off({ worcaEnv: { HTTPS_PROXY: 'http://ACME%5Cjdoe:pw@proxy:8080' } }, 'proxy-login').detail, /with a login in it/);
   assert.match(off({ sidecar: { state: 'needs-login', upstream: 'proxy:8080', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /worca container proxy login/);
   assert.match(off({ sidecar: { state: 'needs-login', managed: true, upstream: 'proxy:8080', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /operator manages this login: replace the login file/);
+  assert.match(off({ sidecar: { state: 'error', source: 'env', error: 'the upstream proxy URL is not valid', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /HTTPS_PROXY in \.env/);
+  assert.match(off({ sidecar: { state: 'error', error: 'proxy-settings.json is not valid JSON', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /correct that file/);
   assert.match(off({ nets: { 'worca-hardened_default': {} } }, 'allowlist').detail, /route out \(worca-hardened_default\)/);
   assert.match(off({ sidecar: { state: 'not-configured', policy: { mode: 'open' } } }, 'allowlist').detail, /open mode/);
   assert.match(off({ mounts: [{ Type: 'bind', Destination: '/Users/me/dev', RW: true }] }, 'no-host-mount').detail, /\/Users\/me\/dev/);

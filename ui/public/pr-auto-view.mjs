@@ -1,6 +1,6 @@
 // ui/public/pr-auto-view.mjs
 // "Create a PR when a run finishes" in the browser: the New run form's two fields, the run's saved policy the run page's
-// route reads (run-head.mjs prStopLine), the Workspace page's setting and the Schedules row. app.js only calls these; the
+// route reads (run-head.mjs prStopLine), the Workspace page's setting and the Schedules row. The pages only call these; the
 // logic lives here.
 
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';

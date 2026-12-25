@@ -98,6 +98,7 @@ test('an open terminal resolution holds the branch for Watch PR; closing the she
   const live = mod._testing.terminals.live().filter(({ snap }) => snap.runId === id);
   assert.ok(live.length, 'the previous test left its shells open');
   assert.equal(held(), true);
+  if (existsSync(projectDir.toUpperCase())) assert.equal(mod._testing.terminalResolveOnBranch({ projectDir: projectDir.toUpperCase(), branch: 'feat' }), true, 'the same folder typed in another letter case');
   assert.equal(mod._testing.terminalResolveOnBranch({ projectDir, branch: 'other' }), false);
   for (const { snap } of live) await mod._testing.terminals.close(snap.id);
   assert.equal(held(), false);

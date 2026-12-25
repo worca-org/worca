@@ -1,5 +1,5 @@
 // ui/public/chat-link-route.mjs — where a click on a web link in a chat answer goes (issue 1064 §3). One pure decision,
-// so every rule is testable without a page; app.js acts on it. 'native' = leave the click alone (the answer link's own
+// so every rule is testable without a page; chat/open-links.mjs acts on it. 'native' = leave the click alone (the answer link's own
 // target=_blank opens it inside the click, so no popup blocker); 'inert' = swallow it; 'inapp' = worca's own page,
 // routed in place; 'panel' = a Browser tab of the chat.
 import { classifyUrl, isLoopbackName } from '../../src/shared/preview-url.mjs';

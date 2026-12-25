@@ -19,7 +19,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { musicLabel, musicPrompt } from '../../shared/sound-services.mjs';
 import { bridgeCostFor, forgetBridgeTag } from '../bridge/telemetry.mjs';
@@ -29,6 +29,7 @@ import { budgetStatus, recordDesignCostDelta } from '../cost-budget.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { VANISHED_RE } from '../engines/session-errors.mjs';
 import { teamRunDiscover } from '../git-free/team-repo.mjs';
+import { realOrNullSync } from '../fs-scope.mjs';
 import { generatePicture, imagesReady } from '../images.mjs';
 import { compose, soundReady, speak } from '../sound.mjs';
 import { writeJsonAtomic } from '../json-atomic.mjs';
@@ -348,9 +349,7 @@ export async function projectDirFor(key) {
   return (await listProjects()).find((p) => p.key === key)?.path ?? null;
 }
 
-function realDir(dir) {
-  try { return realpathSync(dir); } catch { return undefined; }
-}
+const realDir = (dir) => realOrNullSync(dir) ?? undefined;
 
 /** Writes `text` as `<workDir>/<name>` through a new dot temp file (`wx`) renamed over it (P8): work/ is the owner's
  *  agents' to write, and a rename replaces a link or a FIFO planted at the name, never writing through it. */

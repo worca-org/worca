@@ -161,10 +161,10 @@ export function lineEndFor({ run, model } = {}) {
 }
 
 /** The pause row's text: when the usage limit behind the pause resets, else '' (the caller says the default). */
-function resetText(iso, now) {
+function resetText(iso, now, clock) {
   const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
   if (!Number.isFinite(t)) return '';
-  const at = clockAt(t, { now: Number.isFinite(now) ? now : t });   // not told the time: the hour alone, no weekday
+  const at = clock ? clock(iso) : clockAt(t, { now: Number.isFinite(now) ? now : t });   // not told the time: the hour alone, no weekday
   return !Number.isFinite(now) || t > now ? `It resets at ${at}` : `It reset at ${at}`;
 }
 
@@ -292,16 +292,17 @@ export function fileOf(files, { taken = false } = {}) {
  * A run's card (C8).
  * @param {{run:object, model:object, line?:object|null, activity?:object,
  *   files?:Array<{relPath?:string, path?:string, kind?:string, nodeId?:string|null}>|null, fileTaken?:boolean,
- *   canCreatePr?:boolean, now?:number, results?:object|null}} input
+ *   canCreatePr?:boolean, now?:number, results?:object|null, at?:((iso:string) => string)|null}} input
  *   `model` is runModel's, `line` runLine's (with lineEndFor's end); `activity` is `{ [executionId]: { text, desc, at } }`;
  *   `files` are the run's artifacts, oldest first, each with its kind and its step; `fileTaken`: the chat lists them;
- *   `results` the server's read of the run's results (`filesChanged`, `additions`, `deletions`).
+ *   `results` the server's read of the run's results (`filesChanged`, `additions`, `deletions`);
+ *   `at`: the page's clock for the time a limit resets, without it the shared 24-hour one.
  * @returns {object} the RunCard: `state`, `word`, `short`, `sub`, `prRef` (the sub when it is the pull request's ref, the
  *   headline linking it; else ''), `clock`, `line`, `strip`, `wait`, `agents`, `agentCount`, `more`, `file`, `result`,
  *   `changes`
  */
 export function runCardOf({ run, model, line = null, activity = {}, files = null, fileTaken = false, canCreatePr = false, now,
-  results = null } = {}) {
+  results = null, at = null } = {}) {
   const r = isObj(run) ? run : {};
   const m = isObj(model) ? model : {};
   const l = isObj(line) ? line : null;
@@ -339,7 +340,7 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
     const resumes = Array.isArray(m.actions) && m.actions.includes('resume');
     wait = { kind: 'pause', title: byYou ? 'Paused by you' : 'Paused',
       // When it resets, else why it paused, else the default (a model to confirm waits for the resume itself).
-      text: resumes ? resetText(r.limitResetAt, now) || pauseWord(r.pauseReason, 'sentence') || 'Nothing runs until you resume'
+      text: resumes ? resetText(r.limitResetAt, now, at) || pauseWord(r.pauseReason, 'sentence') || 'Nothing runs until you resume'
         : 'It cannot be resumed',
       act: resumes ? { id: 'resume', label: 'Resume' } : open() };
   } else if (state === 'failed') {

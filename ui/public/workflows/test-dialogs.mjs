@@ -6,7 +6,7 @@ import { fmtUsd, parseUsd } from '../../../src/shared/workflow-tests/checks.mjs'
 import { estimateOf, fmtUsdRange, aboutUsd } from '../../../src/shared/workflow-tests/compare.mjs';
 import { serverName } from '../../../src/shared/workflow-tests/connector-name.mjs';
 import { ENDED_SET } from '../../../src/shared/run-status.mjs';
-import { AUTO_WORKFLOW_ID } from '../../../src/shared/workflow-capabilities.mjs';
+import { capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { andList } from '../../../src/shared/text.mjs';
 import { allOnProject, leftOutText, leftOutBlockedText, NONE_READY_TEXT, LOCK_LEAD, LOCK_REST, REAL_BLOCKED_HINT, DISK_KEY, TIME_KEY, TIME_NOT_KNOWN, diskRow, aboutDuration, SETUP_TAKES_LEAD, setupTakesRest,
   pickerNoneText, RUN_IT_ONCE, WRITE_YOURSELF, fromRunIntro, WHERE_TITLE, STARTS_FROM_RUN, pastRunProjectNote, DEV_CAPTION, SETUP_LABEL, SETUP_HINT_PAST,
@@ -19,7 +19,7 @@ import { allOnProject, leftOutText, leftOutBlockedText, NONE_READY_TEXT, LOCK_LE
  *  (review M7), nor has Auto when it matched no saved workflow (such a run keeps Auto's id): the item would only be refused. */
 export function canUseAsExample({ flag, noProject, projectRun = false, status, templateId, reserved }) {
   return !!flag && (!!noProject || !!projectRun) && ENDED_SET.has(String(status || '')) && !!templateId && !reserved
-    && templateId !== AUTO_WORKFLOW_ID && !/^wfp_/.test(String(templateId));
+    && !capabilitiesOf(templateId).decidesTopology && !/^wfp_/.test(String(templateId));
 }
 
 const alreadyText = (r) => (r.alreadyExample ? `already an example: ${r.alreadyExample}` : null);   // F25
@@ -225,7 +225,9 @@ export function openFromRunDialog({ doc, win, past, onSubmit, onSuggest = null, 
     devBox.append(el(doc, 'span', 'wft-dev-cap', DEV_CAPTION), field(doc, SETUP_LABEL, setup, { id: setup.id, hint: past.project.setupCmd ? SETUP_HINT_PAST : null }));
   }
   const dlg = testDialog({
-    doc, win, title: 'Use this run as a test example', confirmLabel: 'Add example',
+    doc, win, kind: 'form', title: 'Use this run as a test example', confirmLabel: 'Add example',
+    // A picked criterion goes with the example also while its chip is away: Worca reads the note again, or could not.
+    isDirty: () => dlg.changed() || !!(sugg && sugg.picked.length),
     body: [
       el(doc, 'p', 'wft-fr-intro', past.project ? fromRunIntro(past.workflowName)
         : `Worca keeps the request and files, so every new version of ${past.workflowName} can be tried on exactly the same thing.`),
@@ -346,7 +348,7 @@ export function openTestVersionDialog({ doc, win, options = [], a = null, b = 'd
   leftHint.hidden = true;
   const startTries = () => { const t = Math.max(1, ...chosen().map((e) => e.tries || 3)); return [1, 3, 5].includes(t) ? t : 3; };   // G10
   let tries = [1, 3, 5].includes(wantTries) ? wantTries : startTries();   // a new test from a stopped one keeps its tries
-  let triesTouched = false;
+  let triesTouched = tries === wantTries;
   const triesSeg = seg(doc, 'Tries per example', [[1, '1 · quick look'], [3, '3'], [5, '5']], tries, (v) => { tries = Number(v); triesTouched = true; void refresh(); });
   const setTries = (v) => { for (const x of triesSeg.children) { const on = x.dataset.value === String(v); x.classList.toggle('on', on); x.setAttribute('aria-checked', on ? 'true' : 'false'); } };
   // Opt-ins next to the estimate: checkboxes, listed in test/ui-shared-controls.test.mjs JS_CHECKBOX_OK (token wft-tv-optin).
@@ -406,7 +408,8 @@ export function openTestVersionDialog({ doc, win, options = [], a = null, b = 'd
   const cap = el(doc, 'input');
   cap.type = 'text'; cap.inputMode = 'decimal'; cap.id = 'wft-tv-cap'; cap.className = 'wft-cap';
   let capTouched = false;
-  cap.addEventListener('input', () => { capTouched = true; });
+  const planCap = () => (estimate ? `$${estimate.capUsd}` : '');
+  cap.addEventListener('input', () => { capTouched = cap.value !== planCap(); });   // the plan's own is theirs to follow again
   const note = el(doc, 'p', 'hint wft-tv-note');
   note.id = 'wft-tv-note';
   note.setAttribute('aria-live', 'polite');
@@ -441,8 +444,12 @@ export function openTestVersionDialog({ doc, win, options = [], a = null, b = 'd
     if (bad) { cap.setAttribute('aria-invalid', 'true'); cap.setAttribute('aria-describedby', capErr.id); } else { cap.removeAttribute('aria-invalid'); cap.removeAttribute('aria-describedby'); }
   };
   cap.addEventListener('input', () => markCap(cap.value.trim() !== '' && !(parseUsd(cap.value) > 0)));
+  // What the person set. The plan draws the reuse boxes and the limit when it comes: no change of theirs.
+  const ownCap = () => capTouched && cap.value !== planCap() && cap.value;
+  const picks = () => JSON.stringify([selA.value, selB.value, pickEx.value, tries, mode, quick.checked, boxA.checked, boxB.checked, ownCap()]);
+  const picksAtOpen = picks();
   const dlg = testDialog({
-    doc, win, title: 'Test a version', confirmLabel: 'Start',
+    doc, win, kind: 'form', isDirty: () => picks() !== picksAtOpen, title: 'Test a version', confirmLabel: 'Start',
     body: [vs, reuse, row2, conn, quickRow, safe, lock, est, refuse, capField, note],
     onConfirm: async () => {
       // testDialog gives the button back after a refusal: a pick made meanwhile may have nothing to start.
@@ -517,7 +524,10 @@ export function openTestVersionDialog({ doc, win, options = [], a = null, b = 'd
       // Part 4 (board 4): checking the criteria (the tries to run, reused tries missing a check, the pair question); P4-C6 when no price is known yet.
       if (plan.criteria && (e.toRun.a || e.toRun.b || e.criteriaUsd !== 0)) line('Checking your criteria', e.criteriaUsd === null ? 'cost not known yet' : `about ${fmtUsd(e.criteriaUsd)}`);
       line(timeShown ? 'Total' : e.minutes ? `Total · ready in about ${e.minutes} ${e.minutes === 1 ? 'minute' : 'minutes'}` : 'Total', e.usd === null ? 'cost not known yet' : fmtUsdRange(e.low, e.high), 'is-total');
-      if (!capTouched) cap.value = `$${e.capUsd}`;
+      if (!capTouched && cap.value !== planCap()) {
+        cap.value = planCap();
+        if (doc.activeElement === cap) cap.select();   // someone is about to type there: their number replaces it, never joins it
+      }
     }
     const total = e ? e.total : 0;
     // C16: a disabled Start for no saved version or the same version twice reads just "Start"; "Start 0 tries" only when all is reused.

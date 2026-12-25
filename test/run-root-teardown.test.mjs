@@ -14,17 +14,20 @@ import { realpathSync } from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir, readFile, realpath, utimes } from 'node:fs/promises';
-import { existsSync, writeFileSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, writeFileSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join } from 'node:path';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { checkoutNameIn, createWorktree } from '../src/core/worktree.mjs';
+import { checkoutNameIn, createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { readPipelineForResume, readPipelineByKey, listPipelines } from '../src/core/artifacts.mjs';
+import { findPipelineRowById, readPipelineForResume, readPipelineByKey, listPipelines, runRootSweepLookups } from '../src/core/artifacts.mjs';
 import { setActionsSettings } from '../src/core/settings.mjs';
-import { checkoutRun } from '../src/core/checkout.mjs';
+import { checkoutRun, uncommittedCheckoutsOf } from '../src/core/checkout.mjs';
+import { applyRetainedWork, archivePipeline, discardRetainedWorktrees } from '../src/core/pipeline-delete.mjs';
+import { updateRunBranch } from '../src/core/base-conflicts.mjs';
+import { withGitOutOfHandles } from './helpers/git-off.mjs';
 import {
   readRunManifest, updateRunManifest, claudeMdFenceBegin, CLAUDE_MD_FENCE_END, RUN_ROOT_KNOWN_SET, scanStrayEntries,
 } from '../src/core/run-manifest.mjs';
@@ -32,8 +35,11 @@ import { RUN_LOG_FILE } from '../src/core/run-log.mjs';
 import { STALE_INDEX_LOCK_MS } from '../src/core/git-lock.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { stopAt, afterStarts } from './helpers/engines.mjs';
+import { pausedWorkspace } from './helpers/paused-workspace.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { GRAPH_SHAPER_WORKFLOW } from '../src/core/graph/shaper-workflow.mjs';
@@ -42,8 +48,12 @@ import { createPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { readRunPrAuto } from '../src/core/pr-auto.mjs';
 import { predecessorState } from '../src/core/scheduler.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
+import { checkBranchTips } from '../src/core/run-teardown.mjs';
+import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { agentWorktree } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { pausingOnce } from './helpers/orchestrator-runners.mjs';
+import { withDiskError, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 
@@ -185,6 +195,10 @@ test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json t
         assert.equal(copied.runRootMode, 'detached');
         assert.ok(Array.isArray(copied.members) && copied.members.length === 1);
         assert.ok(!existsSync(join(worcaHome(), 'runs', orch.getState().id)), 'the original is gone');
+      } },
+      { name: 'what a program writes into the folder of the checkout afterwards is no work of the run', run: async () => {
+        await writeFiles(orch.getState().branch.worktreeDir, { 'server.log': 'x\n' });
+        assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(orch.getState().id)), []);
       } },
     ]);
   });
@@ -330,20 +344,9 @@ test('detached: a PAUSED run keeps its run root whole; the resumed run that comp
   const dir = await freshRepo();
   await withMode('detached', async () => {
     let orchRef = null;
-    let hangOnce = true;
+    const seen = {};
     const mkRunners = () => ({
-      producer: async (ctx) => {
-        ctx.onEvent({ type: 'session', sessionId: `sess-${ctx.nodeId}` });
-        if (hangOnce) {
-          hangOnce = false;
-          queueMicrotask(() => orchRef.pause());
-          return new Promise((_r, rej) => {
-            const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-            if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-          });
-        }
-        return { status: 'ok', summary: 'ok' };
-      },
+      producer: pausingOnce(() => orchRef, seen),
       verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
     });
     const orch1 = createOrchestrator({
@@ -385,22 +388,12 @@ test('a teardown that throws: run, resume and stopping a paused run all still en
     return got;
   };
   const pausingRunners = () => {
-    let hangOnce = true;
+    const seen = {};
     let orchRef = null;
     return {
       bind: (o) => { orchRef = o; },
       runners: {
-        producer: async (ctx) => {
-          if (hangOnce) {
-            hangOnce = false;
-            queueMicrotask(() => orchRef.pause());
-            return new Promise((_r, rej) => {
-              const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-              if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-            });
-          }
-          return { status: 'ok', summary: 'ok' };
-        },
+        producer: pausingOnce(() => orchRef, seen, { session: false }),
         verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
       },
     };
@@ -457,19 +450,9 @@ test('detached resume: assembleRunContext re-runs and SELF-HEALS the deleted con
 
   await withMode('detached', async () => {
     let orchRef = null;
-    let hangOnce = true;
+    const seen = {};
     const mkRunners = () => ({
-      producer: async (ctx) => {
-        if (hangOnce) {
-          hangOnce = false;
-          queueMicrotask(() => orchRef.pause());
-          return new Promise((_r, rej) => {
-            const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-            if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-          });
-        }
-        return { status: 'ok', summary: 'ok' };
-      },
+      producer: pausingOnce(() => orchRef, seen, { session: false }),
       verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
     });
     const orch1 = createOrchestrator({
@@ -736,8 +719,315 @@ test('a checkout swapped for a link before the teardown: nothing behind the link
       for (const [rel, text] of Object.entries(theirs)) assert.equal(await readFile(join(behind, rel), 'utf8').catch((err) => err.code), text, `${label}: ${rel}`);
       assert.equal(existsSync(join(orch.getState().pipelineDir, 'stray', projectKey(repo))), false, `${label}: nothing copied from behind it`);
       assert.ok(warnings.some((w) => w.includes(checkout) && /not the run's own folder/.test(w)), `${label}: ${JSON.stringify(warnings)}`);
+      assert.equal(orch.getState().branch.workSettled, undefined, `${label}: nobody looked at the work in the run's own checkout`);
     });
   }
+});
+
+// The server is out of file handles for a moment, or the disk errors: the checkout is there with the run's only copy of its work.
+test('a checkout that cannot be opened at the end of the run is a failed commit: the checkout, the work in it and the branch stay', async () => {
+  for (const mode of ['detached', 'legacy']) {
+    const repo = await freshRepo();
+    await withMode(mode, async () => {
+      const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+      const warnings = [];
+      orch.on('log', (e) => { if (e.level === 'warn') warnings.push(e.text); });
+      const teardown = orch._teardownRunRoot.bind(orch);
+      let checkout;
+      orch._teardownRunRoot = () => {
+        checkout = orch.getState().branch.worktreeDir;
+        writeFileSync(join(checkout, 'agent-work.txt'), 'the only copy\n');
+        return withUnopenable((name) => name === basename(checkout), teardown);
+      };
+      assert.equal((await orch.run()).status, 'done');
+      const { branch, nothingChanged } = readPipelineForResume(orch.getState().id).state;
+      assert.equal(readFileSync(join(checkout, 'agent-work.txt'), 'utf8'), 'the only copy\n', mode);
+      assert.deepEqual([branch.commitFailed?.step, branch.worktreeRemoved, branch.branchKept, nothingChanged ?? false], ['status', false, true, false], mode);
+      assert.ok(branch.commitFailed.message.endsWith(`${basename(checkout)} cannot be opened (EMFILE)`), branch.commitFailed.message);
+      assert.ok(branchList(repo).includes(branch.feature), `${mode}: the branch is kept`);
+      assert.deepEqual(warnings.filter((w) => /^teardown:/.test(w)), [], `${mode}: the teardown went on to its end`);
+      if (mode === 'detached') assert.equal((await readRunManifest(join(worcaHome(), 'runs', orch.getState().id))).retain?.reason, 'commit_failed');
+      assert.ok(warnings.some((w) => /cannot be opened \(EMFILE\).*KEEPING the worktree/.test(w)), `${mode}: ${JSON.stringify(warnings)}`);
+    });
+  }
+});
+
+test('git that cannot look into a folder of the checkout at the end of the run: a failed commit, and the work in there stays', { skip: process.platform === 'win32' }, async () => {
+  const repo = await freshRepo();
+  await checkRows([
+    { name: 'the server is out of file handles', around: (dir, fn) => fn() },
+    { name: 'and the disk errors for the checkout itself', around: (dir, fn) => withDiskError((p) => p === dir, fn) },
+  ].map(({ name, around }) => ({ name, run: () => withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    let checkout;
+    orch._teardownRunRoot = async () => {
+      checkout = orch.getState().branch.worktreeDir;
+      await writeFiles(checkout, { 'deep/agent-work.txt': 'the only copy\n' });
+      return withGitOutOfHandles(() => around(checkout, teardown));
+    };
+    assert.equal((await orch.run()).status, 'done');
+    const { branch } = readPipelineForResume(orch.getState().id).state;
+    assert.equal(readFileSync(join(checkout, 'deep', 'agent-work.txt'), 'utf8'), 'the only copy\n');
+    assert.deepEqual([branch.commitFailed?.step, branch.branchKept], ['status', true]);
+    assert.match(branch.commitFailed.message, /could not open directory 'deep\/': Too many open files/);
+  }) })));
+});
+
+test('a folder of the checkout that git may not open: the run ends well, and once it can be opened its files are kept and asked about', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await checkRows([
+    { name: 'at the end of the run' },
+    { name: 'in a repository where git says nothing of new files', quiet: true },
+    { name: 'in a new folder with other files, where git status stops at the first', work: Object.fromEntries([...'abcdefnopqrs'].map((c) => [`data/${c}.txt`, 'x\n'])) },
+    { name: 'with nothing else to commit: the files that the run had made are gone again', work: {}, gone: ['src/feature.mjs', 'test/feature.test.mjs'] },
+    { name: 'at Apply to branch', apply: true },
+    { name: 'a folder of the project that git may list, with a changed file that it may not look at', mode: 0o644, before: 'as committed\n' },
+  ].map(({ name, quiet, apply, gone = [], mode = 0, before, work = { 'agent-work.txt': 'x\n' } }) => ({ name, run: () => withMode('detached', async () => {
+    const repo = await freshRepo();
+    const config = (...args) => assert.equal(spawnSync('git', ['-C', repo, 'config', ...args]).status, 0);
+    if (quiet) config('status.showUntrackedFiles', 'no');
+    if (apply) { config('commit.gpgsign', 'true'); config('gpg.program', 'false'); }
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    let checkout, shut;
+    orch._teardownRunRoot = async () => {
+      checkout = orch.getState().branch.worktreeDir;
+      shut = join(checkout, 'data', 'm');
+      if (before) {
+        await writeFiles(checkout, { 'data/m/only-copy.txt': before });
+        for (const args of [['add', 'data'], ['commit', '-qm', 'before']]) assert.equal(spawnSync('git', args, { cwd: checkout }).status, 0);
+      }
+      await writeFiles(checkout, { ...work, 'data/m/only-copy.txt': 'the only copy\n' });
+      for (const rel of gone) rmSync(join(checkout, rel));
+      if (!apply) chmodSync(shut, mode);
+      return teardown();
+    };
+    try {
+      assert.equal((await orch.run()).status, 'done');
+      const { id } = orch.getState();
+      const recordOf = () => readPipelineForResume(id).state.branch;
+      assert.equal(recordOf().commitFailed?.step, apply && 'commit');
+      if (apply) {
+        chmodSync(shut, 0o000);
+        config('commit.gpgsign', 'false');
+        assert.equal((await applyRetainedWork({ projectDir: repo, id })).applied.length, 1);
+      }
+      for (const [rel, text] of Object.entries(work)) assert.equal(showFile(repo, recordOf().feature, rel), text);
+      chmodSync(shut, 0o755);
+      assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(id)), [checkout], 'what Archive asks about first');
+      await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+      assert.equal(readFileSync(join(shut, 'only-copy.txt'), 'utf8'), 'the only copy\n');
+    } finally { if (existsSync(shut)) chmodSync(shut, 0o755); }
+  }) })));
+});
+
+test('a new file that git may not read: Apply, Discard and Archive name it and the way out, and after that each says what works', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => withMode('detached', async () => {
+  const repo = await freshRepo();
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  const teardown = orch._teardownRunRoot.bind(orch);
+  let checkout;
+  orch._teardownRunRoot = async () => {
+    checkout = orch.getState().branch.worktreeDir;
+    await writeFiles(checkout, { 'secret.txt': 'x\n' });
+    chmodSync(join(checkout, 'secret.txt'), 0o000);
+    return teardown();
+  };
+  assert.equal((await orch.run()).status, 'done');
+  const at = { projectDir: repo, id: orch.getState().id };
+  const wayOut = `error: open("secret.txt"): Permission denied. Make this file readable or delete it in ${checkout}, then try again.`;
+  const archive = (message) => assert.rejects(archivePipeline(at), { code: 'RETAINED_WORKTREE', message: `cannot archive while retained uncommitted work exists${message}` });
+  await archive(`, which cannot be applied or discarded yet: ${wayOut}`);
+  assert.deepEqual((await applyRetainedWork(at)).failed.map((f) => f.message), [wayOut]);
+  await assert.rejects(discardRetainedWorktrees(at), (e) => e.code === 'SNAPSHOT_FAILED' && e.message.endsWith(`: git add failed: ${wayOut}`));
+  await archive(`, which cannot be applied or discarded yet: ${wayOut}`);
+  chmodSync(join(checkout, 'secret.txt'), 0o644);
+  await archive('; recover it or discard the worktree first');
+  assert.equal((await discardRetainedWorktrees(at)).patches.length, 1);
+}));
+
+test('kept work with a folder in it that git may not open: Discard names it and the way out and takes nothing, and the log does not call the checkout clean', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => withMode('detached', () => checkRows([
+  ['next to other work', { 'agent-work.txt': 'x\n' }, /retained-work patch not whole \(could not open directory 'data\/m\/'/],
+  ['alone', {}, /retained-work patch not saved \(could not open directory 'data\/m\/'/],
+].map(([name, work, says]) => ({ name, run: async () => {
+  const repo = await freshRepo();
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  const log = [];
+  orch.on('log', (e) => log.push(e.text));
+  const teardown = orch._teardownRunRoot.bind(orch);
+  let checkout, shut;
+  orch._teardownRunRoot = async () => {
+    checkout = orch.getState().branch.worktreeDir;
+    shut = join(checkout, 'data', 'm');
+    if (name === 'alone') for (const args of [['add', '-A'], ['commit', '-qm', 'the agent\'s own']]) spawnSync('git', args, { cwd: checkout });
+    await writeFiles(checkout, { ...work, 'data/m/only-copy.txt': 'the only copy\n' });
+    chmodSync(shut, 0o000);
+    orch._commitWork = async () => ({ ok: false, step: 'commit', message: 'a hook said no', fromStderr: false });
+    return teardown();
+  };
+  try {
+    assert.equal((await orch.run()).status, 'done');
+    assert.ok(log.some((t) => says.test(t)), JSON.stringify(log.filter((t) => /retained/i.test(t))));
+    assert.ok(!log.some((t) => /nothing uncommitted to save/.test(t)));
+    const at = { projectDir: repo, id: orch.getState().id };
+    await assert.rejects(discardRetainedWorktrees(at), (e) => e.code === 'SNAPSHOT_FAILED'
+      && e.message.endsWith(`: could not open directory 'data/m/': Permission denied. Make it and its folder accessible or delete it in ${checkout}, then try again.`));
+    assert.ok(existsSync(join(checkout, '.git')), 'the checkout is whole');
+    chmodSync(shut, 0o755);
+    const { discarded, patches } = await discardRetainedWorktrees(at);
+    assert.deepEqual([discarded, existsSync(checkout)], [true, false]);
+    assert.match(readFileSync(patches[0], 'utf8'), /^\+the only copy$/m);
+  } finally { if (existsSync(shut)) chmodSync(shut, 0o755); }
+} })))));
+
+test('detached: an engine config file of the agent\'s that only Worca\'s exclude line hides: without git\'s answer about it the commit fails, and Apply commits it, not Worca\'s own', async () => {
+  const MCP = '.cursor/mcp.json';
+  const repo = await freshRepo();
+  await checkRows([
+    { name: 'where in the repository the checkout is', fails: (args) => args.includes('--show-prefix') },
+    { name: 'where the exclude file is', fails: (args) => args.includes('--git-path') },
+    { name: 'what the index has', fails: (args) => args[0] === 'ls-files' && args.at(-1).endsWith(MCP) },
+    { name: 'what hides it', fails: (args) => args.includes('check-ignore') && args.includes(MCP) },
+    { name: 'its staging', fails: (args) => args[0] === 'add' && args.includes('-f') },
+    { name: 'no git call, but the checkout could not be opened to rescue a skill' },
+    { name: 'and the agent had staged everything, what Worca hides too', staged: true },
+  ].map(({ name, fails, staged }) => ({ name, run: () => withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const [teardown, git, rescue] = ['_teardownRunRoot', '_git', '_rescueMounts'].map((m) => orch[m].bind(orch));
+    let checkout;
+    orch._teardownRunRoot = async () => {
+      checkout = orch.getState().branch.worktreeDir;
+      writeProjectFiles('cursor', checkout, { '.cursor/cli.json': '{}\n', [MCP]: '{}\n' });
+      await writeFiles(checkout, { [MCP]: 'the agent\'s\n' });
+      if (staged) assert.equal(spawnSync('git', ['-C', checkout, 'add', '-A', '-f']).status, 0);
+      let left = fails ? 1 : 0;
+      orch._git = (args, o) => (left && fails(args) ? (left--, Promise.resolve({ ok: false, code: -1, stdout: '', stderr: 'spawn git EMFILE' })) : git(args, o));
+      if (!fails) orch._rescueMounts = (...args) => withUnopenable((n) => n === basename(checkout), () => rescue(...args));
+      await teardown();
+      assert.equal(left, 0, 'git was asked');
+    };
+    assert.equal((await orch.run()).status, 'done');
+    const { id, branch } = orch.getState();
+    assert.match(branch.commitFailed?.message ?? '', fails ? /^spawn git EMFILE$/ : /cannot be opened \(EMFILE\)$/);
+    assert.equal(readFileSync(join(checkout, MCP), 'utf8'), 'the agent\'s\n');
+    const out = await applyRetainedWork({ projectDir: repo, id });
+    assert.deepEqual([out.applied.length, out.failed], [1, []]);
+    assert.deepEqual(treeOf(repo, branch.feature).filter((p) => p.startsWith('.cursor')), [MCP]);
+  }) })));
+});
+
+test('detached: Apply to branch after that commits the run\'s files and none of Worca\'s: a skill of the person\'s stays off the branch, what an agent changed in it is rescued', async () => {
+  const repo = await freshRepo();
+  await writeFiles(repo, { '.claude/skills/local/SKILL.md': 'the person\'s own\n' });   // not committed: the run mounts it
+  const SKILL = join('.claude', 'skills', 'local', 'SKILL.md');
+  const COULD_NOT = /^what an agent changed in \S*\.claude\S*skills\S*local could not be saved$/;
+  await checkRows([
+    { name: 'it could not be opened at all' },
+    { name: 'it could not be opened when the changed skill was to be rescued, and then it could', only: '_rescueMounts', edit: 'IMPROVED\n' },
+    { name: 'the agent had staged everything, what Worca hides too', edit: 'IMPROVED\n', staged: true },
+    { name: 'only the folder of the skills could not be opened', edit: 'IMPROVED\n', shut: 'skills', why: COULD_NOT },
+    { name: 'only the skill could not be listed', edit: 'IMPROVED\n', shut: 'local', call: 'readdir', why: COULD_NOT },
+    { name: 'an agent had broken run.json, which names it too', edit: 'IMPROVED\n', after: ({ runRoot }) => writeFileSync(join(runRoot, 'run.json'), 'not json') },
+    { name: 'the agent had staged the skill, and it was changed once more since', edit: 'IMPROVED\n', staged: true, after: ({ skill }) => writeFileSync(skill, 'AGAIN\n'), kept: 'AGAIN\n' },
+  ].map(({ name, only = '_teardownRunRoot', edit, staged, shut, call, why = /cannot be opened \(EMFILE\)$/, after: then = () => {}, kept = edit ?? null }) => ({ name, run: () => withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    let checkout;
+    const closed = orch[only].bind(orch);
+    orch[only] = (...args) => withUnopenable((n) => n === (shut ?? basename(checkout)), () => closed(...args), { call });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    orch._teardownRunRoot = () => {
+      checkout = orch.getState().branch.worktreeDir;
+      writeFileSync(join(checkout, 'agent-work.txt'), 'the only copy\n');
+      if (edit) writeFileSync(join(checkout, SKILL), edit);
+      if (staged) assert.equal(spawnSync('git', ['-C', checkout, 'add', '-A', '-f']).status, 0);
+      return teardown();
+    };
+    assert.equal((await orch.run()).status, 'done');
+    const { id, branch, pipelineDir } = orch.getState();
+    assert.match(readPipelineForResume(id).state.branch.commitFailed?.message ?? '', why);
+    then({ runRoot: join(worcaHome(), 'runs', id), skill: join(checkout, SKILL) });
+    const apply = () => applyRetainedWork({ projectDir: repo, id });
+    const early = await withUnopenable((n) => n === 'skills', apply);
+    assert.deepEqual([early.applied, early.failed.map((f) => [f.step, COULD_NOT.test(f.message)]), existsSync(checkout)], [[], [['status', true]], true], 'too early');
+    if (edit) {
+      renameSync(pipelineDir, `${pipelineDir}-away`);
+      const lost = await apply();
+      renameSync(`${pipelineDir}-away`, pipelineDir);
+      assert.deepEqual([lost.applied, lost.failed.map((f) => f.step), existsSync(checkout)], [[], ['status'], true], 'no run folder to save the change in');
+    }
+    const out = await apply();
+    assert.deepEqual([out.applied.length, out.failed, existsSync(checkout)], [1, [], false]);
+    const files = spawnSync('git', ['-C', repo, 'ls-tree', '-r', '--name-only', branch.feature], { encoding: 'utf8' }).stdout.trim().split('\n');
+    assert.deepEqual(files.filter((f) => f.startsWith('.claude') || f === 'agent-work.txt'), ['agent-work.txt']);
+    assert.equal(await readFile(join(pipelineDir, 'stray', projectKey(repo), SKILL), 'utf8').catch(() => null), kept);
+    assert.equal(out.warnings.filter((w) => w.includes('mounted skill `local`')).length, kept ? 1 : 0, JSON.stringify(out.warnings));
+    await writeFiles(checkout, { 'server.log': 'x\n' });
+    assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(id)), [], 'what is written there now is no work of the run');
+  }) })));
+});
+
+test('detached: a skill of the person\'s that an agent staged and then changed again does not go on the branch either', async () => {
+  const repo = await freshRepo();
+  await writeFiles(repo, { '.claude/skills/local/SKILL.md': 'the person\'s own\n' });
+  await withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    orch._teardownRunRoot = async () => {
+      const checkout = orch.getState().branch.worktreeDir;
+      await writeFiles(checkout, { 'agent-work.txt': 'x\n', '.claude/skills/local/SKILL.md': 'IMPROVED\n' });
+      assert.equal(spawnSync('git', ['-C', checkout, 'add', '-A', '-f']).status, 0);
+      await writeFiles(checkout, { '.claude/skills/local/SKILL.md': 'AGAIN\n' });
+      return teardown();
+    };
+    await orch.run();
+    const { branch, pipelineDir } = orch.getState();
+    assert.equal(branch.commitFailed, undefined);
+    const files = spawnSync('git', ['-C', repo, 'ls-tree', '-r', '--name-only', branch.feature], { encoding: 'utf8' }).stdout.trim().split('\n');
+    assert.deepEqual(files.filter((f) => f.startsWith('.claude') || f === 'agent-work.txt'), ['agent-work.txt']);
+    assert.equal(readFileSync(join(pipelineDir, 'stray', projectKey(repo), '.claude', 'skills', 'local', 'SKILL.md'), 'utf8'), 'AGAIN\n');
+  });
+});
+
+test('detached: a commit that failed for another reason: Apply commits what the agent put where a skill of Worca\'s was', { skip: process.platform === 'win32' }, async () => {
+  const repo = await freshRepo();
+  await writeFiles(repo, { '.claude/skills/local/SKILL.md': 'the person\'s own\n' });
+  await withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    orch._teardownRunRoot = async () => {
+      const checkout = orch.getState().branch.worktreeDir;
+      rmSync(join(checkout, '.claude', 'skills'), { recursive: true });
+      await writeFiles(checkout, { 'skills/local/SKILL.md': 'the agent\'s\n' });
+      symlinkSync(join('..', 'skills'), join(checkout, '.claude', 'skills'));
+      spawnSync('git', ['-C', repo, 'config', 'commit.gpgsign', 'true']); spawnSync('git', ['-C', repo, 'config', 'gpg.program', 'false']);
+      return teardown();
+    };
+    await orch.run();
+    const { id, branch } = orch.getState();
+    assert.deepEqual([branch.commitFailed?.step, branch.commitFailed?.mountsLeft], ['commit', undefined]);
+    spawnSync('git', ['-C', repo, 'config', 'commit.gpgsign', 'false']);
+    assert.equal((await applyRetainedWork({ projectDir: repo, id })).applied.length, 1);
+    const files = spawnSync('git', ['-C', repo, 'ls-tree', '-r', '--name-only', branch.feature], { encoding: 'utf8' }).stdout.trim().split('\n');
+    assert.deepEqual(files.filter((f) => f.includes('skills')), ['.claude/skills', 'skills/local/SKILL.md']);
+  });
+});
+
+test('detached: a file at the run root that cannot be copied for now keeps the run root, and the next sweep takes both', async () => {
+  const repo = await freshRepo();
+  await withMode('detached', async () => {
+    const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const teardown = orch._teardownRunRoot.bind(orch);
+    const root = () => join(worcaHome(), 'runs', orch.getState().id);
+    orch._teardownRunRoot = () => {
+      writeFileSync(join(root(), 'oops-notes.md'), '# valuable notes\n');
+      return withUnopenable((name) => name === 'oops-notes.md', teardown, { call: 'open' });
+    };
+    await orch.run();
+    assert.equal(readFileSync(join(root(), 'oops-notes.md'), 'utf8'), '# valuable notes\n');
+    assert.equal(existsSync(orch.getState().branch.worktreeDir), false, 'the checkout went: its work is committed');
+    await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
+    assert.equal(existsSync(root()), false);
+    assert.equal(readFileSync(join(orch.getState().pipelineDir, 'stray', 'oops-notes.md'), 'utf8'), '# valuable notes\n');
+  });
 });
 
 // #411: a long project path shortens the checkout's folder name (checkoutNameIn), which is then not the project's key.
@@ -963,6 +1253,18 @@ async function plantGitLock(repo, ageMs, name = 'index.lock') {
   await utimes(lock, t, t);
   return lock;
 }
+
+test('the end-of-run commit leaves the paths a test try keeps out as they are, and takes nothing else of the project\'s out of the branch', async () => {
+  const repo = await freshRepo();
+  await writeFiles(repo, { '.gitignore': 'both.txt\n', 'both.txt': 'ignored, and in the project\n', 'setup.txt': 'before\n' });
+  for (const args of [['add', '-A', '-f'], ['commit', '-qm', 'files']]) assert.equal(spawnSync('git', ['-C', repo, ...args]).status, 0);
+  await writeFiles(repo, { 'setup.txt': 'what the setup made\n', 'work.txt': 'x\n' });
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  const res = await orch._commitWork({ worktreeDir: repo, branch: 'main' }, undefined, { excludePathspecs: [':(exclude,literal)setup.txt'] });
+  assert.equal(res.committed, true, JSON.stringify(res));
+  assert.deepEqual(['both.txt', 'setup.txt', 'work.txt'].filter((f) => treeOf(repo, 'main').includes(f)), ['both.txt', 'setup.txt', 'work.txt']);
+  assert.equal(spawnSync('git', ['-C', repo, 'show', 'main:setup.txt'], { encoding: 'utf8' }).stdout, 'before\n');
+});
 
 test('git locks: a stale index or branch ref lock left by a killed git is removed and the commit goes through; a fresh one is left alone', async () => {
   await checkRows([
@@ -1412,11 +1714,13 @@ test('legacy: a single-project run that changed nothing drops its branch too', a
   });
 });
 
-test('a run that changed nothing on a reused branch keeps it', async () => {
+test('a run that changed nothing on a reused branch keeps it', () => checkRows([false, true].map((unknownStart) => ({ name: unknownStart ? 'no record of where it began' : 'as it is', run: async () => {
   const repo = await freshRepo();
   git(repo, 'branch', 'worca/existing', 'main');
   await withMode('detached', async () => {
-    const orch = await planOnly(repo, { branch: { source: 'main', feature: 'worca/existing' } });
+    let orch = null;
+    const producer = (ctx) => { if (unknownStart) delete orch.state.branch.startHead; return runAgentExecution(ctx); };
+    orch = await planOnly(repo, { branch: { source: 'main', feature: 'worca/existing' }, runners: { producer } });
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));
     const st = orch.getState();
@@ -1424,9 +1728,10 @@ test('a run that changed nothing on a reused branch keeps it', async () => {
     assert.ok(branchList(repo).includes('worca/existing'), 'a branch this run did not create is never dropped');
     assert.equal(st.branch.branchKept, true);
     assert.equal(st.branch.branchDeleted, undefined);
+    assert.equal(savedBranch(st.id).startHead === undefined, unknownStart, 'precondition');
     assert.equal(savedBranch(st.id).tipSha, undefined, 'the run did not leave the branch there: it found it so');
   });
-});
+} }))));
 
 test('a run whose agent made the commit itself: the record says where the run leaves its branch, in both layouts', async () => {
   await checkRows(['detached', 'legacy'].map((mode) => ({ name: mode, run: async () => {
@@ -1440,6 +1745,97 @@ test('a run whose agent made the commit itself: the record says where the run le
       assert.deepEqual([br.tipSha, git(repo, 'rev-parse', br.feature), br.commit], [tip, tip, undefined]);
     });
   } })));
+});
+
+test('Archive takes the branch of a paused run with it when only its agent made commits, and never a commit of a person', async () => {
+  const commitIn = (dir, m) => git(dir, 'commit', '-q', '--allow-empty', '-m', m);
+  const subject = (dir, branch) => git(dir, 'log', '-1', '--format=%s', branch, '--');
+  let atWork = null;   // what the row says of the branch while the agent works
+  let others = 0;
+  /** One go of the run: the agent makes a commit or none, and the run pauses, or goes to its end. */
+  const go = async (repo, { commits = true, ends = false, before = () => {}, ...opts }) => {
+    let orch = null;
+    const producer = (ctx) => {
+      before(orch);
+      if (commits) commitIn(ctx.projectDir, 'by the agent');
+      atWork = JSON.stringify(savedBranch(orch.state.id));
+      if (ends) return runAgentExecution(ctx);
+      queueMicrotask(() => orch.pause());
+      return new Promise((_, rej) => { ctx.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }); });
+    };
+    orch = await planOnly(repo, { runners: { producer }, ...opts });
+    assert.equal((await (opts.resume ? orch.resume() : orch.run())).status, ends ? 'done' : 'paused');
+    return orch.getState();
+  };
+  const person = ({ branch }) => { commitIn(branch.worktreeDir, 'by a person'); };
+  const goesOn = (opts) => ({ id }, repo) => go(repo, { ...opts, resume: readPipelineForResume(id) });
+  const stops = async ({ id }, repo) => { assert.equal((await (await planOnly(repo, { resume: readPipelineForResume(id) })).stopPaused()).status, 'stopped'); };
+  /** The server died while the agent was at work, not the pause that `go` made. */
+  const cutShort = ({ id }) => { getDb().prepare("UPDATE pipelines SET status = 'interrupted', branch = ? WHERE id = ?").run(atWork, id); };
+  const own = (repo) => { git(repo, 'switch', '-q', '-c', 'mine'); commitIn(repo, 'by a person'); git(repo, 'switch', '-q', 'main'); };
+  /** A run of the project that is archived, and left `feature` where it is now. */
+  const leftBy = (repo, id, feature) => {
+    seedPipelineRow({ id, projectKey: projectKey(repo), status: 'done', branch: { source: 'main', feature, tipSha: git(repo, 'rev-parse', feature) } });
+    getDb().prepare("UPDATE pipelines SET archived_at = 'x' WHERE id = ?").run(id);
+  };
+  const otherRun = ({ branch }, repo) => { commitIn(branch.worktreeDir, 'by another run'); leftBy(repo, `other${++others}`, branch.feature); };
+  /** An earlier run of the project ended on `mine`; the run of the row goes on from there. */
+  let earlierId = null;
+  const earlier = (repo) => { own(repo); earlierId = `early${++others}`; leftBy(repo, earlierId, 'mine'); };
+  const updateBranch = async ({ branch }, repo) => {
+    const archivedAt = (at) => getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(at, earlierId);
+    archivedAt(null);
+    commitIn(repo, 'main goes on');
+    await updateRunBranch({ id: earlierId, isLive: () => false, isFinishing: () => false });
+    assert.equal(git(repo, 'log', '-1', '--format=%P', branch.feature).split(' ').length, 2, 'precondition: merged');
+    archivedAt('x');
+  };
+  let readable = null;
+  const unreadable = ({ branch }, repo) => {
+    const ref = join(repo, '.git/refs/heads', branch.feature); const text = readFileSync(ref);
+    writeFileSync(ref, 'not a commit\n');
+    readable = () => writeFileSync(ref, text);
+  };
+  const rows = [
+    { name: 'paused' },
+    { name: 'paused, legacy', mode: 'legacy' },
+    { name: 'paused, and the record has only the commit that its branch was made from', first: { before: (orch) => { delete orch.state.branch.startHead; } } },
+    { name: 'paused twice, with a commit each time', then: [goesOn({})] },
+    { name: 'cut short, and went on to its end', then: [cutShort, goesOn({ commits: false, ends: true })] },
+    { name: 'paused, cut short after another commit, and went on to its end', then: [goesOn({}), cutShort, goesOn({ commits: false, ends: true })] },
+    { name: 'paused, cut short with nothing new, and paused again after another commit', then: [goesOn({ commits: false }), cutShort, goesOn({})] },
+    { name: 'paused, another run moved the branch, and it went on to its end', then: [otherRun, goesOn({ ends: true })] },
+    { name: 'paused on the branch of an earlier run, Update branch on that run\'s page, and it went on to its end', before: earlier, first: { branch: { source: 'main', feature: 'mine' } }, then: [updateBranch, goesOn({ ends: true })] },
+    { name: 'paused, another run moved the branch, and it paused again', then: [otherRun, goesOn({})], kept: true },
+    { name: 'cut short', then: [cutShort], kept: true },
+    { name: 'paused, a person, paused again', then: [person, goesOn({ commits: false })], kept: true },
+    { name: 'paused with nothing done, a person, paused again after a commit of the agent', first: { commits: false }, then: [person, goesOn({})], kept: true },
+    { name: 'paused, a person, went on to its end', then: [person, goesOn({ ends: true })], kept: true },
+    { name: 'paused, a person, stopped', then: [person, stops], kept: true },
+    { name: 'paused, a person, went on, cut short, went on to its end', then: [person, goesOn({}), cutShort, goesOn({ commits: false, ends: true })], kept: true },
+    { name: 'paused, a person, and git could not say where the branch is when it went on to its end', then: [person, unreadable, goesOn({ commits: false, ends: true, before: () => readable() })], kept: true },
+    { name: 'cut short, a person, paused', then: [cutShort, person, goesOn({ commits: false })], kept: true },
+    { name: 'paused, on a branch with a commit of a person', before: own, first: { branch: { source: 'main', feature: 'mine' } }, kept: true },
+    { name: 'the same, and an earlier run had ended on that branch', before: earlier, first: { branch: { source: 'main', feature: 'mine' } }, kept: true },
+  ];
+  await checkRows([...rows.map(({ name, mode = 'detached', before, first = {}, then = [], kept = false }) => ({ name, run: async () => {
+    const repo = await freshRepo();
+    await before?.(repo);
+    await withMode(mode, async () => {
+      const run = await go(repo, first);
+      for (const step of then) await step(run, repo);
+      const { feature } = run.branch;
+      const { warnings } = await archivePipeline({ key: projectKey(repo), id: run.id });
+      assert.deepEqual([branchList(repo).includes(feature), warnings.length], [kept, kept ? 1 : 0], JSON.stringify(warnings));
+      if (kept) assert.match(warnings[0], /^kept .*Worca cannot tell whether a person made some of them/);
+    });
+  } })), { name: 'workspace', run: () => withMode('detached', async () => {
+    const { id, at, orch } = await pausedWorkspace('detached', [[await freshRepo(), 'git'], [await freshRepo(), 'git']], { work: (dir) => commitIn(dir, 'by the agent') });
+    commitIn(at[1].worktreeDir, 'by a person');
+    const { warnings } = await archivePipeline({ workspaceKey: orch.opts.workspace.key, id });
+    assert.deepEqual(at.map((m) => subject(m.dir, m.feature)), ['', 'by a person']);
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+  }) }]);
 });
 
 test('a stopped run that changed nothing drops its branch', async () => {
@@ -1655,4 +2051,14 @@ test('a stopped build run never records nothingChanged', async () => {
     assert.equal(res.status, 'stopped', JSON.stringify(res));
     assert.equal(orch.getState().nothingChanged, undefined);
   });
+});
+
+test('a paused run that goes on or is stopped asks for the branches of all its members at once: with a slow git nobody waits for one after the other', async () => {
+  const members = [];
+  for (const key of ['a', 'b', 'c']) members.push([key, { projectDir: await templateRepo('tips', { branch: 'main' }), rec: { baseSha: '1'.repeat(40) } }]);
+  const by = new Map(members);
+  const host = { branchInfos: new Map(members.map(([key]) => [key, { branch: 'main' }])), memberByKey: by, _diffBaseRecord: (key) => by.get(key).rec };
+  const answered = [];
+  await gitCalls(() => checkBranchTips(host, {}), { before: () => answered.push(members.filter(([, m]) => m.rec.movedOutside).length) });
+  assert.deepEqual([answered, members.map(([, m]) => m.rec.movedOutside)], [[0, 0, 0], ['maybe', 'maybe', 'maybe']]);
 });

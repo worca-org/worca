@@ -12,7 +12,6 @@ import { ENDED_SET } from '../run-status.mjs';
 import { TERMINAL_ROW } from '../run-steps.mjs';
 import { andList } from '../text.mjs';
 
-export const ROLE_REVIEW_MAX_ROUNDS = 2;
 const BLOCKING = new Set(['critical', 'major']);
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 /** A role's name as drawn: `labels` (a role key → its name) overrides the stored label, by its own keys only. */

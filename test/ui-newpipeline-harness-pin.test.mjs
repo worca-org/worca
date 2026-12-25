@@ -88,7 +88,7 @@ const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => {
     window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
     window.cancelAnimationFrame = globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
-    // app.js's agent-row listeners read HTMLInputElement and HTMLSelectElement by their bare names.
+    // the form's agent-row listeners read HTMLInputElement and HTMLSelectElement by their bare names.
     for (const k of ['HTMLInputElement', 'HTMLSelectElement']) {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
     }

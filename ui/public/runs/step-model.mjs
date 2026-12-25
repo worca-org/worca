@@ -228,14 +228,6 @@ export function gateWireCopy(r, wireId) {
   return ` on ${lbl(w.from.node)} → ${lbl(w.to.node)} (${wireId})`;
 }
 
-// Derive an HH:MM:SS label from an ISO timestamp; pass through anything that
-// already looks like a bare time string.
-export function startedLabel(startedAt) {
-  if (!startedAt) return '';
-  const d = new Date(startedAt);
-  if (!isNaN(d.getTime())) return d.toTimeString().slice(0, 8);
-  return String(startedAt);
-}
 /** Two ids name one model: case, a vendor prefix, `[1m]`, a dated snapshot and dots vs dashes aside (model-roles upstreamKey). */
 function sameModelId(a, b) {
   const k = (id) => String(id ?? '').trim().toLowerCase().replace(/^[a-z0-9._-]+\//, '').replace(/\[1m\]$/, '').replace(/-\d{8}$/, '').replace(/\./g, '-');

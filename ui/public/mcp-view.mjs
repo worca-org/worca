@@ -7,10 +7,11 @@
 import { button, h } from './dom.mjs';
 import { bareReason, failedTitle } from './action-errors.mjs';
 import { icon } from './icons.mjs';
-import { addVaultNote } from './settings/secret-vault-note.mjs';
 import { relTime } from './plugins-view.mjs';
 import { compileDefinition, formFromDefinition, blankDefinitionForm, createDefinitionForm } from './mcp-definition-form.mjs';
 import { splitMessage } from './feedback.mjs';
+import { typedSince } from './modal-guard.mjs';
+import { holdStill, pendingSaves } from './pending-saves.mjs';
 import { openSkillImport, inspectionSummary, consentNode } from './skill-import.mjs';
 import { openMcpImport } from './mcp-server-import.mjs';
 import { chip } from './marketplace/kinds.mjs';
@@ -18,7 +19,8 @@ import { openMenu } from './workflows/menu.mjs';
 import { renderTabs, renderHead, renderToolbar, renderLoadError, renderEmpty, emptyLine, moveInList, sourceOptions,
   filterServers, serverChipCounts, serverSource, filterSkills, skillChipCounts, skillSource } from './mcp-servers/connectors-shell.mjs';
 import { addBtn, renderSetRail, renderSetHead, renderMemberRow, renderSkillMemberRow, renderSection, renderServerRow, renderSkillRow,
-  renderSkillSheetBody } from './mcp-servers/connectors-rows.mjs';
+  renderSkillSheetBody, FOCUSABLE_KEYED, keyOf } from './mcp-servers/connectors-rows.mjs';
+import { fieldInputs, collectFieldInputs } from './mcp-servers/member-fields.mjs';
 import { SKILL_HOOKS_TEXT } from '../../src/shared/skill-texts.mjs';
 import { plural } from '../../src/shared/text.mjs';
 
@@ -86,46 +88,6 @@ export function skillStateText(m) {
   return { text: 'in runs', tone: 'ok' };
 }
 
-// ── field inputs for one membership (Add server; values and secrets of a set) ────────────────────
-function fieldInputs(doc, fields) {
-  const root = h(doc, 'div', 'mcp-fields');
-  for (const f of fields) {
-    const row = h(doc, 'div', 'field');
-    row.appendChild(h(doc, 'label', '', f.label + (f.required ? '' : ' (optional)')));
-    const inp = h(doc, 'input', 'input mono');
-    inp.type = f.secret ? 'password' : 'text';
-    inp.dataset.input = f.key;
-    inp.dataset.secret = f.secret ? '1' : '';
-    inp.value = '';   // empty keeps the definition's default, so a later default change still reaches this set
-    inp.placeholder = f.secret ? '' : (f.default || '');
-    inp.autocomplete = 'off';
-    if (f.secret) addVaultNote(inp);   // "Stored in the secret vault." while it takes saves
-    inp.setAttribute('aria-label', f.label);
-    row.appendChild(inp);
-    if (f.secret) {
-      const env = h(doc, 'input', 'input mono');
-      Object.assign(env, { type: 'text', placeholder: 'or read it from an MCP_… variable', autocomplete: 'off' });
-      env.dataset.env = f.key;
-      env.setAttribute('aria-label', `${f.label} variable`);
-      row.appendChild(env);
-    }
-    root.appendChild(row);
-  }
-  return root;
-}
-/** Inputs → `{ values, secrets }`; an empty secret keeps what is stored. */
-export function collectFieldInputs(root) {
-  const values = {};
-  const secrets = {};
-  for (const i of root.querySelectorAll('[data-input]')) {
-    const env = root.querySelector(`[data-env="${i.dataset.input}"]`);
-    if (!i.dataset.secret) values[i.dataset.input] = i.value.trim();
-    else if (env && env.value.trim()) secrets[i.dataset.input] = { $env: env.value.trim() };
-    else if (i.value) secrets[i.dataset.input] = i.value;
-  }
-  return { values, secrets };
-}
-
 // ── the Connectors page controller ──────────────────────────────────────────────────────────────────
 /** `howto`: the page's How it works button (how-it-works.mjs's); every paint puts the same element at the head's end. */
 export function createMcpView({ host, api, navigate, confirm, modal, sheet = null, doc = globalThis.document, now = () => Date.now(), notify = null, howto = null }) {
@@ -183,11 +145,11 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     }
     if (lst) st.sets = lst.ok ? lst.data.sets : [];
     if (one) {
-      st.set = one.ok ? one.data : null;
+      if (one.ok || one.status === 404 || st.set?.set.id !== st.setId) st.set = one.ok ? one.data : null;   // else the set on the page stays, with what is typed in it
       if (!one.ok) failInline(one);
       else if (lst && lst.ok && lst.data.newer) say('MCP registry files need a newer Worca', 'err-inline');
     }
-    paint();
+    paint(one?.ok);
   }
 
   const rctx = () => ({ st, now, stateText: memberStateText, skillStateText, skillCountsText, hasShellScripts,
@@ -288,20 +250,26 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   /** After a write went through: closes the dialog it came from, never one opened since. False: it was closed meanwhile. */
   const closeOwn = (l, node) => { const own = shown(l, node); if (own) l.close(); return own; };
 
+  /** At a click whose answer leads to another page: `go(route)` goes there, unless the person has moved on meanwhile. Then the
+   *  page they are on stays, with what they typed on it, and only its lists are read again. */
+  const goFromHere = () => {
+    const { location } = doc.defaultView;
+    const at = location.hash;
+    return async (route) => { if (location.hash === at) navigate(route); else { st.sets = null; await load(); } };
+  };
+
   let painted = null;   // the view and set of the last paint: a kept input never crosses to another set
-  const FOCUSABLE_KEYED = '[data-field], [data-toggle], [data-skill-toggle], [data-skill-md], [data-test], [data-cx-search], [data-cx-chip], [data-cx-source], #cx-set-find, [data-focus-key]';
-  function keyOf(el) {
-    const d = el.dataset;
-    return d.field ? `f|${d.server}|${d.field}` : d.toggle ? `t|${d.toggle}` : d.skillToggle ? `s|${d.skillToggle}` : d.skillMd ? `m|${d.skillMd}`
-      : d.test ? `b|${d.test}` : d.cxSearch != null ? `q|${d.cxSearch}` : d.cxChip ? `c|${d.cxChip}` : d.cxSource != null ? 'o|' : el.id === 'cx-set-find' ? 'rq'
-        : d.focusKey ? `k|${d.focusKey}` : null;
-  }
-  function paint() {
+  /** The input on the page now for the field that `was` showed in the set `setId`: a repaint makes new ones. */
+  const sameField = (was, setId = st.set?.set.id) => (st.set?.set.id === setId ? [...host.querySelectorAll('input[data-field]')].find((i) => keyOf(i) === keyOf(was)) : undefined);
+  function paint(read = false) {   // `read`: right after the set was read
     // Every save repaints the pane: the control the user is in (a field, a switch, the search box, a chip, a row button)
     // keeps its text, caret and focus, or the next keystrokes land nowhere and an unsaved value is wiped.
     const a = doc.activeElement;
     const where = `${st.view}|${st.set ? st.set.set.id : ''}`;
-    const keep = where === painted && a && a !== doc.body && host.contains(a) ? { key: keyOf(a), value: a.value, from: a.selectionStart, to: a.selectionEnd } : null;
+    // A value the server refused, one not sent yet, or one whose save is out, is on the page only: another row's save must not take it along.
+    const unsaved = where !== painted ? [] : [...host.querySelectorAll('input[data-field]')].map((i) => [i, !read || saves.has(memberPath(st.set.set.id, i.dataset.server))])
+      .filter(([i, newer]) => newer || i.value.trim() !== i.dataset.saved);   // `newer`: the field knows of a save that `st.set` may not hold yet
+    const keep = where === painted && a && a !== doc.body && host.contains(a) ? { key: keyOf(a), value: a.value === a.dataset.saved ? null : a.value, from: a.selectionStart, to: a.selectionEnd } : null;
     const strip = h(doc, 'div', 'mcp-req-strip');
     strip.dataset.mcpStrip = '';
     strip.hidden = true;
@@ -312,10 +280,11 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     const head = renderHead(doc, { tabs: renderTabs(doc, { view: st.view, counts: counts() }), actions: headActions(), howto });
     host.replaceChildren(head, strip, msg, body);
     painted = where;
+    for (const [was, newer] of unsaved) { const i = sameField(was); if (i) { i.value = was.value; if (newer) i.dataset.saved = was.dataset.saved; } }
     const again = keep && keep.key && [...host.querySelectorAll(FOCUSABLE_KEYED)].find((x) => keyOf(x) === keep.key);
     if (again) {
       again.focus();
-      if (keep.from != null && again.matches('input[type="text"], input[type="search"]')) { again.value = keep.value; again.setSelectionRange(keep.from, keep.to); }
+      if (keep.from != null && again.matches('input[type="text"], input[type="search"]')) { if (keep.value != null) again.value = keep.value; again.setSelectionRange(keep.from, keep.to); }
     } else if (howto && a === howto) howto.focus();   // the same button, moved to the new head: its focus moves with it
     if (stripRenderer) stripRenderer(strip);
   }
@@ -324,7 +293,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   /** `msgEl`: a modal's own message line — an error behind the modal's scrim is never seen. Once that modal is closed
    *  the error is the page's again. */
   async function write(method, path, body, okText = '', msgEl = null) {
-    const r = await api(method, path, body);
+    const r = await (method === 'PUT' ? saves.save(path, () => api(method, path, body)) : api(method, path, body));
     if (!r.ok) {
       if (!msgEl || !(shown(modal, msgEl) || shown(layer(), msgEl))) { fail(r); return null; }
       msgEl.textContent = (r.data && r.data.error) || `HTTP ${r.status}`;
@@ -333,6 +302,12 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     }
     say(okText, okText ? 'ok' : '');
     return r;
+  }
+  const saves = pendingSaves();
+  /** A save of `path` is out, and the page shows what it is about to replace: `list` read anew after it; false once another dialog holds typed text. */
+  async function savedSince(path, list = path) {
+    const [typed, r] = [typedSince(doc), await saves.read(path, () => api('GET', list))];
+    return typed() ? false : r.ok ? r.data : null;
   }
   async function runTest(setId, serverId) {
     const key = `${setId}|${serverId}`;
@@ -376,7 +351,9 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   /** Add a server to a set: server (or set) picker, then that server's fields; Save and test. */
   async function addMember({ setId = null, serverId = null }) {
     const inSet = new Set(setId ? (st.set?.members || []).map((m) => m.serverId) : []);   // before the await
+    const typed = typedSince(doc);
     const cat = ((await api('GET', '/api/mcp/servers')).data?.servers) || [];   // fresh: a plugin may have come or gone since
+    if (typed()) return;
     const setName = (id) => (st.sets || []).find((s) => s.id === id)?.name || id;
     const extra = (pickServer) => {
       const s = cat.find((x) => x.id === (serverId || pickServer));
@@ -478,30 +455,35 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (d.act === 'new-set') {
       const v = await promptName('New set', '');
       if (!v) return;
+      const go = goFromHere();
       const r = await write('POST', '/api/mcp/sets', { name: v });
-      if (r) navigate(mcpRoute(r.data.id));
+      if (r) await go(mcpRoute(r.data.id));
       return;
     }
     if (d.act === 'add-server') return openDefinition(null);
     if (d.act === 'import-skill') return importSkill();
     if (d.act === 'import-servers') return importServers();
     if (d.act === 'rename') {
-      const v = await promptName('Rename set', cur.name);
-      if (v && await write('PUT', setPath(cur.id), { name: v }, 'Set renamed')) await load();
-      return;
+      const since = saves.has(setPath(cur.id)) ? await savedSince(setPath(cur.id)) : null;
+      const v = since !== false && await promptName('Rename set', (since ? since.set : cur).name);
+      if (!v || !await write('PUT', setPath(cur.id), { name: v }, 'Set renamed')) return;
+      if (st.set?.set.id === cur.id) st.set.set.name = v;   // for a Rename pressed before the set is read anew
+      return load();
     }
     if (d.act === 'duplicate') {
       // P1 reserves "Team · " names and caps one at 40: a Team set's copy is named after its home.
       const v = await promptName(`Duplicate ${cur.name}`, `${cur.group === 'team' ? cur.name.slice('Team · '.length) : cur.name} copy`.slice(0, 40));
       if (!v) return;
+      const go = goFromHere();
       const r = await write('POST', `${setPath(cur.id)}/duplicate`, { name: v }, 'Set duplicated');
-      if (r) navigate(mcpRoute(r.data.id));
+      if (r) await go(mcpRoute(r.data.id));
       return;
     }
     if (d.act === 'delete') return deleteSet();
     if (d.act === 'forget') {
       const ok = await confirm({ title: 'Forget Team set', message: `Forget ${cur.name}? Its values, secrets and test results go.`, confirmLabel: 'Forget', danger: true });
-      if (ok && await write('POST', `/api/mcp/teams/${enc(cur.home)}/forget`, {})) navigate(mcpRoute('general'));
+      const go = goFromHere();
+      if (ok && await write('POST', `/api/mcp/teams/${enc(cur.home)}/forget`, {})) await go(mcpRoute('general'));
       return;
     }
     if (d.act === 'add-project') return addProject();
@@ -524,13 +506,21 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     }
     if (d.secret) return replaceSecret(d.server, d.secret);
     if (d.useTeam) {
-      if (await write('PUT', memberPath(cur.id, d.server), { values: { [d.useTeam]: d.value } })) await load();
+      const field = () => sameField({ dataset: { server: d.server, field: d.useTeam } }, cur.id);
+      const i = field();
+      const was = i.value;
+      i.value = d.value;                  // the same as typing it and leaving the field
+      await onChange({ target: i });
+      const now = field();
+      if (now?.value === d.value && now.value.trim() !== now.dataset.saved) now.value = was;   // refused: what it replaced is back
       return;
     }
     if (d.addTo) return addMember({ serverId: d.addTo });
     if (d.edit) {
-      const s = st.servers.find((x) => x.id === d.edit);
-      return openDefinition(s);
+      const at = `/api/mcp/servers/${enc(d.edit)}`;
+      const since = saves.has(at) ? await savedSince(at, '/api/mcp/servers') : null;
+      const s = since !== false && (since || st).servers.find((x) => x.id === d.edit);
+      return s ? openDefinition(s) : undefined;
     }
     if (d.removeServer) {
       const s = st.servers.find((x) => x.id === d.removeServer);
@@ -558,10 +548,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       // saves it too, and the one of change/focusout that comes second finds it saved.
       const v = t.value.trim();
       if (v === t.dataset.saved) return;
-      const prev = t.dataset.saved;
+      const [prev, setId] = [t.dataset.saved, st.set.set.id];
       t.dataset.saved = v;
-      if (await write('PUT', memberPath(st.set.set.id, t.dataset.server), { values: { [t.dataset.field]: v } })) await load();
-      else t.dataset.saved = prev;
+      if (await write('PUT', memberPath(setId, t.dataset.server), { values: { [t.dataset.field]: v } })) await load();
+      else for (const x of [t, sameField(t, setId)]) if (x?.dataset.saved === v) x.dataset.saved = prev;   // else a later text is on its way, or stored
     }
   }
 
@@ -599,7 +589,9 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   async function addProject() {
     const { id: setId, group, name, usedBy } = st.set.set;   // before the await (see onClick's `cur`)
+    const typed = typedSince(doc);
     const r = await api('GET', '/api/projects');
+    if (typed()) return;
     const used = new Set(usedBy.map((p) => p.key));
     const all = r.ok ? r.data.projects : [];
     const projects = all.filter((p) => !used.has(p.key));
@@ -627,15 +619,18 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   async function deleteSet() {
     const { set } = st.set;
+    const typed = typedSince(doc);
     const left = [];
     for (const p of set.usedBy) {
       const a = await assignment(p.key);
       if (a && !a.includeGeneral && !a.team && a.sets.every((s) => s.id === set.id)) left.push(p.name);
     }
+    if (typed()) return;
     const uses = set.usedBy.length ? `\nUsed by ${set.usedBy.map((p) => p.name).join(', ')}.` : '';
     const none = left.length ? `\n${left.join(', ')} will have no MCP servers in runs.` : '';
     const ok = await confirm({ title: 'Delete set', message: `Delete ${set.name}? Its values, secrets and test results go.${uses}${none}`, confirmLabel: 'Delete set', danger: true });
-    if (ok && await write('DELETE', setPath(set.id), undefined, 'Set deleted')) navigate(mcpRoute('general'));
+    const go = goFromHere();
+    if (ok && await write('DELETE', setPath(set.id), undefined, 'Set deleted')) await go(mcpRoute('general'));
   }
 
   function openDefinition(server) {
@@ -648,10 +643,10 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     wrap.append(body, msg);
     const save = async (thenAdd) => {
       if (!(await body.check()) || !shown(layer(), msg)) return;
-      const { name, def } = compileDefinition(form);
+      const [{ name, def }, release] = [compileDefinition(form), holdStill(wrap)];
       const r = edit ? await write('PUT', `/api/mcp/servers/${enc(server.id)}`, def, `Saved ${name} · re-testing its sets`, msg)
         : await write('POST', '/api/mcp/servers', { name, ...def }, `Added ${name}`, msg);
-      if (!r) return;
+      release(); if (!r) return;
       const own = closeOwn(layer(), msg);
       st.servers = null;
       if (own && st.view !== 'servers') navigate(mcpRoute(null));
@@ -663,12 +658,12 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     layer().open(edit ? `Edit definition · ${server.base}` : 'Add MCP server', wrap, list, { kind: 'form', width: 'lg' });
   }
 
-  /** Import skill (skill-import.mjs): a finished import lands on the Skills view, read again. */
+  /** Import skill (skill-import.mjs): a finished import is said, and the skills are read again. */
   function importSkill() {
     openSkillImport({ api, modal, doc, folderImports: st.folderImports, onRefused: (text) => say(text, 'err'), onDone: async ({ name }) => {
       say(`Imported ${name}`, 'ok');
-      if (st.view !== 'skills') navigate(MCP_SKILLS_ROUTE);   // the hashchange shows the Skills view
-      else await load();
+      st.skills = null;   // the person may be on another page by now: it stays, with the new count
+      await load();
     } });
   }
 
@@ -708,7 +703,9 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   async function addSkill(set) {
     const inSet = new Map((st.set?.skills || []).map((m) => [m.skillId, m.name]));   // before the await
     const names = new Set(inSet.values());
+    const typed = typedSince(doc);
     const r = await api('GET', '/api/skills');
+    if (typed()) return;
     if (!r.ok) {   // a catalog that could not be read is never "No skills yet"
       modal.open(`Add skill to ${set.name}`, h(doc, 'p', 'hint err', (r.data && r.data.error) || `HTTP ${r.status}`), [['Close', 'btn btn-sm', () => modal.close()]]);
       return;
@@ -752,14 +749,16 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     if (!e || checking.has(skillId)) return;   // one check per skill at a time: each fetches the origin and stages a copy
     checking.add(skillId);
     say(`Checking ${e.name} for updates…`);
+    const typed = typedSince(doc);
     const r = await api('POST', `/api/skills/${enc(skillId)}/update/preview`, undefined, { asks: true });
     checking.delete(skillId);
-    if (st.view !== 'skills') {   // the Skills view was left meanwhile: open nothing over another view, drop the stage
+    if (st.view === 'skills') say('');
+    if (st.view !== 'skills' || (r.ok && typed())) {   // left meanwhile, or a dialog with typed text is open: open nothing over it, drop the stage
       if (r.ok && r.data && r.data.stage) await api('DELETE', `/api/skills/import/${enc(r.data.stage)}`);
+      if (st.view === 'skills') await load();          // the row's badge says what the check found
       return;
     }
-    say('');
-    if (!r.ok && r.status === 409 && r.data?.code === 'GIT_MISSING') {   // its origin is off GitHub and git is missing: say so in the dialog
+    if (!r.ok && r.status === 409 && r.data?.code === 'GIT_MISSING' && !typed()) {   // its origin is off GitHub and git is missing: say so in the dialog
       modal.open(`Update ${e.name}`, h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git'), [['Close', 'btn btn-sm', () => modal.close()]]);
       return;
     }

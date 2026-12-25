@@ -97,6 +97,27 @@ test('Generate POSTs the wizard body, shows Step 2, subscribes by genId; agentge
   assert.equal(step3.querySelector('.agent-f-md').value, md, 'markdown bound via .value (inert)');
 });
 
+test('Generate while Claude is signed out goes back to Step 1 with the link to sign in, not an error text', async () => {
+  const { window } = await boot({
+    fetchHandler: (u, opts) => (u.endsWith('/api/agents/generate') && opts.method === 'POST'
+      ? Promise.resolve({ ok: false, status: 409, json: async () => ({ error: 'Claude Code is not signed in', code: 'claude-signed-out' }) }) : null),
+  });
+  window.location.hash = 'workflows/agents/new';
+  window.dispatchEvent(new window.Event('hashchange'));
+  await settle();
+  const doc = window.document;
+  for (const [id, value] of [['#agw-name', 'Docs Writer'], ['#agw-purpose', 'write docs']]) {
+    doc.querySelector(id).value = value;
+    doc.querySelector(id).dispatchEvent(new window.Event('input', { bubbles: true }));
+  }
+  click(window, doc.querySelector('#agw-start'));
+  await settle();
+  assert.equal(doc.querySelector('#agw-step-1').classList.contains('hidden'), false);
+  const hint = doc.querySelector('#agw-step1-hint');
+  assert.equal(hint.querySelector('button, a')?.textContent, 'Sign in…');
+  assert.doesNotMatch(hint.textContent, /Generation error/);
+});
+
 test('Step 3 Save POSTs /api/agents; a 409 keeps the user on Step 3 with the error verbatim', async () => {
   const posts = [];
   let status = 409;

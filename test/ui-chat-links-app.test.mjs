@@ -79,6 +79,9 @@ test('row 8 + 16: setting off (late answer): no file link, no resolve POST, no l
   assert.equal(off.rec.resolve.length, 0, 'never asked');
   assert.deepEqual(['the docs', 'dev', 'repo', 'pdf', 'home', 'mail'].map((t) => off.link(t).getAttribute('aria-label')), [null, null, null, null, null, null]);
   assert.equal(off.clickLink('the docs').defaultPrevented, false);
+  off.window.location.hash = '#settings/ask';
+  assert.ok(await until(() => off.doc.getElementById('chatLinksInPanel')), 'the switch of the setting');
+  assert.equal(off.doc.getElementById('chatLinksInPanel').checked, false, 'and it shows the choice');
   const on = await boot({ settings: () => ({}), settingsDelay: 50 });
   await wait(120);
   assert.ok(await until(() => on.doc.querySelector('.ask-md button.ask-file-link')), 'the file link appears once the setting lands');

@@ -412,7 +412,7 @@ export function costSentence(data) {
   const period = data.resetPeriod === 'weekly' ? 'week' : 'month';
   const none = !(Number(data.totalUsd) > 0);
   const total = none ? 'nothing' : `${data.anyEstimated ? '≈' : ''}${usd(data.totalUsd)}`;
-  const limit = typeof data.limitUsd === 'number' ? ` of $${data.limitUsd.toFixed(2)}` : '';
+  const limit = typeof data.limitUsd === 'number' ? ` of ${usd(data.limitUsd)}` : '';
   const who = unknown === 1 ? 'the step' : `the ${unknown} steps`;
   const budget = `The Requirements budget counts ${total}${limit} this ${period}${unknown ? `; ${who} with cost unknown ${unknown === 1 ? 'is' : 'are'} not counted` : ''}.`;
   return `${first ? `${first}. ` : ''}${budget}`;

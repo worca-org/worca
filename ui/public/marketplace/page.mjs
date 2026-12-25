@@ -54,9 +54,8 @@ async function quiet(fn) {
 
 /**
  * The Marketplace page on `host` (CONTRACT §3.5): the tab strip, the state, one coalesced loader, the tab and action registries.
- * deps  = { api(method, url, body) -> Promise<{ ok, status, data }>, notify, confirmModal, promptModal, openMenu, navigate(hash), gitOn(),
- *           setMsg(text, kind?), loadPolicy?() -> Promise<scopes>, invalidateAgentCaches?(), openSetupChecklist?(),
- *           fallbacks: { openInstallConsent(entry) } }
+ * deps  = { api(method, url, body) -> Promise<{ ok, status, data }>, notify, confirmModal, promptModal, openMenu, navigate(hash),
+ *           setMsg(text, kind?), loadPolicy?() -> Promise<scopes>, invalidateAgentCaches?(), openSetupChecklist?() }
  * Page  = { state, load({ refresh = false, background = false } = {}) -> Promise<void>, setTab(tab), registerTab(key, spec),
  *           provide(action, fn), act(action, ...args) -> provider's return, onChange(fn) -> unsubscribe, setFilters(patch),
  *           render({ background = false } = {}), destroy() }

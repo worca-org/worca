@@ -61,7 +61,7 @@ async function boot(tickets = [AFTER_T], feed = [], schedules = []) {
   const doc = window.document;
   const host = doc.getElementById('page');
   const view = mod.createSchedulesView({ host, headlineEl: doc.getElementById('headline'), msgEl: doc.getElementById('msg'),
-    deps: { confirmModal: async () => true, targetLabel: () => 'Project · svc-iam', projectLabel: () => 'svc-iam', workflowLabel: () => 'Default', onCounts() {}, openRun() {} } });
+    deps: { confirmModal: async () => true, projectLabel: () => 'svc-iam', workflowLabel: () => 'Default', onCounts() {}, openRun() {} } });
   views.push(view);
   await view.load(); await tick();
   return { doc, host, view, window, calls };

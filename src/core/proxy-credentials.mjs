@@ -50,10 +50,6 @@ async function storeVault(env = process.env) {
   return { ...m, sealing: secretVaultEnabled() };
 }
 
-let reads = 0;
-/** How many times the login file was read (the flag-off route test asserts it stays put). */
-export const proxyLoginReads = () => reads;
-
 /** The default home, or null when it cannot be resolved (node:test without WORCA_HOME). */
 function defaultHome() { try { return worcaHome(); } catch { return null; } }
 export const proxyLoginFile = (home = defaultHome()) => (home ? join(home, PROXY_LOGIN_FILE) : null);
@@ -218,7 +214,6 @@ export function parseLoginRecord(text) {
 function readLoginRecord({ home = defaultHome(), platform = process.platform, uid = process.getuid?.() } = {}) {
   const file = proxyLoginFile(home);
   if (!file) return null;
-  reads += 1;
   const notPlain = { error: `${PROXY_LOGIN_FILE} is not a plain file; run worca proxy login again` };
   const cannot = (err) => (err && err.code === 'ENOENT' ? null
     : { error: `${PROXY_LOGIN_FILE} cannot be read (${err && err.code ? err.code : 'error'})` });
@@ -500,13 +495,14 @@ export function stateLine(st) {
  * One status for the CLI, the route and the card. `live` = a running connector's status(), or
  * null. `enabled` false (networkProxy.enabled off) gives state `off`, with the login fields filled.
  * `expectRunning` with no live connector sets `restartNeeded` (kept for callers that ask; the
- * server applies changes live and passes false).
+ * server applies changes live and passes false). `unusable`: the caller's reason that no proxy can be used (the egress
+ * sidecar cannot read its settings), which gives state `error`.
  * @returns {{state: keyof STATE_TEXT, text: string, line: string, upstream?: string, source?: string, auth?: string,
  *   authLabel?: string, login: object|null, loginError: string|null, running: boolean, restartNeeded: boolean,
  *   warnings: string[], error?: string}}
  */
 export function proxyState({ env = process.env, networkProxy, login = readProxyLogin(), live = null, expectRunning = false,
-  localUrl = null, enabled = true } = {}) {
+  localUrl = null, enabled = true, unusable = null } = {}) {
   const saved = login && !login.error ? login : null;
   const base = { login: saved ? loginView(saved) : null, loginError: login && login.error ? login.error : null,
     running: !!live, restartNeeded: false, warnings: [], localUrl };
@@ -517,6 +513,7 @@ export function proxyState({ env = process.env, networkProxy, login = readProxyL
       ? { upstream: upstreamLabel(up.host, up.port), source: up.source, auth: up.auth, authLabel: AUTH_LABELS[up.auth] } : {};
     return done({ ...base, state: 'off', text: STATE_TEXT.off, ...where });
   }
+  if (unusable) return done({ ...base, state: 'error', text: STATE_TEXT.error, error: unusable });
   if (!up) return done({ ...base, state: 'not-configured', text: STATE_TEXT['not-configured'] });
   if (up.error) return done({ ...base, state: 'error', text: STATE_TEXT.error, source: up.source, error: up.error });
   const tripped = live ? live.state === 'tripped' : !!(up.login && up.login.rejected);

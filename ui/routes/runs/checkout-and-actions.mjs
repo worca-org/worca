@@ -16,6 +16,7 @@ import { readActionsMeta, readProjectActions } from '../../../src/core/config.mj
 import { prAutoView } from '../../../src/core/pr-auto.mjs';
 import { attachmentDisposition } from '../../../src/core/download-filename.mjs';
 import { branchPushedTo, uncommittedPatch, withRefSnapshot } from '../../../src/core/git-info.mjs';
+import { gitBusyError } from '../../../src/core/git-lock.mjs';
 import { INTERACTIVE_TTL_MS, branchCheckouts, checkBaseMerge, startConflictMerge, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { FIX_WORKFLOW_ID, getWatch, watchActive } from '../../../src/core/pr-watch.mjs';
@@ -28,7 +29,7 @@ import { actionsSettings } from '../../../src/core/settings.mjs';
 import { terminalTargets } from '../../../src/core/terminal/context.mjs';
 import { readWorkspaceStacks } from '../../../src/core/workspaces.mjs';
 import { sanitizeBranchName } from '../../../src/core/worktree.mjs';
-import { worktreePathForBranch } from '../../../src/core/worktree-registry.mjs';
+import { holderText, holdsWorktree, worktreePathForBranch } from '../../../src/core/worktree-registry.mjs';
 import { TRY_STAYS_IN_COPY_TEXT } from '../../../src/shared/workflow-tests/project-text.mjs';
 import { isChangedMember } from '../../../src/shared/actions-members.mjs';
 import { spawn } from 'node:child_process';
@@ -36,7 +37,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { projectDirForKey } from '../../../src/core/run-resume.mjs';
-import { errText } from '../../../src/shared/error-text.mjs';
+import { errText, leftOutText } from '../../../src/shared/error-text.mjs';
 import { ENDED_SET } from '../../../src/shared/run-status.mjs';
 import { badRequest, errorResponse, sendMapped } from '../http.mjs';
 
@@ -152,8 +153,8 @@ app.delete('/api/runs/:id/checkout', async (req, res) => {
 // Get the diff (the summary card's worktree notice): a patch of a checkout's uncommitted changes against the
 // folder's own HEAD, built in a TEMPORARY index (git-info uncommittedPatch). The folder's own index is never
 // touched, so it is offered for a linked folder (the person's own clone) and a checkout left mid-merge
-// alike. ?member=<projectKey> picks a workspace member. 200 text/x-diff attachment | 204 nothing
-// uncommitted | 409 NOT_CHECKED_OUT.
+// alike. ?member=<projectKey> picks a workspace member. 200 text/x-diff attachment, X-Diff-Left-Out: what it lacks,
+// because git could not look at it (URI-encoded) | 204 nothing uncommitted | 409 NOT_CHECKED_OUT.
 app.get('/api/runs/:id/checkout/diff', async (req, res) => {
   const row = ctx.runRowForScope(req, res); if (!row) return;
   const recs = checkoutRecordsFor(row)?.members || [];
@@ -168,7 +169,10 @@ app.get('/api/runs/:id/checkout/diff', async (req, res) => {
     // to another branch and stay linked; a branch base would then hand back the run's commits reversed.
     const out = await uncommittedPatch(rec.worktreeDir, { base: 'HEAD', outFile: path.join(tmp, 'uncommitted.patch') });
     if (!out.ok) return res.status(500).json({ error: `git ${out.step} failed: ${scrubGitText(out.message)}`, code: 'DIFF_FAILED' });
+    const leftOut = out.missed && scrubGitText(leftOutText(out.missed, rec.worktreeDir));
+    if (!out.file && leftOut) return res.status(500).json({ error: leftOut, code: 'DIFF_FAILED' });
     if (!out.file) return res.status(204).end();
+    if (leftOut) res.setHeader('X-Diff-Left-Out', encodeURIComponent(leftOut));
     const name = `uncommitted-${String(rec.branch || row.id).replace(/[^a-zA-Z0-9._-]+/g, '-')}.patch`;
     res.setHeader('Content-Disposition', attachmentDisposition(name));
     res.setHeader('Cache-Control', 'no-store');
@@ -391,7 +395,8 @@ app.get('/api/runs/:id/actions', async (req, res) => {
     const rec = checkoutRecordsFor(row)?.members.find((x) => x.projectKey === m.projectKey) || null;
     const pushed = m.br?.feature && m.projectDir ? await branchPushedTo(m.projectDir, m.br.feature) : null;
     // Not checked out, but the branch is in another folder (the person's own clone): Check out would be refused,
-    // so the card offers that folder instead ("Use that folder", checkout useExisting).
+    // so the card offers that folder instead ("Use that folder", checkout useExisting). Not one that cannot be found: Check
+    // out frees the branch of a folder that was deleted, or says why it cannot.
     const held = !rec && m.br?.feature && m.projectDir ? await worktreePathForBranch(m.projectDir, m.br.feature).catch(() => null) : null;
     // Coarse, server-side: 'no-branch' | 'not-checked-out' | 'checked-out'. The card's finer view state
     // (setting-up / setup-failed / ready / running / task-result) is memberViewState() in the browser.
@@ -404,7 +409,7 @@ app.get('/api/runs/:id/actions', async (req, res) => {
       addTo('files', f.files); addTo('added', f.added); addTo('removed', f.removed);
     }
     return { projectKey: m.projectKey, projectName: m.projectName, projectDir: m.projectDir, state, branch: m.br?.feature || null,
-      ...(held ? { heldBy: held } : {}),
+      ...(held && holdsWorktree(held) ? { heldBy: held } : {}),
       affected: f.affected, files: f.files, added: f.added, removed: f.removed, workMode: f.workMode,
       worktreeDir: m.projectDir ? checkoutPathFor(row, m) : null, checkout: rec, pushed,
       setupQueued: ctx.setupJobs.has(`${row.id}:${m.projectKey}`),
@@ -433,8 +438,8 @@ app.get('/api/runs/:id/actions', async (req, res) => {
 // ---------------------------------------------------------------------------
 const BASE_ERR_STATUS = { NOT_FOUND: 404, MEMBER_REQUIRED: 400, BAD_REQUEST: 400, NOT_FINISHED: 409, UP_TO_DATE: 409,
   CONFLICTS: 409, NOT_CONFLICTING: 409, NO_BRANCH: 409, DIRTY: 409, IN_USE: 409, MOVED: 409, IDENTITY: 409,
-  BRANCH_CHECKED_OUT: 409, RETAINED: 409, BRANCH_MISSING: 409, TARGET_EXISTS: 409, RESOLVING: 409,
-  UNSUPPORTED_BRANCH: 409, PR_OPEN: 409, PR_FIXING: 409, PR_MERGED: 409, PR_CLOSED: 409, TEST_TRY: 409, CHECK_FAILED: 502 };
+  BRANCH_CHECKED_OUT: 409, BRANCH_OUT_OF_REACH: 409, RETAINED: 409, BRANCH_MISSING: 409, TARGET_EXISTS: 409, RESOLVING: 409,
+  UNSUPPORTED_BRANCH: 409, PR_OPEN: 409, PR_FIXING: 409, PR_MERGED: 409, PR_CLOSED: 409, TEST_TRY: 409, GIT_BUSY: 409, CHECK_FAILED: 502 };
 function sendBaseError(res, e) {
   sendMapped(res, e, BASE_ERR_STATUS[e?.code] || 500, { code: e?.code || 'ERROR',
     ...(e?.baseCheck ? { baseCheck: e.baseCheck } : {}), ...(e?.holder ? { holder: e.holder } : {}),
@@ -550,7 +555,8 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
     await forgetDeletedCheckouts({ projectDir: m.projectDir, branch: m.br.feature });   // there would be nothing to discard
     const holders = await branchCheckouts(m.projectDir, m.br.feature);
     if (holders === null || holders.length) {
-      return res.status(409).json({ error: `\`${m.br.feature}\` is checked out${holders?.[0] ? ` in ${holders[0]}` : ''}. Discard that checkout first: the new run needs its own worktree.`,
+      const gone = holders?.[0] && !holdsWorktree(holders[0]);   // nothing to discard there
+      return res.status(409).json({ error: `\`${m.br.feature}\` is checked out${holders?.[0] ? ` in ${holderText(holders[0])}` : ''}. ${gone ? 'The' : 'Discard that checkout first: the'} new run needs its own worktree.`,
         code: 'BRANCH_CHECKED_OUT', ...(holders?.[0] ? { holder: holders[0] } : {}) });
     }
     // The parent's MCP opt-outs, night mode and attached files (run-inherit.mjs; the body's fields below win): a resolve
@@ -637,6 +643,8 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
     if (!tm?.cwd) return res.status(409).json({ error: 'This run has no checkout to open.', code: 'NO_FOLDER' });
     assertPrNotFinal(row, m);   // again after the awaits: the PR refresh can record a merge meanwhile
     const merge = await startConflictMerge(tm.cwd, { feature: m.br.feature, baseSha: c.baseSha, baseRef: c.baseRef, remote: c.remote });
+    const busy = merge.ok ? null : gitBusyError(merge.error);
+    if (busy) throw busy;
     if (!merge.ok) return res.status(merge.kind === 'failed' ? 500 : 409).json({ error: scrubGitText(merge.error), code: merge.kind === 'dirty' ? 'DIRTY' : merge.kind === 'in-use' ? 'IN_USE' : 'MERGE_FAILED' });
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseResolve = resolveMark('terminal', rec, { by }); });
     const session = await ctx.terminals.open({ cwd: tm.cwd, scope: 'run', label: `Resolve conflicts · ${tm.projectName}`, runId: row.id,

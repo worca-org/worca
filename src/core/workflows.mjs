@@ -42,7 +42,7 @@ import {
   GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID,
   GRAPH_MEMORY_DEFRAG_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_NAME, isReservedWorkflowId,
   GRAPH_WORKSPACE_SCAN_WORKFLOW, WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_PR_FIX_WORKFLOW, PR_FIX_WORKFLOW_ID,
-  GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID,
+  GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, capabilitiesOf,
 } from './graph/builtin-workflows.mjs';
 export { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, GRAPH_MEMORY_DEFRAG_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID, WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, isReservedWorkflowId, runnableOf, readRunnableWorkflow, readRunTemplate };
 import { registryPortsFn } from './graph/registry-ports.mjs';
@@ -662,12 +662,12 @@ export function graphNeedsRepo(tpl, registry) {
 /** P3: `graphNeedsRepo` for a workflow id. Unknown ids and `wf_auto` (its graph is decided per run) answer false (S-E).
  *  @param {string} workflowId @param {{registry?: Record<string, object>}} [opts] @returns {Promise<boolean>} */
 export async function workflowNeedsRepo(workflowId, { registry = loadAgentRegistry() } = {}) {
-  if (workflowId === AUTO_WORKFLOW_ID) return false;
+  if (capabilitiesOf(workflowId).decidesTopology) return false;
   return graphNeedsRepo(await readWorkflow(workflowId), registry);
 }
 
 export async function resolveGraph(projectDir, workflowId, registry, agentsDir = DEFAULT_AGENTS_DIR, opts = {}) {
-  if (workflowId === AUTO_WORKFLOW_ID) {
+  if (capabilitiesOf(workflowId).decidesTopology) {
     throw new Error('the Auto workflow is decided per run; resolveGraph needs the adopted workflow id');
   }
   const stored = await readRunnableWorkflow(workflowId, { use: opts.use ?? 'live' });
@@ -701,7 +701,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   // use nodeCfg); it is addressed by agent KEY, never by node id.
   // A defaults-only global export passes projectDir=null and must not touch the config
   // store (projectKey(null) throws); its legacy per-role layer is empty by definition.
-  const stepsCfg = (!ignore && workflowId === GRAPH_DEFAULT_WORKFLOW.id && projectDir) ? (await readConfig(projectDir)).steps : {};
+  const stepsCfg = (!ignore && capabilitiesOf(workflowId).takesRoleSteps && projectDir) ? (await readConfig(projectDir)).steps : {};
   const firstDefined = (...vals) => vals.find((v) => v !== undefined);
   const engine = MODEL_ENGINES.includes(opts.engine) ? opts.engine : 'claude';
   const slotDefaults = ignore ? {} : stepSlotDefaults(engine, { projectDir: projectDir || null, workspace: isWorkspace });

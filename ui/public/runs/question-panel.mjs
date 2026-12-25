@@ -4,7 +4,8 @@ import { button, svg } from '../dom.mjs';
 import { jsonResult } from '../http.mjs';
 import { manifestAgents, manifestPortsFn, manifestTemplate } from '../graph/run-decor.mjs';
 import { nodeLabel } from '../run-glance.mjs';
-import { fmtUsd } from '../../../src/shared/format.mjs';
+import { fmtUsd, dueTime } from '../../../src/shared/format.mjs';
+import { stopAfter } from '../../../src/shared/text.mjs';
 import { execEnvTitle } from '../exec-envs.mjs';
 import { guardModal } from '../modal-guard.mjs';
 import { createGraphView } from '../graph/view.mjs';
@@ -232,14 +233,13 @@ function askFormFieldCount(pq) {
   for (const [k, s] of Object.entries(props)) if (s && s.default !== undefined) seeded[k] = s.default;
   return visibleAnswerFields(layout, seeded).length;
 }
-/** What the gate and recovery cards get from the host ctx: the document, the run and the asking step's label. */
+/** What the gate and recovery cards get from the host ctx: the document and the asking step's label. */
 function stepDeps(ctx, pq) {
-  const r = ctx.run;
-  return { doc: ctx.doc || document, run: r, who: pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '' };
+  return { doc: ctx.doc || document, who: pq.nodeId ? nodeLabel(ctx.run.stepper, pq.nodeId) : '' };
 }
 
 export function createQuestionPanel({ deps }) {
-  const { hdMarkdown, alertRun, hhmm, confirmModal, bindMarkdownReady, pageMarkdown, activeNodes, onLog } = deps;
+  const { hdMarkdown, alertRun, confirmModal, bindMarkdownReady, pageMarkdown, activeNodes, onLog } = deps;
 
   // ---------------------------------------------------------------------------
   // Questions (clarify) and gates. The full question/gate UI is built INLINE into
@@ -320,7 +320,8 @@ export function createQuestionPanel({ deps }) {
       const head = panel.querySelector('.qpanel-head');
       if (head) head.after(line); else panel.prepend(line);
     }
-    line.textContent = `Answer by ${hhmm(at)}. After that worca releases the ${execEnvTitle(r.execEnv)} sandbox and pauses the run; Resume continues in a fresh sandbox.`;
+    const due = dueTime(at);
+    line.textContent = `Answer by ${due}${stopAfter(due)} After that worca releases the ${execEnvTitle(r.execEnv)} sandbox and pauses the run; Resume continues in a fresh sandbox.`;
   }
 
   /** The `ctx` every registered renderer receives. `mode` tells a body
@@ -835,12 +836,12 @@ export function createQuestionPanel({ deps }) {
     // Gate and recovery are step cards for every run: their buttons post through stepPost themselves.
     registerAskRenderer('gate', {
       title: () => 'Cycle gate',
-      render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderGateCard(panel, pq, { doc: d.doc, run: d.run, title: gateTitle(d.who), chip: 'Gate',
+      render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderGateCard(panel, pq, { doc: d.doc, title: gateTitle(d.who), chip: 'Gate',
         wireCopy: gateWireCopy(ctx.run, pq.wireId), tagLevel, submit: (p) => stepPost(ctx.run, p) }); },
     });
     registerAskRenderer('recovery', {
       title: (pq) => `${(((pq.recovery || {}).cls) || 'recoverable').replace('_', ' ')} error: action needed`,
-      render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderRecoveryCard(panel, pq, { doc: d.doc, run: d.run, title: recoveryTitle(d.who), chip: 'Recovery', submit: (p) => stepPost(ctx.run, p) }); },
+      render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderRecoveryCard(panel, pq, { doc: d.doc, title: recoveryTitle(d.who), chip: 'Recovery', submit: (p) => stepPost(ctx.run, p) }); },
     });
     registerAskRenderer('workflow', {
       title: (pq) => `Auto proposes a workflow · round ${(pq.workflow && pq.workflow.round) || 1}`,
@@ -853,7 +854,7 @@ export function createQuestionPanel({ deps }) {
     registerAskRenderer('plan', {
       title: () => AGREEMENT_TITLE,
       render: (panel, pq, ctx) => (pq.plan && pq.plan.attached
-        ? renderAgreementAsk(panel, pq, { doc: ctx.doc || document, run: ctx.run, title: AGREEMENT_TITLE, chip: AGREEMENT_CHIP,
+        ? renderAgreementAsk(panel, pq, { doc: ctx.doc || document, title: AGREEMENT_TITLE, chip: AGREEMENT_CHIP,
           submit: (p) => stepPost(ctx.run, p, { plan: true }) })
         : undefined),
       setErrors: (panel, errors) => { if (panel && panel.__plan) panel.__plan.setErrors(errors); },

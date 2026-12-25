@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { clockTime } from '../src/shared/format.mjs';
 import { renderRecoveryCard, recoveryTitle } from '../ui/public/ask/recovery-card.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -55,7 +56,9 @@ test('the recovery card shows Abort when the options name abort, else Pause — 
 
 test('the recovery card keeps the network note', () => {
   const pq = recovery([{ id: 'retry' }, { id: 'pause' }]);
-  pq.recovery.network = { host: 'api.example.com', until: Date.now() + 60_000 };
+  const until = Date.now() + 26 * 3_600_000;
+  pq.recovery.network = { host: 'api.example.com', until };
   const { $ } = mount(renderRecoveryCard, pq);
   assert.match($('.recovery-network').textContent, /api\.example\.com is unreachable/);
+  assert.ok($('.recovery-network').textContent.includes(`(until ${clockTime(until, { now: Date.now() })})`), 'an end on another day names the day');
 });

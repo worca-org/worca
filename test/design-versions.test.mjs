@@ -104,9 +104,9 @@ test('restore route: 409 while a build runs, 400 on a bad n or round, notice row
   assert.equal((await call('POST', `/api/design/${d.id}/versions/abc/restore`, {})).status, 400);
   assert.equal((await call('POST', `/api/design/${d.id}/versions/1/restore`, { round: 0 })).status, 400);
   assert.equal((await call('POST', `/api/design/${d.id}/versions/99/restore`, {})).status, 404);
-  mod.designBuilds.live = () => [{ designId: d.id }];   // an own property over the prototype method; deleted below
+  mod._testing.ctx.designBuilds.live = () => [{ designId: d.id }];   // an own property over the prototype method; deleted below
   assert.deepEqual((await call('POST', `/api/design/${d.id}/versions/1/restore`, {})).status, 409);
-  delete mod.designBuilds.live;
+  delete mod._testing.ctx.designBuilds.live;
   const r = await call('POST', `/api/design/${d.id}/versions/1/restore`, { round: 2 });
   assert.deepEqual([r.status, r.body], [200, { ok: true, version: 3, restoredFrom: 1 }]);
   await waitFrame(frames, (f) => f.type === 'design-restored' && f.designId === d.id);   // before close: the frame may land after the response
@@ -143,10 +143,10 @@ test('restore route with no round: the notice names an earlier version; a fracti
 });
 test('M3 in the real app: a held restore refuses another restore and a hand-off; two real restores never race', async () => {
   const d = await builtOnce();
-  let release; const held = mod.designBuilds.whileRestoring(d.id, () => new Promise((res) => { release = res; }));
+  let release; const held = mod._testing.ctx.designBuilds.whileRestoring(d.id, () => new Promise((res) => { release = res; }));
   const text = 'A restore is running: try again in a moment';
   assert.deepEqual(await call('POST', `/api/design/${d.id}/versions/1/restore`, {}), { status: 409, body: { error: text } });
-  assert.deepEqual(await mod.designChatActions.apply({ kind: 'design-start', brief: 'x' }, { threadId: d.threadId, by: 'local' }), { ok: false, notice: text });
+  assert.deepEqual(await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'x' }, { threadId: d.threadId, by: 'local' }), { ok: false, notice: text });
   release(); await held;
   const both = await Promise.allSettled([1, 2].map((n) => call('POST', `/api/design/${d.id}/versions/${n}/restore`, {})));
   assert.deepEqual(both.map((x) => x.value.status).sort(), [200, 409]);
@@ -154,9 +154,9 @@ test('M3 in the real app: a held restore refuses another restore and a hand-off;
 });
 test('a finished round on the real server takes a version', async () => {
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'Round' })).body.design;
-  const r = await mod.designChatActions.apply({ kind: 'design-start', brief: 'A landing page' }, { threadId: d.threadId, by: 'local' });
+  const r = await mod._testing.ctx.designChatActions.apply({ kind: 'design-start', brief: 'A landing page' }, { threadId: d.threadId, by: 'local' });
   assert.equal(r.ok, true, JSON.stringify(r));
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
   r.posted(false);
   assert.equal(getDesign(d.id).version, 1, 'the server hands snapshotVersion to the engine');
   assert.deepEqual(listVersions(d.id).map((x) => x.n), [1]);

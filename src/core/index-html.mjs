@@ -5,6 +5,7 @@
 // (settings.mjs#theme guarantees it), so no escaping question arises.
 import { FLAGS } from '../shared/flags/registry.mjs';
 import { flagsAttr, flagGateCss } from '../shared/flags/resolve.mjs';
+import { escapeHtml } from '../shared/html.mjs';
 
 export const INDEX_THEME_ANCHOR = '<html lang="en" data-theme="system">';
 // Feature flags (docs/feature-flags.md, D5): the server fills this empty sheet with one rule per
@@ -22,17 +23,21 @@ export const SHELL_CSP = "script-src 'self' 'wasm-unsafe-eval'; base-uri 'none';
  * @param {'system'|'light'|'dark'} theme
  * @param {'simple'|'advanced'|'expert'} [level]  always one of UI_LEVELS (the server resolves it)
  * @param {Record<string, boolean>} [flags]  resolved { key: on } (src/core/flags.mjs#allFlags)
- * @param {{ git?: boolean }} [opts]  git: is git usable (src/core/git-available.mjs#gitAvailable)
+ * @param {{ git?: boolean, modules?: string[] }} [opts]  git: is git usable (src/core/git-available.mjs#gitAvailable);
+ *   modules: addresses of modules to fetch ahead (page-modules.mjs), before the browser finds them import by import. They
+ *   are URL paths, so no space is in one
  * @returns {string}
  * @throws {Error} when an anchor is not present (index.html drifted)
  */
-export function renderIndexHtml(html, theme, level, flags, { git } = {}) {
+export function renderIndexHtml(html, theme, level, flags, { git, modules = [] } = {}) {
   if (!html.includes(INDEX_THEME_ANCHOR)) throw new Error('index.html theme anchor missing');
   // `level` (docs/ui-levels.md) rides the same anchor so the first paint already hides what the
   // interface mode hides. Omitted ⇒ no attribute, and the stylesheet then gates nothing.
   const lvl = level ? ` data-level="${level}"` : '';
   // CONTRACT §0: data-git="on|off" lets the first paint hide git-only surfaces. Omitted ⇒ no attribute.
   const gitAttr = typeof git === 'boolean' ? ` data-git="${git ? 'on' : 'off'}"` : '';
+  // async: whatever happens to this script, the app does not wait for it (ui/public/shell/fetch-ahead.js).
+  if (modules.length) html = html.replace('</head>', () => `<script src="/shell/fetch-ahead.js" data-modules="${escapeHtml(modules.join(' '))}" async></script></head>`);
   if (!flags) return html.replace(INDEX_THEME_ANCHOR, `<html lang="en" data-theme="${theme}"${lvl}${gitAttr}>`);
   if (!html.includes(FLAG_GATES_ANCHOR)) throw new Error('index.html flag-gates anchor missing');
   return html

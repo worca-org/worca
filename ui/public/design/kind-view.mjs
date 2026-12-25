@@ -1,7 +1,7 @@
-// The stage of a deck or a video (M9, L5, L7.23): the mockup's geometry (`canvas/src/engine.js` `_layoutView` and
-// `_tileGeom`) as pure numbers. While a round builds, every slide or scene is a 1920×1080 tile on one board; once the
-// frame holds the run doc, a deck is one fitted slide beside its rail and a video one fitted frame above its timeline.
-// No DOM, no timers: stage-model.mjs reads the layout and the marks from here, kind-chrome.mjs the board message.
+// The stage of a deck or a video (M9, L5, L7.23): the mockup's geometry as pure numbers. While a round builds, every
+// slide or scene is a 1920×1080 tile on one board; once the frame holds the run doc, a deck is one fitted slide
+// beside its rail and a video one fitted frame above its timeline. No DOM, no timers: stage-model.mjs reads the
+// layout and the marks from here, kind-chrome.mjs the board message.
 
 import { isBoardKind } from '../../../src/shared/design-names.mjs';
 

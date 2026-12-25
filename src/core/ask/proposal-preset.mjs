@@ -4,6 +4,7 @@
 // Permissive — or names no guardrails, which a start reads as the install default (Permissive on an install from
 // before v71, defaultGuardrailSetId), so it is refused too — never
 // becomes a card unless the model names guardrailsId itself.
+import { DEFAULT_WORKFLOW_ID } from '../../shared/workflow-capabilities.mjs';
 
 export const PRESET_PROPOSAL_ERRORS = Object.freeze({
   off: 'presetId cannot be read here — presets are not available to this validator',
@@ -34,8 +35,8 @@ export function presetProposalInput(preset, inp) {
   }
   if (!given(inp.guardrailsId) && (s.guardrailsId || 'permissive') === 'permissive') errors.push(PRESET_PROPOSAL_ERRORS.permissive(preset.name));
   for (const k of FILL_KEYS) if (!given(inp[k]) && s[k] !== undefined) input[k] = structuredClone(s[k]);
-  const presetWf = s.workflowId || 'wf_default';
-  const sameWf = (input.workflowId || 'wf_default') === presetWf;
+  const presetWf = s.workflowId || DEFAULT_WORKFLOW_ID;
+  const sameWf = (input.workflowId || DEFAULT_WORKFLOW_ID) === presetWf;
   if (sameWf && !given(inp.nodes) && s.overlay?.nodes) {
     input.nodes = {};
     for (const [id, pick] of Object.entries(s.overlay.nodes)) {

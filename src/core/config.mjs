@@ -13,7 +13,7 @@
 
 import { getDb, prepare, tx } from './db.mjs';
 import { projectKey, PROJECT_KEY_RE } from './store.mjs';
-import { AUTO_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { AUTO_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { loadAgentRegistry, registryToSteps } from './agent-registry.mjs';
 import { EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModelEnv, withTierModelEnv, withProviderModesOff, PROVIDER_MODE_ENV_KEYS, isSubagentModelValue, subagentModelIssue, BRIDGE_ROUTING_KEYS, bridgeExcludedTools, isTranslatedApi } from './model-env.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
@@ -26,7 +26,7 @@ import { connectionOf, harnessesOf, runsOn, harnessesLabel, effortsOn, pickEffor
 import { bridgeBaseUrl, bridgeSecret } from './bridge/server.mjs';
 import { copilotBlockHost } from './ghe-host.mjs';
 import { resolveSettingsSecretSync, settingsSecretField, settingsVaultState } from './secrets/settings-resolver.mjs';
-import { providerConfig, listGlobalModels, addGlobalModel, removeGlobalModel, hideBuiltinModels, hideBuiltinEngines, readSettings, memoryDefragModel, setMemoryDefragModel, modelRolesSetting, assertDesignModelsInput } from './settings.mjs';
+import { providerConfig, listGlobalModels, addGlobalModel, removeGlobalModel, hideBuiltinModels, hideBuiltinEngines, readSettings, settingsToChange, memoryDefragModel, setMemoryDefragModel, modelRolesSetting, assertDesignModelsInput } from './settings.mjs';
 /** Whether the developer stored the hide-built-ins flag (a team default applies only when not). */
 const readSettingsHideStored = () => { const s = readSettings(); return typeof s.hideBuiltinModels === 'boolean' || s.hideBuiltinModelsChosen === true; };
 import { listPluginModels, allPluginModels, flattenPluginModelEnv } from './plugin-models.mjs';
@@ -1458,7 +1458,7 @@ export async function resetWorkflowConfig(projectDir, workflowId) {
   const id = String(workflowId || '').trim();
   if (!id) throw new Error('workflowId is required');
   const key = projectKey(projectDir);
-  const clearLegacy = id === 'wf_default';
+  const clearLegacy = capabilitiesOf(id).takesRoleSteps;
   const cfg = clearLegacy ? readRaw(projectDir) : null;
   getDb();
   tx(() => {
@@ -1901,9 +1901,9 @@ export function referencedPluginModels(pluginName) {
  */
 export async function removeGlobalModelAndRefs(id) {
   const target = (typeof id === 'string' ? id : '').trim();
+  settingsToChange();   // a file that cannot be read says so, not "unknown model id"
   if (!listGlobalModels().some((m) => m.id.toLowerCase() === target.toLowerCase())) {
-    // Guard BEFORE the purge: an unknown id must throw without touching refs
-    // (they may belong to a legacy per-project model with the same string).
+    // Guard BEFORE the purge: an unknown id must throw without touching refs (a legacy per-project model may have the same string).
     throw new Error(`unknown model id ${JSON.stringify(target)}`);
   }
   const refs = globalModelRefs(id);

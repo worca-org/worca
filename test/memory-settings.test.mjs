@@ -1,7 +1,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   memoryCaps, setWorcaRoot, settingsFile,
   DEFAULT_MEMORY_HOOK_MAX_CHARS,

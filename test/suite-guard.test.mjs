@@ -1,6 +1,7 @@
 // test/suite-guard.test.mjs — the suite regression guard: a new test file may not boot ui/public/app.js inside
 // each test, nor cost more than 20 s (test/timings.json), nor read product source as text; today's files that do the
 // first or the last sit on shrink-only lists. Product code may not gain a test seam: their number only shrinks too.
+// No test file may await at its top level below its first test.
 // Rule tests on in-memory fixtures first, then the live check on this tree (the style of test/issue-number-names.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -279,6 +280,46 @@ test('reads: a function that calls itself, and a value made from itself, end', (
   assert.deepEqual(reads(FS + "let s = { f: 'src/c.mjs' }; s = { ...s, f: s.f };\nreadFileSync(s.f);\nconst grow = (f) => grow(f + '/x');\nreadFileSync(grow('src'));"), ['src/c.mjs']);
 });
 
+// ── classifier: a top-level await below a test ──────────────────────────────
+const A = "test('a', () => {});";
+const B = "test('b', () => {});";
+for (const [what, code, line] of [
+  ['an import between two tests', `${A}\nconst { x } = await import('./x.mjs');\n${B}`, 3],
+  ['a call inside an expression', `${A}\nconst chrome = (await find()).path;\n${B}`, 3],
+  ['an await in a try block', `${A}\nlet x;\ntry { x = await import('x'); } catch { /* optional */ }\n${B}`, 4],
+  ['a test that is awaited', `await ${A}\n${B}`, 2],
+  ['the options of the second test', `${A}\ntest('b', { skip: !(await probe()) }, () => {});`, 3],
+  ['below a describe', "describe('d', () => { it('a', () => {}); });\nawait 0;", 3],
+  ['below test.skip', "test.skip('a', () => {});\nawait 0;", 3],
+  ['a loop that awaits and registers in turn', "for (const f of files) {\n  const m = await import(f);\n  test(f, () => m.run());\n}", 3],
+  ['for await over the tests', 'for await (const f of files) test(f, () => {});', 2],
+  ['tests made by a local function', "const row = (n) => test(n, () => {});\nrow('a');\nawait 0;", 4],
+  ['tests made in forEach', "['a', 'b'].forEach((n) => test(n, () => {}));\nawait 0;", 3],
+  ['a local function handed to forEach', "const row = (n) => test(n, () => {});\n['a'].forEach(row);\nawait 0;", 4],
+  ['tests in a test.describe', "test.describe('d', () => {});\nawait 0;", 3],
+  ['a function called where it stands', `await (async () => {\n  ${A}\n  await 0;\n  ${B}\n})();`, 4],
+  ['a function that awaits between its tests', `async function all() {\n  ${A}\n  await 0;\n  ${B}\n}\nawait all();`, 4],
+]) {
+  test(`late await: ${what} is found, with its line`, () => {
+    assert.equal(cls(`import { test, it, describe } from 'node:test';\n${code}`).lateAwait, line);
+  });
+}
+
+test('late await: everything awaited above the first test, inside a test or a hook, or in a function nobody calls yet is fine', () => {
+  for (const code of [
+    `const { x } = await import('./x.mjs');\nawait boot();\n${A}\n${B}`,
+    `before(async () => { await boot(); });\nafter(async () => { await close(); });\nconst x = await load();\n${A}`,
+    "test('a', async () => { await x(); });\ntest('b', async (t) => { await t.test('c', async () => { await y(); }); });",
+    "describe('d', async () => { it('a', () => {}); await 0; it('b', () => {}); });",   // the runner waits for a suite's own promise
+    `${A}\nasync function helper() { await 0; }\nconst go = async () => { await helper(); };\ntest('b', () => go());`,
+    `${A}\nasync function warm() { await 0; }\nconst warmed = warm();\ntest('b', () => warmed);`,
+    `const skip = !(await probe());\nfor (const n of ['a', 'b']) test(n, { skip }, () => {});`,
+    'for (const f of await list()) test(f, () => {});',
+    "const NODE = /^v2[24]/;\nconst old = NODE.test(process.version);\nawait 0;\ntest('a', () => {});",   // a pattern's test() is no test
+    "test('a', { skip: !(await probe()) }, () => {});",
+  ]) assert.equal('lateAwait' in cls(`import { test, it, describe, before, after } from 'node:test';\n${code}`), false, code);
+});
+
 // ── rules: checkSuite ───────────────────────────────────────────────────────
 const L1 = 'test/ui-listed-a.test.mjs';
 const L2 = 'test/ui-listed-b.test.mjs';
@@ -295,6 +336,15 @@ const suite = ({ files = {}, timings = {}, headList = list(L1, L2), base } = {})
 
 test('checkSuite: a clean tree returns no problem', () => {
   assert.deepEqual(suite(), []);
+});
+
+test('checkSuite: a top-level await below a test fails, naming the file and the line; a known file is no exception', () => {
+  const src = "import { test } from 'node:test';\ntest('a', () => {});\nconst x = await import('./x.mjs');\ntest('b', () => x);";
+  for (const file of ['test/new.test.mjs', OK]) {
+    const problems = suite({ files: { [file]: src } });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], new RegExp(`^${file} awaits at its top level below its first test \\(line 3\\)`));
+  }
 });
 
 test('A1 (R-qa-3): a new test/ui-new-thing.test.mjs that boots app.js in each test, not listed, fails naming the file', () => {

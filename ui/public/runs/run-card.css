@@ -1,7 +1,7 @@
 /* ---------- Running detail: the run card (the Overview tab) ---------- */
-/* One level: a run page is Details, and its Overview tab's body is the run card (.rd-glance, moved there by app.js
-   adoptRunCard). Both run pages answer one width query: a container, so the Runs list's width and a collapsed sidebar
-   count. */
+/* One level: a run page is Details, and its Overview tab's body is the run card (.rd-glance, moved there by
+   adoptRunCard in history/saved-tabs.mjs). Both run pages answer one width query: a container, so the Runs list's
+   width and a collapsed sidebar count. */
 .rd,.hd{container:rd / inline-size;}
 /* Until the Overview tab adopts it, the card sits unused at the screen's top level. */
 :is(.rd,.hd) > .rd-glance{display:none;}
@@ -17,7 +17,7 @@
 .rd-details > .rd-questions{margin:16px 32px 0;}
 @media (max-width:640px){ .rd-details > .rd-questions{margin-inline:16px;} }
 .rd-glance > .hd-ov-below:empty{display:none;}
-/* No controls above the title: the bar's controls end the header's title row (app.js barIntoHeader). The header is
+/* No controls above the title: the bar's controls end the header's title row (run-page/page-parts.mjs barIntoHeader). The header is
    the bar's width query now (its Away mode label gives way first). */
 :is(.rd-header,.hd-header){container:rd-bar / inline-size;}
 :is(.rd-row1,.hd-row1) > .rd-bar-end{margin-left:auto;}

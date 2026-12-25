@@ -86,6 +86,16 @@ test('done with no commits ahead: nothing opened', async () => {
   assert.deepEqual(logTexts(w), ['Pull request not opened: the run committed no work on feat/x']);
 });
 
+test('git gave no answer about the branch or its commits: the run is not said to have done nothing, a person is told', async () => {
+  for (const silent of [{ branchExists: async () => null }, { commitsAhead: async () => null }]) {
+    const w = world({ runs: { r1: { pa: PA() } } });
+    await createPrAutoFinisher({ ...w.deps, ...silent }).afterSettled(st());
+    const reason = "the commits on feat/x could not be counted. Use Create PR on the run's page.";
+    assert.deepEqual([w.opened.length, outcomeOf(w).status, outcomeOf(w).final, outcomeOf(w).reason], [0, 'failed', true, reason]);
+    assert.deepEqual(w.notifs.map((n) => [n.kind, n.pipelineId, n.message]), [['pr_auto', 'r1', reason]]);
+  }
+});
+
 test('a branch dropped as unchanged (07-3 C14) opens nothing, though a newer run reuses its name with commits', async () => {
   const w = world({ runs: { r1: { pa: PA() } } });   // branchExists and commitsAhead both answer yes: the reused name
   await w.fin.afterSettled(st({ branch: { feature: 'feat/x', source: 'main', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } } }));

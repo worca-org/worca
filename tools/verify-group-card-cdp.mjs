@@ -66,7 +66,7 @@ await setTheme('light');
 }
 
 // ---- the overlay: a host per width over the app, with /style.css applied, the modules as the server serves them. The
-// head buttons (app.js paintPrCta / renderHeadButtons) are stood in by one plain button per groupHead item.
+// head buttons (run-page/pr-button.mjs paintPrCta / renderHeadButtons) are stood in by one plain button per groupHead item.
 const SETUP = `(async () => {
   document.getElementById('welcome-modal')?.remove();
   const { buildGroupPage, paintGroupPage } = await import('/group-page.mjs');

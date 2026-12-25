@@ -24,7 +24,7 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
   (await import('../src/core/db.mjs'))._resetForTests();
   ({ addProject } = await import('../src/core/projects.mjs'));
-  const mod = await import('../ui/server.mjs'); app = mod.app; srv = mod.server; T = mod._testing; runs = mod.runs;
+  const mod = await import('../ui/server.mjs'); app = mod.app; srv = mod.server; T = mod._testing; runs = mod._testing.ctx.runs;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });

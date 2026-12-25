@@ -2,8 +2,10 @@
 // from here with the person's consent.
 import { setMcpStripRenderer } from '../mcp-view.mjs';
 import { withButton } from '../feedback.mjs';
+import { typedSince } from '../modal-guard.mjs';
 import { renderUpdatePreview } from '../plugins-view.mjs';
-import { handleTeamSkillClick, renderMcpConsent, renderMcpStrip, renderSetupChecklist } from '../team-policy-view.mjs';
+import { handleTeamSkillClick } from './required-skills.mjs';
+import { renderMcpConsent, renderMcpStrip, renderSetupChecklist } from '../team-policy-view.mjs';
 import { mcpApi, pluginApi } from '../page-util.mjs';
 
 // Plugins page (boards 10–11): installs through the SAME consent flow as Available, the setup
@@ -73,15 +75,23 @@ export function createRequiredPlugins({ host: el, deps }) {
     }
     if (t.classList.contains('pl-policy-setup')) { await openSetupChecklist(); return true; }
     // "Install all…" / "Update all…" / "Install & update all…": the same chain the checklist runs.
-    if (t.classList.contains('pl-policy-all')) { const data = await loadTpScopes({ force: true }); await installAllRequired(data.requirements || []); return true; }
+    if (t.classList.contains('pl-policy-all')) {
+      const typed = typedSince(document);
+      const data = await loadTpScopes({ force: true });
+      await installAllRequired(data.requirements || [], typed);
+      return true;
+    }
     return true;
   }
   // The update preview for one required plugin (commits, diffstat, manifest changes), confirmed by a
-  // click. Returns true when the preview opened, so a chain can wait for it to close.
+  // click. Returns true when a dialog opened, so a chain can wait for it to close; null when it stayed
+  // away because the person typed in another dialog meanwhile.
   async function updateRequiredPlugin(name) {
+    const typed = typedSince(document);
     const { ok, status, data } = await pluginApi('POST', `/api/plugins/${encodeURIComponent(name)}/update`, {}, { asks: true });
-    if (isGitMissing({ ok, status, data })) { needsGitModal(`Update ${name}`); return true; }   // a dialog is up: a chain waits for it
+    if (isGitMissing({ ok, status, data }) && !typed()) { needsGitModal(`Update ${name}`); return true; }   // a dialog is up: a chain waits for it
     if (!ok) { setPluginsMsg(data.error || 'update preview failed', 'err'); return false; }
+    if (typed()) return null;
     const body = renderUpdatePreview(data);
     pluginModal(`Update ${name}`, body);
     const confirmBtn = body.querySelector('.pl-confirm-update');
@@ -102,8 +112,9 @@ export function createRequiredPlugins({ host: el, deps }) {
     });
     return true;
   }
-  async function openSetupChecklist() {
+  async function openSetupChecklist(typed = typedSince(document)) {
     const data = await loadTpScopes({ force: true });
+    if (typed()) return;
     const reqs = data.requirements || [];
     const mcp = data.mcpRequirements || [];
     const skills = data.skillRequirements || [];
@@ -147,25 +158,31 @@ export function createRequiredPlugins({ host: el, deps }) {
     if (currentView() === 'connectors') { void mcpTab().show(parseHash()[1]); return; }
     if (currentView() === 'team-policy' && !deps.tpState.editing) loadTeamPolicyView();
   }
-  async function runMcpTeamAction(r, action, { owner = null } = {}) {
+  async function runMcpTeamAction(r, action, { owner = null, typed }) {
+    const at = location.hash;
     // mcpApi never rejects: offline or a restarting server is an answer the error modal shows.
     const res = await mcpApi('POST', `/api/mcp/teams/${encodeURIComponent(r.home)}/members/${encodeURIComponent(r.serverId)}/${action}`, { expectHash: r.hash });
     await loadTpScopes({ force: true });   // the checklist, the strip and the Projects cells read the new state; an older in-flight read never lands
     if (!res.ok) {
-      pluginModal(`${MCP_TEAM_TITLE[action]}: ${r.name}`, Object.assign(document.createElement('p'), { className: 'form-msg err', textContent: res.data?.error || `${action} failed` }));
+      const title = `${MCP_TEAM_TITLE[action]}: ${r.name}`;
+      const why = res.data?.error || `${action} failed`;
+      if (typed()) setPluginsMsg(`${title}: ${why}`, 'err');
+      else pluginModal(title, Object.assign(document.createElement('p'), { className: 'form-msg err', textContent: why }));
       refreshMcpSurfaces();   // a 409 means the row moved on: show where it is now
       return;
     }
     // The dialog the action came from (the checklist, the consent dialog) closes, only while it is still the one shown: an
     // action from the strip opened none, and no action closes a dialog the user opened while its POST was out.
     if (owner && el.pluginModalBody.contains(owner)) closePluginModal();
-    refreshMcpSurfaces(action === 'install' ? res.data.setId : null);   // Install opens its Team set
+    refreshMcpSurfaces(action === 'install' && location.hash === at ? res.data.setId : null);   // Install opens its Team set, unless the person went elsewhere
   }
   async function handleMcpTeamClick(e) {
     const t = e.target.closest('.tp-mcp-act');
     e.stopPropagation();
     if (t.dataset.busy === '1') return;   // a double click acts once: one POST, one dialog
     t.dataset.busy = '1';
+    const typed = typedSince(document);
+    const at = location.hash;
     try {
       // The dialog the click came from (read before the await: a repaint meanwhile detaches `t`).
       const owner = t.closest('#plugin-modal') ? el.pluginModalBody.firstElementChild : null;
@@ -173,50 +190,54 @@ export function createRequiredPlugins({ host: el, deps }) {
       // The button was painted for one state. When the row has moved on (a new team definition, another tab), repaint instead
       // of acting: a Turn on painted without the consent dialog must never post for a member that now needs one.
       if (!r || r.state !== t.dataset.state) {
-        if (owner) void openSetupChecklist(); else refreshMcpSurfaces();
+        if (owner) void openSetupChecklist(typed); else refreshMcpSurfaces();
         return;
       }
       const action = t.dataset.action;
-      if (action === 'set') { if (owner && el.pluginModalBody.contains(owner)) closePluginModal(); refreshMcpSurfaces(r.setId); return; }
-      if (t.dataset.consent !== '1') { await runMcpTeamAction(r, action, { owner }); return; }
+      if (action === 'set') { if (owner && el.pluginModalBody.contains(owner)) closePluginModal(); refreshMcpSurfaces(location.hash === at ? r.setId : null); return; }
+      if (t.dataset.consent !== '1') { await runMcpTeamAction(r, action, { owner, typed }); return; }
+      if (typed()) return;
       const body = renderMcpConsent(r, action, { doc: document });
       let sent = false;   // a double click posts once (a second Install would answer 409 "already installed")
       pluginModal(MCP_TEAM_TITLE[action], body, [
         ['Cancel', 'btn btn-sm', closePluginModal],
-        [MCP_TEAM_VERB[action], 'btn btn-primary btn-sm', () => { if (sent) return; sent = true; void runMcpTeamAction(r, action, { owner: body }); }],
+        [MCP_TEAM_VERB[action], 'btn btn-primary btn-sm', () => { if (sent) return; sent = true; void runMcpTeamAction(r, action, { owner: body, typed }); }],
       ]);
     } finally { delete t.dataset.busy; }
   }
-  // Required skills: the Turn on flow lives in team-policy-view.mjs (handleTeamSkillClick);
+  // Required skills: the Turn on flow lives in required-skills.mjs (handleTeamSkillClick);
   // these are its app hooks — the same modal, scopes cache and surfaces the MCP Team actions use.
   const skillTeamDeps = () => ({
     doc: document,
     scopes: () => loadTpScopes({ force: true }),
     api: mcpApi,
     dialog: pluginModal,
+    say: (text) => setPluginsMsg(text, 'err'),
     close: closePluginModal,
     owner: (t) => (t.closest('#plugin-modal') ? el.pluginModalBody.firstElementChild : null),
     isOpen: (node) => el.pluginModalBody.contains(node),
     repaint: async ({ checklist }) => {
+      const typed = typedSince(document);
       await loadTpScopes({ force: true });   // the checklist, the strip and the Projects cells read the new state
-      if (checklist) void openSetupChecklist(); else refreshMcpSurfaces();
+      if (checklist) void openSetupChecklist(typed); else refreshMcpSurfaces();
     },
   });
-  // Resolves once #plugin-modal is closed: a chain of dialogs waits on it (one install or update preview at a time).
-  function pluginModalClosed() {
-    return new Promise((res) => { const iv = setInterval(() => { if (!el.pluginModal || el.pluginModal.classList.contains('hidden')) { clearInterval(iv); res(); } }, 200); });
+  // Resolves once #plugin-modal is closed and no other dialog holds typed text: a chain of dialogs waits on it (one install or
+  // update preview at a time).
+  function dialogsFree(typed) {
+    return new Promise((res) => { const iv = setInterval(() => { if ((!el.pluginModal || el.pluginModal.classList.contains('hidden')) && !typed()) { clearInterval(iv); res(); } }, 200); });
   }
   // One dialog after another — a consent dialog for each missing plugin, an update preview for each
   // one below the floor — the next opens when the previous closes (done or cancelled). Nothing runs
   // without its own click; cancelling one moves on to the next.
-  async function installAllRequired(reqs) {
-    const modalClosed = pluginModalClosed;
+  async function installAllRequired(reqs, typed = typedSince(document)) {
     for (const r of reqs) {
-      let opened = false;
+      if (r.state !== 'missing' && r.state !== 'outdated') continue;
+      if (typed()) await dialogsFree(typed);
+      let opened;
       if (r.state === 'missing') opened = await installRequiredPlugin(r.name, { marketplace: r.marketplace || '' });
-      else if (r.state === 'outdated') opened = await updateRequiredPlugin(r.name);
-      else continue;
-      if (opened) await modalClosed();
+      else while ((opened = await updateRequiredPlugin(r.name)) === null) await dialogsFree(typed);
+      if (opened) await dialogsFree(typed);
     }
   }
 

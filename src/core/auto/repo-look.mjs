@@ -80,7 +80,8 @@ export async function openWorkspaceRepoLook(members, baseDir, { signal = null, l
       if (signal?.aborted) throw new Error('aborted between checkouts');
       if (!m?.projectKey || !m.projectDir || !existsSync(join(m.projectDir, '.git'))) { log(`repo look: ${m?.projectKey || '?'} has no git repository; fingerprint only`); continue; }
       const ref = refs?.[m.projectKey] || 'HEAD';
-      if (!(await isValidSourceRef(m.projectDir, ref))) { log(`repo look: ${m.projectKey} has no valid ${ref}; fingerprint only`); continue; }
+      const known = await isValidSourceRef(m.projectDir, ref).catch((err) => err.message);   // that git gave no answer
+      if (known !== true) { log(`repo look: ${m.projectKey} ${known ? `could not be checked (${known})` : `has no valid ${ref}`}; fingerprint only`); continue; }
       const worktreeDir = join(root, 'repos', m.projectKey);
       try {
         const { commit } = await createDetachedWorktree({ projectDir: m.projectDir, worktreeDir, ref, ...(signal ? { signal } : {}) });

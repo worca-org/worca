@@ -3,8 +3,9 @@ import { persistPrState, readPrState, onPrRecorded, appendAuditById } from '../.
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { runEngineOfRow } from '../../src/core/runs/run-state.mjs';
 import { resolveSetting } from '../../src/core/settings-cascade.mjs';
-import { membersOfRow, freeBranchCheckout, canon } from '../../src/core/checkout.mjs';
+import { membersOfRow, freeBranchCheckout } from '../../src/core/checkout.mjs';
 import { getDb } from '../../src/core/db.mjs';
+import { realOnDisk } from '../../src/core/fs-scope.mjs';
 import { fetchRemote, syncStatus, fastForward, INTERACTIVE_TTL_MS, checkBaseMerge, mergeBaseInto, prBaseRemote } from '../../src/core/git-sync.mjs';
 import { effectiveSyncSettings } from '../../src/core/project-sync.mjs';
 import {
@@ -25,13 +26,14 @@ export function createPrWatch(ctx) {
 const PR_WATCH_BUSY = new Set([...LIVE, 'paused']);
 /** A live, paused or finishing run on exactly this canonical project + branch (the matching member only). */
 function liveRunOnBranch({ projectDir, branch }) {
-  const dir = canon(projectDir);
-  const holds = (row) => !!row && membersOfRow(row).some((m) => m.projectDir && canon(m.projectDir) === dir && m.br?.feature === branch);
+  const dir = realOnDisk(projectDir);
+  // The branch first: the folder of another project's run can be on a disk that does not answer.
+  const holds = (row) => !!row && membersOfRow(row).some((m) => m.br?.feature === branch && m.projectDir && realOnDisk(m.projectDir) === dir);
   for (const r of ctx.runs.values()) {
     if (r.kind === 'action' || r.kind === 'scriptbench' || !r.orch) continue;
     if (!PR_WATCH_BUSY.has(String(r.status || '')) && !(r.pipelineId && ctx.isFinishingRun(r.pipelineId))) continue;
     // Not created yet: its branch is unknown, so any run starting in this project (or a workspace) defers.
-    if (!r.pipelineId) { if (r.workspaceId || (r.projectDir && canon(r.projectDir) === dir)) return true; continue; }
+    if (!r.pipelineId) { if (r.workspaceId || (r.projectDir && realOnDisk(r.projectDir) === dir)) return true; continue; }
     if (holds(findPipelineRowById(r.pipelineId))) return true;
   }
   // Only what membersOfRow reads: this runs on every watcher tick.
@@ -42,11 +44,11 @@ function liveRunOnBranch({ projectDir, branch }) {
  *  (br.baseResolve via terminal) and the shell it opened is running. A closed terminal no longer holds the
  *  branch, so a mark left behind never blocks the watcher for good. */
 function terminalResolveOnBranch({ projectDir, branch }) {
-  const dir = canon(projectDir);
+  const dir = realOnDisk(projectDir);
   return ctx.terminals.live().some(({ snap }) => {
     if (!snap.runId || snap.branch !== branch) return false;
     const row = findPipelineRowById(snap.runId);
-    return !!row && membersOfRow(row).some((m) => m.projectKey === snap.member && m.projectDir && canon(m.projectDir) === dir
+    return !!row && membersOfRow(row).some((m) => m.projectKey === snap.member && m.projectDir && realOnDisk(m.projectDir) === dir
       && m.br?.feature === branch && m.br?.baseResolve?.via === 'terminal');
   });
 }

@@ -4,6 +4,7 @@
 // Like stats-view.mjs: no fetch, no listeners — app.js delegates events.
 import { button, h, svg } from './dom.mjs';
 import { strokeSvg } from './icons.mjs';
+import { gitReasonLine } from '../../src/shared/error-text.mjs';
 import { code, dot, radioCard, ref, repoField, withRef } from './team-branch-ui.mjs';
 
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -54,7 +55,7 @@ export function projectTmSummary(s) {
     case 'off': return { kind, tone: 'grey', short: 'off', detail: 'runs stay on this machine' };
     case 'delegate-invalid': return { kind, tone: 'red', short: 'delegate invalid', detail: `points at ${s.delegateTo} · runs are not being recorded` };
     case 'blocked': return { kind, tone: 'amber', short: 'on · not recording', detail: s.delegateCode === 'CONFIG_UNKNOWN' ? 'branch not read yet' : (s.delegateDetail || 'the metrics branch could not be resolved') };
-    case 'rejected': return { kind, tone: 'red', short: 'push failed', detail: s.lastErrorCode === 'PUSH_REJECTED' && s.lastErrorHint ? 'branch protection' : String(s.lastError || '').trim().split('\n')[0] };
+    case 'rejected': return { kind, tone: 'red', short: 'push failed', detail: s.lastErrorCode === 'PUSH_REJECTED' && s.lastErrorHint ? 'branch protection' : gitReasonLine(s.lastError) };
     case 'pending': return { kind, tone: 'amber', short: `on · ${s.pending} pending push`, detail: since };
     case 'delegated': return { kind, tone: excluded ? 'grey' : 'green', short: excluded ? `via ${s.delegateTo} · yours excluded` : `via ${s.delegateTo}`, ref: s.delegateTo, detail: [runs ? `${runs} recorded` : '', 'recorded in that project\'s branch'].filter(Boolean).join(' · ') };
     default: return { kind, tone: excluded ? 'grey' : 'green', short: excluded ? 'on · yours excluded' : (runs ? `on · ${runs}` : 'on'), detail: since };
@@ -161,7 +162,7 @@ export function renderProjectTmCell(s, { doc = globalThis.document, heading = tr
   cell.append(line);
   if (kind === 'rejected') {
     const hint = h(doc, 'small', 'hint mono tm-hint');
-    hint.append(String(s.lastError || '').trim().split('\n')[0]);
+    hint.append(gitReasonLine(s.lastError));
     if (s.lastErrorHint) hint.append(' · ', s.lastErrorHint);
     cell.append(hint);
   }

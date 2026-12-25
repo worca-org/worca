@@ -3,6 +3,7 @@
 // setup that names none is checked as what a start runs on, the install default (defaultGuardrailSetId).
 import { checkRunOverlay } from './run-overlay.mjs';
 import { nodeLabel } from '../shared/run-presets.mjs';
+import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../shared/workflow-capabilities.mjs';
 
 /**
  * @param {object} setup  PRESET_SETUP_KEYS of the body being started (or of the stored preset on pick)
@@ -19,7 +20,7 @@ export async function presetRefusals(setup, ctx) {
     add(scope.kind, scope.ref, `${scope.kind === 'project' ? 'Project' : 'Workspace'} ${scope.ref} is no longer registered in worca`, false);
   }
   let workflow = null;
-  const wfId = setup.workflowId || 'wf_default';
+  const wfId = setup.workflowId || DEFAULT_WORKFLOW_ID;
   try { workflow = await ctx.assertWorkflow(wfId); } catch (e) {
     add('workflow', wfId, e && e.code === 'NOT_FOUND' ? `Workflow ${wfId} no longer exists` : `Workflow ${wfId}: ${e.message}`);
   }
@@ -50,7 +51,7 @@ export async function presetRefusals(setup, ctx) {
 
 /** Full picks (#712 Q&A): every agent node's effective values and every loop's budget, from the resolved graph. */
 export function completeSnapshot(setup, resolved) {
-  if (!resolved || (setup.workflowId || 'wf_default') === 'wf_auto') return setup;
+  if (!resolved || capabilitiesOf(setup.workflowId).decidesTopology) return setup;
   const nodes = {};
   for (const [id, n] of Object.entries(resolved.nodes || {})) {
     if (!n || n.kind !== 'agent') continue;

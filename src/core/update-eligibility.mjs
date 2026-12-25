@@ -54,7 +54,8 @@ export async function probeNpmGlobal({ packageRoot, exec = execFileP, platform =
   const real = (p) => { try { return fsx.realpathSync(p); } catch { return p; } };
   const norm = (p) => (platform === 'win32' ? p.toLowerCase() : p);
   const realRoot = real(root);
-  const underRoot = norm(real(packageRoot)) === norm(P.join(realRoot, '@worca', 'app'));
+  const onDisk = (p) => { try { return fsx.realpathSync.native(p); } catch { return p; } };   // npm's prefix can be typed in other letter case
+  const underRoot = norm(onDisk(packageRoot)) === norm(P.join(onDisk(root), '@worca', 'app'));
   const binDir = platform === 'win32' ? prefix : P.join(prefix, 'bin');
   const dirs = [realRoot, P.join(realRoot, '@worca'), binDir].filter(Boolean);
   const unwritable = dirs.filter((d) => {

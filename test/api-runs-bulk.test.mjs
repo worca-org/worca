@@ -4,21 +4,23 @@ import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, join } from 'node:path';
-import { app, runs, _testing } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { addProject, removeProject, worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkoutRun, withRunLock } from '../src/core/checkout.mjs';
-import { createWorktree } from '../src/core/worktree.mjs';
+import { createWorktree, removeWorktree } from '../src/core/worktree.mjs';
 import { claimForArchive } from '../src/core/runs/run-ownership.mjs';
 import { gateOpen } from './helpers/fs-gate.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome, PROJECT;
 
@@ -212,7 +214,7 @@ test('API: a Check out while bulk Archive or Delete looks at the run comes after
   } })));
 });
 
-test('API: Archive and Delete leave a run alone whose work was never committed, unless its own page asked about it', async () => {
+test('API: Archive and Delete leave a run alone whose work was never committed, until the person was asked about just that', async () => {
   const repo = templateRepo('bulk-uncommitted', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
   await addProject({ name: 'bulk-uncommitted', path: repo });
   /** The server stopped after `done` was saved and before the work was committed: no record says that the checkout is kept. */
@@ -224,27 +226,86 @@ test('API: Archive and Delete leave a run alone whose work was never committed, 
     return { id, key, worktreeDir };
   };
   const one = (r, more = '') => fetch(`${base}/api/runs/${r.id}?projectKey=${r.key}${more}`, { method: 'DELETE' }).then(async (res) => ({ status: res.status, body: await res.json() }));
-  const bulk = (action) => async (r, unapplied) => (await post('/api/runs/bulk', { action, targets: [{ pipelineId: r.id }], ...(unapplied ? { unapplied } : {}) })).body;
+  const bulk = (action) => async (r, ...told) => (await post('/api/runs/bulk', { action, targets: [{ pipelineId: r.id }], ...Object.fromEntries(told.map((kind) => [kind, [r.id]])) })).body;
   await checkRows(['archive', 'delete'].map((action) => ({ name: `bulk ${action}`, run: async () => {
     const r = await cutShort(`worca-cc/cut-${action}`);
     const out = await bulk(action)(r);
-    assert.deepEqual([out.done, out.skipped.map((s) => s.reason)], [[], [`it has uncommitted changes in ${r.worktreeDir}; archive it from its own page, which asks about them`]]);
+    assert.deepEqual([out.done, out.skipped], [[], [{ id: r.id, title: 'Cut short', reason: `it has uncommitted changes in ${r.worktreeDir}`, lost: ['uncommitted'] }]]);
     assert.ok(existsSync(join(r.worktreeDir, 'work.txt')));
-    assert.deepEqual((await bulk(action)(r, [r.id])).done.map((d) => d.id), [r.id], 'one that was asked about goes');
+    assert.deepEqual((await bulk(action)(r, 'uncommitted')).done.map((d) => d.id), [r.id], 'one that was asked about goes');
     assert.equal(existsSync(r.worktreeDir), false);
   } })).concat([{ name: 'the run\'s own Archive', run: async () => {
     const r = await cutShort('worca-cc/cut-own');
-    assert.deepEqual(await one(r), { status: 409, body: { error: `Changes in ${r.worktreeDir} were never committed. Archive deletes them for good.`, code: 'UNAPPLIED_CHANGES' } });
+    assert.deepEqual(await one(r), { status: 409, body: { error: `Changes in ${r.worktreeDir} were never committed. Archive deletes them for good.`, code: 'UNAPPLIED_CHANGES', lost: ['uncommitted'] } });
     assert.ok(existsSync(join(r.worktreeDir, 'work.txt')));
-    assert.equal((await one(r, '&unapplied=1')).status, 200);
+    assert.equal((await one(r, '&uncommitted=1')).status, 200);
     assert.equal(existsSync(r.worktreeDir), false);
-  } }, { name: 'a person\'s own edits in a checkout they asked for: nobody can say that these may go', run: async () => {
+  } }]).concat(['archive', 'delete', 'own'].map((way) => ({ name: `a run that would also lose Folder changes (${way}): a yes to one of the two is no yes to the other`, run: async () => {
+    const r = await cutShort(`worca-cc/cut-both-${way}`);
+    const copyDir = join(worcaHome(), 'runs', r.id, 'repos', 'k2');
+    mkdirSync(copyDir);
+    const branches = { [r.key]: { source: 'main', feature: `worca-cc/cut-both-${way}`, worktreeDir: r.worktreeDir }, k2: { copyDir } };
+    getDb().prepare("UPDATE pipelines SET target = 'workspace', workspace_key = 'wks-cut-0000aaaa', workspace_meta = ? WHERE id = ?")
+      .run(JSON.stringify({ projects: [{ projectKey: r.key, projectDir: repo, workMode: 'git' }, { projectKey: 'k2', projectDir: repo, workMode: 'folder' }], branches }), r.id);
+    const [copy, dirty] = way === 'own' ? ['The run holds changes that were not applied to your folder.', `Changes in ${r.worktreeDir} were never committed.`]
+      : ['it holds changes that were not applied', `it has uncommitted changes in ${r.worktreeDir}`];
+    const ask = async (...told) => {
+      if (way !== 'own') { const { done, skipped: [s] } = await bulk(way)(r, ...told); return s ? [s.reason, s.lost] : done.map((d) => d.id); }
+      const { status, body } = await fetch(`${base}/api/runs/${r.id}?workspaceId=wks-cut-0000aaaa${told.map((kind) => `&${kind}=1`).join('')}`, { method: 'DELETE' }).then(async (res) => ({ status: res.status, body: await res.json() }));
+      return status === 409 ? [body.error.replace(' Archive deletes them for good.', ''), body.lost] : [body.id];
+    };
+    assert.deepEqual(await ask(), [[copy, dirty].join(way === 'own' ? ' ' : ' and '), ['unapplied', 'uncommitted']]);
+    assert.deepEqual(await ask('unapplied'), [dirty, ['uncommitted']]);
+    assert.deepEqual(await ask('uncommitted'), [copy, ['unapplied']]);
+    assert.deepEqual([existsSync(join(r.worktreeDir, 'work.txt')), existsSync(copyDir)], [true, true]);
+    assert.deepEqual(await ask('unapplied', 'uncommitted'), [r.id]);
+    assert.deepEqual([existsSync(r.worktreeDir), existsSync(copyDir)], [false, false]);
+  } }))).concat([{ name: 'a clean checkout of a project whose config Worca refuses: git cannot tell, and that is what is said', run: async () => {
+    const r = await cutShort('worca-cc/cut-untold');
+    for (const args of [['add', '-A'], ['commit', '-qm', 'work'], ['config', 'remote.origin.uploadpack', 'touch x; git-upload-pack']]) assert.equal(spawnSync('git', args, { cwd: r.worktreeDir }).status, 0);
+    try {
+      const why = `git cannot tell whether all changes in ${r.worktreeDir} are committed`;
+      assert.deepEqual((await bulk('archive')(r)).skipped, [{ id: r.id, title: 'Cut short', reason: why, lost: ['uncommitted'] }]);
+      assert.deepEqual(await one(r), { status: 409, body: { error: `G${why.slice(1)}. If not, Archive deletes them for good.`, code: 'UNAPPLIED_CHANGES', lost: ['uncommitted'] } });
+      const copyDir = join(worcaHome(), 'runs', r.id, 'repos', 'k2');
+      mkdirSync(copyDir);
+      const branches = { [r.key]: { source: 'main', feature: 'worca-cc/cut-untold', worktreeDir: r.worktreeDir }, k2: { copyDir } };
+      getDb().prepare("UPDATE pipelines SET target = 'workspace', workspace_key = 'wks-cut-0000aaaa', workspace_meta = ? WHERE id = ?")
+        .run(JSON.stringify({ projects: [{ projectKey: r.key, projectDir: repo, workMode: 'git' }, { projectKey: 'k2', projectDir: repo, workMode: 'folder' }], branches }), r.id);
+      const both = await fetch(`${base}/api/runs/${r.id}?workspaceId=wks-cut-0000aaaa`, { method: 'DELETE' }).then((res) => res.json());
+      assert.deepEqual([both.error, both.lost], [`The run holds changes that were not applied to your folder. Archive deletes them for good. G${why.slice(1)}. If not, Archive deletes them for good.`, ['unapplied', 'uncommitted']]);
+      assert.ok(existsSync(r.worktreeDir));
+    } finally { spawnSync('git', ['config', '--unset', 'remote.origin.uploadpack'], { cwd: repo }); }
+  } }, ...(process.platform === 'win32' || process.getuid?.() === 0 ? [] : ['archive', 'delete', 'own']).map((way) => ({ name: `all work committed, but in a folder that git may not open nobody can tell (${way})`, run: async () => {
+    const r = await cutShort(`worca-cc/cut-shut-${way}`);
+    for (const args of [['add', '-A'], ['commit', '-qm', 'work']]) assert.equal(spawnSync('git', args, { cwd: r.worktreeDir }).status, 0);
+    const shut = join(r.worktreeDir, 'notes');
+    await mkdir(shut);
+    await writeFile(join(shut, 'only-copy.txt'), 'x');
+    await chmod(shut, 0);
+    const why = `git cannot tell whether all changes in ${r.worktreeDir} are committed`;
+    try {
+      if (way === 'own') assert.deepEqual(await one(r), { status: 409, body: { error: `G${why.slice(1)}. If not, Archive deletes them for good.`, code: 'UNAPPLIED_CHANGES', lost: ['uncommitted'] } });
+      else assert.deepEqual(await bulk(way)(r).then(({ done, skipped }) => [done, skipped]), [[], [{ id: r.id, title: 'Cut short', reason: why, lost: ['uncommitted'] }]]);
+      assert.ok(existsSync(join(r.worktreeDir, 'README.md')), 'nothing went before the question');
+    } finally { await chmod(shut, 0o755); }
+    assert.ok(existsSync(join(shut, 'only-copy.txt')));
+    if (way === 'own') assert.equal((await one(r, '&uncommitted=1')).status, 200);
+    else assert.deepEqual((await bulk(way)(r, 'uncommitted')).done.map((d) => d.id), [r.id]);
+    assert.equal(existsSync(r.worktreeDir), false);
+  } })), { name: 'a person\'s own edits in a checkout they asked for: nobody can say that these may go', run: async () => {
     const r = await cutShort('worca-cc/cut-person');
     for (const args of [['add', '-A'], ['commit', '-qm', 'work']]) assert.equal(spawnSync('git', args, { cwd: r.worktreeDir }).status, 0);
     const { members: [m] } = await checkoutRun({ id: r.id });
     await writeFile(join(m.worktreeDir, 'theirs.txt'), 'x');
     assert.deepEqual(await one(r), { status: 409, body: { error: `cannot archive: the checkout at ${m.worktreeDir} has uncommitted changes; commit or discard them first` } });
     assert.ok(existsSync(join(m.worktreeDir, 'theirs.txt')));
+    await rm(join(m.worktreeDir, 'theirs.txt'));
+    assert.equal(spawnSync('git', ['config', 'remote.origin.uploadpack', 'touch x; git-upload-pack'], { cwd: repo }).status, 0);
+    try {
+      assert.deepEqual(await one(r), { status: 409, body: { error: `cannot archive: git cannot tell whether all changes in the checkout at ${m.worktreeDir} are committed; look there, then discard the checkout first` } });
+      assert.ok(existsSync(m.worktreeDir));
+    } finally { spawnSync('git', ['config', '--unset', 'remote.origin.uploadpack'], { cwd: repo }); }
   } }, { name: 'a person\'s checkout that came back after the run was archived, with no edits in it: a second Archive leaves it too', run: async () => {
     const r = await cutShort('worca-cc/cut-back');
     for (const args of [['add', '-A'], ['commit', '-qm', 'work']]) assert.equal(spawnSync('git', args, { cwd: r.worktreeDir }).status, 0);
@@ -255,6 +316,15 @@ test('API: Archive and Delete leave a run alone whose work was never committed, 
     renameSync(`${root}-away`, root);
     assert.deepEqual(await one(r), { status: 409, body: { error: `cannot archive: ${m.worktreeDir} came back after the run was archived, and may hold work that is nowhere else; restore the run, then discard its checkout` } });
     assert.ok(existsSync(m.worktreeDir));
+  } }, { name: 'one whose work was committed, and whose agent left a program that writes into its folder: nothing to ask', run: async () => {
+    const r = await cutShort('worca-cc/cut-late');
+    for (const args of [['add', '-A'], ['commit', '-qm', 'work']]) assert.equal(spawnSync('git', args, { cwd: r.worktreeDir }).status, 0);
+    await removeWorktree({ projectDir: repo, worktreeDir: r.worktreeDir, force: true });
+    getDb().prepare("UPDATE pipelines SET branch = json_set(branch, '$.worktreeRemoved', json('true'), '$.workSettled', json('true')) WHERE id = ?").run(r.id);
+    await mkdir(r.worktreeDir, { recursive: true });
+    await writeFile(join(r.worktreeDir, 'server.log'), 'x');
+    assert.deepEqual((await bulk('archive')(r)).done.map((d) => d.id), [r.id]);
+    assert.equal(existsSync(r.worktreeDir), false);
   } }, { name: 'one that was committed by hand meanwhile', run: async () => {
     const r = await cutShort('worca-cc/cut-clean');
     for (const args of [['add', '-A'], ['commit', '-qm', 'work']]) assert.equal(spawnSync('git', args, { cwd: r.worktreeDir }).status, 0);

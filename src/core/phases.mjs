@@ -9,11 +9,8 @@
 // A prompt also carries the markers the offline mock runner parses (MOCK_ROLE / MOCK_OUT /
 // MOCK_JSON / MOCK_CYCLE / MOCK_IN / MOCK_BASE), so a full pipeline can run with WORCA_MOCK=1.
 
-import { runClaude } from './claude-runner.mjs';
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
-import { readClarify, readReview } from './protocol.mjs';
-import { writeClarify, readClarifyRow } from './runs/run-record.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';

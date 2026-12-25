@@ -10,7 +10,7 @@ import { appendAudit } from './runs/run-record.mjs';
 import { slugify } from '../shared/slug.mjs';
 import { readMountLinks } from './mount-folder.mjs';
 import {
-  worcaHome, getProjectByPath, enclosingRepoOf, nestedInRepoMessage, worcaNestedRepoOf, worcaNestedRepoHint,
+  worcaHome, getProjectByFolder, enclosingRepoOf, nestedInRepoMessage, worcaNestedRepoOf, worcaNestedRepoHint,
 } from './projects.mjs';
 import { runRootMode } from './settings.mjs';
 import { writeRunManifest } from './run-manifest.mjs';
@@ -29,8 +29,23 @@ import { SYNC_EXECUTION_ID } from '../shared/graph/constants.mjs';
 import { claimRunDir } from './agent-pool.mjs';
 import { markTerminal, isTerminal } from './failure-policy.mjs';
 import { seedNodeModules } from './dep-seed.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { gaveNoAnswer, noAnswerError, unsaid } from './git-run.mjs';
 import { errStreamAttr } from './run-text.mjs';
+
+/** A question to git on the way to the start: one that got no answer is asked once more, so a slow moment ends no run. */
+const twice = (ask) => (...args) => ask(...args).catch(() => ask(...args));
+const validSource = twice(isValidSourceRef);
+const localBranches = twice(listLocalBranches);
+
+/** Whether this set-up brings member `m`'s base up to date. A replay never does: it goes on from the start the first attempt put on record. */
+const syncsBase = (host, m, replay) => host.syncOpts.memberFor(m.projectKey).enabled && !replay
+  && !host._isWorkspaceScan() && !host.memoryScope;
+
+/** The error a set-up of `members` ends with. Git that gave no answer is a pause, but not while one of them was to sync and
+ *  has no start on record: a resume never syncs, so it would start from the old base, and past onDiverged 'fail'. */
+const setupError = (host, members, err, replay) => (err.code === 'NO_ANSWER'
+  && members.some((m) => host._memberWorkMode(m.projectKey) === 'git' && syncsBase(host, m, replay) && !host.state.branches[m.projectKey])
+  ? markTerminal(new Error(`${err.message}. Start the run again.`, { cause: err })) : err);
 
 /** `{ mountLinks }` of a fresh checkout for its branch record; `{}` when the project links none of the mount folders. */
 export async function mountLinksOf(dir, projectDir) {
@@ -59,7 +74,7 @@ export async function resolveSingleBranches(host, { replay = false, named = repl
       : deriveBranchName({ ...args, ticket: host.opts.source?.taskId || '', projectDir: host.projectDir });
   // named: an earlier attempt of this set-up chose the name, and may have made the branch; re-checking would rename it.
   if (derived && !legacy && !named && flagEnabled('smartRunNaming')) {
-    featureRaw = await uniqueBranch(host.projectDir, featureRaw, host.pipeline.id);
+    featureRaw = await uniqueBranch(host.projectDir, featureRaw, host.pipeline.id, localBranches);
   }
   return { source, featureRaw };
 }
@@ -163,9 +178,10 @@ export async function setupRunRoot(host, { replay = false } = {}) {
         // Single mode never validated the source (workspace mode does it in _resolveMemberBranches):
         // only a name that resolves to nothing may be created from the remote. A tag or SHA source
         // resolves already and must not trigger a fetch or a same-named local branch.
-        if (!host.isWorkspace && !(await isValidSourceRef(resolve(m.projectDir), source))) {
+        if (!host.isWorkspace && !(await validSource(resolve(m.projectDir), source))) {
           await host._ensureLocalSource(m, source, { replay });
         }
+        host._checkAbort();
         // Refuse feature == source BEFORE the sync, so a doomed start never fast-forwards the shared
         // base first. Only when this member syncs: with sync off, createWorktree's own check
         // keeps today's outcome.
@@ -178,7 +194,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
         // be a real local branch — never a workspace member's silent fallback, a tag or a SHA.
         // isSafeBranchName: the merge back's syncStatus refuses any other name (bad-base), after all the work.
         if (sameAsSource && (fellBack || !isSafeBranchName(source)
-            || !(await listLocalBranches(resolve(m.projectDir))).includes(source))) {
+            || !(await localBranches(resolve(m.projectDir))).includes(source))) {
           throw markTerminal(new Error(fellBack
             ? `Run on the source branch: ${m.projectName || m.projectKey} has no branch "${(m.branch && m.branch.source) || host.branchOpts.source}" to commit onto`
             : `Run on the source branch needs a local branch to commit onto; "${source}" is not one (a tag, a commit, a missing branch, or a name with characters worca will not fast-forward)`));
@@ -201,7 +217,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
         const willReuse = pending && typeof pending.reuse === 'boolean'
             && pending.plannedFeature === sanitizeBranchName(featureRaw)
           ? pending.reuse
-          : (await listLocalBranches(resolve(m.projectDir))).includes(sanitizeBranchName(featureRaw));
+          : (await localBranches(resolve(m.projectDir))).includes(sanitizeBranchName(featureRaw));
         // D17 / C3: when this run moved its start (fast-forward, remote start, a source created from
         // the remote), move the member's diff base NOW — before createWorktree — so a paused setup
         // persists it. The final base is set after createWorktree from the worktree itself (below).
@@ -232,6 +248,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
           ...(syncRecord ? { sync: syncRecord } : {}),
           ...(mergeIn ? { mergeIn } : {}),
           ...(sameAsSource ? { sameAsSource: true } : {}) };
+        host._checkAbort();
         const tryGitEnv_ = host._tryGitEnv();
         const info = await createWorktree({
           projectDir: resolve(m.projectDir),              // the REAL dir: git runs here
@@ -307,7 +324,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
           else host._log('worktree', 'debug', `node_modules not cloned for ${m.projectKey}: ${seed.reason}`);
         }
       } catch (err) {
-        setupFailures.push(err);
+        setupFailures.push(setupError(host, [m], err, replay));
       }
     });
   } finally {
@@ -395,8 +412,8 @@ export async function resolveMemberBranches(host, m, { replay = false, named = r
   const told = (m.branch && m.branch.source) || host.branchOpts.source || null;
   // A remote-only source becomes a local tracking branch first (C14), so the silent
   // fallback below applies only when the branch exists nowhere.
-  if (told && !(await isValidSourceRef(dir, told))) await host._ensureLocalSource(m, told, { replay });
-  const toldOk = !!told && (await isValidSourceRef(dir, told));
+  if (told && !(await validSource(dir, told))) await host._ensureLocalSource(m, told, { replay });
+  const toldOk = !!told && (await validSource(dir, told));
   const source = toldOk ? told : await resolveDefaultBranch(dir);
   const fellBack = !!told && !toldOk;          // _syncMemberBase never syncs a fallback (D9)
   const feature = host.branchOpts.sameAsSource ? null
@@ -412,7 +429,7 @@ export async function resolveMemberBranches(host, m, { replay = false, named = r
     : legacy ? suggestBranchName(nameArgs)
       : deriveBranchName({ ...nameArgs, ticket: host.opts.source?.taskId || '', projectDir: m.projectDir });
   if (!feature && !legacy && !named && flagEnabled('smartRunNaming')) {
-    featureRaw = await uniqueBranch(dir, featureRaw, host.pipeline.id);
+    featureRaw = await uniqueBranch(dir, featureRaw, host.pipeline.id, localBranches);
   }
   return { source, featureRaw, fellBack };
 }
@@ -422,6 +439,7 @@ export async function resolveMemberBranches(host, m, { replay = false, named = r
  * checkpoint ref (HEAD), or null when none could be established. Pure of state
  * writes — the caller wires checkpointRef(s)/state. Single-project and each
  * workspace member call this with their own dir (D3: never an enclosing repo).
+ * Throws once the run is stopped, and starts no git after that. What was done by then stays: the next start goes on from it.
  * @param {string} dir
  * @returns {Promise<string|null>}
  */
@@ -433,12 +451,15 @@ export async function ensureGitCheckpointFor(host, dir) {
   // is refused (terminal: a resume would replay into the same refusal); only a dir in NO repo is `git init`ed.
   const projReal = await realpath(dir).catch(() => resolve(dir));
   // A git that gave no answer (too slow and ended, held by a pipe, its config refused) says nothing about the folder:
-  // read as "no repository" or "no commit" it would be git-inited or get a commit of everything in it.
-  const answered = (r) => {
-    if (r.ok || r.code >= 0 || !gitAvailable() || host.abort.signal.aborted) return r;
-    throw new Error(`git gave no answer in ${dir}: ${r.stderr.trim() || 'it was ended'}`);
-  };
-  const top = answered(await host._git(['rev-parse', '--show-toplevel'], { cwd: dir }));
+  // read as "no repository" or "no commit" it would be git-inited or get a commit of everything in it. The same holds
+  // for one that a Stop ended.
+  const ask = twice(async (...args) => {
+    const r = await host._git(args, { cwd: dir });
+    host._checkAbort();
+    if (!gaveNoAnswer(r)) return r;
+    throw noAnswerError(r, dir);
+  });
+  const top = await ask('rev-parse', '--show-toplevel');
   let topReal = null;
   if (top.ok && top.stdout.trim()) {
     topReal = await realpath(top.stdout.trim()).catch(() => top.stdout.trim());
@@ -449,22 +470,24 @@ export async function ensureGitCheckpointFor(host, dir) {
   // changed since, on the first run and on the setup replay alike.
   if (host._isWorkspaceScan()) {
     const why = !isOwnRepo ? 'is not its own git repository'
-      : answered(await host._git(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: dir })).ok ? null : 'has no commit';
+      : (await ask('rev-parse', '--verify', '-q', 'HEAD')).ok ? null : 'has no commit';
     if (why) throw new Error(`read-only workspace scan: ${dir} ${why}`);
   }
   if (!isOwnRepo) {
     // git could not answer (e.g. a "dubious ownership" parent): the stat-only walk still finds an enclosing .git.
-    const enc = topReal ? { repoRoot: topReal, partOf: getProjectByPath(topReal)?.name ?? null }
+    const enc = topReal ? { repoRoot: topReal, partOf: getProjectByFolder(topReal)?.name ?? null }
       : enclosingRepoOf(dir, { gitOn: false });
     if (enc) {
       const err = markTerminal(new Error(nestedInRepoMessage(dir, enc)));
       err.code = 'NESTED_IN_REPO';
       throw err;
     }
+    const ours = !existsSync(join(dir, '.git'));   // one that git could not open has its owner's identity
     await host._git(['init'], { cwd: dir });
-    // Ensure an identity exists for the commit (local, non-destructive).
-    await host._git(['config', 'user.email', 'orchestrator@local'], { cwd: dir });
-    await host._git(['config', 'user.name', 'orchestrator'], { cwd: dir });
+    if (ours) {
+      await host._git(['config', 'user.email', 'orchestrator@local'], { cwd: dir });
+      await host._git(['config', 'user.name', 'orchestrator'], { cwd: dir });
+    }
   } else {
     // #693: a repo an older worca git-inited inside the user's repo. Warn with the fix; change nothing on disk.
     const made = worcaNestedRepoOf(dir);
@@ -475,7 +498,7 @@ export async function ensureGitCheckpointFor(host, dir) {
     }
   }
   // Is there any commit yet?
-  const head = answered(await host._git(['rev-parse', 'HEAD'], { cwd: dir }));
+  const head = await ask('rev-parse', 'HEAD');
   if (!head.ok) {
     await host._gitIndexWrite(['add', '-A'], { cwd: dir });
     const commit = await host._git([
@@ -492,7 +515,7 @@ export async function ensureGitCheckpointFor(host, dir) {
       host._log('git', 'warn', `initial commit failed: ${commit.stderr.trim()}`, errStreamAttr(commit.stderr));
     }
   }
-  const ref = answered(await host._git(['rev-parse', 'HEAD'], { cwd: dir }));
+  const ref = await ask('rev-parse', 'HEAD');
   return ref.ok ? ref.stdout.trim() : null;
 }
 
@@ -508,9 +531,9 @@ export function mirrorPrimaryCheckpoint(host) {
 }
 
 /** Single-project checkpoint: own repo + commit, record the scalar ref + state. */
-export async function ensureGitCheckpoint(host) {
+export async function ensureGitCheckpoint(host, { replay = false } = {}) {
   if (host.workMode !== 'git') return;
-  host.checkpointRef = await host._ensureGitCheckpointFor(host.projectDir);
+  host.checkpointRef = await host._ensureGitCheckpointFor(host.projectDir).catch((err) => { throw setupError(host, host.members, err, replay); });
   // Mirror into the per-member map so the unified _buildResults / _reposCtx
   // iteration reads ONE shape in both modes. Without this the unified iteration
   // hits `if (!base) continue` and silently writes empty results/diff on every
@@ -535,10 +558,10 @@ export async function ensureGitCheckpoint(host) {
  * primary, and write state.checkpointRefs (+ scalar). Members are iterated in
  * sorted-projectKey order so the primary is members[0].
  */
-export async function ensureGitCheckpointAll(host) {
+export async function ensureGitCheckpointAll(host, { replay = false } = {}) {
   for (const m of host.members) {
     if (host._memberWorkMode(m.projectKey) !== 'git') continue;
-    const ref = await host._ensureGitCheckpointFor(resolve(m.projectDir));
+    const ref = await host._ensureGitCheckpointFor(resolve(m.projectDir)).catch((err) => { throw setupError(host, host.members, err, replay); });
     host.checkpointRefs[m.projectKey] = ref;
     if (ref) {
       await appendAudit(
@@ -612,19 +635,24 @@ export async function reuseBaseOfMember(host, m, source, featureRaw, pending = n
  *  or a memory-defrag run. Records the created branch's sha for the diff-base move (D17). */
 export async function ensureLocalSource(host, m, name, { replay = false } = {}) {
   if (!name || !isSafeBranchName(name) || host._isWorkspaceScan() || host.memoryScope) return;
+  host._checkAbort();
   const cfg = host.syncOpts.memberFor(m.projectKey);
   const remote = cfg.remote;
   const dir = resolve(m.projectDir);
-  let c = await ensureLocalBranch(dir, { base: name, remote });
+  const { signal } = host.abort;
+  let c = await ensureLocalBranch(dir, { base: name, remote, signal });
   // A scheduled start skips the server's pre-check, so a source pushed after the last fetch
   // is not in the refs yet and a workspace member would silently fall back to its default
   // branch. With sync on for this member (never on a replay), fetch once and retry.
   // maxAgeMs 0: the TTL would skip exactly the fetch this exists for when the background
   // refresh or an Ask call fetched moments before the push. It runs only on a miss.
-  if (!c.ok && c.kind === 'missing' && cfg.enabled && !replay) {
-    await fetchRemote(dir, { remote, maxAgeMs: 0, timeoutMs: INTERACTIVE_TIMEOUT_MS });
-    c = await ensureLocalBranch(dir, { base: name, remote });
+  if (!c.ok && (c.kind === 'missing' || c.uncompared) && cfg.enabled && !replay) {
+    host._checkAbort();
+    await fetchRemote(dir, { remote, maxAgeMs: 0, timeoutMs: INTERACTIVE_TIMEOUT_MS, signal });
+    host._checkAbort();
+    c = await ensureLocalBranch(dir, { base: name, remote, signal });
   }
+  if (c.uncompared) throw unsaid(c.error);   // git gave no answer: a branch taken for missing would start the run elsewhere
   if (!(c.ok && c.created)) return;
   host._createdSources.set(m.projectKey, c.to);
   host._log('sync', 'info', `${m.projectKey}: created local ${name} tracking ${remote}/${name}`);
@@ -639,7 +667,7 @@ export async function ensureLocalSource(host, m, name, { replay = false } = {}) 
  */
 export async function syncMemberBase(host, m, source, { replay = false, fellBack = false, sameAsSource = false } = {}) {
   const cfg = host.syncOpts.memberFor(m.projectKey);
-  if (!cfg.enabled || replay || host._isWorkspaceScan() || host.memoryScope) return {};
+  if (!syncsBase(host, m, replay)) return {};
   const attr = { nodeId: 'sync', executionId: SYNC_EXECUTION_ID };
   const prefix = host.isWorkspace ? `${m.projectKey}: ` : '';
   // Say why a member is not synced. A workspace member whose named source exists nowhere
@@ -653,10 +681,11 @@ export async function syncMemberBase(host, m, source, { replay = false, fellBack
   // local branch: never sync it (no fetch, no record, no audit line). A name that resolves
   // to NOTHING still goes on: the Sync fetch may create it ('created').
   const mdir = resolve(m.projectDir);
-  if (!(await listLocalBranches(mdir)).includes(source) && (await isValidSourceRef(mdir, source))) {
+  if (!(await localBranches(mdir)).includes(source) && (await validSource(mdir, source))) {
     host._log('sync', 'info', `${prefix}not syncing ${JSON.stringify(String(source))}: a tag or commit, not a branch`, attr);
     return {};
   }
+  host._checkAbort();
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
   // Members sync concurrently (mapWithCap): restore the previous stage label only when the
@@ -669,7 +698,7 @@ export async function syncMemberBase(host, m, source, { replay = false, fellBack
     // Lazy, as run-teardown.mjs loads it: checkout.mjs reads the DB (whose checkout holds the source).
     await (await import('./checkout.mjs')).forgetDeletedCheckouts({ projectDir: mdir, branch: source });
     r = await syncBaseForRun(mdir, {
-      base: source, remote: cfg.remote, timeoutMs: host.syncOpts.timeoutMs, onDiverged: cfg.onDiverged });
+      base: source, remote: cfg.remote, timeoutMs: host.syncOpts.timeoutMs, onDiverged: cfg.onDiverged, signal: host.abort.signal });
   } finally {
     host._syncing -= 1;
     if (host._syncing === 0) host._setupStage(host._stageBeforeSync);
@@ -680,7 +709,7 @@ export async function syncMemberBase(host, m, source, { replay = false, fellBack
   const quiet = r.result === 'skipped' || r.result === 'up-to-date' || r.result === 'no-upstream';
   if (!quiet) host._openSyncStage(startedAtMs);
   if (r.result === 'diverged') host._syncStageFailed = true;
-  for (const line of r.log) host._log('sync', r.result === 'fetch-failed' || r.result === 'diverged' ? 'warn' : 'info', `${prefix}${line}`, attr);
+  for (const line of r.log) host._log('sync', ['fetch-failed', 'diverged'].includes(r.result) || r.reason === 'uncompared' ? 'warn' : 'info', `${prefix}${line}`, attr);
   const record = {
     result: r.result, ...(r.reason ? { reason: r.reason } : {}), remote: cfg.remote,
     from: r.from || null, to: r.to || null, remoteSha: r.remoteSha || null,   // remote tip at start (resume / Ship-it measure from it)

@@ -26,7 +26,7 @@ import { DEFAULT_EXIT_CODES, DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS,
 import { probePython } from './python-probe.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
 import { withoutProxyLogin } from '../env-proxy.mjs';
-import { agentIdentity, agentSpawn, killAgentGroupSync } from '../agent-user.mjs';
+import { agentSpawn, killAgentGroupSync } from '../agent-user.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { gitAvailable } from '../git-available.mjs';

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import {
   agentsHeaderText, costByNode, createStepModel, durByNode, effectiveDefaultsOf, gateWireCopy, histCountsLine, isGraphRun, isLive, isPaused,
-  isPipelineRun, isTerminalStatus, liveTotalMs, manifestSig, startedLabel, subAgentsForNode, subAgentsOf, subsByNode,
+  isPipelineRun, isTerminalStatus, liveTotalMs, manifestSig, subAgentsForNode, subAgentsOf, subsByNode,
 } from '../ui/public/runs/step-model.mjs';
 
 const MODELS = {
@@ -69,9 +69,6 @@ test('the small texts of a run', () => {
   assert.equal(agentsHeaderText([]), '');
   assert.equal(agentsHeaderText([{}, {}]), 'all defaults');
   assert.equal(agentsHeaderText([{ modified: true }, {}]), '1 modified');
-  assert.equal(startedLabel(''), '');
-  assert.equal(startedLabel('noon'), 'noon');
-  assert.equal(startedLabel('2026-01-02T03:04:05'), '03:04:05');
   assert.equal(manifestSig({ steps: [{ nodes: [{ id: 'a' }, { id: 'b' }] }, {}, { nodes: [{ id: 'c' }] }] }), 'a,b||c');
   assert.equal(histCountsLine({ stepper: graph() }), '0 executions · 0 loop deliveries');
   const run = { stepper: graph() };

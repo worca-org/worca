@@ -115,8 +115,8 @@ test('a guide on a tile carries its tile', () => {
   const web = selectMarks(S('web', steps, 1000), 1000).guides;
   assert.deepEqual([web.length, web.some((g) => 'clip' in g)], [2, false]);
 });
-test('beyond the plan (p8t1 mockup match): a box and a wireframe on a tile carry their tile, as engine.js clips them', () => {
-  // engine.js:1640-1650 draws a tile's boxes, tags and wireframes inside its rounded clip: a whole-slide box's tag never
+test('beyond the plan (p8t1 mockup match): a box and a wireframe on a tile carry their tile, which clips them', () => {
+  // A tile's boxes, tags and wireframes are drawn inside its rounded clip: a whole-slide box's tag never
   // hangs over the next row. Whole-tile marks (failed, overflow, reading, the JS meter) keep their tags outside.
   const steps = [
     SIZE, build(), deck(THREE), READY('build'), rectsOf(['s1', 's2', 's3']),
@@ -163,7 +163,7 @@ test('a pitch board in the real stage', async () => {
   assert.equal(q('.frame-box').style.transform, 'translate(0px, 0px) scale(1)');
   fireMsg('rects', RECTS_MSG); paint();
   assert.equal(qa('.dz-tile-chip').length, RECTS_MSG.sections.length);
-  assert.deepEqual([...qa('.dz-tile-chip')].map((c) => c.textContent), ['1\u00a0\u00a0Title', '2\u00a0\u00a0Problem', '3\u00a0\u00a0Ask'], 'engine.js:1653 draws two spaces after the number (p8t1)');
+  assert.deepEqual([...qa('.dz-tile-chip')].map((c) => c.textContent), ['1\u00a0\u00a0Title', '2\u00a0\u00a0Problem', '3\u00a0\u00a0Ask'], 'two spaces after the number');
 });
 test('a video stage raises the HUD and draws its timeline in the well', async () => {
   const { q } = await rig(FILM);

@@ -1,6 +1,7 @@
 // test/metrics-read.test.mjs
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { rmSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -11,11 +12,11 @@ import {
   enableTeamMetrics, writeOutbox, flushSlug, worktreePath, metricsEvents, findLocalProjectBySlug, findLocalRepoBySlug, _testing as syncTesting,
 } from '../src/core/metrics/sync.mjs';
 import { _testing as teamGit } from '../src/core/team-branch.mjs';
-import { readScope, readRecordsFromDir, fetchDecision, noteFetch, parseScopeParam, viewerIdentityDir, _testing as readTesting } from '../src/core/metrics/read.mjs';
+import { listScopes, readScope, readRecordsFromDir, fetchDecision, noteFetch, parseScopeParam, viewerIdentityDir, _testing as readTesting } from '../src/core/metrics/read.mjs';
 import { writeTeamMetricsPrefs } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
 const root = tmpDir('worca-metrics-read-');
@@ -187,6 +188,19 @@ test('a project whose cached slug is the old Azure short form is found by the ca
   assert.equal((await findLocalRepoBySlug('dev.azure.com/acme/shop/shop'))?.name, 'az-short');
   assert.equal((await findLocalProjectBySlug('dev.azure.com/acme/shop'))?.name, 'az-short', 'and by the old slug (leftover outbox)');
   assert.equal(await findLocalProjectBySlug('dev.azure.com/acme/other/shop'), null);
+});
+
+test('a project is named as the metrics home of the workspaces that have it, also by a path in another spelling', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-metrics-typed-');
+  for (const name of ['Home', 'Other', ...typed.keys()].map(String)) assert.equal(spawnSync('git', ['init', '-q', join(disk, name)]).status, 0);
+  await addProject({ name: 'typed-home', path: join(disk, 'Home') }); await addProject({ name: 'typed-other', path: join(disk, 'Other') });
+  for (const [i, { how, path }] of typed.entries()) {
+    const home = join(path, 'Home');
+    await createWorkspace({ name: how, projectPaths: [home, join(path, 'Other'), join(disk, `${i}`)], metricsProject: home });
+  }
+  const { projects } = await listScopes();
+  const homeFor = (name) => projects.find((s) => s.name === name).homeFor.sort();
+  assert.deepEqual([homeFor('typed-home'), homeFor('typed-other')], [typed.map((t) => t.how).sort(), []]);
 });
 
 test('viewerIdentityDir: the first member that is a Git checkout, as run recording picks it; a Folder member is never it', () => {

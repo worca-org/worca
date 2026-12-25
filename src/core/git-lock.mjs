@@ -6,9 +6,13 @@
 // HEAD.lock and the branch's ref lock too, so a commit killed at that point leaves all three.
 // The reftable ref backend (extensions.refStorage=reftable) locks reftable/tables.list.lock instead
 // of HEAD and ref lock files; it is out of scope: its leftover is not cleared here.
-import { stat, unlink } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { rmSync } from 'node:fs';
+import { stat, unlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { withGitConfig } from './git-guard.mjs';
+import { gitPlace } from './git-pointer.mjs';
 import { runGit } from './git-run.mjs';
+import { copyRegularFile } from './regular-file.mjs';
 
 // git writes a lock once, when it takes it, so the mtime is the lock's age, not its last
 // activity. No git that worca or an agent runs should hold one this long; the one known
@@ -64,6 +68,47 @@ export async function clearStaleGitLocks(cwd, { maxAgeMs = STALE_INDEX_LOCK_MS }
     removed.push({ kind, path, ageMs });
   }
   return removed;
+}
+
+const held = new Set();   // what onIndexCopy has made and not yet taken away: [index.lock, the copy]
+const letGo = (files) => { held.delete(files); for (const file of files) try { rmSync(file, { force: true }); } catch { /* best effort */ } };
+// A server that stops in the middle of it would leave the checkout locked for every git.
+process.on('exit', () => { for (const files of held) letGo(files); });
+
+/**
+ * Runs `work(env)` with a copy of the index of the checkout `dir`, at the new path `copy` meanwhile: whatever git stages with
+ * that `env`, the checkout's own index stays as it is. The index is held as git holds it, by index.lock, so no other git
+ * stages or commits in between. Answers what `work` does (a result object, or a throw), with the stale locks that had to go
+ * first in `clearedLocks`; `{ ok: false, step: 'add', message }` when another git holds the index or it cannot be copied,
+ * and then `work` did not run. Where no checkout is, `env` is null: git says so itself.
+ */
+export async function onIndexCopy(dir, copy, work) {
+  let index;
+  try { index = join(gitPlace(dir).gitDir, 'index'); } catch { return work(null); }
+  const lock = `${index}.lock`;
+  const hold = () => writeFile(lock, '', { flag: 'wx' }).then(() => null, (err) => err);
+  let failed = await hold();
+  const cleared = failed?.code === 'EEXIST' ? await clearStaleGitLocks(dir) : [];
+  if (cleared.length) failed = await hold();
+  const said = (res) => (cleared.length ? { ...res, clearedLocks: [...cleared, ...(res.clearedLocks ?? [])] } : res);
+  const refused = (message) => said({ ok: false, step: 'add', message, fromStderr: false });
+  if (failed) return refused(failed.code === 'EEXIST' ? `another git is at work there, it holds ${lock}` : failed.message);
+  const mine = [lock, copy];
+  held.add(mine);
+  try {
+    try {
+      await copyRegularFile(index, copy, { keepTime: true, follow: true, exclusive: true });
+    } catch (err) { if (err.code !== 'ENOENT') return refused(err.message); }   // no index: git starts with an empty one
+    // A split index names a file that its copy would share, and git may delete that one when it writes the copy.
+    return said(await work(withGitConfig({ ...process.env, GIT_INDEX_FILE: copy }, [['core.splitIndex', 'false']])));
+  } finally { letGo(mine); }
+}
+
+/** The error (GIT_BUSY) for a git that failed because another one holds a lock, by what it printed (`text`); null for any
+ *  other failure. It says what to do: nothing was changed, and the same call works once the lock is gone. */
+export function gitBusyError(text) {
+  const lock = /Unable to create '([^'\n]+\.lock)': File exists/.exec(String(text ?? ''))?.[1];
+  return lock ? Object.assign(new Error(`Another git is at work there: it holds ${lock}. Try again when it is done. If no git is running, delete that file.`), { code: 'GIT_BUSY' }) : null;
 }
 
 /** The run warning / audit line for one lock clearStaleGitLocks removed. */

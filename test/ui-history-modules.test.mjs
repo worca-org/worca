@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
 import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { CREATE_PR_FAILED } from '../src/shared/ship-words.mjs';
 import { createHistoryCache } from '../ui/public/history/history-cache.mjs';
 import { createDiffTab, gitOnlyResults } from '../ui/public/history/diff-tab.mjs';
@@ -46,6 +47,39 @@ test('the saved runs: the newest load wins, a failed one keeps the rows, an empt
   a.c.resetHistoryReload?.();
 });
 
+test('the saved runs: a row changed in place gives the lists new arrays before anything repaints', async () => {
+  const state = {}; const seen = [];
+  const listed = () => cache.historyAll;
+  const d = page.deps({ state, localStorage: page.window.localStorage, inRunsView: () => true,
+    hdSyncPr: (_key, id, row) => seen.push(['hdSyncPr', id, row?.pr, listed()]), updateNavCounts: () => seen.push(['updateNavCounts', listed()]) });
+  const cache = createHistoryCache({ host: {}, deps: d.deps });
+  const ws = { ...REC, id: 'w1', target: 'workspace', members: [{ memberKey: 'api' }] };
+  page.answers['GET /api/history'] = (call) => ({ pipelines: call.url.includes('archived') ? [{ ...REC, id: 'gone' }] : [{ ...REC }, { ...REC, id: 'p2' }, ws] });
+  page.answers['POST /api/history/pr'] = {};
+  await cache.loadHistoryView({ force: true }); await cache.loadHistoryArchived();
+  const [first, archived] = [cache.historyAll, cache.historyArchived];
+  cache.historyRowsEdited();
+  assert.notEqual(cache.historyAll, first); assert.notEqual(cache.historyArchived, archived);
+  assert.ok(cache.historyAll.every((r, i) => r === first[i]), 'the rows are the same objects');
+
+  let before = cache.historyAll; seen.length = 0;
+  cache.patchHistoryPr({ projectKey: 'k1', id: 'p1', pr: { state: 'OPEN', url: 'u' } });
+  assert.deepEqual([seen[0][0], seen[0][2].state], ['hdSyncPr', 'OPEN']);
+  assert.notEqual(seen[0][3], before, 'a pull request found');
+  before = cache.historyAll;
+  cache.patchHistoryPr({ projectKey: 'k1', id: 'nobody', pr: null });
+  assert.equal(cache.historyAll, before, 'no row was changed');
+
+  seen.length = 0;
+  cache.onHistoryPr({ token: cache.historyLoadToken, done: true, items: [] });
+  assert.deepEqual(seen.map((x) => x.slice(0, 3)).slice(0, 2), [['hdSyncPr', 'p2', null], ['hdSyncPr', 'w1', null]], 'only the rows still open are settled');
+  assert.equal(cache.historyAll[2].members[0].pr, null);
+  assert.ok(seen.every((x) => x.at(-1) !== before), 'the rest have none');
+  before = cache.historyAll;
+  cache.onHistoryPr({ token: cache.historyLoadToken, done: true, items: [] });
+  assert.equal(cache.historyAll, before, 'nothing was left to settle');
+});
+
 test('the Diff tab: folder repositories leave the counts of a mixed run; each page has its own comment layer', () => {
   const res = { summary: { filesNew: 3, linesAdded: 9 }, perProject: { git: { summary: { filesNew: 1, linesAdded: 4 } }, dir: { summary: { filesNew: 2, linesAdded: 5 } } } };
   const out = gitOnlyResults(res, ['dir']);
@@ -61,7 +95,7 @@ test('the Diff tab: folder repositories leave the counts of a mixed run; each pa
 });
 
 test('who can get a pull request, and the Push of a run on its source branch', async () => {
-  const of = (state = {}) => createPrEligible(page.deps({ state: { ghAvailable: true, syncChips: { k1: { remote: '' } }, ...state }, syncBar: { syncChipsLoaded: true }, setCtaContent: (b, _i, text) => { b.textContent = text; } }));
+  const of = (state = {}) => createPrEligible(page.deps({ state: { ghAvailable: true, syncChips: { k1: { remote: '' } }, ...state }, syncBar: { syncChipsLoaded: true } }));
   const a = of(); const none = of({ ghAvailable: false });
   const run = { ...REC, survived: true, branch: 'fix', sourceBranch: 'main' };
   await checkRows([
@@ -86,7 +120,7 @@ test('who can get a pull request, and the Push of a run on its source branch', a
 });
 
 test('Create PR: a run with no project opens nothing, a pull request across repositories says so', async () => {
-  const of = () => createShipIt(page.deps({ historyCache: { historyAll: [] }, histCanShip: () => false, setCtaContent: (b, _i, t) => { b.textContent = t; } }));
+  const of = () => createShipIt(page.deps({ historyCache: { historyAll: [] }, histCanShip: () => false }));
   const a = of(); const b = of();
   assert.equal((await a.openShipItFor({ id: 'p1' })).opened, false);
   let closed = 0; a.shipItClose = () => { closed += 1; };
@@ -154,7 +188,7 @@ test('kept work: what was not merged back names the branch and the way by hand; 
   page.answers['POST /api/runs/p1/discard-worktree'] = { remaining: 0 };
   let gone = 0;
   await a.m.discardRetainedWorktree(page.$('#b'), p, () => { gone += 1; });
-  assert.deepEqual([p.retainedWork, gone, a.asked().includes('writeHistoryCache')], [null, 1, true]);
+  assert.deepEqual([p.retainedWork, gone, a.asked().filter((n) => ['historyRowsEdited', 'writeHistoryCache', 'paintHistory'].includes(n))], [null, 1, ['historyRowsEdited', 'writeHistoryCache', 'paintHistory']]);
 });
 
 test('the pull request block paints the open run only', () => {
@@ -264,27 +298,34 @@ test('Archive on the run page: the server hears that the person was told; one it
     page.body('<div id="toasts"></div><button id="b"><span class="hd-btn-label">Archive</span></button>');
     return archiveRunFlow({ btn: page.$('#b'), rec, run, onGone: () => { gone += 1; } });
   };
-  const paths = () => page.calls.filter((c) => c.method === 'DELETE').map((c) => c.url.split('?')[1].includes('unapplied=1'));
+  const paths = () => page.calls.filter((c) => c.method === 'DELETE').map((c) => ['unapplied', 'uncommitted'].filter((kind) => c.url.includes(`&${kind}=1`)).join());
   page.answers['DELETE /api/runs/p1'] = {};
   await press(REC);
-  assert.deepEqual([said, paths(), gone], [[[false, undefined]], [false], 1], 'nothing is lost');
+  assert.deepEqual([said, paths(), gone], [[[false, undefined]], [''], 1], 'nothing is lost');
   historyCache.historyAll = [{ ...REC, status: 'done', unappliedCopy: true }];
   await press(REC);
-  assert.deepEqual([said.at(-1), paths().at(-1), gone], [[true, 'cancel'], true, 2]);
+  assert.deepEqual([said.at(-1), paths().at(-1), gone], [[true, 'cancel'], 'unapplied', 2]);
   await press({ ...REC, id: 'p1' }, { status: 'interrupted' });
   assert.equal(said.at(-1)[1], 'cancel', 'so is a run that could still resume');
 
   historyCache.historyAll = [];   // the list has not heard of the run's end
   const why = 'Changes in /r/repos/k1 were never committed. Archive deletes them for good.';
-  const refused = { status: 409, body: { error: why, code: 'UNAPPLIED_CHANGES' } };
+  const refused = { status: 409, body: { error: why, code: 'UNAPPLIED_CHANGES', lost: ['uncommitted'] } };
   for (const [name, last, want] of [['it asks again with the loss named', {}, 1], ['once: a second refusal is an error', refused, 0]]) {
     said.length = 0; page.calls.length = 0; gone = 0;
-    page.answers['DELETE /api/runs/p1'] = (call) => (call.url.includes('unapplied=1') ? last : refused);
+    page.answers['DELETE /api/runs/p1'] = (call) => (call.url.includes('uncommitted=1') ? last : refused);
     await press(REC);
-    assert.deepEqual([said, paths(), gone], [[[false, undefined], [true, 'cancel']], [false, true], want], name);
+    assert.deepEqual([said, paths(), gone], [[[false, undefined], [true, 'cancel']], ['', 'uncommitted'], want], name);
     assert.ok(asked.at(-1).includes(`\n\n${why}`), 'in the words of the server, which knows what it is');
   }
   assert.equal(page.$('#b').disabled, false);
+  // The list knew of the Folder changes, and the checkout holds work too: the yes to the first is not one to the second.
+  historyCache.historyAll = [{ ...REC, status: 'done', unappliedCopy: true }];
+  said.length = 0; page.calls.length = 0;
+  page.answers['DELETE /api/runs/p1'] = (call) => (call.url.includes('uncommitted=1') ? {} : refused);
+  await press(REC);
+  assert.deepEqual([said, paths()], [[[true, 'cancel'], [true, 'cancel']], ['unapplied', 'unapplied,uncommitted']]);
+  assert.ok(asked.at(-1).includes(`\n\n${why}`) && !asked.at(-2).includes(why));
   answer = false; page.calls.length = 0;
   await press(REC);
   assert.deepEqual([paths(), page.$('#b').disabled], [[], false]);
@@ -302,7 +343,7 @@ test('Archive of a run without a project says that its files are nowhere else', 
 });
 
 test('Archive on the run page: a late refusal asks no second question once the person left the run or another question is open', async () => {
-  const refused = { status: 409, body: { error: 'The run holds changes', code: 'UNAPPLIED_CHANGES' } };
+  const refused = { status: 409, body: { error: 'The run holds changes', code: 'UNAPPLIED_CHANGES', lost: ['unapplied'] } };
   for (const [name, meanwhile] of [
     ['the page was left', () => page.$('#b').remove()],
     ['another dialog is open', () => page.$('#toasts').insertAdjacentHTML('afterend', '<div class="viewer-modal"></div>')],
@@ -346,6 +387,19 @@ test('the address of a saved run; leaving one page closes its run and not the ru
   assert.deepEqual([page.$('#shell-a').classList.contains('detail-open'), page.$('#detail-a').children.length], [false, 0]);
   assert.deepEqual([page.$('#shell-b').classList.contains('detail-open'), page.$('#detail-b').children.length], [true, 1]);
   assert.equal(titles().length, 0);
+});
+
+test('a run opened to ship: the pull request facts of the click are said to have changed the row before its header is drawn', async () => {
+  page.body(`${readIndexHtml()}<div id="shell"><div id="detail"></div></div>`);
+  const row = { ...REC };
+  page.answers['GET /api/history/k1/p1'] = { state: { status: 'done', steps: [], subAgents: [] }, results: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [] };
+  const seen = [];
+  const d = page.deps({ historyCache: { historyAll: [row] }, localStorage: page.window.localStorage, diffTab: {}, shipIt: { pendingShipIt: { id: 'p1', projectKey: 'k1' } },
+    runsSlide: { slider: () => null, list: () => null, hold() {} }, hdFolderMembers: () => [], historyRowsEdited: () => seen.push(['edited', row.pr]), histPrEligible: () => { seen.push(['drawn', row.pr]); return true; } });
+  const detail = createHistoryDetail({ host: { histShell: page.$('#shell'), histDetail: page.$('#detail') }, deps: d.deps });
+  detail.routeHistoryDetail('k1/p1');
+  await page.settle();
+  assert.deepEqual(seen, [['drawn', undefined], ['edited', null], ['drawn', null]]);
 });
 
 test('Archive of an interrupted run that could still resume opens on Cancel; one that cannot resume does not', async () => {

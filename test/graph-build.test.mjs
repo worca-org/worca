@@ -213,7 +213,8 @@ test('_buildWorktreeGraph: build failure clears the instruction and logs a warni
   const dir = await makeTmpDir();
   const work = await makeTmpDir('worca-cc-work-');
   const binDir = await makeTmpDir('worca-cc-bin-');
-  await fakeGraphify(binDir, '#!/bin/sh\necho "kaboom" 1>&2\nexit 1\n'); // on PATH, but fails
+  // On PATH, but fails as Python does: a long trace first, the reason last.
+  await fakeGraphify(binDir, `#!/bin/sh\necho "Traceback (most recent call last):${' File graphify.py in main'.repeat(20)}" 1>&2\necho "PermissionError: kaboom" 1>&2\nexit 1\n`);
   const orch = newOrch(dir);
   orch.workDir = work;
   orch.state.tools = { kind: 'cli' };
@@ -235,6 +236,7 @@ test('_buildWorktreeGraph: build failure clears the instruction and logs a warni
     logs.some((l) => l.level === 'warn' && /fail|timed out/i.test(l.text)),
     'a warn-level failure event was logged',
   );
+  if (process.platform !== 'win32') assert.ok(logs.some((l) => /Traceback .*…?.*PermissionError: kaboom$/.test(l.text)), 'and it ends with the reason');
 });
 
 test('_buildWorktreeGraph: success builds in the worktree and sets the worktree instruction', POSIX_SHIM, async () => {

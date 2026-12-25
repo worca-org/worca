@@ -6,6 +6,8 @@
 // line's own fixtures. The last test boots the real app once: its run store hands on what a step does now (C7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
 import { createRunCardFacts } from '../ui/public/chat/run-card-facts.mjs';
 import { at, moment, pipeline } from './helpers/run-line-fixtures.mjs';
 import { bootChat, hello, liveRun } from './helpers/chat-panel-boot.mjs';
@@ -18,7 +20,7 @@ const NOW = Date.parse('2026-12-05T12:00:00.000Z');
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 
-/** A live snapshot as app.js askRunSnapshot gives it: `run` is the tab's own run. */
+/** A live snapshot as chat/run-snapshots.mjs askRunSnapshot gives it: `run` is the tab's own run. */
 const held = (run, over = {}) => ({
   source: 'live', runId: 'r1', pipelineId: P, title: 'Fix the login', projectKey: null, workspaceId: null,
   projectDir: '/w/app', status: run.status, pendingQuestion: run.pendingQuestion || null,
@@ -120,6 +122,18 @@ test('a run it does not hold is read, and read again after 30 s while it works; 
   // A run no longer wanted is not read again either.
   r.facts.want([]);
   r.facts.destroy();
+});
+
+test('a run that a limit paused: the reset on the reader\'s own clock, with its day, to come or over', () => {
+  for (const [hours, lead, says] of [[26, 'It resets at', (t) => clockTime(t, { now: NOW })], [-26, 'It reset at', (t) => whenLabel(t, NOW)]]) {
+    const reset = NOW + hours * 3_600_000;
+    const r = rig({ snaps: [held({ ...moment(3), status: 'paused', pauseReason: 'usage_limit', limitResetAt: new Date(reset).toISOString() })] });
+    const f = follow({ liveId: 'r1' });
+    r.facts.want([f]);
+    assert.equal(r.facts.cardOf(f).wait.text, `${lead} ${says(reset)}`);
+    assert.match(says(reset), /^[A-Z][a-z]{2},? \d/, 'the day leads');
+    r.facts.destroy();
+  }
 });
 
 test('a finished run read over REST offers Create PR once a store poke with no run (the History load) says a PR host exists', async (t) => {

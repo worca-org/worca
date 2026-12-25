@@ -1,7 +1,7 @@
 // ui/public/run-setup-overlay.mjs — the run setup overlay of the Requirements page (FEAT-9): before a feature starts a run
 // on a saved workflow, the person applies a saved run preset and changes each agent's model and effort and each loop's
 // cycle budget — for this run only. The result is the run's per-run `overlay` (POST /api/run); nothing here writes the
-// project's config or a preset. New Run's own rows live in app.js; this module presents the same controls over the same
+// project's config or a preset. New Run's own rows live in new-run/; this module presents the same controls over the same
 // pure helpers (node-tunables, loop-rows, run-presets-picker), and each agent's model is the columns picker's trigger
 // (models/model-columns.mjs: harness › provider › model), so a step can run on another harness than the run's.
 // Names are set with textContent only.
@@ -12,7 +12,7 @@ import { modelTrigger, columnsValue } from './models/model-columns.mjs';
 import { effortsOn, pickEffortsOn } from '../../src/shared/connections.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
-import { AUTO_WORKFLOW_ID } from '../../src/shared/workflow-capabilities.mjs';
+import { capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 import { setRunButton } from './icons.mjs';
 import { jsonFetch } from './http.mjs';
 
@@ -105,13 +105,13 @@ const catalogEntry = (models, id) => (id ? (models || []).find((m) => m && Strin
  * Cancel and Escape call `onCancel()` and send nothing.
  * Options: `note` adds an empty, never-stored note box; `checkNote(note, signal)` → `{ conflicts:[{quote,why}] }` (or `{ skipped }`,
  * or a throw: both start the run) is asked before Start when the note is not blank, and a conflict offers Edit note / Start anyway
- * (`onConfirm(overlay, { note, noteOverrides })`); `copy` overrides `{ title, otherWorkflowText }`. `workflowId === 'wf_auto'` shows the
- * note and Start only, and confirms with a null overlay. `engines` is the model picker's readiness getter (app.js's
+ * (`onConfirm(overlay, { note, noteOverrides })`); `copy` overrides `{ title, otherWorkflowText }`. A workflow that
+ * decides its own steps (Auto) shows the note and Start only, and confirms with a null overlay. `engines` is the model picker's readiness getter (app.js's
  * readyEngineRows: (onLoad) => rows | null). @returns {{ close():void }}
  */
 export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDir = null, scopeRef, fetchers = null, trigger = null,
   onConfirm, onCancel, document: docArg = null, note: withNote = false, checkNote = null, copy = null, engines = () => null }) {
-  const auto = workflowId === AUTO_WORKFLOW_ID;
+  const { decidesTopology: auto, takesRoleSteps } = capabilitiesOf(workflowId);
   const showNote = auto || !!withNote;
   const doc = docArg || globalThis.document;
   const load = fetchers || defaultFetchers();
@@ -164,7 +164,7 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     const wfCfg = (cfg.workflows && cfg.workflows[workflowId]) || { nodes: {}, feedbacks: {} };
     const rows = buildNodeConfigRows(data.workflow, data.registry, wfCfg, {
       models: data.models, engine: data.engine, slotDefaults: data.slotDefaults, portsFn: data.portsFn,
-      ...(workflowId === 'wf_default' ? { legacySteps: cfg.steps || {} } : {}),
+      ...(takesRoleSteps ? { legacySteps: cfg.steps || {} } : {}),
     });
     // A preset's model without an effort means that model's default effort, not the project's saved effort for the node.
     const presetNodes = (preset && preset.setup && preset.setup.overlay && preset.setup.overlay.nodes) || {};

@@ -12,7 +12,7 @@ import { gitMissingError } from '../git-available.mjs';
 import { repoSnapshotRoot, discoverPlugins, assembleManifestDelta, manifestMcp, emptyManifestDelta, manifestVersion, finishPreview } from '../plugin-repo.mjs';
 import { buildInstallInventory } from '../plugin-store.mjs';
 import { findEscapingSymlinks } from '../plugin-manifest.mjs';
-import { readPluginsLock, pluginVersionDir } from '../plugins-lock.mjs';
+import { pluginsLockToChange, pluginVersionDir } from '../plugins-lock.mjs';
 import { mcpUpdatePreview } from '../mcp/plugin-lifecycle.mjs';
 import { extractTarGz, ARCHIVE_LIMITS, isSafeRelPath } from './archive.mjs';
 import { createGithubClient, resolveCommit, resolveBranch, githubRepoOf, GithubError } from './github.mjs';
@@ -69,7 +69,9 @@ function prune(root, keep) {
   // A commit an installed plugin is pinned to stays too: its update preview diffs the plugin folder against it. A pin
   // naming the commit by a tag, a branch or an abbreviated sha keeps the folder that name last resolved to.
   const revs = readRevs(root);
-  const pinned = new Set(Object.values(readPluginsLock()).filter((e) => e?.repo && repoSnapshotRoot(e.repo) === root)
+  let lock;
+  try { lock = pluginsLockToChange(); } catch { return; }   // damaged: what is pinned is unknown, a later prune sees to it
+  const pinned = new Set(Object.values(lock).filter((e) => e?.repo && repoSnapshotRoot(e.repo) === root)
     .map((e) => (SHA_RE.test(e.pinnedSha) ? e.pinnedSha : revs.get(e.pinnedSha))));
   for (const { name } of shas.slice(KEEP_SNAPSHOTS)) {
     if (name === keep || pinned.has(name)) continue;
@@ -332,7 +334,7 @@ async function scopeCommits(c, candidateSha, subdir, range) {
  *  the manifest delta — is read from the two commits' snapshots, as git reads the two trees: no compare cap (300 files),
  *  merge base or rename report can hide a change in the plugin folder. */
 export async function fetchCandidateHttps(name, { fullDiff = false } = {}) {
-  const entry = readPluginsLock()[name];
+  const entry = pluginsLockToChange()[name];
   if (!entry || !entry.repo) throw new Error(`plugin "${name}" is not installed from a repo`);
   const c = clientFor(entry.repo);
   let candidateSha;

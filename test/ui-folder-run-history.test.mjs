@@ -2,7 +2,7 @@
 // Diff and Actions, no git chrome, the glance of board 10 (FolderRun.dc.html), Apply to folder and Discard.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDetail, deliverRows, settle, click, go, ROW, DETAIL, ok, fail, tabsOf, secOf, badgeOf, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
+import { openDetail, deliverRows, settle, click, ROW, DETAIL, ok, fail, tabsOf, secOf, badgeOf, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
@@ -323,6 +323,7 @@ test('the head\'s Apply on the glance and the bar on Changes; Apply to folder ap
   await settle(ctx.window, 6);
   assert.equal(doc.querySelector('.fc-modal'), null);
   assert.deepEqual(lastToast(doc), { tone: 'ok', title: 'Applied to folder', detail: '13 files · 1 skipped', action: '' });
+  assert.equal(doc.querySelector(`#runs-list a.runs-row[data-pipeline-id="${ID}"]`).dataset.line, 'Applied · 14 files changed', 'the list says so before History is read again');
   assert.deepEqual(headLabels(doc), [], 'nothing left to apply or discard');
   assert.equal(stateOf(doc.querySelector('#hist-detail .hd-glance')).word, 'Applied');
   ctx.window.localStorage.setItem('worca-cc.run.showRoute', '1');   // the applied route's rows, not its fold

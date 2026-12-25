@@ -4,7 +4,7 @@
 // (it spins faster under a rolling wave). Phases ease into each other.
 // A factory, not module state: the caller hands in doc/win, so the jsdom suites drive it with no canvas backend
 // (no requestAnimationFrame there = no getContext call, only data-phase). Both chats use it: the Workflows chat dock
-// (workflows/chat-dock.mjs) and Ask Worca (ask-panel.mjs); thinking-orb.mjs stays only app.js's Auto-proposal page's.
+// (workflows/chat-dock.mjs) and Ask Worca (ask-panel.mjs); thinking-orb.mjs stays only the Auto-proposal page's (run-page/run-graph.mjs).
 
 const TAU = Math.PI * 2;
 const TILT = 0.36;                 // seen a little from above

@@ -7,7 +7,7 @@ import { closeSync, constants as fsc, existsSync, lstatSync, mkdirSync, openSync
 import { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
-import { copyTreeEntry, inRealFolder, inRealFolderSync } from '../src/core/real-folder.mjs';
+import { copyTreeEntry, inRealFolder, inRealFolderSync, mayBeThere, openFolder } from '../src/core/real-folder.mjs';
 import { snapshotAskFiles } from '../src/core/ask-files.mjs';
 import { createSessionTrace } from '../src/core/session-trace.mjs';
 import { pretendServers } from '../src/core/workflow-tests/connectors.mjs';
@@ -22,6 +22,7 @@ import { refreshAskMemoryMount } from '../src/core/ask/memory-deps.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { patchFs, withDiskError } from './helpers/fs-gate.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
 const MEMBER = 'notes-9c8d7e6f';
@@ -113,6 +114,61 @@ test('inRealFolder: makes the levels that are missing, and refuses a file and a 
   await assert.rejects(inRealFolder(join(base, 'run'), join(base, 'other'), async () => {}), { code: 'ENOTDIR' });
   await assert.rejects(inRealFolder(base, join(base, 'none'), async () => {}, { create: false }), { code: 'ENOTDIR' });
   assert.deepEqual([existsSync(join(base, 'other')), existsSync(join(base, 'none'))], [false, false]);
+});
+
+/** real-folder.mjs as it is on `platform`, on any machine: how it reaches a folder is chosen when it loads. */
+async function realFolderOn(platform) {
+  const was = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...was, value: platform });
+  try { return await import(`../src/core/real-folder.mjs?on=${platform}`); } finally { Object.defineProperty(process, 'platform', was); }
+}
+
+test('openFolder: "no folder" only when nothing, a file or a link stands there; one that cannot be opened throws, on every system', async () => {
+  const BASE = join('/', 'home', 'runs');
+  const folder = { dev: 1, ino: 1, isDirectory: () => true };
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const { openFolder } = await realFolderOn(platform);
+    let left = 0;
+    /** The answer for `<base>/r1`, or for the base itself, when the disk says `code` there. */
+    const ask = async (code, { atBase = false, create = false } = {}) => {
+      const hit = (p) => (String(p) === BASE) === atBase;
+      const no = (p) => { throw Object.assign(new Error(`${code}: '${p}'`), { code, syscall: 'open' }); };
+      const undo = [
+        patchFs('open', () => async (p) => { if (hit(p)) no(p); left += 1; return { fd: 42, stat: async () => folder, close: async () => { left -= 1; } }; }),
+        patchFs('lstat', () => async (p) => (hit(p) ? no(p) : folder)),
+        patchFs('stat', () => async (p) => (hit(p) ? no(p) : folder)),
+      ];
+      try { return await openFolder(BASE, ['r1'], { create }); } finally { for (const f of undo.reverse()) f(); }
+    };
+    for (const code of ['ENOENT', 'ENOTDIR', 'ELOOP']) for (const atBase of [true, false]) assert.equal(await ask(code, { atBase }), null, `${platform}: ${code}`);
+    for (const code of ['EMFILE', 'ENFILE', 'EACCES', 'EIO']) {
+      for (const [o, at] of [[{ atBase: true }, BASE], [{}, join(BASE, 'r1')], [{ create: true }, join(BASE, 'r1')]]) {
+        await assert.rejects(ask(code, o), { code, message: `${at} cannot be opened (${code})` }, `${platform}: ${code} ${JSON.stringify(o)}`);
+      }
+    }
+    assert.equal(left, 0, `${platform}: every handle is closed`);
+  }
+});
+
+test('a folder that was opened and cannot be looked at again: nobody says that a link or a file took its place', async () => {
+  const base = tmpDir('worca-real-folder-again-');
+  mkdirSync(join(base, 'run'));
+  const folder = await openFolder(base, ['run']);
+  try {
+    for (const [name, at] of [['statSync', base], ['lstatSync', join(base, 'run')]]) {
+      const restore = patchFs(name, (real) => (p, ...a) => {
+        if (String(p) === at) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+        return real(p, ...a);
+      });
+      try {
+        await assert.rejects(folder.assertSame(), { code: 'EIO', message: `${at} cannot be opened (EIO)` });
+        assert.equal(await folder.same(), false);
+      } finally { restore(); }
+    }
+    assert.equal(await folder.same(), true);
+    rmSync(join(base, 'run'), { recursive: true });
+    await assert.rejects(folder.assertSame(), { code: 'ENOTDIR' });
+  } finally { await folder.close(); }
 });
 
 test('inRealFolderSync: the same rules, for a writer that cannot wait', POSIX, () => {
@@ -222,4 +278,10 @@ test('a member\'s folder swapped for a link between its changes.json and its pat
   try { await assert.rejects(writeChangesFiles(files, { state: 'pending' }, 'patch'), { code: 'ENOTDIR' }); }
   finally { fsp.rename = real; syncBuiltinESMExports(); }
   assert.deepEqual(readdirSync(away), ['changes.json'], 'swapped after the first write, and nothing more');
+});
+
+test('mayBeThere: only a path with nothing at it, or one that no disk can have, is a "no"', async () => {
+  const dir = tmpDir('worca-may-be-');
+  assert.deepEqual([dir, join(dir, 'gone'), join(dir, 'x'.repeat(300)), join(dir, 'x\0y'), undefined].map(mayBeThere), [true, false, false, false, false]);
+  assert.equal(await withDiskError((p) => p === dir, async () => mayBeThere(dir)), true);
 });

@@ -3,14 +3,15 @@
 // flagEnabled(key)        the resolved value, read fresh (env + settings.json) on every call
 // requireFlag(key)        Express middleware: 404 { error: 'not found' } while the flag is off —
 //                         a disabled feature looks exactly like an absent one (never a 403)
-// setFlags(patch)         { key: true|false|null }: validate, cascade `requires`, persist, emit ({} = no-op)
+// setFlags(patch)         { key: true|false|null }: validate, cascade `requires`, persist, emit ({} = no-op);
+//                         null also clears a stored key that is no flag (any more)
 // checkFlags(patch)       the same validation + cascade, synchronous, no side effects (POST /api/settings pre-assert)
 // flagEvents 'changed'    { key: bool } for every registry flag (ui/server.mjs broadcasts it)
 //
 // A flag is never a security boundary: code that must not run while a flag is off checks
 // flagEnabled itself. Keep literal keys out of this file's comments (test/flags-usage.test.mjs).
 import { EventEmitter } from 'node:events';
-import { FLAGS } from '../shared/flags/registry.mjs';
+import { FLAGS, UPGRADED_FLAGS, wasFlag } from '../shared/flags/registry.mjs';
 import { resolveFlags } from '../shared/flags/resolve.mjs';
 import { storedFlags, writeStoredFlags } from './settings.mjs';
 
@@ -28,7 +29,7 @@ function warnUnknownOnce(key, where) {
 
 /**
  * A flag service over an injectable registry, environment and store (tests inject all four).
- * @param {{registry?:ReadonlyArray<object>, env?:()=>string|undefined, read?:()=>object, write?:(m:object)=>Promise<void>, warn?:(key:string, where:string)=>void}} [o]
+ * @param {{registry?:ReadonlyArray<object>, env?:()=>string|undefined, read?:(o?:{toChange?:boolean})=>object, write?:(m:object)=>Promise<void>, warn?:(key:string, where:string)=>void}} [o]
  */
 export function createFlags({
   registry = FLAGS, env = () => process.env.WORCA_FLAGS, read = storedFlags, write = writeStoredFlags, warn = warnUnknownOnce,
@@ -64,19 +65,27 @@ export function createFlags({
   // free, so POST /api/settings can run it as a pre-assert before it writes anything (checkFlags).
   function plan(patch) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new FlagError('invalid', 'send an object of flag keys, each true, false or null');
-    const before = resolve();
+    const stored = read({ toChange: true });
+    const next = { ...stored };
+    patch = { ...patch };
+    // A key that is no flag can only be cleared: one that is stored (a typing error), and one that was a flag once, stored
+    // or not (another save may just have dropped it).
+    for (const k of Object.keys(patch)) {
+      if (patch[k] === null && !byKey.has(k) && (wasFlag(k) || Object.hasOwn(stored, k))) { delete next[k]; delete patch[k]; }
+    }
+    const before = resolve(next);
     for (const [k, v] of Object.entries(patch)) {
       const def = byKey.get(k);
       if (!def || def.stage === 'retiring') throw new FlagError('invalid', `unknown flag ${JSON.stringify(k)}`, k);
       if (v !== true && v !== false && v !== null) throw new FlagError('invalid', `${JSON.stringify(k)} must be true, false or null`, k);
       if (before[k].locked) throw new FlagError('locked', `${JSON.stringify(k)} is locked by WORCA_FLAGS`, k);
     }
-    const next = { ...read() };
     for (const [k, v] of Object.entries(patch)) { if (v === null) delete next[k]; else next[k] = v; }
-    cascade(next, patch);
+    cascade(next, patch, stored);
     // Only registry, non-retiring keys whose value differs from the default are kept (D2, D3):
-    // a key removed from the registry drops out of settings.json here.
+    // a key removed from the registry drops out of settings.json here, but not one that a step at start still has to read.
     const clean = {};
+    for (const k of UPGRADED_FLAGS) if (typeof next[k] === 'boolean') clean[k] = next[k];
     for (const f of registry) {
       if (f.stage !== 'retiring' && typeof next[f.key] === 'boolean' && next[f.key] !== f.default) clean[f.key] = next[f.key];
     }
@@ -93,7 +102,7 @@ export function createFlags({
 
   // §3.1 requires: turning a flag on turns its whole prerequisite closure on; turning a flag off turns
   // off everything that (transitively) requires it. On wins over off within one body. Locked flags refuse (409).
-  function cascade(next, patch) {
+  function cascade(next, patch, stored) {
     const quiet = () => {};
     const closure = new Set();
     const add = (k) => { for (const r of byKey.get(k).requires || []) if (!closure.has(r)) { closure.add(r); add(r); } };
@@ -108,7 +117,7 @@ export function createFlags({
     // switched off. A flag already on with a prerequisite off (an env lock contradicting settings) is
     // left as stored — the resolver reports it off anyway (fail closed) — so an unrelated PATCH, or one
     // that repeats an off, never answers 409 for it.
-    const prev = resolve(read(), quiet);
+    const prev = resolve(stored, quiet);
     r = resolve(next, quiet);
     const off = new Set(Object.keys(patch).filter((k) => patch[k] !== true && prev[k].self && !r[k].self));
     for (let grew = true; grew;) {

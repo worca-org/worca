@@ -3,7 +3,7 @@
 import { ActionConfigError, memberAliases, normalizeStacks } from '../../../src/core/actions/model.mjs';
 import { listModels, modelHasBaseUrlRouting, readProjectActions } from '../../../src/core/config.mjs';
 import { resetWorkspaceGuideIfNoWorkspaces } from '../../../src/core/onboarding.mjs';
-import { WORKSPACE_RESYNTH_WORKFLOW_ID } from '../../../src/core/graph/builtin-workflows.mjs';
+import { capabilitiesOf } from '../../../src/core/graph/builtin-workflows.mjs';
 import { cancelForTarget } from '../../../src/core/scheduler.mjs';
 import { assertWorkspaceScanInput, workspaceScanModels } from '../../../src/core/settings.mjs';
 import { createWorkspaceWithHomes, scanSignInMessage, pickEngine } from '../../../src/core/workspace-scan-run.mjs';
@@ -96,7 +96,7 @@ function liveRescanOf(id) {
   const out = { runId: r.id, pipelineId: r.pipelineId || null, paused: String(r.status).toLowerCase() === 'paused' };
   // A resumed run's harness reads 'wf_default' (the orchestrator constructor's default) until _resume() restores
   // its workflowId: for that moment a partial run lists as a full one — harmless, it self-corrects.
-  return r.orch?.workflowId === WORKSPACE_RESYNTH_WORKFLOW_ID ? { ...out, partial: true } : out;
+  return capabilitiesOf(r.orch?.workflowId).startsFromStoredMap ? { ...out, partial: true } : out;
 }
 const withRescan = (w) => { const rescan = w && liveRescanOf(w.id); return rescan ? { ...w, rescan } : w; };
 
@@ -181,7 +181,8 @@ app.get('/api/workspaces/:id/members/remove-impact', async (req, res) => {
   const projectPath = typeof req.query.path === 'string' ? req.query.path : '';
   if (!projectPath) return badRequest(res, 'give path (the member project to remove)');
   try {
-    res.json({ recommendation: ctx.removeRecommendation(id, projectPath) });
+    // In turn: a re-scan that is just starting counts as the one this removal would replace.
+    res.json({ recommendation: await ctx.workspaceTurn(id, () => ctx.removeRecommendation(id, projectPath)) });
   } catch (err) {
     return workspaceFail(res, err);
   }
@@ -195,7 +196,8 @@ app.get('/api/workspaces/:id/members/remove-impact', async (req, res) => {
 // asked; with no `rescan` the server applies its own recommendation (removeRecommendation), worked
 // out from the stored map BEFORE it is pruned and returned as `recommendation`. A partial the
 // recommendation marks unavailable (no stored map, or one that does not cover the members left) is a 400.
-app.post('/api/workspaces/:id/members', async (req, res) => {
+app.post('/api/workspaces/:id/members', (req, res) => ctx.workspaceTurn(req.params.id, () => changeMembers(req, res)));
+async function changeMembers(req, res) {
   const id = req.params.id;
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
   const body = req.body || {};
@@ -231,9 +233,10 @@ app.post('/api/workspaces/:id/members', async (req, res) => {
   } catch (err) {
     return workspaceFail(res, err);
   }
-});
+}
 
-app.delete('/api/workspaces/:id', async (req, res) => {
+app.delete('/api/workspaces/:id', (req, res) => ctx.workspaceTurn(req.params.id, () => removeWorkspace(req, res)));
+async function removeWorkspace(req, res) {
   const id = req.params.id;
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
   // 409 while a live workspace run exists — a paused Workspace scan included: it would re-create
@@ -254,7 +257,7 @@ app.delete('/api/workspaces/:id', async (req, res) => {
   } catch (err) {
     return sendMapped(res, err, workspaceErrorStatus(err && err.code));
   }
-});
+}
 
 // ---------------------------------------------------------------------------
 // Workspace map: the last scan's structured result and its review. Validation and the
@@ -396,7 +399,8 @@ app.post('/api/workspaces/scan', async (req, res) => {
 // left the catalog, must never silently fall to Settings/default). An explicit body.models always
 // proceeds; the prompted page sends it after the user picks. `autoRescan: true` (internal) tags the
 // run so the next member change supersedes it exactly like a server-started auto-rescan.
-app.post('/api/workspaces/:id/scan', async (req, res) => {
+app.post('/api/workspaces/:id/scan', (req, res) => ctx.workspaceTurn(req.params.id, () => scanAgain(req, res)));
+async function scanAgain(req, res) {
   const id = req.params.id;
   if (!WORKSPACE_KEY_RE.test(id)) return res.status(404).json({ error: 'workspace not found' });
   const ws = await readWorkspace(id);
@@ -440,7 +444,7 @@ app.post('/api/workspaces/:id/scan', async (req, res) => {
   const out = await ctx.scanStarter.start(scanOpts, { mock: req.body?.mock === true, starter: req });
   res.status(out.status).json(out.body);
   if (out.status === 200) await keepConsent();
-});
+}
 
 // PUT /api/workspaces/:id/scan-models — the workspace's OWN scan-model pick (the page's "Scan
 // model" header control and the pick-a-model window a rescan opens). Body { workspaceScan:

@@ -1,6 +1,6 @@
 // ui/public/smart-naming.mjs — Smart run naming on the New run form (flag smartRunNaming, docs/feature-flags.md).
-// Owns the idle / loading / suggested / edited / failed states of #title and #featureBranch. app.js passes everything
-// it touches, so the module runs under jsdom without app.js. A person's own text is never overwritten, and a
+// Owns the idle / loading / suggested / edited / failed states of #title and #featureBranch. new-run/task.mjs passes
+// everything it touches, so the module runs under jsdom without app.js. A person's own text is never overwritten, and a
 // suggestion never blocks Start or Schedule.
 import { renderBranch } from '../../src/shared/naming/pattern.mjs';
 

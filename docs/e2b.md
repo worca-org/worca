@@ -193,19 +193,67 @@ Folder projects and runs without a project run locally, and the run log says why
   folder).
 - **No agent configuration comes back.** Claude Code and the other agent CLIs load their project config on this
   machine: on a later local step, on a resume with Local, or when you open the folder yourself. A step whose changes
-  touch any file under a `.claude/`, `.cursor/`, `.codex/`, `.gemini/` or `.qwen/` folder (settings and their hooks,
-  local MCP approvals, agents, commands, skills), Copilot's `.github/hooks/`, or adds or changes a server in the root
-  `.mcp.json` that Claude Code would start without asking (approved by name, or every project server is) fails the
-  run, and nothing of that step is applied (`EXEC_ENV_CONFIG_CHANGE`; the patch is saved in the pipeline folder).
+  touch any file under a `.claude/`, `.cursor/`, `.codex/`, `.gemini/`, `.agents/` or `.qwen/` folder (settings and
+  their hooks, local MCP approvals, agents, commands, skills), Copilot's `.github/hooks/`, or adds or changes a server
+  in the root `.mcp.json` that Claude Code would start without asking (approved by name, or every project server is)
+  fails the run, and nothing of that step is applied (`EXEC_ENV_CONFIG_CHANGE`; the patch is saved in the pipeline
+  folder).
   A new `.mcp.json` server that still needs an approval does come back: worca never starts it until someone
   approves it.
+- **A symbolic link hides nothing.** The two rules above ask what your machine would read, not only what a file is
+  called, and ignore letter case. These changes fail the run in the same way, with nothing of that step applied:
+  - a link made at one of those paths, or at a folder above it, and any change to one your project has there:
+    `.mcp.json`, any `package.json`, `.claude` and the other agent folders at any depth, `.github`, `.github/hooks`, a
+    git hook path or a folder it lies in. It does not matter where the link leads;
+  - a change to a file your project already links from there, when it is one a CLI loads by itself: git hooks, Copilot's
+    hooks, the servers in `.mcp.json`, and in an agent folder its settings, hooks, MCP servers, `SKILL.md` files, agents,
+    commands, plugins and the like, and any other file but a page (`.md`, `.txt`) right in that folder. When
+    `.claude/commands` is a link to `commands/`, a change to a command in `commands/` is a change of agent configuration;
+  - a new link to a folder, out of the project, or in a place your git ignores, where a CLI looks for such files, such as
+    a folder of skills.
+
+  Pages and code you link there come back: `AGENTS.md` behind `.claude/CLAUDE.md`, or a package that is also a skill
+  (`.claude/skills/api` to `packages/api`), with its links to other files of the project. For code, a line names your link, so you can review
+  what changed behind it; where several of your links lead there, it names one.
+  Where an agent folder, or a skill in it, is a link to the project itself (`.claude` to `.`, `.claude/skills/me` to
+  `../..`), only the names the CLIs know are refused, and there is no such line. A linked skill that is a plugin too
+  gets the line for every change, a page included: its manifest can name any file as a hook or a command. Every other
+  link comes back like any other file, and a project that has such links of its own keeps working. Worca keeps a list
+  of the links that steps make behind yours, in the worktree's git folder, so it finds them later whatever your
+  `.gitignore` says. When it cannot write that list, the step's changes stay in the sandbox and the run fails. It does
+  not look for links of yours inside a folder git ignores.
+- **Work on the agent configuration itself needs Local.** A project that keeps its skills in a folder of its own and
+  links it in (`.claude/skills` to `../skills`) gets the same answer for a changed skill there as for one under
+  `.claude/skills`: the step fails the run. The text of a skill can name hooks and commands, so Worca cannot tell a
+  harmless edit from a new way to run something here. Two more layouts have this limit. In a package that you linked in
+  as a skill, a new link to a folder or out of the project fails the run. And in a project that links itself in as a
+  plugin (`.claude/plugins/me` to `../..`) every change does, because a plugin can name any of its files as a hook, a
+  command or a server. Run such a task with the Local execution environment. Or read the saved patch, and if you want
+  the change, apply it in your own checkout with `git apply <the patch>`.
+- **Only the run's own worktree is checked.** Your main checkout can read files of the project in ways the worktree does
+  not show: a hook script behind an absolute `core.hooksPath` or behind a link in `.git/hooks`, files behind a
+  `.claude/commands` link that git ignores, a tracked file that `include.path` or `core.attributesFile` in your git
+  config names. A change to such a file comes back like any other and counts once the branch is in your main checkout.
+  Look for it before you merge or check out the branch there.
+- **The run's own folders take no agent configuration.** Files a step writes in the pipeline, plans and reviews folders
+  come back without a patch, and a link in the project can lead there. A file in one of the agent folders above, one in
+  a `.git` folder, or a `package.json` with a git hook key stays in the sandbox, and the run log says so.
 - **Files only you would run come back with a warning.** Changed npm scripts in a `package.json` (a dependency
   change is quiet), `.vscode/`, `.devcontainer/`, `.github/workflows/`, `.envrc`, `.npmrc`, `mise.toml`, and a
   `.mcp.json` server waiting for approval are applied, and the run log and the run page list them with why they
   matter. Worca runs none of them on this machine; read them before you do (a workflow runs on GitHub once the branch is pushed).
-- **Git attributes stay inert.** A `.gitattributes` line can only name a filter, diff or merge driver, and the
-  driver's command lives in git config, which a patch can never reach (`git apply` refuses `.git/`). So
-  `.gitattributes`, `.gitmodules` and `.lfsconfig` come back like any other file.
+- **Git attributes hide nothing.** A `.gitattributes` line can make git write a file on this machine in another encoding
+  (`working-tree-encoding`), or run a filter program on it that your own git config sets up, such as Git LFS. (The
+  program itself is out of reach: a patch never changes git config, `git apply` refuses `.git/`.) So the rules above
+  judge the text git writes here, now and in a later checkout. Two changes fail the run: one to a `package.json` or
+  `.mcp.json` that such a filter works on, or that a checkout would write in another way than now; and a
+  `.gitattributes` that changes how git writes a file the rules above protect, for example `*.json filter=lfs` in a
+  project with a `package.json`, that such a filter works on itself, or that has its name in other letters
+  or accents than git or your project writes it (`.GitAttributes`, or `Web/` beside `web/`). Run a task that needs such
+  a file with the Local execution environment, or give the file and its folders one spelling first. Every other
+  `.gitattributes` comes back like any other file, also one your git ignores: it goes into git's index, because the
+  other files were checked with it, and when git does not take it, nothing of the step comes back. `.gitmodules` and
+  `.lfsconfig` come back too.
 - **Files worca put in the worktree stay worca's.** The memory rules and skills are never sent back, so a step whose
   changes touch them was altered inside the sandbox: the run fails and nothing of that step is applied
   (`EXEC_ENV_INJECTED_CHANGE`; the patch is saved in the pipeline folder).
@@ -214,6 +262,8 @@ Folder projects and runs without a project run locally, and the run log says why
 - **A budget on what comes back.** One step may bring back up to 20,000 files and 2 GiB into the run's folders, and
   a whole run up to 8 GiB (each file up to 128 MiB). Past that the run fails before anything of that step is
   downloaded (`EXEC_ENV_SYNC_BUDGET`).
+- **A folder that git may not open in the sandbox stays there.** What is in it goes with the sandbox; the run's log
+  names the folder.
 - **Questions and pauses.** While an ask waits and no step runs, the sandbox is kept alive up to
   "Max wait for an answer"; the question shows the time ("Answer by …"). With no answer by then, worca
   releases the sandbox and pauses the run. A paused run keeps its sandbox that long too. Resume reconnects
@@ -469,6 +519,9 @@ so `worca run --exec-env e2b`, `worca e2b sweep` and `npm run e2b:build` work th
   `scripts/`, `ui/public/{c4,fonts}` and the `yaml`/`smol-toml` packages; user and plugin scripts get their own
   directory tree only, so an npm package outside the template fails.
 - Git LFS and submodules are unsupported. Git-ignored build outputs are not synced back.
+- A path that git cannot add in the sandbox stays there: a file nobody may read, or a folder where somebody ran
+  `git init` and never committed. The rest of the step comes back, and the run log names the path. It also names a
+  separate git repository that an agent makes in a subfolder: the files in it do not come back.
 - Editing the run's worktree on your machine mid-run makes the next patch fail to apply: the run fails and the
   patch is saved as `e2b-unapplied-N.patch` in the pipeline folder.
 - Losing the sandbox (an E2B restart kills sandboxes, or it expired) fails the run cleanly; the work synced so
