@@ -16,19 +16,16 @@ services:
   worca:
     image: ghcr.io/worca-org/worca:${WORCA_TAG:-latest}
     init: true
-    # A stop pauses active runs before the server exits (WORCA_DRAIN_TIMEOUT_MS, 20 s by default);
-    # Docker's own default of 10 s would SIGKILL it halfway.
+    # Why: a stop pauses active runs first (20 s by default); Docker's own 10 s would SIGKILL it halfway.
     stop_grace_period: 30s
     user: "${WORCA_UID:-1000}:${WORCA_GID:-1000}"
     ports:
-      # Loopback only. The server's Host/Origin guard accepts localhost, and
-      # nothing else should reach an unauthenticated UI that runs agents.
+      # Why: loopback only: this UI has no sign-in and runs agents.
       - "127.0.0.1:${WORCA_PORT:-4317}:4317"
     volumes:
-      - worca-home:/worca                       # DB, store, runs, plugins, ui.json
-      - claude-config:/home/worca/.claude       # Claude Code login, settings, memory
-      # Your repositories. Same path on both sides (path parity) so git
-      # worktree metadata stays valid on the host; see docs/docker.md.
+      - worca-home:/worca
+      - claude-config:/home/worca/.claude
+      # Why: the same path on both sides, or git worktrees made in the box are broken on the host.
       # Unmasked: every project in this folder and its secret files (.env, keys)
       # are readable by every agent. `worca container up --project <dir>` binds one
       # project instead, with its secret files masked (docs/docker.md, "Project-scoped box").

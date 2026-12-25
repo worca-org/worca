@@ -19,6 +19,18 @@ import { tmpDir } from './helpers/tmp.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
+const VOLUME_CHECK = 'for d in "${WORCA_HOME:-/worca}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; do';
+const CORPORATE_CA = 'if [ -n "${WORCA_CA_CERT_FILE:-}" ]; then';
+
+function part(text, from, to) {
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start + from.length);
+  assert.ok(start >= 0 && end > start, `not found, or not in this order: ${from} … ${to}`);
+  return text.slice(start, end);
+}
+
+const singleVolumeBlock = (entrypoint) => part(entrypoint, 'if [ -n "${WORCA_DATA_DIR:-}" ]', VOLUME_CHECK);
+
 test('Dockerfile and .dockerignore: non-root, pinned CLI, tini, healthcheck, tarball-only context', async () => {
   await checkRows([
     { name: 'Dockerfile: non-root, pinned CLI with its updater off, tini, healthcheck, tarball install', run: () => {
@@ -73,7 +85,7 @@ test('entrypoint.sh: strict shell, execs the command, never blocks on auth', () 
 
 test('entrypoint.sh: single-volume mode prepares the volume as root, then drops to worca', () => {
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.ok(block.length > 0, 'single-volume block runs before the ownership check');
   assert.match(block, /exec setpriv --reuid=worca --regid=worca --init-groups -- "\$0" "\$@"/, 'root only re-runs the entrypoint as worca');
   assert.match(block, /chown worca:worca "\$data" "\$data\/worca" "\$data\/projects" "\$data\/home" "\$data\/home\/\.claude"/,
@@ -105,7 +117,7 @@ test('agent isolation: a worca-agent user, sudo only to it, set up on single-vol
   assert.match(d, /visudo -cf \/etc\/sudoers\.d\/worca-agent/, 'a broken rule fails the build');
 
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.match(block, /WORCA_AGENT_ISOLATION:-1/, 'on by default, with an explicit off switch');
   assert.match(block, /chmod 2770 "\$data\/projects"/, 'shared dirs are setgid, not world-open');
   // G19: the run store and run checkouts are sticky too: an agent cannot rename or delete another
@@ -161,7 +173,7 @@ test('1.2: the agent gitconfig is never written through a link the agent left, a
   const e = read('docker/entrypoint.sh');
   const fn = e.match(/^agent_gitconfig\(\) \{[\s\S]*?^\}$/m)?.[0];
   assert.ok(fn, 'agent_gitconfig is defined');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.match(block, /agent_gitconfig worca-agent "\$ah"/);
   assert.match(block, /agent_gitconfig "\$u" "\$homes\/\$u"/);
   assert.doesNotMatch(e, />\s*"[^"]*\/\.gitconfig"\s*$/m, 'no root redirect into a .gitconfig');
@@ -191,7 +203,7 @@ test('plugin user: worca-plugin in the sudo alias, its own HOME, dropped when su
   const d = read('docker/Dockerfile');
   assert.match(d, /useradd -l -u 1002 -g worca-share -M -d \/nonexistent -s \/bin\/bash worca-plugin/);
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.match(block, /chown worca-plugin:worca-share "\$ph"/);
   assert.match(block, /chmod 0700 "\$ph"/, "the plugin user's HOME is its own");
   assert.match(block, /export WORCA_PLUGIN_USER=worca-plugin WORCA_PLUGIN_HOME="\$ph"/);
@@ -391,10 +403,10 @@ test('entrypoint.sh: `worca broker` skips worca\'s preparation and drops to worc
   assert.match(e, /credential broker \(\$\{WORCA_BROKER_URL\}\); worca holds no model key/);
 });
 
-test('entrypoint.sh: plugin code is shared read-only with the agent users, plugin data never (MCP registry §14)', () => {
+test('entrypoint.sh: plugin code is shared read-only with the agent users, plugin data never', () => {
   const e = read('docker/entrypoint.sh');
   const iso = e.indexOf('if [ "${WORCA_AGENT_ISOLATION:-1}" != 0 ]');
-  const start = e.indexOf('# MCP registry (§14)');
+  const start = e.indexOf('mkdir -p "$wh/plugins"');
   assert.ok(iso > 0 && start > iso && start < e.indexOf('exec setpriv --reuid=worca', iso), 'inside the agent-isolation preparation, as root');
   assert.ok(start < e.indexOf('      umask 0007\n    fi\n', iso), 'before the isolation block closes: $wh is set only inside it');
   const block = e.slice(start, e.indexOf('\n      done\n', start));
@@ -420,11 +432,11 @@ test('compose.ca.yml mounts the CA read-only and the entrypoint builds the bundl
   assert.match(ca, /NODE_EXTRA_CA_CERTS: \/etc\/worca\/corporate-ca\.pem/);
   assert.match(ca, /WORCA_CA_CERT_FILE: \/etc\/worca\/corporate-ca\.pem/);
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('# 1b.'), e.indexOf('# 2. GitHub'));
+  const block = part(e, CORPORATE_CA, 'if git config --global --get-all credential.https://github.com.helper');
   assert.match(block, /mktemp -d \/tmp\/worca-ca\.XXXXXX/, 'a fresh dir an agent uid cannot pre-create or write');
   assert.match(block, /cat \/etc\/ssl\/certs\/ca-certificates\.crt "\$WORCA_CA_CERT_FILE"/, 'system trust plus the CA, not the CA alone');
   for (const v of ['SSL_CERT_FILE', 'GIT_SSL_CAINFO', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE']) assert.match(block, new RegExp(`${v}="\\$cadir/bundle\\.pem"`), v);
-  assert.ok(e.indexOf('# 1b.') < e.lastIndexOf('exec "$@"'), 'exported before the command runs');
+  assert.ok(e.indexOf(CORPORATE_CA) < e.lastIndexOf('exec "$@"'), 'exported before the command runs');
 });
 
 test('docs/docker.md: the drain command reads the token from where the server writes ui.json', () => {

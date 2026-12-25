@@ -1,23 +1,5 @@
 name: CI
 
-# Gates every pull request and every push to dev. Release tags are left to release-npm-app.yml.
-#
-# Tests run in two tiers (test/tiers.json): fast on every run, slow on dev pushes and on pull
-# requests that touch what the slow tier exercises.
-#
-# Pushes to other branches don't run: a branch with an open PR is covered by its pull_request
-# run. A branch gets CI once it has a PR (a draft PR is enough).
-#
-# The workflow starts on every pull request and every dev push, docs-only ones included, and
-# every run ends in one `CI gate` job, so a required gate always reports (a required check that
-# never runs would stay pending forever). A docs-only pull request runs only `changes`, the fast
-# tier (its tests read pages under docs/) and `CI gate` (the `changes` job's `code` filter skips
-# the rest); a dev push runs every job but `changes`, which runs for pull requests only.
-#
-# The fast tier runs on .nvmrc's Node only on a pull request, and on every supported Node
-# (22.19.0, 24, 26) on a dev push. The `full-node-matrix` label runs all three on a PR from its
-# next push (or a close and reopen), and keeps them while it stays. Adding a label starts no run:
-# a run that skipped the gate would read as Success to the required check.
 on:
   push:
     branches: [dev]
@@ -27,27 +9,16 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels the run it supersedes. The PR group is the head repo
-# plus head_ref, so a fork's same-named branch can't cancel ours. Dev pushes are
-# never cancelled: each push run gets a group of its own (run_id), because a
-# shared group with cancel-in-progress: false still cancels the older *pending*
-# run when a third one queues.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('push-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Does a pull request touch what the slow tier (test/tiers.json "slow") exercises? A push
-  # to dev always runs both tiers, so this job exists for pull requests only.
-  # The slow-test entries below must equal test/tiers.json "slow", entry for entry; a test in
-  # test/tools-test-runner.test.mjs fails when they drift.
   changes:
     name: changed paths
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # The workflow-level `permissions: contents: read` drops every other scope; the filter
-    # lists a pull request's files through the API and needs pull-requests: read.
     permissions:
       contents: read
       pull-requests: read
@@ -57,8 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Anything outside docs/? Its own step: `every` makes the negated pattern exclude docs/,
-      # and it would change the meaning of the any-of `engine` list below.
       - id: code
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
@@ -137,21 +106,8 @@ jobs:
               - 'tools/split-by-feature/**'
 
   test-fast:
-    # tools/test.mjs balances the shards by test/timings.json (longest first); each shard has
-    # its own runner, WORCA_HOME and real-claude guard log. Every test file that
-    # test/tiers.json does not list as slow. Eight shards, not four: at four the slowest shard was
-    # the whole run's long pole (~17 of ~18 minutes on a dev push, run 46949055316); setup is ~30 s
-    # a runner, so doubling the runners roughly halves the wait for a few minutes of setup.
-    # A dev push runs the supported range, both ends and the middle: the exact floor (package.json
-    # engines and MIN_NODE), .nvmrc's major (every other job, the release and the image run it) and
-    # the newest LTS, so a difference between them (1.15.0-rc.1 failed on one) shows up on dev instead
-    # of on a burned release tag. A pull request runs .nvmrc's major only, unless it carries the
-    # full-node-matrix label (its current labels, so later pushes keep all three). `env` is not
-    # available in `strategy`, so both lists are literals; test/supply-chain.test.mjs keeps them in
-    # step with .nvmrc and MIN_NODE.
     name: fast tests (Node ${{ matrix.node }}, ${{ matrix.shard }}/8)
     needs: changes
-    # No docs-only skip here: fast tests read pages under docs/, so a docs-only pull request runs them too.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -174,57 +130,32 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # No build step: plain Node ESM plus a vanilla HTML/CSS/JS frontend.
-      # The script points WORCA_HOME at ./.worca-cc-test and HOME/USERPROFILE at
-      # a fresh temp dir (settings.json lives under HOME), so nothing touches a
-      # real home directory, and no test may spawn a live `claude`.
-      # No retry: the ENOTEMPTY teardown race this step used to re-run for was
-      # a test waiting on a stale "newest row" and leaving its run alive
-      # (test/api-run-auto, fixed), and every home/sandbox rm in the suite now
-      # retries the rmdir itself (maxRetries, like test/helpers/temp-home.mjs).
-      # A failure here is real on the first attempt.
       - name: Run fast tests
         env:
           WORCA_TEST_SHARD: ${{ matrix.shard }}/8
-          # test/suite-guard.test.mjs compares with this base (fetch-depth 2 above): on a pull request HEAD is
-          # GitHub's merge commit, so HEAD^1 is the base branch tip; on a dev push it is the previous dev commit.
           WORCA_SUITE_GUARD_BASE: HEAD^1
         run: npm run test:fast -- --timings-out .test-timings/fast-${{ matrix.shard }}.json --failures-out .test-failures/fast-${{ matrix.node }}-${{ matrix.shard }}.json
 
-      # A red shard's failure record (the test files that failed), for the CI gate's summary. The run
-      # attempt is in the name so the gate reads only this attempt's records; a green shard writes none.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-failures-${{ github.run_attempt }}-fast-${{ matrix.node }}-${{ matrix.shard }}
           path: .test-failures/
           include-hidden-files: true
-          if-no-files-found: ignore   # a leg that failed before its tests (npm ci) has no record
+          if-no-files-found: ignore
           retention-days: 7
 
-      # This shard's per-file seconds, measured on the runner that ran it. test/timings.json is
-      # refreshed from a green dev run's set (tools/test-timings-merge.mjs), so the shards are
-      # balanced by what files cost here, not on a developer's machine. The .nvmrc version's set only:
-      # one artifact per shard, and the versions' runners cost the same.
+      # Why: .nvmrc's version only: on dev, three Node versions would upload the same artifact name and fail.
       - if: matrix.node == 24
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-fast-${{ matrix.shard }}
           path: .test-timings/
-          include-hidden-files: true   # upload-artifact skips dot-paths by default and would upload nothing
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 
   test-slow:
-    # The engine-driving files in test/tiers.json "slow". Always on a push to dev; on a pull
-    # request only when `changes` found a path they exercise.
-    # `changes` is skipped outside pull requests, and a job whose `needs` was skipped is
-    # skipped too unless its `if` calls a status function: hence !cancelled(), and `!= 'false'`
-    # (not `== 'true'`) so a failed `changes` job runs the slow tier rather than skipping it.
-    # The expression is wrapped in ${{ }} because a bare `if: !…` is a YAML tag, not a string.
-    # Two shards, not three: the tier is ~3.5 min of tests in all (test/timings.json), so two
-    # still finish well inside the fast tier's wall time, and a third runner only added its own
-    # checkout + npm ci.
     name: slow tests (${{ matrix.shard }}/2)
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.changes.outputs.code != 'false' && needs.changes.outputs.engine != 'false')) }}
@@ -251,7 +182,6 @@ jobs:
           WORCA_TEST_SHARD: ${{ matrix.shard }}/2
         run: npm run test:slow -- --timings-out .test-timings/slow-${{ matrix.shard }}.json --failures-out .test-failures/slow-${{ matrix.shard }}.json
 
-      # A red shard's failure record, for the CI gate's summary (see test-fast).
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -265,15 +195,11 @@ jobs:
         with:
           name: test-timings-slow-${{ matrix.shard }}
           path: .test-timings/
-          include-hidden-files: true   # upload-artifact skips dot-paths by default and would upload nothing
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 
   cdp:
-    # The browser proofs, tools/verify-*-cdp.mjs. tools/proofs.json says which group each one
-    # runs in, or why it runs by hand; test/proofs-manifest.test.mjs holds that list and this
-    # matrix equal. Three runners: the theme proof alone (the longest), the proofs of the run
-    # and schedule screens, and the rest, which also runs the parity harness.
     name: headless-Chrome UI proofs (${{ matrix.group }})
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false') }}
@@ -301,9 +227,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # ubuntu-latest ships Google Chrome preinstalled at /usr/bin/google-chrome,
-      # which is on the scripts' own candidate list. Fail here with a legible
-      # message rather than inside a CDP timeout if that ever stops being true.
       - name: Locate Chrome
         run: |
           CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"
@@ -313,12 +236,6 @@ jobs:
           fi
           echo "chrome: $CHROME ($("$CHROME" --version 2>/dev/null || echo 'version unavailable'))"
 
-      # Each script mints its own WORCA_HOME, its own git project and its own
-      # server on an ephemeral port, and runs the pipeline under WORCA_MOCK=1 —
-      # nothing else has to be provisioned. --no-sandbox is required whenever
-      # headless Chrome runs as root. Every proof in the group runs even after one fails,
-      # and the step fails at the end naming each failed proof.
-      # A quarantined proof (test/quarantine.json) is skipped: it runs in quarantine.yml.
       - name: Headless-Chrome UI proofs
         env:
           CHROME_NO_SANDBOX: "1"
@@ -336,9 +253,6 @@ jobs:
             exit 1
           fi
 
-      # #919 parity harness (docs/parity-harness.md): routes, signed-out pass, flows and
-      # visuals of this tree against itself. Timings are reported, not gated, on shared runners.
-      # One group runs it: a second upload of the same name would fail.
       - name: Parity (dev against itself)
         if: matrix.group == 'composer + run-monitor + the rest'
         env:
@@ -352,8 +266,6 @@ jobs:
           path: ${{ runner.temp }}/parity
           if-no-files-found: ignore
 
-  # The browser extension (docs/browser-extension.md): build the three browser
-  # targets and their store zips, lint the Firefox build and smoke it in Firefox.
   extension:
     name: Browser extension (build, zips, Firefox lint + smoke)
     needs: changes
@@ -372,10 +284,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: worca-extension-zips, path: extension/dist/*.zip }
 
-  # The Playwright E2E runs in the SAME image that renders the Linux baselines (e2e:extension:update-linux), so
-  # fonts and fontconfig match and the 1% pixel tolerance holds (a bare ubuntu-latest runner with
-  # `playwright install --with-deps` has a different font set — the fixture pages use UA default fonts). Firefox is
-  # not in this image, which is why the Firefox steps stay in the job above.
   extension-e2e:
     name: Browser extension (Playwright E2E)
     needs: changes
@@ -383,7 +291,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      # == devDependencies["@playwright/test"], by tag and digest (pinned by a test; move both together on a bump).
       image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --ipc=host
     steps:
@@ -397,13 +304,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: extension-playwright-report, path: e2e/extension/playwright-report }
 
-  # The container image (docs/docker.md): build it from this checkout's
-  # `npm pack` output — the same path the release takes — lint the Dockerfile,
-  # run the offline mock smoke inside it (tools/docker-smoke.mjs), and scan
-  # the OS layer. No real `claude`, no token, no spend. amd64 + slim only on
-  # PRs; the -full variant and arm64 are exercised by the release workflow.
-  # Runs alongside the tests rather than after them: it uses nothing they
-  # produce, and gating it only added its ~1.5 min to every run's wall time.
   docker:
     name: container image
     needs: changes
@@ -434,12 +334,7 @@ jobs:
           npm pack --silent --pack-destination docker/.pack
           echo "tarball=$(ls docker/.pack/worca-app-*.tgz)" >> "$GITHUB_OUTPUT"
           echo "claude_code=$(cat docker/CLAUDE_CODE_VERSION)" >> "$GITHUB_OUTPUT"
-          # Debian's own publish stamps: rebuilds the cached apt layer exactly when
-          # bookworm or bookworm-security changes, so new security fixes land (the
-          # layer text never changes, so the gha cache kept it forever). A UTC-date
-          # key was too coarse: a fix published at 17:39 UTC failed every PR's scan
-          # until midnight because an earlier run had cached that day's layer.
-          # Falls back to the UTC date when the mirrors are unreachable.
+          # Why: without Debian's publish stamps as a key, the cached apt layer never gets security fixes.
           apt_refresh=
           for d in debian-security/dists/bookworm-security debian/dists/bookworm; do
             rel=$(curl -fsSL --max-time 20 "https://deb.debian.org/$d/InRelease") \
@@ -469,10 +364,6 @@ jobs:
       - name: Mock-mode smoke inside the image
         run: npm run docker:smoke -- --image ghcr.io/worca-org/worca:ci
 
-      # Blocking: the Debian layer we ship. Node/npm library findings inside the
-      # base image (e.g. node-tar under the bundled npm) are the node image's to
-      # fix and arrive with the weekly rebuild's newer base, so they are reported
-      # (next step) but do not fail the PR.
       - name: Scan OS layer
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -495,24 +386,17 @@ jobs:
           exit-code: "0"
           skip-setup-trivy: true
 
-  # The one check a branch rule requires. Every other job must be in `needs` (file order), and the
-  # gate must never be skipped: a job skipped by its `if` reads as Success to a required check, so
-  # it runs with always(), on cancelled runs too, and tools/ci-gate.mjs decides. A cancel always fails;
-  # a run a newer PR push superseded says so in its summary, and its red mark sits on the old SHA only.
-  # test/tools-test-runner.test.mjs enforces all of it.
+  # Why: the branch rule requires this job by its name, and a skipped job counts as a success.
   ci-gate:
     name: CI gate
     needs: [changes, test-fast, test-slow, cdp, extension, extension-e2e, docker]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # pull-requests: read for the PR-head lookup; the workflow-level permissions drop it.
     permissions:
       contents: read
       pull-requests: read
     steps:
-      # Cone mode: `tools` is a directory pattern (a file path is not a valid cone pattern), and
-      # root files such as .nvmrc come along. The script imports only node: builtins, so no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ always() }}
         with:
@@ -524,8 +408,7 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # The PR's head now, not when the run started: a different SHA means a newer push superseded
-      # this run. A failed lookup leaves it empty, and then the summary does not call it superseded.
+      # Why: a failed lookup, here or in the steps below, must not fail the required check.
       - id: pr-head
         if: ${{ always() && github.event_name == 'pull_request' }}
         env:
@@ -536,8 +419,6 @@ jobs:
           sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha || true)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      # This attempt's failure records from red fast and slow shards (none on a green run). A failed
-      # download never fails the gate: the verdict then names the failed job without its files.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() }}
         continue-on-error: true
@@ -545,8 +426,6 @@ jobs:
           pattern: test-failures-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/test-failures
 
-      # The base branch's live quarantine list, so a failing file dev has quarantined is marked
-      # "(quarantined)". The run's own list is not read: its files never run. A failed call marks nothing.
       - id: base-quarantine
         if: ${{ always() }}
         env:
