@@ -6,11 +6,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
-const P1 = '/* ===== Chat P1: shell ===== */';
 
 const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
@@ -19,11 +19,8 @@ test('the floating Ask mode left no rule behind: no dock, pill, tooltip, sheet, 
   assert.doesNotMatch(bare, /@keyframes (?:ask-pill-pop|ask-ring|ask-dot-in)\b/);
 });
 
-test('the Chat P1 section is appended once, after the Workflows view block that ended the file at c45cc012', () => {
-  const at = css.indexOf(P1);
-  assert.ok(at > 0, 'the banner exists');
-  assert.equal(css.indexOf(P1, at + 1), -1, 'once');
-  assert.ok(at > css.indexOf('.wfc-uthumb-link:focus-visible{'), 'at the end');
+test('the Chat page styles come after the Workflows view styles', () => {
+  assert.ok(stylePart('chat/chat-shell.css').start >= stylePart('workflows/composer-chat.css').end);
 });
 
 test('the page fills the content column: .main gives up its gutter and scroll, the section and the page are bounded', () => {
@@ -97,10 +94,8 @@ test('reduced motion: the Chat page blanket replaced the dock blanket, right bef
   assert.match(css, /\n {2}\.chat-page \*\{animation:none !important;\}\n {2}\.run-shell \*\{animation:none !important;\}/);
 });
 
-test('the P1 section uses tokens only: no colour literal, no coloured left-edge accent line', () => {
-  const start = css.indexOf(P1);
-  const next = css.indexOf('/* ===== Chat P', start + P1.length);   // later plans append their own sections
-  const sec = css.slice(start, next === -1 ? undefined : next).replace(/\/\*[\s\S]*?\*\//g, '');
+test('the Chat page styles use tokens only: no colour literal, no coloured left-edge accent line', () => {
+  const { text: sec } = stylePart('chat/chat-shell.css');
   assert.doesNotMatch(sec, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   for (const m of sec.matchAll(/border-left:([^;}]*)/g)) assert.equal(m[1], '1px solid var(--line)', `border-left:${m[1]}`);
 });
@@ -312,12 +307,8 @@ test('chat moments: gone at 760px and below, still under reduced motion, and kep
   const moving = moments.slice(0, moments.indexOf('@media (prefers-reduced-motion:reduce)')).match(/(?:transition|animation):[^;]+;/g);
   assert.deepEqual(moving, ['transition:width .12s ease-out;', 'animation:chat-moment-hit 1.4s ease-in forwards;'], 'every motion the part adds has its still rule');
   const list = JSON.parse(readFileSync(new URL('../ui/public/parts.json', import.meta.url), 'utf8')).css;
-  assert.ok(list.indexOf('chat/chat-moments.css') > list.indexOf('chat/chat-home.css'), 'after pinpoint, outside the extension\'s marker slice');
-  assert.equal(list.indexOf('design/design.css'), list.indexOf('chat/chat-moments.css') + 1, 'at the end of the block before Design: its header splits no other block');
-});
-
-test('chat moments: the part opens with a section header, so the block before it ends there', () => {
-  assert.match(moments, /^\/\* -{3,} [^\n]*? -{3,} \*\/\n/);
+  assert.ok(list.indexOf('chat/chat-moments.css') > list.indexOf('chat/chat-home.css'), 'after pinpoint, outside the extension\'s pieces');
+  assert.equal(list.indexOf('design/design.css'), list.indexOf('chat/chat-moments.css') + 1, 'right before Design');
 });
 
 test('design-system.md has a Chat moments entry', () => {

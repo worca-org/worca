@@ -4,6 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { backdropClick, discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements/new' });
@@ -173,9 +174,7 @@ test('a search that fails says why with Try again; Try again searches again', as
 });
 
 test('CSS: the pick\'s rules sit inside the Requirements block, use tokens only, and a picked ticket row is an ink border', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-import-labrow', '.req-import-search', '.req-import-ticket', '.req-import-results']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -375,9 +374,7 @@ test('D1, D5: Use this ticket only fills the form: the title and the description
 });
 
 test("CSS: the preview's rules sit inside the Requirements block", () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-import-cols', '.req-import-check', '.req-import-why', '.req-import-linked']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -713,10 +710,10 @@ test('the import dialogs: an unticked row is asked about before Escape drops it;
 });
 
 test('CSS (board 36): at 900 px and narrower one column, author and date only, the fold, 44 px hit areas without min-height on a button', () => {
-  const css = readStyleCss();
-  const at = css.indexOf('/* A6.1 (board 36, D19)');
-  assert.ok(at > 0 && at < css.indexOf('/* ── marketplace P3 ── */'));
-  const block = css.slice(at, css.indexOf('/* ── marketplace P3 ── */'));
+  const { text: css } = stylePart('requirements/requirements.css');
+  const at = css.indexOf('.req-import-showall{display:none}');
+  assert.ok(at > 0);
+  const block = css.slice(at);
   for (const rule of ['.req-import-cols{grid-template-columns:minmax(0,1fr)}', '.req-import-cbody{display:none}', '.req-import-com.folded{display:none}',
     '.req-import-check::after{content:"";position:absolute;inset:-13px 0}', '.req-import .btn-sm::after{content:"";position:absolute;inset:-9px 0}',
     '.req-import-showall{display:block;width:100%;position:relative;text-align:left;margin-top:20px}']) {
@@ -890,8 +887,10 @@ const dropFiles = (m, files) => {
 };
 const mkFile = (name, body = 'x') => new window.File([body], name, { type: 'text/markdown' });
 const formCss = () => {
-  const css = readStyleCss();
-  return css.slice(css.indexOf('/* A6.1 (board 32): the form a ticket filled'), css.indexOf('/* ── marketplace P3 ── */'));
+  const { text } = stylePart('requirements/requirements.css');
+  const at = text.indexOf('.req-import-strip{');
+  assert.ok(at > 0);
+  return text.slice(at);
 };
 
 test("the caps count the ticket's files: with 9 in use, the first file picked from disk is added and the second is refused with the 10-files sentence", async () => {

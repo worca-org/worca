@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { readStyleCss, readStyleParts } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { SIDEBAR_PIECES, SHADOW_PIECES, cutPiece } from '../tools/extension-css.mjs';
 
@@ -38,15 +38,15 @@ const wbody = (sel, media = '') => {
   return r.body;
 };
 
-test('css: right after chat-widgets.css (card-nesting.css stays last), a plain first comment, a final newline, outside the extension', () => {
+test('css: right after chat-widgets.css (card-nesting.css stays last), a final newline, outside the extension', () => {
   const list = JSON.parse(readFileSync('ui/public/parts.json', 'utf8')).css;
   assert.equal(list.indexOf('chat/chat-run-cards.css'), list.indexOf('chat/chat-widgets.css') + 1);
   assert.equal(list.at(-1), 'chat/card-nesting.css');
-  assert.ok(part.startsWith('/* ') && !part.startsWith('/* ---'), 'a plain comment: no section heading of its own');
   assert.ok(part.endsWith('}\n'));
   assert.ok(style.includes(part.trim()), 'assembled into style.css');
+  const styleParts = readStyleParts();
   for (const p of [...SIDEBAR_PIECES, ...SHADOW_PIECES]) {
-    const rules = cutPiece(style, p).text.replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = cutPiece(styleParts, p).text.replace(/\/\*[\s\S]*?\*\//g, '');
     assert.equal(rules.includes('.chat-run-'), false, `not in the extension's ${p.name} piece`);
   }
 });

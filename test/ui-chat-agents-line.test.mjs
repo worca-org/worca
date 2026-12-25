@@ -386,11 +386,10 @@ const body = (sel, media = '') => {
 const has = (b, decl) => assert.match(b, new RegExp(`(?:^|;)${decl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`), decl);
 const REDUCED = '@media (prefers-reduced-motion: reduce)';
 
-test('css: its own part, right after the run cards (card-nesting.css stays last), a plain first comment, a final newline', () => {
+test('css: its own part, right after the run cards (card-nesting.css stays last), a final newline', () => {
   const list = JSON.parse(readFileSync(new URL('../ui/public/parts.json', import.meta.url), 'utf8')).css;
   assert.equal(list.indexOf('chat/chat-agents-line.css'), list.indexOf('chat/chat-run-cards.css') + 1);
   assert.equal(list.at(-1), 'chat/card-nesting.css');
-  assert.ok(CSS.startsWith('/* ') && !CSS.startsWith('/* ---'), 'a plain comment: no section heading of its own');
   assert.ok(CSS.endsWith('}\n'));
   assert.ok(readStyleCss().includes(CSS.trim()), 'assembled into style.css');
 });

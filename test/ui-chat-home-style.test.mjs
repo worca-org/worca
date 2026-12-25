@@ -3,32 +3,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
-const css = readStyleCss();
-const BANNER = '/* ===== Chat P6: home ===== */';
-const block = () => { const i = css.indexOf(BANNER); return i < 0 ? '' : css.slice(i); };
+const { css, start, text: home } = stylePart('chat/chat-home.css');
+const fromHomeToEnd = css.slice(start);
 
-test('the Chat home styles live in ONE appended P6 section', () => {
-  assert.equal(css.split(BANNER).length - 1, 1);
-  assert.ok(block().length > 2000, 'the section carries the home rules');
+test('the Chat home styles live in chat-home.css', () => {
   for (const sel of ['.chat-home-title', '.chat-feat-tabs', '.chat-feat-card', '.chat-feat-panel', '.chat-intent', '.chat-design-format']) {
-    assert.ok(block().includes(`${sel}{`) || block().includes(`${sel},`) || block().includes(`${sel} `), sel);
+    assert.ok(home.includes(`${sel}{`) || home.includes(`${sel},`) || home.includes(`${sel} `), sel);
   }
   for (const gone of ['chat-home-promo', 'chat-home-act', 'chat-run-tile', 'chat-home-tab-n', 'chat-home-wf']) assert.ok(!css.includes(gone), gone);
 });
 
-test('tokens only: no hex colour, no colour function, no coloured left-edge line anywhere in the section', () => {
-  const rules = block().replace(/\/\*[\s\S]*?\*\//g, '');
+test('tokens only: no hex colour, no colour function, no coloured left-edge line in chat-home.css or in any part after it', () => {
+  const rules = fromHomeToEnd;
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b/);
   assert.doesNotMatch(rules, /\brgba?\(|\bhsla?\(|(?<![-\w])(?:white|black)(?![-\w])/i);
-  // The section runs to the stylesheet's end, so it holds the chat's run groups and the hairline between groups too:
-  // neither draws a left edge.
   assert.doesNotMatch(rules, /border-left/);
 });
 
 test('cards: one rule, tokens, no images or gradients', () => {
-  const b = block().replace(/\/\*[\s\S]*?\*\//g, '');
+  const b = fromHomeToEnd;
   assert.match(b, /\.chat-feat-card\{[^}]*border:1px solid var\(--line\);border-radius:var\(--r-md\);background:var\(--field\);/);
   assert.match(b, /\.chat-feat-card\{[^}]*min-height:88px;/);
   assert.match(b, /\.chat-feat-card:hover\{border-color:var\(--ink-3\);background:var\(--hover\);\}/);
@@ -53,7 +48,7 @@ test('cards: one rule, tokens, no images or gradients', () => {
 });
 
 test('the narrow container rule: two cards per row from the left, tabs scroll sideways without wrapping', () => {
-  const b = block();
+  const b = fromHomeToEnd;
   assert.match(b, /\.chat-feat\{container:chat-feat \/ inline-size;/);
   const m = b.match(/@container chat-feat \(max-width:600px\)\{([\s\S]*?)\n\}/);
   assert.ok(m, 'the container rule');
@@ -64,7 +59,7 @@ test('the narrow container rule: two cards per row from the left, tabs scroll si
 });
 
 test('Your designs foot: three columns placed by hand with the search at the right; narrow, one centred column', () => {
-  const b = block().replace(/\/\*[\s\S]*?\*\//g, '');
+  const b = fromHomeToEnd;
   const narrowAt = b.indexOf('@container chat-feat (max-width:600px){');
   const m = b.match(/@container chat-feat \(max-width:600px\)\{([\s\S]*?)\n\}/);
   assert.ok(narrowAt > 0 && m, 'the container rule');
@@ -81,7 +76,7 @@ test('Your designs foot: three columns placed by hand with the search at the rig
   wide(/\n\.chat-feat-find:has\(> \.dz-find\[hidden\]\)\{display:none;\}/);
   wide(/\n\.chat-feat-designs \.dz-designs \.dz-grid\{grid-template-columns:repeat\(5,minmax\(0,1fr\)\);gap:16px 12px;\}/);
   // The list has no cap or margin of its own to undo: design.css's `.dz-designs` sets only its width.
-  assert.deepEqual(css.replace(/\/\*[\s\S]*?\*\//g, '').match(/(?<![\w-])\.dz-designs\{[^}]*\}/g), ['.dz-designs{width:100%;}']);
+  assert.deepEqual(css.match(/(?<![\w-])\.dz-designs\{[^}]*\}/g), ['.dz-designs{width:100%;}']);
   wide(/\n\.chat-feat-designs \.dz-lib-foot\{margin-top:0;\}/);
   assert.match(m[1], /\.chat-feat-foot\{display:flex;flex-direction:column;align-items:center;gap:8px;\}/);
   assert.match(m[1], /\.chat-feat-find\{align-self:stretch;width:auto;\}/);
@@ -94,24 +89,24 @@ test('Your designs foot: three columns placed by hand with the search at the rig
 
 test('the home is top-aligned: no centring rule anywhere', () => {
   assert.doesNotMatch(css, /is-centred/);
-  const rules = css.replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]+\{[^{}]*\}/g) || [];
-  const home = rules.filter((r) => r.slice(0, r.indexOf('{')).split(',').some((sel) => /\.chat-home(?![-\w])/.test(sel)));
-  assert.ok(home.length > 3, 'the home rules are read');
-  for (const r of home) assert.doesNotMatch(r.slice(r.indexOf('{')), /justify-content/, r);
+  const rules = css.match(/[^{}]+\{[^{}]*\}/g) || [];
+  const homeRules = rules.filter((r) => r.slice(0, r.indexOf('{')).split(',').some((sel) => /\.chat-home(?![-\w])/.test(sel)));
+  assert.ok(homeRules.length > 3, 'the home rules are read');
+  for (const r of homeRules) assert.doesNotMatch(r.slice(r.indexOf('{')), /justify-content/, r);
 });
 
 test('.chat-design-format shares the intent chip look (class beside .chat-intent, no second chip rule)', () => {
-  assert.match(block(), /\.chat-design-format\{[^}]*\}/);
-  assert.match(block(), /\.chat-intent\{display:inline-flex;/);
-  assert.doesNotMatch(block().match(/\.chat-design-format\{[^}]*\}/)[0], /height|padding|display/);
+  assert.match(home, /\.chat-design-format\{[^}]*\}/);
+  assert.match(home, /\.chat-intent\{display:inline-flex;/);
+  assert.doesNotMatch(home.match(/\.chat-design-format\{[^}]*\}/)[0], /height|padding|display/);
 });
 
 test('measured in Chrome: the focus ring on the cards and tabs; the hero placeholder never wraps; no stacking context on the home', () => {
-  const b = block();
+  const b = fromHomeToEnd;
   assert.match(b, /:is\(\.chat-feat-card,\.chat-intent-x,[^)]*\):focus-visible\{outline:2px solid var\(--ink\);outline-offset:2px;\}/);
   assert.match(b, /\.chat-hero-slot \.ask-input::placeholder\{white-space:nowrap;overflow:hidden;\}/);
   assert.match(b, /\n\.chat-home\{position:relative;\}\n/, 'no isolation / z-index on the home');
-  assert.doesNotMatch(b.replace(/\/\*[\s\S]*?\*\//g, ''), /isolation:isolate/);
+  assert.doesNotMatch(b, /isolation:isolate/);
   assert.doesNotMatch(b, /\b298\b|\b76px\b/);
 });
 

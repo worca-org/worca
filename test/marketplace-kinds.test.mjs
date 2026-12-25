@@ -94,5 +94,5 @@ test('style.css: tile sizes, kind tones on the hue families, status chips on the
     /\.badge\.mk-chip-upd\{background:var\(--blue-bg\);color:var\(--blue-ink-strong\);\}/,
     /\.badge\.mk-chip-warn\{background:var\(--amber-bg\);color:var\(--amber-ink-strong\);\}/,
     /\.badge\.mk-chip-built\{background:var\(--slate-bg\);color:var\(--slate-ink-strong\);\}/,
-    /--violet-ink-strong:light-dark\(#5B4BB0,#B3A8EE\);/, /\/\* ── marketplace P3 ── \*\//]) assert.match(CSS, re);
+    /--violet-ink-strong:light-dark\(#5B4BB0,#B3A8EE\);/]) assert.match(CSS, re);
 });

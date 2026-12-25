@@ -7,7 +7,7 @@ import { buildReceiptCard, buildRunStopCard, buildPullRequestCard, registerChatA
 import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const doms = [];
 afterEach(() => { for (const d of doms.splice(0)) d.window.close(); _resetChatExtensions(); });
@@ -269,8 +269,8 @@ test('refine cycle 2: Away now names itself once; declined stubs carry the reada
 
 test('refine cycle 2: the action-card rules that keep every text at 4.5:1 in light (measured in Chrome)', async () => {
   const { readFileSync } = await import('node:fs');
-  const css = readStyleCss();
-  const p2 = css.slice(css.indexOf('/* ===== Chat P2: Action cards ===== */'));
+  const { css, start } = stylePart('chat/chat-action.css');
+  const p2 = css.slice(start);
   assert.ok(!/is-reverted[^{]*\{[^}]*opacity/.test(p2), 'reverted text is never faded with opacity');
   for (const rule of ['.ask-actcard-stub{color:var(--ink-2);overflow-wrap:anywhere;}', ':is(.ask-rcard,.ask-prcard) .ask-mcard-arrow{color:var(--ink-2);}']) assert.ok(p2.includes(rule), rule);
   assert.ok(!p2.includes('.ask-card-start'), 'the stop button is .btn-danger: no skin of its own');
@@ -291,8 +291,8 @@ test('refine cycle 3 mutation killers: every Revert outcome is spoken once by na
 
 test('refine cycle 3 mutation killers: a disabled Revert / Keep running / Not now keeps --ink-2 on hover; a reverted receipt mutes its new value without opacity', async () => {
   const { readFileSync } = await import('node:fs');
-  const css = readStyleCss();
-  const p2 = css.slice(css.indexOf('/* ===== Chat P2: Action cards ===== */'));
+  const { css, start } = stylePart('chat/chat-action.css');
+  const p2 = css.slice(start);
   assert.ok(p2.includes('.ask-rcard.is-reverted .ask-rcard-change .ask-mcard-after{color:var(--ink-2);font-weight:400;}'));
   // Revert / Keep running / Not now are .btn-quiet: its hover skips a disabled button, so the --ink-2 text stays.
   assert.ok(css.includes('.btn-quiet{background:transparent;border-color:transparent;color:var(--ink-2);}'));

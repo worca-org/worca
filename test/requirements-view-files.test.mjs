@@ -4,6 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { backdropClick, discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
@@ -77,10 +78,7 @@ const openNew = async (list = LIST, extra = {}) => {
 };
 /** Every selector's first rule sits inside the Requirements block (before marketplace P3); those rules use tokens only. */
 function assertInRequirementsBlock(selectors) {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
-  assert.ok(start > 0 && end > start, 'the block markers');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const sel of selectors) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -1231,9 +1229,7 @@ test('style.css: board 18 rules inside the Requirements block, tokens only', () 
 });
 
 test('style.css: board 18 on the type scale and the 6px corner; AA inks; 44px hit areas at phone width', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const block = css.slice(start, css.indexOf('/* ── marketplace P3 ── */'));
+  const { text: block } = stylePart('requirements/requirements.css');
   const rule = (sel) => { const at = block.indexOf(`\n${sel}{`); return at < 0 ? '' : block.slice(at + sel.length + 2, block.indexOf('}', at)); };
   const chip = rule('.req-fpick');
   assert.match(chip, /border:1px dashed /);
@@ -1247,7 +1243,8 @@ test('style.css: board 18 on the type scale and the 6px corner; AA inks; 44px hi
   assert.doesNotMatch(block, /(?:^|\n)\.req-fpick(?![\w-])[^{]*\{[^}]*(?:--green-bg|font-weight)/, 'no green fill and no weight change on any chip rule');
   assert.doesNotMatch(block, /\.req-fpick\[aria-pressed/, 'no aria-pressed selector beside .on');
   assert.match(rule('.req-fpick-group'), /color:var\(--ink-2\)/);
-  const phone = block.slice(block.indexOf('/* Board 18 at phone width'));
+  const phoneAt = block.lastIndexOf('@media (max-width:600px){', block.indexOf('.req-fpick::after'));
+  const phone = block.slice(phoneAt, block.indexOf('\n}', phoneAt));
   assert.match(phone, /\.req-fpick::after\{content:"";position:absolute;inset:-8px 0\}/);
   assert.match(phone, /\.req-fpicks\{row-gap:14px\}/);
 });
@@ -1490,9 +1487,7 @@ test("board 19: without documents the page is A7's: How Worca uses it reads the 
 });
 
 test('style.css: board 19 at phone width: the Documents card shares the Files card rules (44px hit areas), the source hint is on the type scale', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const block = css.slice(start, css.indexOf('/* ── marketplace P3 ── */'));
+  const { text: block } = stylePart('requirements/requirements.css');
   const rule = (sel) => { const at = block.indexOf(`\n${sel}{`); return at < 0 ? '' : block.slice(at + sel.length + 2, block.indexOf('}', at)); };
   assert.match(rule('.req-docs .req-docs-foot'), /border-top:1px solid var\(--line\)/);
   assert.match(rule('.req-brief-src'), /font-size:var\(--fs-meta\)/);

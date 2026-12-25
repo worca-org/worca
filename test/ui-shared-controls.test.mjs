@@ -8,7 +8,8 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { INDEX_HTML, readIndexHtml } from '../src/core/read-index-html.mjs';
-import { STYLE_CSS, readStyleCss } from '../src/core/read-style-css.mjs';
+import { STYLE_CSS, readStyleCss, readStyleParts } from '../src/core/read-style-css.mjs';
+import { SIDEBAR_PIECES, cutPiece } from '../tools/extension-css.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -227,9 +228,8 @@ test('one menu: the .menu box and .menu-item rows', () => {
   const item = bodyOf('.menu-item');
   assert.match(item, /min-height:30px/);
   assert.match(item, /border-radius:var\(--r-sm\)/);
-  const raw = readStyleCss();   // the markers are comments, which `css` blanks
-  assert.ok(raw.indexOf('\n.menu{') > raw.indexOf('/* ---------- buttons ---------- */')
-    && raw.indexOf('\n.menu{') < raw.indexOf('/* ===================== Action feedback'), 'in the buttons section, which the extension cuts');
+  const buttons = cutPiece(readStyleParts(), SIDEBAR_PIECES.find((p) => p.name === 'buttons')).text;
+  assert.ok(buttons.includes('\n.menu{'), 'the browser extension gets the menu box');
 });
 
 // The containers only: .ask-pop-divider, -caption and the other inner parts are not boxes.

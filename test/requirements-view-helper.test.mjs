@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'Node', 'File', 'window']) {
@@ -456,16 +456,12 @@ test('D18: Escape while an input method is composing leaves the panel open', asy
 });
 
 test('style.css: the panel rules sit inside the Requirements block, tokens only; the pressed toggle has an ink border; the sheet at 900 px', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
-  assert.ok(start > 0 && end > start, 'the block markers');
+  const { css, start, end, text: block } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-help-toggle[aria-pressed="true"]', '.req-cols.with-helper', '.req-moved', '.req-help{', '.req-help-head', '.req-help-log', '.req-help-msg-po',
     '.req-help-msg-w', '.req-help-fail', '.req-help-budget', '.req-help-waiting', '.req-help-composer', '.req-help-in', '.req-help-refusal', '.req-help-archived']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
   }
-  const block = css.slice(start, end);
   const lines = block.split('\n').filter((l) => /req-help|with-helper|req-moved/.test(l));
   assert.ok(lines.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l)), 'tokens only');
   assert.match(block, /\.req-help-toggle\[aria-pressed="true"\]\{border-color:var\(--ink\)\}/);
@@ -637,14 +633,11 @@ test('D2/D6 board 25: Back keeps the drafts in the question card; a reload appli
 });
 
 test('style.css: the draft chip is dashed blue (blue means active); Help me answer is a 44 px line on a phone', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end, text: block } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-qhead{', '.req-help-ask{', '.req-help-drafted-row{', '.req-help-drafted{', '.req-help-drafted-x{', '.req-help-draft-why']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
   }
-  const block = css.slice(start, end);
   assert.match(block, /\.req-help-drafted\{[^}]*border:1px dashed var\(--blue-ink-strong\)[^}]*color:var\(--blue-ink-strong\)/);
   assert.match(block, /\.req-help-drafted-row\[hidden\]\{display:none\}/);
   const phone = block.slice(block.indexOf('@media (max-width:900px){', block.indexOf('.req-help-drafted{')));
@@ -912,14 +905,11 @@ test('D11/D16: Accept and Ask again wait while Worca answers or a round runs; no
 });
 
 test('style.css: the cards use tokens only; Accepted is green ink, never a fill; the stale line is the amber alert; 44 px targets on a phone', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end, text: block } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-help-card{', '.req-help-card-head', '.req-help-ba{', '.req-help-k', '.req-help-old', '.req-help-btns', '.req-help-state', '.req-help-stale']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
   }
-  const block = css.slice(start, end);
   const lines = block.split('\n').filter((l) => /req-help/.test(l));
   assert.ok(lines.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l)), 'tokens only');
   assert.ok(lines.every((l) => !/background:var\(--green/.test(l)), 'never a green fill');
@@ -1117,10 +1107,7 @@ test("D18: after Accept or Reject the focus moves to the card's new status line;
 // ── board 25: the phone sheet fits the screen and keeps the focus ─────────────────────
 
 test('style.css: the phone sheet stretches between its insets (align-self:stretch inside the 900 px query), so the composer stays on screen', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
-  const block = css.slice(start, end);
+  const { text: block } = stylePart('requirements/requirements.css');
   const baseAt = block.indexOf('.req-help{position:sticky;');
   const mediaAt = block.indexOf('@media (max-width:900px){', baseAt);
   assert.ok(baseAt >= 0 && block.slice(baseAt, block.indexOf('}', baseAt)).includes('align-self:start'), 'the base rule keeps align-self:start');

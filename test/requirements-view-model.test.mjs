@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { clockTime } from '../src/shared/format.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
@@ -382,9 +382,7 @@ test('N2: New feature: models loaded but the default unknown: no Claude pick in 
 });
 
 test('styles: the new rules sit inside the Requirements block and use tokens only (board 8, dark)', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const s of ['.req-who', '.req-new-note', '.req-new-fallback', '.req-new-default']) {
     const at = css.indexOf(s);
     assert.ok(at > start && at < end, `${s} inside the Requirements block`);
@@ -787,9 +785,7 @@ test('brief page, made: Cancel on the Refresh dialog posts nothing; "Use the def
 });
 
 test('styles: the model button, the dialog and the brief box rules sit inside the Requirements block with tokens only', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const s of ['.req-model-btn', '.req-brief-who']) {
     const at = css.indexOf(s);
     assert.ok(at > start && at < end, `${s} inside the Requirements block`);
@@ -1021,9 +1017,7 @@ test('code look: no old name is left in what the feature page shows', async () =
 });
 
 test('styles: the step rows, notices, error and cost dialog rules sit inside the Requirements block with tokens only', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const s of ['.req-step-meta', '.req-step-notices', '.req-error-title', '.req-cost-dialog', '.req-cost-btn']) {
     const at = css.indexOf(s);
     assert.ok(at > start && at < end, `${s} inside the Requirements block`);

@@ -1,17 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-const css = readStyleCss();
 const part = readFileSync('ui/public/chat/composer-bar.css', 'utf8');
 const BAR = '.ask-composer-row[data-bar="compact"]';
 
-test('the part is listed after design.css; card-nesting.css stays last; its banner maps to the chat feature', () => {
+test('the part is listed after design.css; card-nesting.css stays last', () => {
   const list = JSON.parse(readFileSync('ui/public/parts.json', 'utf8')).css;
   assert.equal(list.indexOf('chat/composer-bar.css'), list.indexOf('design/design.css') + 1);
   assert.equal(list.at(-1), 'chat/card-nesting.css');
-  assert.ok(css.includes('/* ===== Chat: composer bar, compact ===== */'));
 });
 
 test('every rule is keyed on the row mark or is one of the three named class rules; tokens only; no left edge', () => {
@@ -97,5 +94,5 @@ test('the lent gear\'s Lead and Builders pickers keep their words and efforts in
   // .chat-page .ask-model-btn-engine/-effort, which reaches the gear's popup (composer-settings.mjs) inside the row.
   const rule = `${BAR} .dz-set-pop .dz-model-btn > :is(.ask-model-btn-engine,.ask-model-btn-effort):not([hidden]){display:inline;}`;
   assert.ok(part.includes(rule));
-  assert.ok(part.indexOf(rule) < part.indexOf('/* Fit (ask-panel.mjs fitBar)'), 'not a fit-tier rule: it sits above the Fit block');
+  assert.ok(part.indexOf(rule) < part.indexOf('[data-fit]'), 'not a fit-tier rule: it sits above the Fit block');
 });

@@ -13,7 +13,7 @@ import {
 import { dialogOpen } from '../ui/public/modal-guard.mjs';
 import { doneHeadline } from '../ui/public/run-glance.mjs';
 import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const COUNTS = { added: 9, modified: 4, deleted: 1 };
@@ -329,8 +329,8 @@ test('discardChanges: POST discard; the server\'s reason when it refuses', async
 });
 
 test('folder CSS: the bar and dialog use theme tokens, no amber wash, no accent edge', () => {
-  const css = readStyleCss();
-  const block = css.slice(css.indexOf('/* Folder runs (Projects, any way)'), css.indexOf('/* end Folder runs */'));
+  const { text } = stylePart('history/history-detail-meta.css');
+  const block = text.slice(text.indexOf('.fc-counts{'), text.indexOf('#run-form:is('));
   assert.ok(block.length > 200, 'the block is there');
   assert.match(block, /\.fc-bar\{[^}]*background:color-mix\(in srgb,var\(--teal-bg\) 60%,var\(--panel\)\)/);
   assert.match(block, /\.confirm-modal \.fc-dlg\{width:min\(520px,100%\)/);

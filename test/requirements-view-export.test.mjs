@@ -4,6 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { backdropClick, discardChanges, discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
@@ -228,10 +229,7 @@ test('setup: an answer for a connection no longer chosen is dropped; a failure s
 });
 
 test('CSS: the A6 rules sit inside the Requirements block and use tokens only', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
-  const block = css.slice(start, end);
+  const { css, start, end, text: block } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-export-fld', '.req-export-pair', '.req-export-x', '.req-export-rad', '.req-export-alert']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -952,9 +950,7 @@ test('live regions: the status and alert lines of the preview stay the same node
 });
 
 test('CSS: the preview and again rules sit in the Requirements block (tokens only) and the picked choice is an ink border, not a fill', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const sel of ['.req-export-grid', '.req-export-desc', '.req-export-mode', '.req-export-changes', 'a.chip.req-export-chip', '.req-export-done', '.req-history-list']) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -1267,10 +1263,9 @@ test('D15: without a ticket the start sends no reportBack', async () => {
 });
 
 test('CSS (board 29 (6)): the Report back rows sit in the Requirements block, tokens only', () => {
-  const css = readStyleCss();
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   const at = css.indexOf('.req-report{');
-  assert.ok(at > 0 && at < end);
+  assert.ok(at > start && at < end);
   assert.match(css, /\.req-report \.req-report-hint\{[^}]*font-size:var\(--fs-meta\)/);
 });
 
@@ -1456,9 +1451,7 @@ test('D20 (phone): a change of feature, or the list, closes the sheet and frees 
 });
 
 test('CSS (board 31): at 900 px and narrower an export dialog is a sheet of the viewport size; its body scrolls, its buttons stay at the bottom; 44 px hit areas; Back only there', () => {
-  const css = readStyleCss().replace(/\r\n/g, '\n');
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   const at = css.indexOf('.req-dlg-wrap.req-dlg-sheet .card.req-dialog.req-export{');
   assert.ok(at > start && at < end, 'the sheet rule is in the Requirements block');
   const media = css.lastIndexOf('@media (max-width:900px){', at);
