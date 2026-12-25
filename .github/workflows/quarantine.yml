@@ -1,19 +1,5 @@
 name: Quarantined tests
 
-# The quarantine list (test/quarantine.json, tools/quarantine.mjs): distrusted test files, Playwright specs and CDP
-# proofs leave their blocking CI jobs and run here instead. This workflow never blocks a merge: it is not in ci.yml,
-# so the `CI gate` job does not need it, and a failing entry leaves it green (only a broken tool, exit 2, turns it
-# red). Its job summary shows each entry's result and its pass rate over the last 30 recorded runs, carried from run
-# to run in the `quarantine-history` artifact. Leaving quarantine is a manual PR that meets the entry's exitCondition.
-#
-# No concurrency group: a shared one would cancel a pending run and leave a cancelled mark on dev. Overlapping runs
-# lose no history record: each run unions the histories of the newest few dev runs by runId.
-#
-# The `tail measure` job (nightly and by hand, never on a dev push: it holds a runner for up to 90 min) runs the fast
-# tier once with forceExit off (--measure-tails) and lists each test file whose
-# process stayed up after its tests (top-level hooks included), longest first, in its job summary. ci.yml's tiers
-# force-close those files.
-
 on:
   push:
     branches: [dev]
@@ -25,14 +11,11 @@ permissions:
   contents: read
 
 jobs:
-  # Quarantined specs run in the same pinned Playwright image as ci.yml's extension-e2e: the pixel baselines only hold
-  # there. With no spec entries the job only checks out and writes an empty result.
   quarantined-specs:
     name: quarantined specs (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
-      # == ci.yml extension-e2e's image, by tag and digest (pinned by test/extension-packaging.test.mjs).
       image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --ipc=host
     steps:
@@ -64,7 +47,6 @@ jobs:
   quarantined-tests:
     name: quarantined tests
     needs: quarantined-specs
-    # Runs even when the spec job failed: its entries then read "not run" and do not count.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -99,10 +81,6 @@ jobs:
           name: quarantine-results-specs
           path: quarantine-out/specs
 
-      # The histories of the 30 newest completed dev runs (HISTORY_MAX), each in its own folder: overlapping runs each
-      # extend the same parent, so report unions them by runId and trims to 30. Any number of overlapping runs, or up
-      # to 29 runs in a row that saved no history, loses no record still inside the 30-run window. None (the first
-      # run, or expired): it starts fresh.
       - name: Fetch the pass-rate history
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,10 +106,6 @@ jobs:
           path: quarantine-out/history/quarantine-history.json
           retention-days: 90
 
-  # Every CI tier force-closes a test file whose process lingers after its tests (and names the handles it held).
-  # This job measures those tails instead: the fast tier with forceExit off. It never blocks (ci.yml already reports a
-  # failing fast test) and needs nothing, so the pass-rate history upload above never waits on it. The whole fast tier
-  # on one runner takes ~40-60 min; the tail lines are printed per file, so a run cut off at its limit keeps what it saw.
   tail-measure:
     name: tail measure
     if: ${{ github.event_name != 'push' }}
@@ -140,7 +114,6 @@ jobs:
     timeout-minutes: 90
     env:
       WORCA_TEST_SUITE_TIMEOUT_MIN: "85"
-      # No base commit to compare the offender list with here; ci.yml runs that comparison on every pull request.
       WORCA_SUITE_GUARD_BASE: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
