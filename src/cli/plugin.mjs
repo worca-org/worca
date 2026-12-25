@@ -150,8 +150,6 @@ async function pluginInit(rest, { out, fail }) {
       ],
     }];
     files.set('connector/index.mjs', [
-      '// Mock-style task source scaffold. Replace the canned data with real API calls.',
-      '// Contract (plugin API v1): validateConfig / listTasks / getTask / reportResult / capabilities.',
       'const TASKS = [',
       "  { id: 'DEMO-1', title: 'First demo task', url: 'https://example.invalid/demo/1', state: 'open', labels: ['demo'], updatedAt: '2026-01-01T00:00:00.000Z' },",
       "  { id: 'DEMO-2', title: 'Second demo task', url: 'https://example.invalid/demo/2', state: 'open', labels: [], updatedAt: '2026-01-02T00:00:00.000Z' },",
@@ -267,6 +265,7 @@ async function pluginInit(rest, { out, fail }) {
   }
   out(`scaffolded ${name} at ${target}`);
   out('next steps:');
+  if (withParts.includes('task-source')) out(`  replace the demo tasks in ${join(target, 'connector', 'index.mjs')} with real API calls`);
   out(`  worca plugin link ${target}`);
   if (withParts.includes('task-source')) out(`  WORCA_MOCK=1 worca plugin exec ${name} main listTasks`);
   return 0;

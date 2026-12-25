@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { injectGeometry, GEOMETRY_CSS_VARS } from '../src/shared/graph/geometry.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-const css = readStyleCss();
+const css = readStyleCss().replace(/\/\*[\s\S]*?\*\//g, '');
 
 test('every --gv-* variable style.css uses is one injectGeometry writes, and vice versa', () => {
   const dom = new JSDOM('<!doctype html><body><div id="s"></div></body>');
@@ -24,7 +24,7 @@ test('the frosted card is borderless (BORDER 0): every run-status cue rides the 
   const rules = (css.match(/[^{}]*\.node\.is-(?:active|paused|stopped|error|skipped)\b[^{}]*\{[^}]*\}/g) || [])
     .map((r) => ({ sel: r.slice(0, r.indexOf('{')).trim(), body: r.slice(r.indexOf('{') + 1) }))
     .filter((r) => !r.sel.includes('::'));               // the corner badges (::after) are not the card
-  assert.ok(rules.length >= 10, `${rules.length} status rules`);
+  assert.ok(rules.length >= 8, `${rules.length} status rules`);
   for (const r of rules) {
     assert.doesNotMatch(r.body, /border-(?:color|style)/, `${r.sel} paints on the 0-width border`);
     const shadow = (r.body.match(/box-shadow:([^;}]+)/) || [])[1];

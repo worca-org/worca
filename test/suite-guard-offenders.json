@@ -219,7 +219,6 @@
   "test/settings-file-mode.test.mjs": "",
   "test/setup-apply.test.mjs": "",
   "test/shaper-names.test.mjs": "",
-  "test/split-by-feature-css.test.mjs": "",
   "test/split-catch-up-fixture.test.mjs": "",
   "test/stats-view.test.mjs": "",
   "test/team-metrics-view.test.mjs": "",

@@ -47,10 +47,10 @@ function SCOPE() {
 
 /** The parts that turn an old address into a new one, so must keep naming it: app.js's MOVED_ROUTES and JOBS_PART_OF,
  *  each from `const NAME = Object.freeze({` to its `});` (as ui-addons-pages.test.mjs cuts MOVED_ROUTES), and
- *  page-tabs.mjs's JOBS_CARDS to the end of parseModelsParam's JSDoc. Nothing else is exempt. */
+ *  page-tabs.mjs's JOBS_CARDS. Nothing else is exempt. */
 const OLD_ADDRESSES = Object.freeze({
   'ui/public/app.js': [['const MOVED_ROUTES = Object.freeze({', '});'], ['const JOBS_PART_OF = Object.freeze({', '});']],
-  'ui/public/models/page-tabs.mjs': [['const JOBS_CARDS', '*/']],
+  'ui/public/models/page-tabs.mjs': [['const JOBS_CARDS = new Set([', ']);']],
 });
 const MAX_EXEMPT_LINES = 20;
 
@@ -96,7 +96,7 @@ test('stripOldAddresses blanks only the old-address tables, keeping the line num
   assert.ok(stripped.includes('});') && stripped.includes('function '));
   assert.equal(stripOldAddresses('docs/models.md', 'Providers page'), 'Providers page', 'no other file is exempt');
   assert.throws(() => stripOldAddresses('ui/public/app.js', 'const MOVED_ROUTES = Object.freeze({\n});'), /JOBS_PART_OF/);
-  assert.throws(() => stripOldAddresses('ui/public/models/page-tabs.mjs', `const JOBS_CARDS = 1;\n${'x\n'.repeat(30)}*/`), /spans/);
+  assert.throws(() => stripOldAddresses('ui/public/models/page-tabs.mjs', `const JOBS_CARDS = new Set([\n${'x\n'.repeat(30)}]);`), /spans/);
 });
 
 test('every class a Models stylesheet names is still emitted', () => {

@@ -13,7 +13,7 @@ const MAP = { features: [{ name: 'settings', routes: ['/api/settings'] }, { name
 // A residual ui/server.mjs in miniature: the parts-aware static mount opens the old move region, the SPA fallback closes it.
 const server = (region, above = '') => "import express from 'express';\nconst app = express();\nlet hits = 0;\n" + above
   + 'app.use(function servePublic(req, res, next) { next(); });\n' + region
-  + 'for (const mod of []) mod.register(app);\n// SPA fallback: x\napp.use((q, s, n) => n());\n';
+  + "for (const mod of []) mod.register(app);\napp.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\n";
 const tmp = (t) => { const d = tmpDir('sbf-kept-'); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 
 test('a movable route left in the residual ui/server.mjs names its feature folder and the catch-up command', () => {
@@ -55,7 +55,7 @@ test('an unmapped route in the region keeps the coverage message', () => {
 });
 
 test('a residual server without the servePublic mount is a problem, not a crash', () => {
-  const src = "const app = {};\napp.get('/api/settings/x', () => {});\n// SPA fallback: x\napp.use(() => {});\n";
+  const src = "const app = {};\napp.get('/api/settings/x', () => {});\napp.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\n";
   assert.deepEqual(residualRouteProblems(src, MAP, new Set(), CMD), ['split: ui/server.mjs anchors not found (static mount / SPA fallback) (ui/server.mjs:1)']);
 });
 

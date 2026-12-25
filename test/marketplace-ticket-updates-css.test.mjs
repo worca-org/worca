@@ -3,16 +3,14 @@
 // (after P6, before P7); tokens only; board 6's phone rules.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { sheetHarness, settle } from './helpers/marketplace-sheet-harness.mjs';
 import { createTicketUpdates } from '../ui/public/marketplace/ticket-updates-section.mjs';
 import { tuGet, tuRoutes, ALL_DONE, LEGACY } from './helpers/ticket-updates-fixtures.mjs';
 
 const trackDom = useDomRelease(afterEach);
-const css = readStyleCss();   // the served /style.css: the parts in ui/public/parts.json order (the #919 split)
-const at = css.indexOf('/* ── marketplace ticket updates ── */');
-const block = css.slice(at, css.indexOf('/* ── marketplace P7 ── */'));
+const { text: block, start, end } = stylePart('marketplace/marketplace-ticket.css');
 // JS and test hooks with no rule of their own.
 const HOOKS = new Set(['mk-tu-add-projects', 'mk-tu-projects', 'mk-tu-rulesblock', 'mk-tu-movepop', 'mk-tu-done', 'mk-tu-pcheck', 'mk-tu-newrow',
   'mk-tu-plive']);   // mk-tu-plive is .sr-only
@@ -38,7 +36,8 @@ test('every mk-tu- class the three modules and the sheet emit has a rule in the 
 });
 
 test('the block sits after P6 and before P7 (the Marketplace block); tokens only; scale font sizes', () => {
-  assert.ok(at > css.indexOf('/* ── marketplace P6 ── */') && css.indexOf('/* ── marketplace P7 ── */') > at);
+  assert.equal(start, stylePart('marketplace/installed-plugin.css').end);
+  assert.equal(end, stylePart('marketplace/marketplaces-tab.css').start);
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}(?![\w-])|rgba?\(/);
   assert.deepEqual([...block.matchAll(/font-size:([^;}]+)/g)].map((m) => m[1]).filter((v) => !v.startsWith('var(--fs-')), []);
   assert.match(block, /\.mk-tu-rule\{display:grid;grid-template-columns:minmax\(0,1fr\) 220px 32px;/, 'board 1: name, a 220 px select, remove');

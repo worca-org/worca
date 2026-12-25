@@ -80,8 +80,6 @@ test('the page part carries the boards\' values in tokens', () => {
   has('.sx-kv', ['grid-template-columns:minmax(0,160px) minmax(0,1fr)']);
   // Cards rest flat: the one shadow is the calendar's pop-over (the rail dot's ring is a 0-blur outline in --bg).
   assert.deepEqual(RULES.filter((r) => /box-shadow:(?!none|var\(--shadow-pop\)|0 0 0 2px var\(--bg\))/.test(r.body)).map((r) => r.sel), []);
-  // A plain comment first: a `/* ---`, `/* ===` or `/* ###` heading is read as a section by split-by-feature.
-  assert.equal(part.split('\n')[0], '/* Schedules page (docs/scheduled-runs.md): the page\'s own .sx- rules. */');
   assert.ok(part.endsWith('}\n'), 'the part ends with a newline: parts are joined with nothing between them');
 });
 

@@ -7,12 +7,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { readStyleCss, readStyleParts } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { SIDEBAR_PIECES, SHADOW_PIECES, cutPiece } from '../tools/extension-css.mjs';
 import { WIDGETS_COLUMN_W } from '../ui/public/chat/widgets-layout.mjs';
 
-const BANNER = '/* ---------- Chat: widgets ---------- */';
 const part = readFileSync('ui/public/chat/chat-widgets.css', 'utf8');
 const style = readStyleCss();
 const RULES = cssRules(part);
@@ -54,7 +53,7 @@ const twoLines = (sel) => {
   assert.doesNotMatch(b, /white-space:nowrap|text-overflow/, `${sel} is not held to one line`);
 };
 
-test('css: the part is listed before card-nesting.css and after composer-bar.css, opens with its banner, is outside both extension slices', () => {
+test('css: the part is listed before card-nesting.css and after composer-bar.css, is outside both extension slices', () => {
   const list = JSON.parse(readFileSync('ui/public/parts.json', 'utf8')).css;
   const at = list.indexOf('chat/chat-widgets.css');
   assert.ok(at > list.indexOf('chat/composer-bar.css'), 'after composer-bar.css');
@@ -63,13 +62,13 @@ test('css: the part is listed before card-nesting.css and after composer-bar.css
   assert.ok(at > list.indexOf('design/design.css'), 'not between chat-moments.css and design/design.css');
   // The marks restyle the shared status dot with rules of the dot's own weight: they win by coming after it.
   assert.ok(at > list.indexOf('runs/running-detail-bar.css') && list.includes('runs/running-detail-bar.css'), 'after the status dot\'s own rules');
-  assert.ok(part.startsWith(`${BANNER}\n`), 'opens with its banner');
   assert.ok(part.endsWith('}\n'), 'ends with a newline');
   assert.ok(style.includes(part.trim()), 'assembled into style.css');
   // No rule of the part ships in the extension's slices. The root tokens do (the cards' own among them), and a token's
   // comment may name the card it is for: a comment is no rule.
+  const styleParts = readStyleParts();
   for (const p of [...SIDEBAR_PIECES, ...SHADOW_PIECES]) {
-    assert.equal(noComments(cutPiece(style, p).text).includes('.chat-widget'), false, `not in the extension's ${p.name} piece`);
+    assert.equal(noComments(cutPiece(styleParts, p).text).includes('.chat-widget'), false, `not in the extension's ${p.name} piece`);
   }
 });
 

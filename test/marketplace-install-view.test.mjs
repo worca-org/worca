@@ -9,6 +9,7 @@ import { landing } from '../ui/public/marketplace/kinds.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { SLACK, ATLASSIAN, AZURE, INV, item, SLACK_CONFIG } from './helpers/marketplace-install-fixtures.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
@@ -222,10 +223,9 @@ test('every mk- class the install renderers emit has a rule in style.css; the P4
     .flatMap((n) => [...n.classList]).filter((c) => c.startsWith('mk-')));
   const missing = [...used].filter((c) => !HOOKS.has(c) && !new RegExp(`\\.${c}(?![\\w-])`).test(css));
   assert.deepEqual(missing, []);
-  const at = css.indexOf('/* ── marketplace P4 ── */');
-  assert.ok(at > css.indexOf('/* ── marketplace P3 ── */'), 'after P3\'s block');
-  const next = css.indexOf('/* ── marketplace', at + 1);
-  const block = css.slice(at, next > 0 ? next : css.length);
+  const sheet = stylePart('marketplace/plugin-sheet.css');
+  assert.ok(sheet.start >= stylePart('marketplace/plugin-icons.css').end, 'after the shared mk- classes');
+  const block = sheet.text;
   assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgba?\(|box-shadow|text-transform|50%/i);
   assert.deepEqual([...block.matchAll(/font-size:([^;}]+)/g)].map((m) => m[1]).filter((v) => !v.startsWith('var(--fs-')), []);
   assert.match(block, /\.mk-src \.pl-needs-git\{color:var\(--amber-ink-strong\);\}/, 'L19: the Needs git chip reads at the stronger shade inside the sheet');

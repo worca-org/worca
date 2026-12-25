@@ -9,6 +9,7 @@ import { renderManageHead, renderHealth, renderAdds, renderSource, renderRemoveR
 import { SRC_ROW as ROW, SRC_PREVIEW as PREVIEW } from './helpers/marketplace-update-fixtures.mjs';
 import { DETAIL } from './helpers/marketplace-manage-fixtures.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const css = readStyleCss();
@@ -35,10 +36,8 @@ test('every mk- class the P6 renderers and controllers emit has a rule in style.
 });
 
 test('the P6 block: after P5 (marketplace blocks follow the in-card override, SM56); hidden panels stay hidden; tokens only', () => {
-  const at = css.indexOf('/* ── marketplace P6 ── */');
-  assert.ok(css.indexOf('/* ── marketplace P5 ── */') > -1 && at > css.indexOf('/* ── marketplace P5 ── */'), 'right after P5');
-  const end = css.indexOf('/* ── marketplace ', at + 10);                       // the next plan's marker, else EOF (SM69)
-  const block = css.slice(at, end === -1 ? undefined : end);
+  const { text: block, start } = stylePart('marketplace/installed-plugin.css');
+  assert.equal(start, stylePart('marketplace/installed-tab.css').end, 'right after the Installed tab');
   assert.match(block, /\.mk-upd-panel\[hidden\]\{display:none;\}/);
   assert.match(block, /\.mk-upd\{[^}]*border:1px solid var\(--line-2\);[^}]*border-radius:var\(--r-md\);[^}]*overflow:hidden;/);
   assert.match(block, /\.mk-delta\.is-red\{background:var\(--red-bg\);color:var\(--red-ink-strong\);\}/);

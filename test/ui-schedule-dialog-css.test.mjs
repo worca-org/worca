@@ -105,7 +105,6 @@ test('the library draws the sheet, its chips, text buttons, task field and time 
   const order = (rules, a, b) => assert.ok(rules.findIndex((r) => r.sel === a) < rules.findIndex((r) => r.sel === b), `${a} before ${b}`);
   order(fields, '.textarea,textarea', '.textarea-lg');
   order(badges, '.time-pill.on-field', '.time-pill.is-next');
-  assert.equal(part.split('\n')[0], '/* New schedule dialog (docs/scheduled-runs.md): the dialog\'s own .sx-ns- rules. */');
   assert.ok(part.endsWith('}\n'), 'the part ends with a newline: parts are joined with nothing between them');
 });
 

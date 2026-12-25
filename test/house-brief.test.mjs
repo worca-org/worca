@@ -134,6 +134,33 @@ test('extractors: tokens only from bare :root, endpoints skip body parsers, clos
   assert.deepEqual(claudeMdLines('# T\n```\ncode\n```\n- keep me'), ['T', 'keep me']);
 });
 
+test('a component file with nothing to say about itself is listed by its bare path', () => {
+  const bare = [
+    'import a from "a";\n', '', '//\n// \nexport {};', '// ui/public/x.mjs\nexport {};', '// ui/public/x.mjs —\nexport {};',
+    '// ----------\n// ==========\nexport {};', '// @ts-check\nexport {};', '// eslint-disable-next-line no-control-regex\nconst R = /x/;',
+  ];
+  for (const text of bare) assert.equal(componentLine('ui/public/x.mjs', text), 'ui/public/x.mjs', JSON.stringify(text));
+  assert.equal(componentLine('ui/public/x.mjs', '// @ts-check\n// The x view. More.\nexport {};'), 'ui/public/x.mjs — The x view.');
+});
+
+test('a route is listed by method and path from the code; only a real note above it adds words', () => {
+  const route = "app.get('/api/foo-bar', h);";
+  const bare = ['', '// GET /api/foo-bar\n', '// GET /api/foo-bar —\n', '// GET /api/foo-bar — \n', '// GET /api/foo-bar -> \n', '// the foo\n'];
+  for (const above of bare) assert.deepEqual(endpointLines(above + route), ['GET /api/foo-bar'], JSON.stringify(above));
+  for (const dash of [' — ', '—', ' - ', ' -> ']) assert.deepEqual(endpointLines(`// GET /api/foo-bar${dash}List the foo. More.\n${route}`), ['GET /api/foo-bar — List the foo.'], dash);
+});
+
+test('the brief of a project without comments lists its component files and routes and has no loose dash', async () => {
+  const dir = tmpDir('worca-cc-house-brief-bare-');
+  put(dir, 'ui/public/shape/check-row.mjs', "registerChatCard('receipt', build);\n");
+  put(dir, 'ui/public/shape/fit-row.mjs', 'export const fit = 1;\n');
+  put(dir, 'ui/server.mjs', "app.get('/api/things', h);\napp.post('/api/run', h);\n");
+  const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: dir });
+  assert.deepEqual(lines.components, ['ui/public/shape/check-row.mjs', 'ui/public/shape/fit-row.mjs']);
+  assert.deepEqual(lines.endpoints, ['GET /api/things', 'POST /api/run']);
+  assert.doesNotMatch(renderHouseBrief(lines).text, /—\s*$/m);
+});
+
 test('extractors: components, card types, workflows', () => {
   assert.equal(componentLine('ui/public/x.mjs', '// ui/public/x.mjs\n// the x view. More.\nexport {};'), 'ui/public/x.mjs — the x view.');
   assert.equal(componentLine('ui/public/y.mjs', 'import a from "a";'), 'ui/public/y.mjs');

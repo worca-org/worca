@@ -10,7 +10,7 @@ import { parseMcpParam, mcpRoute, MCP_SKILLS_ROUTE, createMcpView, skillCountsTe
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
@@ -232,10 +232,7 @@ test('the counts line: files only when known, singular and plural', () => {
 });
 
 test('the sk- CSS is layout on theme tokens: no left-edge accent line, no literal colour (light and dark both hold)', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Connectors › Skills');
-  assert.ok(start > 0, 'the sk- block is in style.css');
-  const block = css.slice(start, css.indexOf('\n\n', start));
+  const { text: block } = stylePart('skills/connector-skills.css');
   assert.match(block, /\.sk-tree-row,\.sk-delta\{/);
   // A preview row with several flags wraps instead of squeezing its path to nothing, and long file and skill lists scroll
   // inside the dialog, so Import, Back, Cancel and Add stay near (real Chrome: 258 files put them 11 000 px down).

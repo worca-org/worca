@@ -57,6 +57,9 @@ test('plugin init scaffolds a plugin that validates cleanly (strict)', async () 
   const r = await run(['plugin', 'init', 'demo-plugin', '--dir', dir], { home });
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /scaffolded demo-plugin/);
+  const connector = await readFile(join(dir, 'connector', 'index.mjs'), 'utf8');
+  assert.doesNotMatch(connector, /^\s*(?:\/\/|\/\*)/m, 'the connector it writes holds no comment');
+  assert.match(r.stdout, /replace the demo tasks in .*connector.index\.mjs with real API calls/, 'the terminal says what to edit');
   const v = validatePluginDir(dir, { strict: true });
   assert.equal(v.ok, true, JSON.stringify(v.problems));
   assert.deepEqual(v.problems.filter((p) => p.level === 'error'), []);

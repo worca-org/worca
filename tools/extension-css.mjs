@@ -1,59 +1,62 @@
-// tools/extension-css.mjs — the browser extension's CSS is CUT from ui/public/style.css, never copied
-// (docs/browser-extension.md). Pieces are marker slices ({from,to}) or single rules ({rule}: the rule that starts with
-// exactly that text, through its matching brace). They are emitted in style.css SOURCE ORDER so the cascade is the
-// app's. A missing marker or rule throws: drift fails the build and test/extension-css.test.mjs.
+const TOKENS = { name: 'tokens', file: 'shell/self-hosted.css', from: ':root{', to: '*{box-sizing' };
+const BUTTONS = { name: 'buttons', file: 'design-system/design-system.css', through: 'design-system/buttons-component.css', from: '.actions{' };
+const PINPOINT = { name: 'pinpoint', file: 'chat/chat-pinpoint.css' };
+
 export const SIDEBAR_PIECES = Object.freeze([
-  { name: 'fonts', from: '/* ---------- self-hosted webfonts ---------- */', to: ':root{' },
-  { name: 'tokens', from: ':root{', to: '/* ---------- base reset ---------- */' },
-  { name: 'base', from: '/* ---------- base reset ---------- */', to: '/* ---------- App shell ---------- */' },
-  { name: 'form', from: '/* ---------- Form ---------- */', to: '/* ---------- Info tooltips (settings) ---------- */' },
-  // The one switch (docs/design-system.md › Switch): the Chat run proposal card's Fan-out and Questions switches.
-  { name: 'switch', from: '/* One switch (docs/design-system.md › Switch)', to: '/* Feature flags (docs/feature-flags.md)' },
-  { name: 'extrasPills', rule: '.extras-pills{' },
-  { name: 'extraPill', rule: '.extra-pill{' },
-  { name: 'extraPillName', rule: '.extra-pill-name{' },
-  { name: 'buttons', from: '/* ---------- buttons ---------- */', to: '/* ===================== Action feedback' },
-  // Connection settings is worca's disclosure (the Workflows .wf-disc chevron); the project picker's actions are .linkish.
-  { name: 'disclosure', from: '.wf-disc{border-bottom', to: '.wf-disc-body .ask-wfcard-graph' },
-  { name: 'disclosureMotion', rule: '@media (prefers-reduced-motion: reduce){.wf-disc>summary::before' },
-  { name: 'linkish', rule: '.linkish{' },
-  { name: 'keyframes', from: '/* ---------- Running redesign: shared keyframes', to: '/* ---------- Runs: one list beside one content pane' },
-  { name: 'ask', from: '/* ---------- Ask Worca (spec §10.3-§10.6; tokens only, no hex) ---------- */', to: '/* ---------- native control skins' },
-  { name: 'chatShell', from: '/* ===== Chat P1: shell ===== */', to: '/* ===== Chat P2: Action cards ===== */' },
-  { name: 'pinpoint', from: '/* ===== Chat Pinpoint (#669) ===== */', to: '/* ===== Chat P6: home ===== */' },
+  { name: 'fonts', file: 'shell/self-hosted.css', from: '@font-face{', to: ':root{' },
+  TOKENS,
+  { name: 'base', file: 'shell/self-hosted.css', from: '*{box-sizing', to: '.app{' },
+  { name: 'form', file: 'design-system/fields.css' },
+  { name: 'switch', file: 'design-system/switch.css' },
+  { name: 'extrasPills', file: 'settings/info-tooltips.css', rule: '.extras-pills{' },
+  { name: 'extraPill', file: 'settings/info-tooltips.css', rule: '.extra-pill{' },
+  { name: 'extraPillName', file: 'settings/info-tooltips.css', rule: '.extra-pill-name{' },
+  BUTTONS,
+  { name: 'disclosure', file: 'runs/workflow-question.css', from: '.wf-disc{', to: '.wf-disc-body .ask-wfcard-graph{' },
+  { name: 'disclosureMotion', file: 'runs/workflow-question.css', rule: '@media (prefers-reduced-motion: reduce){.wf-disc>summary::before' },
+  { name: 'linkish', file: 'design-system/link-button.css', rule: '.linkish{' },
+  { name: 'keyframes', file: 'runs/running-redesign.css', from: '@keyframes wr-pulse{', to: '.view[data-view="runs"]{' },
+  { name: 'ask', file: 'terminal/terminal-pane.css', through: 'chat/run-progress.css' },
+  { name: 'chatShell', file: 'chat/chat-shell.css' },
+  PINPOINT,
 ]);
 export const SHADOW_PIECES = Object.freeze([
-  { name: 'tokens', from: ':root{', to: '/* ---------- base reset ---------- */' },
-  { name: 'askChips', rule: '.ask-chips{' },
-  { name: 'askChip', rule: '.ask-chip{' },
-  { name: 'askChipX', rule: '.ask-chip-x{' },
-  // Pinpoint's tray and popover buttons are the one .btn component (runs redesign, slice 1).
-  { name: 'buttons', from: '/* ---------- buttons ---------- */', to: '/* ===================== Action feedback' },
-  { name: 'pinpoint', from: '/* ===== Chat Pinpoint (#669) ===== */', to: '/* ===== Chat P6: home ===== */' },
+  TOKENS,
+  { name: 'askChips', file: 'chat/workflow-card.css', rule: '.ask-chips{' },
+  { name: 'askChip', file: 'chat/workflow-card.css', rule: '.ask-chip{' },
+  { name: 'askChipX', file: 'chat/workflow-card.css', rule: '.ask-chip-x{' },
+  BUTTONS,
+  PINPOINT,
 ]);
 
-/** → { start, text } for one piece. Rules are matched at a line start (no partial-selector hits). */
-export function cutPiece(css, piece) {
-  if (piece.rule) {
-    const re = new RegExp(`(^|\\n)${piece.rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
-    const m = re.exec(css);
-    if (!m) throw new Error(`style.css: rule not found (${piece.name}): ${piece.rule}`);
-    const start = m.index + m[1].length;
-    let depth = 0;
-    for (let i = start; i < css.length; i++) {
-      if (css[i] === '{') depth += 1;
-      else if (css[i] === '}') { depth -= 1; if (depth === 0) return { start, text: `${css.slice(start, i + 1)}\n` }; }
-    }
-    throw new Error(`style.css: unbalanced rule (${piece.name})`);
+function ruleEnd(css, start) {
+  let depth = 0;
+  for (let i = start; i < css.length; i++) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') { depth -= 1; if (depth === 0) return i + 1; }
   }
-  const a = css.indexOf(piece.from);
-  if (a < 0) throw new Error(`style.css: section marker not found (${piece.name}): ${piece.from}`);
-  const b = css.indexOf(piece.to, a + piece.from.length);
-  if (b < 0) throw new Error(`style.css: end marker not found (${piece.name}): ${piece.to}`);
-  return { start: a, text: css.slice(a, b) };
+  return -1;
 }
 
-const inSourceOrder = (css, pieces) => pieces.map((p) => cutPiece(css, p)).sort((x, y) => x.start - y.start).map((c) => c.text).join('');
+export function cutPiece(parts, { name, file, through = file, rule, from = rule, to }) {
+  const files = [...parts.keys()];
+  const first = files.indexOf(file);
+  const last = files.indexOf(through, first);
+  if (first < 0 || last < 0) throw new Error(`style.css: part not found (${name}): ${first < 0 ? file : through}`);
+  const css = files.slice(first, last + 1).map((f) => parts.get(f)).join('');
+  const lineStartingWith = (text, after = 0) => {
+    const at = `\n${css}`.indexOf(`\n${text}`, after);
+    if (at < 0) throw new Error(`${file}: rule not found (${name}): ${text}`);
+    return at;
+  };
+  const start = from ? lineStartingWith(from) : 0;
+  const end = rule ? ruleEnd(css, start) : to ? lineStartingWith(to, start + 1) : css.length;
+  if (end < 0) throw new Error(`${file}: unbalanced rule (${name})`);
+  const before = files.slice(0, first).reduce((n, f) => n + parts.get(f).length, 0);
+  return { start: before + start, text: `${css.slice(start, end)}${rule ? '\n' : ''}` };
+}
+
+const inSourceOrder = (parts, pieces) => pieces.map((p) => cutPiece(parts, p)).sort((x, y) => x.start - y.start).map((c) => c.text).join('');
 
 /** name -> value of every custom property in the FIRST :root{…} block (it closes on its own line). */
 export function tokenMap(css) {
@@ -72,8 +75,8 @@ export function hasRuleFor(css, cls) {
 
 const banner = '/* Generated by tools/build-extension.mjs from ui/public/style.css — do not edit. */\n';
 
-export function sidebarCss(style, own) {
-  return `${banner}[hidden]:not([hidden="until-found"]) { display: none !important; }\n${inSourceOrder(style, SIDEBAR_PIECES)}\n${own}`;
+export function sidebarCss(parts, own) {
+  return `${banner}[hidden]:not([hidden="until-found"]) { display: none !important; }\n${inSourceOrder(parts, SIDEBAR_PIECES)}\n${own}`;
 }
 
 /** Tokens re-scoped to the shadow host; fonts are registered by the content script as "Worca Poppins" etc. (D15). */
@@ -88,8 +91,8 @@ export function toShadowTokens(tokens) {
 
 /** The shadow root's CSS. `own` (shadow.css, with :host{all:initial}) comes FIRST so the generated :host token block —
  *  which carries color-scheme:light dark — is never reset by `all`. */
-export function shadowCss(style, own) {
-  const pieces = SHADOW_PIECES.map((p) => ({ p, c: cutPiece(style, p) })).sort((x, y) => x.c.start - y.c.start);
+export function shadowCss(parts, own) {
+  const pieces = SHADOW_PIECES.map((p) => ({ p, c: cutPiece(parts, p) })).sort((x, y) => x.c.start - y.c.start);
   const body = pieces.map(({ p, c }) => (p.name === 'tokens' ? toShadowTokens(c.text) : c.text)).join('');
   return `${banner}${own}\n${body}`;
 }

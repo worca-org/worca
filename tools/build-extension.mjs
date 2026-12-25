@@ -15,7 +15,7 @@ import { buildManifest, manifestVersion } from '../extension/src/manifest.mjs';
 import { normalizeBaseUrl } from '../extension/src/worca-client.mjs';
 import { sidebarCss, shadowCss } from './extension-css.mjs';
 import { zipDirectory } from './zip.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { readStyleParts } from '../src/core/read-style-css.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'extension/src');
@@ -79,8 +79,8 @@ export async function buildOne(browser, { test = false, demo = false, dist = DIS
   rmSync(out, { recursive: true, force: true });
   mkdirSync(join(out, 'fonts'), { recursive: true });
   mkdirSync(join(out, 'icons'), { recursive: true });
-  const style = readStyleCss();
-  const shadow = shadowCss(style, readFileSync(join(SRC, 'content/shadow.css'), 'utf8'));
+  const styleParts = readStyleParts();
+  const shadow = shadowCss(styleParts, readFileSync(join(SRC, 'content/shadow.css'), 'utf8'));
   const define = { __WORCA_EXT_TEST__: JSON.stringify(hooks), __WORCA_EXT_DEMO__: JSON.stringify(demo), __WORCA_EXT_BROWSER__: JSON.stringify(browser), __WORCA_EXT_DEFAULT_BASE_URL__: JSON.stringify(baseUrl || '') };
   const shadowPlugin = { name: 'worca-shadow-css', setup(b) {
     b.onResolve({ filter: /^worca:shadow-css$/ }, () => ({ path: 'shadow-css', namespace: 'worca' }));
@@ -96,7 +96,7 @@ export async function buildOne(browser, { test = false, demo = false, dist = DIS
   await build({ ...common, entryPoints: [join(SRC, 'background.mjs')], format: 'iife', outfile: join(out, 'background.js') });
   await build({ ...common, entryPoints: [join(SRC, 'content/content.mjs')], format: 'iife', outfile: join(out, 'content.js'), plugins: [shadowPlugin] });
   await build({ ...common, entryPoints: [join(SRC, 'sidebar/sidebar.mjs')], format: 'esm', outfile: join(out, 'sidebar.js') });
-  writeFileSync(join(out, 'sidebar.css'), sidebarCss(style, readFileSync(join(SRC, 'sidebar/sidebar.css'), 'utf8')));
+  writeFileSync(join(out, 'sidebar.css'), sidebarCss(styleParts, readFileSync(join(SRC, 'sidebar/sidebar.css'), 'utf8')));
   cpSync(join(SRC, 'sidebar/sidebar.html'), join(out, 'sidebar.html'));
   for (const f of FONTS) cpSync(join(ROOT, 'ui/public/fonts', `${f}.woff2`), join(out, 'fonts', `${f}.woff2`));
   // Committed, correctly sized icons: extension/icons/worca-<n>.png, cut once from ui/public/assets/worca-favicon.png with sips.

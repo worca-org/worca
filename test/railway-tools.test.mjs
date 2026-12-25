@@ -74,6 +74,18 @@ function world({ vars = { GH_TOKEN: SECRET, WORCA_MOCK: '1', SEALED: null, RAILW
 
 const allArgs = (calls) => calls.map((c) => c.args.join(' ')).join('\n');
 
+test('help, --help and no command at all print every command, without a target', async () => {
+  const commands = ['targets', 'status', 'logs', 'verify', 'ssh', 'upgrade', 'rollback', 'deploy-branch', 'redeploy', 'set', 'unset', 'mock'];
+  for (const argv of [['help'], ['--help'], []]) {
+    const w = world();
+    assert.equal(await main(argv, w.ctx), 0);
+    assert.match(w.text(), /node tools\/railway\/worca-railway\.mjs <command> <target>/);
+    for (const cmd of commands) assert.match(w.text(), new RegExp(`^ +${cmd}(?: |$)`, 'm'), cmd);
+    assert.doesNotMatch(w.text(), /^import |^\/\//m);
+    assert.deepEqual(w.calls, []);
+  }
+});
+
 test('status: variable NAMES only (sealed marked), Railway\'s own hidden, logs redacted', async () => {
   const w = world();
   assert.equal(await main(['status', 't1'], w.ctx), 0);

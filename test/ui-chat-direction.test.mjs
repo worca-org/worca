@@ -10,7 +10,7 @@ import { createDirectionAddon, registerDirectionAddon, followedRun, linksOf, DIR
 import { composerAddons, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { DIRECTION_MAX_CHARS } from '../src/shared/run-limits.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const snap = (over = {}) => ({ source: 'live', runId: 'run-uuid-1', pipelineId: 'abcd1234', title: 'Fix login', status: 'running', startedAt: '2026-10-11T10:00:00Z', pendingQuestion: null, ...over });
@@ -244,8 +244,8 @@ test('a send the network drops says it may not have been sent and what to do, ne
 
 test('direction CSS: the direction placeholder stays on one line in a narrow composer (Chrome ignores text-overflow in ::placeholder)', async () => {
   const { readFileSync } = await import('node:fs');
-  const css = readStyleCss();
-  const p3 = css.slice(css.indexOf('/* ===== Chat P3: run card ===== */'));
+  const { css, start } = stylePart('chat/chat-run-card.css');
+  const p3 = css.slice(start);
   assert.ok(p3.includes('.ask-composer.is-direction textarea.ask-input::placeholder{white-space:nowrap;overflow:hidden;}'));
   assert.doesNotMatch(p3, /::placeholder\{[^}]*text-overflow/);
   // Chrome, 360 px: "Not sent — network error" squeezed into a 61 px column beside the chip (3 lines); it now drops under it.

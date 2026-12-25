@@ -165,9 +165,34 @@ hand: `gh run download <run-id> --pattern 'test-timings-*' --dir .test-timings`,
 `npm run test:timings:merge -- .test-timings`.
 
 To add a browser proof, write `tools/verify-<name>-cdp.mjs` on the shared harness
-(`tools/lib/cdp.mjs`, whose header shows a whole one), give it a `verify:<name>`
-script, and list it in `tools/proofs.json` and in that group of the `cdp` job in
-`ci.yml`; `test/proofs-manifest.test.mjs` names whatever is missing.
+`tools/lib/cdp.mjs`, give it a `verify:<name>` script, and list it in
+`tools/proofs.json` and in that group of the `cdp` job in `ci.yml`;
+`test/proofs-manifest.test.mjs` names whatever is missing. A whole proof:
+
+```js
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
+
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 20 * 60_000 });
+const home = await proof.tempDir('worca-x-home-');
+const { base, load } = await startProofServer({ root: arg('--root', undefined), home, env: { WORCA_FLAGS: 'design' } });
+const { addProject } = await load('src/core/projects.mjs');
+const chrome = await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--use-mock-keychain'] });
+const cdp = await connectCdp(chrome);
+const errors = [];
+cdp.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails.exception?.description));
+await cdp.send('Page.enable'); await cdp.send('Runtime.enable');
+await cdp.send('Page.navigate', { url: `${base}/#runs` });
+proof.check('no page errors', errors.length === 0, errors);
+await proof.shutdown();
+```
+
+- `checks` in `tools/proofs.json` is how many checks the proof must pass; a proof that
+  checks less fails. Raise the number when you add checks. A run with any flag may cover
+  a part of the proof, so the number does not count for it.
+- Seed data with the server's own modules, through `load`.
+- To stop early, throw: the last line names the error, the exit code is 1, and Chrome,
+  the server and the temp folders end by themselves. Hand anything else the proof starts
+  (a CLI child, a run) to `proof.atEnd(fn)`.
 
 A test file, extension Playwright spec or CDP proof that fails at random can be
 quarantined: add it to `test/quarantine.json` with three fields, `path`,
