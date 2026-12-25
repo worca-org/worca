@@ -159,8 +159,8 @@ export function isHookEvent(evt) {
 
 // Why: The CLI keeps only the last --settings flag: a second one would
 // silently drop the guard hooks and the deny rules.
-export function buildSettingsArgs(permissionRules, settingsFile = null, { hostGuard = false, extraSettings = null, memoryLoadLog = null, readGuard = null, readGuardLog = null, tryGuard = null, signInSettings = null, safetySettings = null, mainThreadGuard = null, writeGuard = null } = {}) {
-  const payload = buildSettingsPayload(permissionRules, { hostGuard, extraSettings, memoryLoadLog, readGuard, readGuardLog, tryGuard, signInSettings, safetySettings, mainThreadGuard, writeGuard });
+export function buildSettingsArgs(permissionRules, settingsFile = null, opts = {}) {
+  const payload = buildSettingsPayload(permissionRules, opts);
   if (!payload) return [];
   if (payload.signIn && !settingsFile) throw new Error('a carried Claude Code sign-in travels in a settings file, never on the command line');
   const args = [];
@@ -175,19 +175,14 @@ export function buildHookArgs() {
 
 const THINKING_DISPLAYS = new Set(['summarized', 'omitted', 'highlights']);
 
-export function buildClaudeArgs({
-  prompt, systemPrompt, permissionMode, model, effort, allowedTools, resumeSessionId,
-  mcpConfigPath, mcpServerGrants, permissionRules,
-  tools: builtinTools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages,
-  maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, hostGuard, addDirs, disallowedTools, agents,
-  pluginDirs, extraSettings, memoryLoadLog, readGuard, readGuardLog,
-  tryGuard, signInSettings, safetySettings,
-  writeGuard,
-  forwardSubagentText, agentsFile, mainThreadGuard,
-  systemPromptMode,
-  noSessionPersistence,
-  thinkingDisplay,
-}, delivery = {}) {
+export function buildClaudeArgs(opts, delivery = {}) {
+  const {
+    prompt, systemPrompt, systemPromptMode, permissionMode, model, effort, allowedTools, resumeSessionId,
+    mcpConfigPath, mcpServerGrants, permissionRules,
+    tools: builtinTools, strictMcpConfig, settingSources, disableSlashCommands, includePartialMessages,
+    maxTurns, maxBudgetUsd, appendSubagentSystemPrompt, addDirs, disallowedTools, agents, agentsFile, pluginDirs,
+    forwardSubagentText, noSessionPersistence, thinkingDisplay,
+  } = opts;
   const { promptViaStdin = false, systemPromptFile = null, settingsFile = null, appendSubagentSystemPromptFile = null } = delivery;
   const args = promptViaStdin ? ['-p'] : ['-p', prompt];
   args.push('--output-format', 'stream-json', '--verbose', '--permission-mode', permissionMode);
@@ -201,7 +196,7 @@ export function buildClaudeArgs({
     args.push('--model', model);
   }
   for (const a of buildEffortArgs(effort)) args.push(a);
-  for (const a of buildSettingsArgs(permissionRules, settingsFile, { hostGuard, extraSettings, memoryLoadLog, readGuard, readGuardLog, tryGuard, signInSettings, safetySettings, mainThreadGuard, writeGuard })) args.push(a);
+  for (const a of buildSettingsArgs(permissionRules, settingsFile, opts)) args.push(a);
   if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
   const tools = Array.isArray(allowedTools) ? allowedTools.slice() : [];
   for (const s of (Array.isArray(mcpServerGrants) ? mcpServerGrants : [])) {
@@ -270,7 +265,7 @@ export function planClaudeInvocation(opts, { bin = DEFAULT_BIN, dir = null, limi
   if (inlineLength <= limit && !fileSettings && !fileBlock) return { args: inline, stdin: null, files: agentsEntry ? [agentsEntry] : [], staged: false, inlineLength };
   if (!dir) throw new Error('planClaudeInvocation: a staging dir is required when the argv is over the limit, carries a sign-in, or stages the sub-agent system prompt');
   if (typeof dir === 'function') dir = dir();
-  const payload = buildSettingsPayload(opts.permissionRules, { hostGuard: opts.hostGuard, extraSettings: opts.extraSettings, memoryLoadLog: opts.memoryLoadLog, readGuard: opts.readGuard, readGuardLog: opts.readGuardLog, tryGuard: opts.tryGuard, signInSettings: opts.signInSettings, safetySettings: opts.safetySettings, mainThreadGuard: opts.mainThreadGuard, writeGuard: opts.writeGuard });
+  const payload = buildSettingsPayload(opts.permissionRules, opts);
   const files = agentsEntry ? [agentsEntry] : [];
   if (inlineLength <= limit && !fileBlock) return settingsFilePlan({ opts, dir, files, payload, inlineLength, buildArgs: buildClaudeArgs });
   const prompt = typeof opts.prompt === 'string' ? opts.prompt : '';

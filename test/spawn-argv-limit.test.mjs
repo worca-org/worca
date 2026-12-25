@@ -12,6 +12,7 @@ import {
   ARGV_INLINE_LIMIT, argvLength, buildClaudeArgs, buildSettingsArgs, buildSettingsPayload,
   planClaudeInvocation, stageClaudeInvocation, runClaude,
 } from '../src/core/claude-runner.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const tmp = [];
 async function tmpDir() { const d = await mkdtemp(join(tmpdir(), 'worca-cc-argv-')); tmp.push(d); return d; }
@@ -139,6 +140,34 @@ test('buildSettingsArgs: inline JSON by default, a path when a settings file is 
   assert.deepEqual(buildSettingsArgs(RULES, '/s/settings.json'), ['--settings', '/s/settings.json']);
   assert.deepEqual(buildSettingsArgs(null), []);
   assert.equal(buildSettingsPayload({ deny: [] }), null);
+});
+
+test('every settings option reaches Claude Code alike, on a short command line and on a staged one', async () => {
+  const settingsOf = (opts, limit) => {
+    const plan = planClaudeInvocation({ prompt: 'p', permissionMode: 'acceptEdits', permissionRules: RULES, ...opts }, { bin: 'claude', dir: '/stage', limit });
+    const at = plan.args[plan.args.indexOf('--settings') + 1];
+    return plan.files.find((f) => f.path === at)?.content ?? at;
+  };
+  const file = join(tmpdir(), 'one.pdf');
+  await withEnv({ WORCA_HOST_GUARD: undefined }, () => {
+    for (const [opts, carried] of [
+      [{ hostGuard: true }, 'host-guard'],
+      [{ extraSettings: { autoMemoryEnabled: false } }, 'autoMemoryEnabled'],
+      [{ memoryLoadLog: '/loads.jsonl' }, '/loads.jsonl'],
+      [{ readGuard: file }, 'one.pdf'],
+      [{ readGuard: file, readGuardLog: '/reads.jsonl' }, '/reads.jsonl'],
+      [{ tryGuard: { logFile: '/calls.ndjson' } }, 'try-guard'],
+      [{ signInSettings: { apiKeyHelper: 'my-helper' } }, 'my-helper'],
+      [{ safetySettings: { deny: ['Bash(carried)'] } }, 'Bash(carried)'],
+      [{ mainThreadGuard: { hooks: { PreToolUse: [{ matcher: 'HostOnly', hooks: [] }] } } }, 'HostOnly'],
+      [{ writeGuard: { allowedDirs: [tmpdir()] } }, 'write-guard'],
+      [{ permissionRules: { deny: ['Bash(refused)'] } }, 'Bash(refused)'],
+    ]) {
+      const short = settingsOf(opts, 1e6);
+      assert.ok(short.includes(carried), `${Object.keys(opts)}: ${short}`);
+      assert.equal(settingsOf(opts, 1), short, `${Object.keys(opts)}: staged`);
+    }
+  });
 });
 
 test('stageClaudeInvocation writes the files only on the staged branch', async () => {
