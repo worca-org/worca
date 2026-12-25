@@ -59,8 +59,22 @@ const LEADING_REF_RE = new RegExp(`^((?:${MENTION_TOKEN}\\s+)*)\\*\\S+\\s*`);
 const REFUSAL_HINT_EVERY_MS = 10 * 60 * 1000;
 
 const DIRECT_REF_HISTORY = 500;
+const DIRECT_REF_MIN_LENGTH = 4;
 
 const DIRECTABLE = new Set([...LIVE, 'paused', 'interrupted'].filter((s) => !DIRECTIONS_CLOSED.has(s)));
+const isDirectable = (r) => DIRECTABLE.has(String(r.status || ''));
+
+function directRefSuffix(firstWord) {
+  const suffix = firstWord && firstWord.startsWith('*') ? firstWord.slice(1).trim() : '';
+  return suffix.length >= DIRECT_REF_MIN_LENGTH ? suffix : '';
+}
+
+function directionText(messageText, { dropRef }) {
+  const afterCommand = String(messageText || '')
+    .replace(LEADING_MENTIONS_RE, '')
+    .replace(/^\/direct(?:@\S+)?\s*/i, '');
+  return (dropRef ? afterCommand.replace(LEADING_REF_RE, '$1') : afterCommand).trim();
+}
 
 function resolveTarget(arg, live, rows, { wantLive = false, targetable = LIVE, noun = 'live' } = {}) {
   if (wantLive) live = live.filter((r) => targetable.has(String(r.status || '')));
@@ -126,6 +140,25 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
     return all.filter((r) => lastPathSegment(r.projectDir) === scope
       || (r.projectNames || []).includes(scope));
   };
+
+  async function directTarget(chatKey, firstWord) {
+    const scoped = scopedRuns(chatKey);
+    const suffix = directRefSuffix(firstWord);
+    const history = suffix || !scoped.some(isDirectable)
+      ? await actions.history({ limit: DIRECT_REF_HISTORY })
+      : [];
+    const refNamesARun = !!suffix && [...actions.listRuns(), ...history]
+      .some((r) => String(r.runId || r.id || '').endsWith(suffix) || String(r.pipelineId || '').endsWith(suffix));
+    const scope = projectOf(chatKey);
+    const inScope = (r) => !scope || lastPathSegment(r.projectDir) === scope
+      || (r.projectNames || []).includes(scope);
+    const fromHistory = history
+      .filter((r) => isDirectable(r) && inScope(r) && !scoped.some((x) => x.runId === r.id || x.pipelineId === r.id))
+      .map((r) => ({ runId: r.id, pipelineId: r.id, title: r.title, status: r.status, projectDir: r.projectDir }));
+    const target = resolveTarget(refNamesARun ? firstWord : '', [...scoped, ...fromHistory], [],
+      { wantLive: true, targetable: DIRECTABLE, noun: 'running or paused' });
+    return { ...target, refNamesARun };
+  }
 
   const handlers = {
     start: async () => reply(HELP_TEXT),
@@ -392,32 +425,10 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       return reply(`✅ Answered ${questions.length} question${questions.length === 1 ? '' : 's'} on \`${ref}\`.`, 'success');
     },
 
-    direct: async (env) => {
-      const { chatKey, args, msg, platform } = env;
-      const scoped = scopedRuns(chatKey);
-      const token = args[0] && args[0].startsWith('*') ? args[0].slice(1).trim() : '';
-      const suffix = token.length >= 4 ? token : '';
-      const anyLiveDirectable = scoped.some((r) => DIRECTABLE.has(String(r.status || '')));
-      const history = (suffix || !anyLiveDirectable)
-        ? await actions.history({ limit: DIRECT_REF_HISTORY })
-        : [];
-      const known = suffix ? [...actions.listRuns(), ...history] : [];
-      const scope = projectOf(chatKey);
-      const inScope = (r) => !scope || lastPathSegment(r.projectDir) === scope
-        || (r.projectNames || []).includes(scope);
-      const fromHistory = history
-        .filter((r) => DIRECTABLE.has(String(r.status || '')) && inScope(r)
-          && !scoped.some((x) => x.runId === r.id || x.pipelineId === r.id))
-        .map((r) => ({ runId: r.id, pipelineId: r.id, title: r.title, status: r.status, projectDir: r.projectDir }));
-      const runs = [...scoped, ...fromHistory];
-      const hasRef = !!suffix && known.some((x) => String(x.runId || x.id || '').endsWith(suffix)
-        || String(x.pipelineId || '').endsWith(suffix));
-      const t = resolveTarget(hasRef ? args[0] : '', runs, [], { wantLive: true, targetable: DIRECTABLE, noun: 'running or paused' });
+    direct: async ({ chatKey, args, msg, platform }) => {
+      const t = await directTarget(chatKey, args[0]);
       if (t.error) return t.error;
-      const raw = String(msg.text || '')
-        .replace(LEADING_MENTIONS_RE, '')
-        .replace(/^\/direct(?:@\S+)?\s*/i, '');
-      const text = (hasRef ? raw.replace(LEADING_REF_RE, '$1') : raw).trim();
+      const text = directionText(msg.text, { dropRef: t.refNamesARun });
       if (!text) return reply('Usage: `/direct [*ref] <what to change>`', 'warning');
       if (text.length > DIRECTION_MAX_CHARS) {
         return reply(`That direction is ${text.length} characters; the limit is ${DIRECTION_MAX_CHARS}. `

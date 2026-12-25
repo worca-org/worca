@@ -302,6 +302,11 @@ test('/direct reads History only when it can change the answer', async () => {
 
   queries = 0;
   f = fixture({ history: async () => { queries += 1; return []; } });
+  await f.send('/direct *red is wrong here');
+  assert.equal(queries, 0, 'a word too short to be a ref reads none');
+
+  queries = 0;
+  f = fixture({ history: async () => { queries += 1; return []; } });
   f.state.live = [];
   await f.send('/direct cut the roadmap slide');
   assert.equal(queries, 1, 'with no live candidate it still looks');
