@@ -6,6 +6,7 @@ import { prWatchSnapshot, prWatchJobLog, prWatchReply, prWatchComment, prChecks,
 import { forgeOfPrUrl } from '../src/core/forge.mjs';
 import { collectTriggers, buildFixTask } from '../src/core/pr-watch.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { keyShaped } from './helpers/key-shaped.mjs';
 
 const PR = 'https://dev.azure.com/acme/My%20Project/_git/api/pullrequest/12';
 const API = 'https://dev.azure.com/acme/My%20Project/_apis';
@@ -258,6 +259,20 @@ test('the build log: each failed task\'s name, error issues and log tail, timest
   assert.equal(logCall.headers.accept, 'text/plain');
   assert.equal(logCall.url, `${API}/build/builds/900/logs/7?api-version=7.1`);
   assert.equal((await az.failedBuildLog({ prUrl: PR, databaseId: 'x', env: ENV })).ok, false);
+});
+
+test('the build log: a private key that the cut to the last lines would open shows none of its lines', async () => {
+  const key = keyShaped();
+  const log = [...Array.from({ length: 40 }, (_, i) => `before ${i}`), ...key, ...Array.from({ length: 190 }, (_, i) => `after ${i}`)];
+  az._testing.setFetch(fakeFetch([
+    { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },
+    { match: /\/logs\/3\?/, reply: res(200, null, log.join('\n')) },
+  ]));
+  const r = await az.failedBuildLog({ prUrl: PR, databaseId: 900, env: ENV });
+  assert.equal(r.ok, true, r.error);
+  for (const line of key.slice(1, -1)) assert.ok(!r.text.includes(line), r.text);
+  assert.match(r.text, /\nafter 0\n[^]*\nafter 189$/);
+  assert.equal(r.text.split('\n').length, 1 + 200);
 });
 
 test('git-info dispatches by the PR URL: Azure logs are redacted and tail-capped, GitHub keeps gh', () => withEnv(ENV, async () => {

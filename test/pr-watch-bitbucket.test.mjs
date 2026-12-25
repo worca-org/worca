@@ -4,6 +4,7 @@ import * as bb from '../src/core/pr/bitbucket.mjs';
 import { prWatchSnapshot, prWatchJobLog, prWatchReply, prWatchComment, prChecks, PR_WATCH_LOG_BYTES, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { collectTriggers, replyBody, fixSummary, WATCH_MARKER } from '../src/core/pr-watch.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { keyShaped } from './helpers/key-shaped.mjs';
 
 const PR = 'https://bitbucket.org/acme/api/pull-requests/12';
 const API = 'https://api.bitbucket.org/2.0/repositories/acme/api';
@@ -170,6 +171,21 @@ test('build log: the pipeline by build number, its failed steps\' log tails; a s
   assert.deepEqual(r, { ok: true, text: '## Test\nsetup\nexpected 1 got 2\n' });
   assert.equal('authorization' in f.calls.at(-1).headers, false);
   assert.equal((await bb.failedBuildLog({ prUrl: PR, databaseId: 0, env: ENV })).ok, false);
+});
+
+test('build log: a private key that the cut to the last lines would open shows none of its lines', async () => {
+  const key = keyShaped();
+  const log = [...Array.from({ length: 40 }, (_, i) => `before ${i}`), ...key, ...Array.from({ length: 190 }, (_, i) => `after ${i}`)];
+  bb._testing.setFetch(fakeFetch([
+    { match: /\/pipelines\/41$/, reply: res(200, { build_number: 41, uuid: '{p-41}' }) },
+    { match: /\/steps\/\?pagelen/, reply: res(200, { values: [{ uuid: '{s2}', name: 'Test', state: { result: { name: 'FAILED' } } }] }) },
+    { match: /\/log$/, reply: res(200, null, { text: log.join('\n') }) },
+  ]));
+  const r = await bb.failedBuildLog({ prUrl: PR, databaseId: 41, env: ENV });
+  assert.equal(r.ok, true, r.error);
+  for (const line of key.slice(1, -1)) assert.ok(!r.text.includes(line), r.text);
+  assert.match(r.text, /\nafter 0\n[^]*\nafter 189$/);
+  assert.equal(r.text.split('\n').length, 1 + 200);
 });
 
 test('reply and comment post with the write token: a reply under the root comment, a comment at PR level', async () => {

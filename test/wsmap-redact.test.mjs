@@ -188,6 +188,11 @@ test('redactSecrets is idempotent and total', () => {
   for (const v of [null, undefined, 42, '']) assert.equal(redactSecrets(v), v);
 });
 
+test('redactSecrets: the password of a Basic header goes in one pass, also with a token glued to the call before it', () => {
+  const token = `npm_${'a1'.repeat(18)}`;
+  for (const call of ['Buffer.from', 'btoa']) assert.equal(redactSecrets(`${token}${call}("svc:Zq9pw")`), `npm_***${call}("svc:***")`);
+});
+
 test('redactLines: a multi-line PEM body never reaches a per-line reader; the line count is kept', () => {
   const lines = ['cert: |', '  -----BEGIN PRIVATE KEY-----', '  MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', '  token=abc123', '  -----END PRIVATE KEY-----',
     "const h = '-----BEGIN CERTIFICATE-----';", 'KEY="-----BEGIN RSA PRIVATE KEY-----', 'b64body', '-----END RSA PRIVATE KEY-----"', 'password=hunter2'];

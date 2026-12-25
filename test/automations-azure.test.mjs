@@ -87,6 +87,17 @@ test('adapter: a failed read says of which kind it is, and with which status', a
   }
 });
 
+test('adapter: adding or removing a label sends every tag the work item keeps, not only the changed one', async () => {
+  const calls = fakeAzure([[/\/_apis\/wit\/workitems\/5/, (c) => [200, c.method === 'PATCH' ? {} : { fields: { 'System.Tags': 'bug; urgent' } }]]]);
+  const host = createAzureAutomationHost({ env: ENV });
+  const sent = async (change) => { calls.length = 0; assert.deepEqual(await change(), { ok: true }); return calls.filter((c) => c.method === 'PATCH').map((c) => c.body); };
+  const tags = (value) => [[{ op: 'add', path: '/fields/System.Tags', value }]];
+  assert.deepEqual(await sent(() => host.addLabels({ repo: REPO, number: 5, labels: ['triaged', 'bug'] })), tags('bug; urgent; triaged'));
+  assert.deepEqual(await sent(() => host.removeLabel({ repo: REPO, number: 5, label: 'Urgent' })), tags('bug'));
+  assert.deepEqual(await sent(() => host.addLabels({ repo: REPO, number: 5, labels: ['bug'] })), [], 'nothing to change, nothing sent');
+  assert.deepEqual(await sent(() => host.removeLabel({ repo: REPO, number: 5, label: 'gone' })), []);
+});
+
 test('adapter: comments in markdown, approvals read from the waiting work items, review threads, files, own login', async () => {
   const calls = fakeAzure([
     [/workItems\/5\/comments\?format=markdown/, () => [200, { id: 1 }]],
