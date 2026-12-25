@@ -39,6 +39,7 @@ export function mentionAnchor(ta, tokenStart) {
 const MENTION_LEFT_BOUNDARY = /[\s([{'"`,;:]/;
 const MENTION_RIGHT_PUNCT = /[)\]}'"`,;:.!?]/;
 const MENTION_HL_MAX_CHARS = 20000;
+const WIDTH_ROUNDING_PX = 4;
 
 function mentionEndsCleanly(text, end) {
   if (end >= text.length) return true;
@@ -79,7 +80,7 @@ function syncMentionScroll(ta) {
 function syncMentionGutter(ta) {
   const st = ta._mentionHl;
   const raw = ta.offsetWidth - ta.clientWidth - st.borderX;
-  const gutter = raw >= 4 ? Math.round(raw) : 0;
+  const gutter = raw >= WIDTH_ROUNDING_PX ? Math.round(raw) : 0;
   if (gutter !== st.gutter) {
     st.gutter = gutter;
     st.back.style.paddingRight = `${st.padRight + gutter}px`;

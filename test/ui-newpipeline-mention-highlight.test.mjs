@@ -189,6 +189,23 @@ test('every input path repaints: a paste, a popup insert, a loaded .md file, and
   ]);
 });
 
+test('the backdrop gives up the width of a scrollbar, and ignores the pixels that rounded widths can add', async () => {
+  const { window } = await boot();
+  const ta = window.document.querySelector('#prompt');
+  const paddingRight = () => parseFloat(backOf(window).style.paddingRight) || 0;
+  const paint = async (wider) => {
+    Object.defineProperty(ta, 'clientWidth', { value: 400, configurable: true });
+    Object.defineProperty(ta, 'offsetWidth', { value: 400 + wider, configurable: true });
+    typeIn(window, '#prompt', `${wider} px wider`);
+    await flush();
+    return paddingRight();
+  };
+  const without = await paint(0);
+  for (const [wider, scrollbar] of [[10, 10], [1, 0], [4, 4], [3, 0], [10, 10], [0, 0]]) {
+    assert.equal(await paint(wider) - without, scrollbar, `${wider} px wider`);
+  }
+});
+
 test('a hostile file name cannot inject markup into the backdrop', async () => {
   const { window } = await boot();
   const evil = '<img src=x onerror=alert(1)>.txt';
