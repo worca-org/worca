@@ -156,10 +156,73 @@ export async function readPromptFile(projectDir, promptFile) {
   }
 }
 
+async function resolvePromptText(projectDir, { prompt, precomputed, promptFile }) {
+  const fileText = promptFile ? await readPromptFile(projectDir, promptFile) : '';
+  if (typeof prompt === 'string' && prompt) return prompt;
+  if (typeof precomputed === 'string' && precomputed) return precomputed;
+  return fileText;
+}
+
+async function copyRunExtras(dir, projectDir, extras, planRef) {
+  const copiedExtras = [];
+  const extrasFailed = [];
+  if (!Array.isArray(extras) || !extras.length) return { copiedExtras, extrasFailed };
+  const extrasDir = join(dir, 'extras');
+  await mkdir(extrasDir, { recursive: true });
+  const share = () => {
+    try {
+      for (const f of claimRunExtras(extrasDir)) console.warn(`[artifacts] extras/${f.name} not shared with the agent: ${shareFailureReason(f.error)}`);
+    } catch (err) { console.warn(`[artifacts] extras folder not shared with the agent: ${shareFailureReason(err)}`); }
+  };
+  share();
+  const sources = extras.filter(Boolean).map((ex) => resolveAgainst(projectDir, ex));
+  const copySrc = planRef ? sources.findLast((src) => basename(src) === planCopyName(planRef.sha256)) : null;
+  const isPlanFile = (src) => !!copySrc && dirname(src) === dirname(copySrc);
+  const otherNames = uniqueExtrasNames(sources.filter((src) => !isPlanFile(src)).map((src) => basename(src)),
+    sources.filter(isPlanFile).map((src) => basename(src)));
+  let nextOther = 0;
+  for (const src of sources) {
+    const name = isPlanFile(src) ? basename(src) : otherNames[nextOther++];
+    try {
+      await copyRegularFile(src, join(extrasDir, name), { follow: true, keepMode: true, exclusive: true });
+      copiedExtras.push(join('extras', name));
+    } catch (err) {
+      extrasFailed.push({ path: src, code: String((err && (err.code || err.message)) || 'unknown') });
+    }
+  }
+  if (copiedExtras.length) share();
+  return { copiedExtras, extrasFailed };
+}
+
+function workspaceState({ workspaceKey, workspaceId, workspaceName, workspaceDescription, projects }) {
+  const members = (Array.isArray(projects) ? projects.slice() : []).sort(
+    (a, b) => {
+      const ka = a?.projectKey ?? '';
+      const kb = b?.projectKey ?? '';
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    },
+  );
+  return {
+    target: 'workspace',
+    workspaceId: workspaceId || workspaceKey,
+    workspaceKey,
+    workspaceName,
+    workspaceDescription,
+    projectKeys: members.map((m) => m.projectKey),
+    projects: members.map((m) => ({
+      projectKey: m.projectKey,
+      projectDir: resolve(m.projectDir),
+      projectName: m.projectName ?? basename(resolve(m.projectDir)),
+    })),
+    checkpointRefs: {},
+    branches: {},
+  };
+}
+
 export async function createPipeline(projectDir, opts = {}) {
   const {
     prompt, promptFile, extras = [], title, isTest = false,
-    promptText: precomputedPromptText = null, sourceType = null, sourceMeta = null,
+    promptText: precomputed = null, sourceType = null, sourceMeta = null,
     guardrailsId = null, startedBy = null, startedBySource = null, prWatchRunId = null, tags = [], labels = [], runSetup = null, prAuto = null, rerunOf = null, planRef = null,
     workspaceKey = null, workspaceId = null, workspaceName = null,
     workspaceDescription = '', projects = null,
@@ -178,12 +241,7 @@ export async function createPipeline(projectDir, opts = {}) {
   const key = opts.projectKey ?? projectKeyOf(projectDir);
   const projectName = (paths.meta && paths.meta.name) || basename(resolve(projectDir));
 
-  let promptText = typeof prompt === 'string' ? prompt : '';
-  if (!promptText && typeof precomputedPromptText === 'string') promptText = precomputedPromptText;
-  if (promptFile) {
-    const fileText = await readPromptFile(projectDir, promptFile);
-    if (!promptText) promptText = fileText;
-  }
+  const promptText = await resolvePromptText(projectDir, { prompt, precomputed, promptFile });
 
   const resolvedTitle =
     (title && String(title).trim()) ||
@@ -209,36 +267,7 @@ export async function createPipeline(projectDir, opts = {}) {
     await writeFileAtomic(promptDest, promptText);
   }
 
-  const copiedExtras = [];
-  const extrasFailed = [];
-  if (Array.isArray(extras) && extras.length) {
-    const extrasDir = join(dir, 'extras');
-    await mkdir(extrasDir, { recursive: true });
-    const share = () => {
-      try {
-        for (const f of claimRunExtras(extrasDir)) console.warn(`[artifacts] extras/${f.name} not shared with the agent: ${shareFailureReason(f.error)}`);
-      } catch (err) { console.warn(`[artifacts] extras folder not shared with the agent: ${shareFailureReason(err)}`); }
-    };
-    // Why: Twice: first the empty folder, so that an agent cannot write into it while Worca
-    // fills it; at the end the files, or the agent cannot read them.
-    share();
-    const sources = extras.filter(Boolean).map((ex) => resolveAgainst(projectDir, ex));
-    const copySrc = planRef ? sources.findLast((src) => basename(src) === planCopyName(planRef.sha256)) : null;
-    const isPlanFile = (src) => !!copySrc && dirname(src) === dirname(copySrc);
-    const otherNames = uniqueExtrasNames(sources.filter((src) => !isPlanFile(src)).map((src) => basename(src)),
-      sources.filter(isPlanFile).map((src) => basename(src)));
-    let nextOther = 0;
-    for (const src of sources) {
-      const name = isPlanFile(src) ? basename(src) : otherNames[nextOther++];
-      try {
-        await copyRegularFile(src, join(extrasDir, name), { follow: true, keepMode: true, exclusive: true });
-        copiedExtras.push(join('extras', name));
-      } catch (err) {
-        extrasFailed.push({ path: src, code: String((err && (err.code || err.message)) || 'unknown') });
-      }
-    }
-    if (copiedExtras.length) share();
-  }
+  const { copiedExtras, extrasFailed } = await copyRunExtras(dir, projectDir, extras, planRef);
 
   const startedAt = new Date().toISOString();
   const state = {
@@ -262,27 +291,9 @@ export async function createPipeline(projectDir, opts = {}) {
   };
 
   if (workspaceKey) {
-    const members = (Array.isArray(projects) ? projects.slice() : []).sort(
-      (a, b) => {
-        const ka = a?.projectKey ?? '';
-        const kb = b?.projectKey ?? '';
-        return ka < kb ? -1 : ka > kb ? 1 : 0;
-      },
-    );
     const frozenDescription = freezeDescription(workspaceDescription);
-    state.target = 'workspace';
-    state.workspaceId = workspaceId || workspaceKey;
-    state.workspaceKey = workspaceKey;
-    state.workspaceName = workspaceName || (paths.meta && paths.meta.name) || '';
-    state.workspaceDescription = frozenDescription;
-    state.projectKeys = members.map((m) => m.projectKey);
-    state.projects = members.map((m) => ({
-      projectKey: m.projectKey,
-      projectDir: resolve(m.projectDir),
-      projectName: m.projectName ?? basename(resolve(m.projectDir)),
-    }));
-    state.checkpointRefs = {};
-    state.branches = {};
+    Object.assign(state, workspaceState({ workspaceKey, workspaceId, workspaceDescription: frozenDescription, projects,
+      workspaceName: workspaceName || (paths.meta && paths.meta.name) || '' }));
     await writeFileAtomic(join(dir, 'workspace-description.md'), frozenDescription);
   }
 

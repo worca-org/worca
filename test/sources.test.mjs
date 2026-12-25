@@ -225,6 +225,25 @@ test('listTaskSources lists enabled plugin sources with inputs; skips disabled +
   assert.ok(plug[0].inputs.some((i) => i.type === 'task-browser'), 'inputs schema passed through');
 });
 
+test('createPipeline: an inline prompt wins over a precomputed one, and both win over the named file, which is still copied to prompt.md', async () => {
+  const projectDir = tmp();
+  writeFileSync(join(projectDir, 'task.md'), '# From the file\r\n');
+  const file = { promptFile: 'task.md' };
+  for (const [given, text, seeded, title] of [
+    [{ prompt: 'inline', promptText: 'precomputed' }, 'inline', 'inline', 'inline'],
+    [{ prompt: 'inline', promptText: 'precomputed', ...file }, 'inline', '# From the file\r\n', 'inline'],
+    [{ prompt: '', promptText: 'precomputed', ...file }, 'precomputed', '# From the file\r\n', 'precomputed'],
+    [{ prompt: 7, promptText: 'precomputed' }, 'precomputed', 'precomputed', 'precomputed'],
+    [{ prompt: '', promptText: '', ...file }, '# From the file\r\n', '# From the file\r\n', 'From the file'],
+    [{ prompt: 'inline', ...file }, 'inline', '# From the file\r\n', 'inline'],
+    [{ promptText: null }, '', '', 'orchestration'],
+  ]) {
+    const p = await createPipeline(projectDir, given);
+    const row = getDb().prepare('SELECT prompt, title FROM pipelines WHERE id = ?').get(p.id);
+    assert.deepEqual([p.promptText, row.prompt, await readFile(join(p.dir, 'prompt.md'), 'utf8'), row.title], [text, text, seeded, title], JSON.stringify(given));
+  }
+});
+
 test('MAJ-9: createPipeline throws PROMPT_FILE_UNREADABLE instead of seeding a 0-byte prompt.md', async () => {
   const projectDir = tmp();
   const before = getDb().prepare('SELECT COUNT(*) n FROM pipelines').get().n;
@@ -255,6 +274,7 @@ test('MAJ-9: the copyFile fallback no longer masks a vanished file (inline promp
       return true;
     },
   );
+  assert.deepEqual(readdirSync(artifactPaths(projectDir).pipelines), [], 'the file is checked before a run folder is created');
 });
 
 test('MAJ-9: an unnamed file still degrades to the empty prompt (no file, no error)', async () => {
