@@ -12,6 +12,7 @@
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
+import { PASS_COMMENT_RULE_ON } from './comment-rule.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
 import { LIMITS } from '../shared/workspace-map/limits.mjs';
@@ -588,7 +589,7 @@ const FOLDER_FANOUT_RULE = 'A Folder member (`Folder, no git` under `## Workspac
   'on its line; missing or empty means no changes yet). Pass this rule on to every sub-agent you dispatch for a Folder member.\n\n';
 
 /** workspaceFanOutDirective's text before the P5 Folder rule ('' when there is no workspace or the strategy is unknown). */
-function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = false, serial = false } = {}) {
+function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = false, serial = false, code = false } = {}) {
   if (!ws) return '';
   if (serial) return workspaceSerialDirective(strategy, relative);
   const ANTI_RECURSION =
@@ -629,7 +630,7 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
       'Do NOT edit any project not named by a task, except in fix mode: a member a review issue names is in scope, ' +
       'fixed in its own worktree by its own sub-agent. Schedule two tasks ' +
       'that touch the SAME project sequentially (no overlapping ownership in a wave). ' +
-      'Merge results in plan-task (`taskId`) order. ' + ANTI_RECURSION
+      (code ? PASS_COMMENT_RULE_ON : '') + 'Merge results in plan-task (`taskId`) order. ' + ANTI_RECURSION
     );
   }
   if (strategy === 'review') {
@@ -652,7 +653,6 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
   }
   return '';
 }
-
 
 /**
  * workspaceFanOutDirective's `serial` variant: the agent has no sub-agent tool, so it

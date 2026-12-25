@@ -8,6 +8,7 @@ import { canon } from '../shared/graph/diff-graphs.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { readScript } from './script-store.mjs';
+import { withCommentRule } from './comment-rule.mjs';
 
 // I1: only what defines behaviour is hashed, so the hash is portable (another install, an nvm switch, a moved
 // WORCA_HOME, an export in Part 4): the key, the origin, the agent's markdown text (its frontmatter included) or the
@@ -77,7 +78,7 @@ export async function workflowParts(graph, { registry, scripts, readText = (p) =
     const meta = n.kind === 'agent' ? reg[n.key] : scr[n.key];
     let body = '';
     try {
-      body = n.kind === 'agent' ? (meta && meta.agentPath ? await readText(meta.agentPath) : '') : await scriptSource(n.key);
+      body = n.kind === 'agent' ? withCommentRule(meta && meta.agentPath ? await readText(meta.agentPath) : '', meta) : await scriptSource(n.key);
     } catch { body = ''; }
     const hash = createHash('sha256').update(canon(pick(meta, n.kind === 'agent' ? AGENT_HASH_FIELDS : SCRIPT_HASH_FIELDS))).update('\u0000').update(String(body ?? '')).digest('hex').slice(0, 16);
     seen.set(id, { kind: n.kind, key: n.key, origin: (meta && meta.origin) || null, hash });

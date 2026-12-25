@@ -5,6 +5,7 @@ import { readUpdateRecord, startCommand, writeUpdateRecord } from '../../../src/
 import { agentIdentity } from '../../../src/core/agent-user.mjs';
 import { writeFileAtomic } from '../../../src/core/fs-atomic.mjs';
 import { inRealFolder } from '../../../src/core/real-folder.mjs';
+import { agentCopies } from '../../../src/core/agent-copies.mjs';
 import {
   AUTO_RESTART_MIN, annotateVersions, canAutoRestart, canonicalVersion, compareVersions, parseVersion, releaseLinks, findListedVersion,
 } from '../../../src/core/update-check.mjs';
@@ -146,12 +147,10 @@ async function installAgents(projectDir) {
   const skillTarget = path.join(claudeDir, 'skills', 'worca');
   const copied = [];
 
-  // Copy agents/*.md
   await inInstallFolder(projectDir, agentsTarget, async (folder) => {
     if (!fs.existsSync(ctx.AGENTS_DIR)) return;
-    for (const name of await fsp.readdir(ctx.AGENTS_DIR)) {
-      if (!name.endsWith('.md')) continue;
-      await writeFileAtomic(folder.at(name), await fsp.readFile(path.join(ctx.AGENTS_DIR, name)));
+    for (const { name, text } of await agentCopies(ctx.AGENTS_DIR)) {
+      await writeFileAtomic(folder.at(name), text);
       copied.push(path.relative(projectDir, path.join(agentsTarget, name)));
     }
   });

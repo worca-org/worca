@@ -1,10 +1,12 @@
 // test/workflow-fingerprint.test.mjs — a version's identity: graph shape + the content of the agents/scripts it uses.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { graphShape, workflowFingerprint } from '../src/core/workflow-fingerprint.mjs';
 import { workflowParts } from '../src/core/workflow-parts.mjs';
+import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { withCommentRule } from '../src/core/comment-rule.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
@@ -108,4 +110,15 @@ test('N2: every field of a built-in agent or script meta is classified — hashe
   };
   check('agent', agents, AGENT_HASH_FIELDS, AGENT_HASH_EXCLUDED);
   check('script', scripts, SCRIPT_HASH_FIELDS, SCRIPT_HASH_EXCLUDED);
+});
+
+test('the hash follows what an agent is told: the rule on comments counts for an agent that edits code, and only there', async () => {
+  const registry = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
+  const all = { nodes: Object.keys(registry).map((key) => ({ id: key, kind: 'agent', key, config: {} })), wires: [] };
+  const hashes = async (readText) => new Map((await workflowParts(all, { registry, scripts: {}, readText })).map((p) => [p.key, p.hash]));
+  const text = (path) => readFile(path, 'utf8');
+  const shipped = await hashes(text);
+  const ruleInFile = await hashes(async (path) => withCommentRule(await text(path), { sideEffect: 'code' }));
+  const same = [...shipped.keys()].filter((key) => shipped.get(key) === ruleInFile.get(key));
+  assert.deepEqual(same.sort(), ['implementer', 'testWriter']);
 });

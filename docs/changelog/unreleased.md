@@ -3,6 +3,32 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Agents no longer fill your code with comments
+
+**Worca's agents no longer add comments to your code unless your task or your project asks for them, and they leave your
+comments alone.**
+
+An agent that writes code now puts the meaning in names and small functions, in tests too. It still writes the
+documentation that your task, your project's written rules, a linter, a doc tool or a licence asks for, and a short doc
+comment on a new public function when the ones beside it have one. Plans no longer ask for comments, and a review names
+all needless ones together, once, as one minor issue, so they never cost another round.
+
+This holds on every engine, for the agents that come with Worca, your own agents that edit code and agents from
+plugins, and in the workflows and agents that you export or install into a project. The chat's scripts and commands and
+the pages of the Design tab follow it too. If one of your agents should comment on purpose, for example to write
+docstrings, give its prompt a section `## Code comments` with your own rule, and Worca adds nothing to it.
+
+As after every update that changes a built-in agent, a saved version of a workflow with such an agent can say "changed
+in the Library", and a workflow test that you stopped halfway asks you to start a new one.
+
+Chips: Agents · Workflows · Chat
+
+Read it: [Agents](../workflows.md#agents)
+
+Pull requests (add each number when it opens):
+
+- Agents no longer fill your code with comments
+
 ## Archive and Delete ask before work is lost
 
 **Archive and Delete no longer throw away work that you never applied or committed. They ask first, and name the
