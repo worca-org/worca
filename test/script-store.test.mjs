@@ -351,6 +351,20 @@ test('a rename a scanner holds up for a moment is tried again, on every system; 
   await deleteScript('lint');
 });
 
+test('a program that cannot be written leaves the script as it was: a saved script never names a program that is not there', async (t) => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const real = fsp.rename;
+  t.after(() => { fsp.rename = real; });
+  fsp.rename = async (from, to) => { if (/\.(sh|mjs)$/.test(to)) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return real(from, to); };
+  await assert.rejects(updateScript('lint', { meta: SHELL_META({ key: 'lint', command: null }), source: 'echo hi\n', by: 'ui' }), { code: 'ENOSPC' });
+  await assert.rejects(createScript({ meta: { ...NODE_META, key: 'fresh' }, source: SRC, by: 'ui' }), { code: 'ENOSPC' });
+  fsp.rename = real;
+  const kept = await readScript('lint');
+  assert.deepEqual([kept.meta.runtime, kept.meta.file, kept.source], ['node', 'lint.mjs', SRC]);
+  assert.deepEqual(userFiles().filter((f) => /^(lint|fresh)\./.test(f)), ['lint.meta.json', 'lint.mjs']);
+  await deleteScript('lint');
+});
+
 test('a program the read had to cut at the cap is never written back (no silent truncation)', async () => {
   await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
   const huge = `${'a'.repeat(MAX_SOURCE_BYTES)}\n// TAIL\n`;

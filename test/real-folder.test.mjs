@@ -116,6 +116,27 @@ async function realFolderOn(platform) {
   try { return await import(`../src/core/real-folder.mjs?on=${platform}`); } finally { Object.defineProperty(process, 'platform', was); }
 }
 
+test('openFolder: the flags of the Linux way refuse a link and a file by themselves', POSIX, async () => {
+  const { openFolder: openOnLinux } = await realFolderOn('linux');
+  const base = tmpDir('worca-real-folder-flags-');
+  mkdirSync(join(base, 'real'));
+  writeFileSync(join(base, 'file'), 'x');
+  symlinkSync(tmpDir('worca-real-folder-flags-away-'), join(base, 'link'));
+  const paths = new Map();
+  const undo = patchFs('open', (orig) => async (p, flags) => {
+    const [, fd, name] = /^\/proc\/self\/fd\/(\d+)(?:\/(.+))?$/.exec(p) || [];
+    const path = fd ? join(paths.get(Number(fd)), name || '') : p;
+    const fh = await orig(path, flags);
+    paths.set(fh.fd, path);
+    return fh;
+  });
+  try {
+    const found = async (name) => { const f = await openOnLinux(base, [name]); await f?.close(); return f?.path ?? null; };
+    assert.equal(await found('real'), join(base, 'real'));
+    for (const name of ['link', 'file']) assert.equal(await found(name), null, name);
+  } finally { undo(); }
+});
+
 test('openFolder: "no folder" only when nothing, a file or a link stands there; one that cannot be opened throws, on every system', async () => {
   const BASE = join('/', 'home', 'runs');
   const folder = { dev: 1, ino: 1, isDirectory: () => true };

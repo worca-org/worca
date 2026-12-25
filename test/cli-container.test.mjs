@@ -74,6 +74,11 @@ test('container helpers: detectRuntime, commonParent and composeFileArgs', async
   ]);
 });
 
+test('composeFileArgs: the project mount comes after a person\'s own override too, so its masks cover every bind', () => {
+  assert.deepEqual(composeFileArgs(['ssh'], { project: true, override: true }),
+    ['-f', 'compose.yml', '-f', 'compose.ssh.yml', '-f', 'compose.override.yml', '-f', 'project-mount.yml']);
+});
+
 test('seedEnv fills the known keys in the example and leaves the rest commented', () => {
   const example = readFileSync(join(COMPOSE_SRC_DIR, '.env.example'), 'utf8');
   const body = seedEnv(example, { projects: '/Users/me/dev', tz: 'Europe/Berlin', gitName: 'Me', gitEmail: 'me@x.io' });

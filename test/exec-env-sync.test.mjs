@@ -1560,6 +1560,14 @@ test('what git writes of a patch with .gitattributes files is what was checked, 
     ['*.png binary\n', true, 'v', '*.jpg binary\n']);
 });
 
+test('a .gitattributes in a folder with a name like a pattern, such as [id], comes home with the rest of the step', POSIX, async () => {
+  const f = configFixture({ 'a.txt': 'a\n' });
+  const step = { 'pages/[id]/.gitattributes': '*.png binary\n', 'pages/[id]/page.js': 'x\n' };
+  const r = await sandboxStep(f, step);
+  assert.equal(r.error, null);
+  for (const [rel, text] of Object.entries(step)) assert.equal(readFileSync(join(f.repo, rel), 'utf8'), text, rel);
+});
+
 test('links of a project that lead into each other, or that every package has, are followed once', POSIX, async () => {
   const skills = Array.from({ length: 14 }, (_, i) => `s${i}`);
   const f = configFixture({
@@ -1581,6 +1589,16 @@ test('a submodule a link takes the place of comes home, and a link in the folder
   const r = await sandboxStep(f, { 'vendor/sub': linkTo('../a') });
   assert.equal(r.error, null);
   assert.equal(readlinkSync(join(f.repo, 'vendor/sub')), '../a');
+});
+
+test('a link in a submodule that leads out of the project is not walked into: what lies behind it stops no step', POSIX, async () => {
+  const f = configFixture({ 'a/x.txt': 'x\n' });
+  git(f.repo, 'update-index', '--add', '--cacheinfo', `160000,${git(f.repo, 'rev-parse', 'HEAD').trim()},vendor/sub`);
+  git(f.repo, 'commit', '-qm', 'a submodule');
+  const outside = tmp('worca-e2b-outside-');
+  put(outside, '.claude/skills', linkTo(join(f.repo, 'a')));
+  put(f.repo, 'vendor/sub/out', linkTo(outside));
+  assert.deepEqual(await judge(f, { 'a/SKILL.md': 'x\n' }), QUIET);
 });
 
 test('a real folder in the place of a link comes home, whatever the link led to', POSIX, async () => {
