@@ -323,22 +323,26 @@ The Claude Code version baked into the image is pinned in
 
 ## Comments
 
-A comment says why the code is the way it is, in plain words. The code already
-says what it does.
+Write no comments, in code or in tests. A name, a type or a smaller function says what the code does. A test title says
+what must hold, and the commit message says why the code changed. Every comment costs each agent that reads the file
+tokens, and an agent can take an old one for an instruction.
 
-- **No codes.** No plan, decision, review or task codes in code, comments or test
-  titles. Write the reason itself; a reader has no way to look a code up.
-- **No `file:line`.** A line number is wrong after the next edit above it. Name the
-  function, the constant or the file instead.
-  `test/no-line-refs-in-comments.test.mjs` fails on a `name.mjs:NN` reference in any
-  comment under `src`, `ui`, `tools`, `plugins` and `extension`.
-- **History goes in the commit.** "This used to…", "moved from…" and "fixed after…"
-  belong in the commit message. A comment describes the code as it is now.
-- **A test title says what it protects:** the behaviour a caller or a person relies
-  on, not the change that added it.
+Two forms may stay:
 
-The rule holds for every new comment in product code. Test files were not swept, so
-older test comments can still carry codes or line numbers.
+- `// Why: ` and one short line, where correct code would look wrong and a good engineer could break it. Two lines when
+  data could be lost or security is at stake. In a stylesheet it is `/* Why: … */`.
+- `// Usage: ` in a file that is started from the command line.
+
+Neither holds a plan, task, review or issue code, a line number, a date or the history of the change. Tool directives
+that a program reads and licence lines are not comments in this sense.
+
+`test/comments.test.mjs` refuses everything else in JavaScript, CSS and HTML. `node tools/comments.mjs --changed` lists
+what it refuses in the files you changed, and `node tools/comments.mjs --fix --changed` deletes it. In shell, Python,
+Docker and workflow files nothing checks the rule: apply it by hand.
+
+If your branch was cut before the comments were removed from `dev`, catch it up before you merge `dev`:
+`git fetch --tags origin`, then `node tools/comments-catch-up.mjs`. It removes them on your branch too, so the merge has
+no conflict from them. A branch without the tool can use the one of a `dev` checkout: start it from your branch's folder.
 
 ## Guards over the source
 
@@ -364,6 +368,7 @@ what to do. The table has the ones that a change is most likely to meet; the gua
 | `test/gate-audit-actor.test.mjs` | `.catch(() => {})` after `appendAudit(…)` or `_persist()` in `src` or `ui`: they never reject. |
 | `test/ui-css-collisions.test.mjs` | Two stylesheets that give one property of one selector different values. |
 | `test/ui-stacking-layers.test.mjs` | A `z-index` of 10 or more that is not one of the `--z-*` layers. |
+| `test/comments.test.mjs` | A comment in JavaScript, CSS or HTML that is not a short `Why: ` or `Usage: ` line, a tool directive or a licence. See Comments. |
 | `test/issue-number-names.test.mjs` | An issue number in the name of a tool, a test, an npm script, a workflow or a job. |
 
 ## Project structure
