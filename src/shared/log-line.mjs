@@ -75,15 +75,12 @@ export function newCycleState() {
   return new Map();
 }
 
-export function cycleSeparatorBefore(state, rec) {
-  if (!rec || rec.cycle == null) return null;
-  const seen = state instanceof Map ? state : null;
-  if (!seen) return null;
-  const key = rec.nodeId == null ? '' : String(rec.nodeId);
-  const n = Number(rec.cycle);
-  if (!Number.isFinite(n)) return null;
-  const last = seen.get(key);
-  seen.set(key, last == null ? n : Math.max(last, n));
-  if (last == null || n <= last) return null;
-  return `Cycle ${rec.cycle}`;
+export function cycleSeparatorBefore(highestCycleByNode, rec) {
+  if (!rec || rec.cycle == null || !(highestCycleByNode instanceof Map)) return null;
+  const nodeId = rec.nodeId == null ? '' : String(rec.nodeId);
+  const cycle = Number(rec.cycle);
+  if (!Number.isFinite(cycle)) return null;
+  const highest = highestCycleByNode.get(nodeId);
+  highestCycleByNode.set(nodeId, highest == null ? cycle : Math.max(highest, cycle));
+  return highest == null || cycle <= highest ? null : `Cycle ${rec.cycle}`;
 }
