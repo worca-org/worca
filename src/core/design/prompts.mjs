@@ -35,6 +35,7 @@ const FILE_RULES = [
   '- Always pass absolute paths to Write and Edit, built from the folders and files your task names.',
   '- Never Write over a file you have not Read: Read it first, then Edit it.',
   '- Do not split a file into many edits: write a new file whole, in one Write.',
+  '- No comments in HTML, CSS or JavaScript, except the `<!--worca:…-->` markers your task names, unless the brief asks for them.',
   '- The design\'s own files (HTML, CSS, JS, JSON, Markdown) are written with Write and Edit, never with the shell: the person watches each one appear as you write it. The shell is for looking, copying pictures and running things.',
 ].join('\n');
 

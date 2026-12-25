@@ -222,6 +222,8 @@ class AgentGen extends EventEmitter {
       `1. The agent's system-prompt markdown (role, inputs, outputs, method, output contract) to: ${this.mdPath}\n` +
       '   Document every port under a `## Ports` heading (one bullet per port id, what it carries); ' +
       'never hardcode filenames — the engine binds every port to an absolute path in the task prompt.\n' +
+      '   Worca tells an agent with sideEffect "code" to write no code comments unless asked. Only when comments or ' +
+      'docstrings are its job, give the markdown a `## Code comments` section with its own rule, which replaces that.\n' +
       `2. ${this._metaSchemaBlock()}` +
       'Announce progress with lines starting `DRAFTING `.\n\n' +
       `MOCK_ROLE: agent-gen\nMOCK_OUT: ${this.mdPath}\nMOCK_JSON: ${this.metaPath}\nMOCK_BASE: ${this.name}\n`

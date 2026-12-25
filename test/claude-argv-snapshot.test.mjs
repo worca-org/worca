@@ -32,6 +32,7 @@ import {
   buildAgentPrompt, allocateOutputs, allocateVerdict, expandsOutputPort,
   runAgentExecution, runClarifierExecution,
 } from '../src/core/graph/executor.mjs';
+import { withCommentRule } from '../src/core/comment-rule.mjs';
 import { buildAskSpawnOptions } from '../src/core/ask/spawn.mjs';
 import { STREAM_TIMEOUT_ENV_KEYS } from '../src/core/model-env.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
@@ -242,7 +243,7 @@ async function spawnNode(key, opts = {}) {
   const run = REGISTRY[key].runnerType === 'clarifier' ? runClarifierExecution : runAgentExecution;
   try { await run(ctx); } catch { /* post-spawn reads may miss the files a real agent would write */ }
   const rec = readRecord();
-  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, resolveAgentBody(ctx, key), key, ctx.workspace, ctx.memoryBlock);
+  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(resolveAgentBody(ctx, key), REGISTRY[key]), key, ctx.workspace, ctx.memoryBlock);
   return { rec, prompt: buildAgentPrompt(ctx), systemPrompt };
 }
 

@@ -53,6 +53,7 @@ import {
   askFormsBlock,
 } from '../phases.mjs';
 import { SUBAGENT_MODELS } from '../model-env.mjs';
+import { withCommentRule } from '../comment-rule.mjs';
 import { AWAIT_PORT } from '../../shared/graph/constants.mjs';
 import { withRecheck } from '../../shared/graph/verdict.mjs';
 import { roleChecklistOf, genericRoleBrief, roleTargetOf } from '../../shared/graph/role-review-step.mjs';
@@ -606,7 +607,7 @@ export function buildAgentPrompt(ctx) {
     roleBrief +
     modeBlock(selectMode({ ports, bindings, freshPorts: trigger.freshPorts })) +
     fanOutDirective(ctxFanOut(ctx), { omitProjectAgents: relative, subagentModel: ctxSubagentModel(ctx), endpointRouted: routed, investigator: !!ctxSubagentEffort(ctx), engine: node?.engine, personalOff: ctx?.pluginsOff === true, parentModel: ctxParentModel(ctx) }) +
-    workspaceFanOutDirective(meta.workspaceStrategy, ctx.workspace, { relative, endpointRouted: routed, serial: node?.noSubagents === true }) +
+    workspaceFanOutDirective(meta.workspaceStrategy, ctx.workspace, { relative, endpointRouted: routed, serial: node?.noSubagents === true, code: meta.sideEffect === 'code' }) +
     (siblings ? siblings + '\n' : '') +
     portIoBlock({ node, ports, bindings, outputs, verdict, ctx }) +
     decompositionContractBlock(expandsPort, runCtx) +
@@ -621,8 +622,6 @@ export function buildAgentPrompt(ctx) {
     }))
   );
 }
-
-// ── the agent executor ────────────────────────────────────────────────────────
 
 async function readJsonMaybe(path) {
   try { return parseJsonOr(await readRegularText(path), null); } catch { return null; }
@@ -682,7 +681,7 @@ async function prepare(ctx) {
   if (!String(body || '').trim()) {
     console.warn(`[executor] node "${node?.id}": no agent .md body resolved, running with an empty system prompt`);
   }
-  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, body, role, ctx.workspace, ctx.memoryBlock);
+  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, ctx.memoryBlock);
   const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers };
   const prompt = buildAgentPrompt(full);
   const allowedTools = toolsForMeta(meta);

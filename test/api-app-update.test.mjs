@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { COMMENT_RULE } from '../src/core/comment-rule.mjs';
 import { readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 const HOME_DIR = useTempHome(after);
 // settings.json lives under $HOME, not WORCA_HOME: sandbox it BEFORE the server import, so
@@ -162,7 +163,7 @@ test('existing /api/app/version payload is unchanged (decision 4)', async () => 
 });
 
 // POST /api/install writes into the project as the server's user, where an agent of another OS user may have planted a link.
-test('the skill is installed into the project, never through a link where agents run as another user', { skip: process.platform === 'win32' }, async () => {
+test('the agents and the skill are installed into the project, never through a link where agents run as another user', { skip: process.platform === 'win32' }, async () => {
   const install = (projectDir) => fetch(`${base}/api/install`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-ui-token': T.uiToken() }, body: JSON.stringify({ projectDir }) });
   const project = () => { const dir = join(realpathSync(HOME_DIR), `app-${Math.random().toString(16).slice(2)}`); mkdirSync(dir); return dir; };
   const plain = project();
@@ -171,6 +172,7 @@ test('the skill is installed into the project, never through a link where agents
   const { copied } = await r.json();
   assert.ok(copied.includes('.claude/skills/worca/SKILL.md'));
   for (const rel of copied) assert.ok(existsSync(join(plain, rel)), rel);
+  assert.equal(readFileSync(join(plain, '.claude/agents/worca-cc-implementer.md'), 'utf8').split(COMMENT_RULE).length, 2);
   assert.doesNotMatch(readFileSync(join(plain, '.claude/skills/worca/SKILL.md'), 'utf8'), /<WORCA_REPO>/);
   for (const plant of [['.claude'], ['.claude', 'skills'], ['.claude', 'skills', 'worca']]) {
     const away = tmpDir('worca-install-away-');

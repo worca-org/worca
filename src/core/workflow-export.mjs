@@ -33,6 +33,7 @@ import { isValidSkillName, collectRequiredSkills, resolveSkill, pluginSkillDirs 
 import { normalizeProjectPath } from './projects.mjs';
 import { defaultRoot } from './settings.mjs';
 import { buildGraphManifest } from '../shared/graph/manifest.mjs';
+import { withCommentRule } from './comment-rule.mjs';
 import { portsOf, findPort } from '../shared/graph/ports.mjs';
 
 // ── v1-compat shim (Node-graph v2 rebase) ────────────────────────────────────
@@ -606,8 +607,6 @@ function makeSkillMd(set, nameFor) {
   return L.join('\n');
 }
 
-// ── Step 4: agent .md emission ───────────────────────────────────────────────
-
 async function readAgentSource(meta, cache) {
   const path = meta.agentPath;                          // absolute; computed by the registry for every origin
   if (!path || !existsSync(path)) throw err(`agent source not found for "${meta.key}"`, 'NOT_FOUND');
@@ -626,8 +625,8 @@ function bodyAfterFrontmatter(src) {
 
 async function makeAgentMd(agent, node, finalName, srcCache) {
   const src = await readAgentSource(agent.meta, srcCache);
-  let body = bodyAfterFrontmatter(src)
-    .replace(/^MOCK_[A-Z_]+:.*$/gm, '')                 // drop stray mock markers
+  let body = withCommentRule(bodyAfterFrontmatter(src), agent.meta)
+    .replace(/^MOCK_[A-Z_]+:.*$/gm, '')
     .trimStart();
 
   // `tools:` frontmatter. An empty (or omitted) list makes a Claude Code subagent INHERIT
