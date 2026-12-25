@@ -26,6 +26,11 @@ test('envProxy: git\'s own order, lower case first; http_proxy only for an http 
   assert.equal(envProxy({ ALL_PROXY: 'http://A', all_proxy: 'http://a' }, 'http://x.example'), 'http://a');
 });
 
+test('envProxy: HTTP_PROXY in capitals is no proxy, as for git: a web request can set that name', () => {
+  assert.equal(envProxy({ HTTP_PROXY: 'http://a' }, 'http://x.example'), '');
+  assert.equal(envProxy({ HTTP_PROXY: 'http://a', ALL_PROXY: 'http://all' }, 'http://x.example'), 'http://all');
+});
+
 test('guardEntries: no proxy pin unless the repository sets one, so git keeps the env and trusted proxy', () => {
   const env = { HTTPS_PROXY: PROXY };
   for (const list of [[], [G('http.proxy', 'http://corp:8080')], [G('http.https://x.example.proxy', 'http://corp:8080')]]) {

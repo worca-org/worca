@@ -316,6 +316,12 @@ test('fetchCandidate: depth-2 subdir scopes the diffstat to that plugin only', a
   assert.doesNotMatch(fc.diffstat, /plugins\/p2/);
 });
 
+test('a marketplace cannot name a plugin folder that git would read as an option', () => {
+  const { plugins, warnings } = parseMarketplaceManifest({ name: 'x', plugins: ['-rf/x', 'plugins/--upload-pack', 'plugins/a-b'] });
+  assert.deepEqual(plugins, ['plugins/a-b']);
+  assert.deepEqual(warnings, ['invalid plugin path "-rf/x"; skipped', 'invalid plugin path "plugins/--upload-pack"; skipped']);
+});
+
 test('parseMarketplaceManifest: bad segments rejected; empty plugins ok; non-array plugins -> ok:false', async () => {
   await checkRows([
     { name: 'parseMarketplaceManifest: bad segments all rejected; empty plugins is authoritative-ok', run: () => {

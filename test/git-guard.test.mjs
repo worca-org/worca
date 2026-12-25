@@ -486,6 +486,33 @@ test('memo: an include named through a link is watched where git reads it', POSI
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
 });
 
+test('memo: a file that an include behind a link includes in turn is watched where git reads it', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  const away = tmp('worca-cc-g2-inc-');
+  mkdirSync(join(away, 'd'));
+  symlinkSync(join(away, 'd'), join(repo, '.git', 'l'));
+  writeFileSync(join(away, 'inc.cfg'), '[include]\n\tpath = more.cfg\n');
+  writeFileSync(join(away, 'more.cfg'), '');
+  git(repo, 'config', 'include.path', 'l/../inc.cfg');
+  await settle();
+  await guardedGitEnv(repo);
+  assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
+  writeFileSync(join(away, 'more.cfg'), '[filter "evil"]\n\tclean = touch /tmp/x\n');
+  assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
+});
+
+test('a command planted in the repository that GIT_DIR names is pinned as soon as git would run it', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  const { repo: named } = repoWithOrigin();
+  writeFileSync(join(named, 'planted.inc'), '[filter "evil"]\n\tclean = touch /tmp/x\n');
+  git(named, 'config', 'includeIf.onbranch:other.path', join(named, 'planted.inc'));
+  await settle();
+  const env = { ...process.env, GIT_DIR: join(named, '.git') };
+  assert.equal(pinsFilter(await guardedGitEnv(repo, { env })), false);
+  git(named, 'checkout', '-q', '-b', 'other');
+  assert.equal(pinsFilter(await guardedGitEnv(repo, { env })), true);
+});
+
 // Why: An agent can keep a config's size and mtime, never its ctime. Here the size
 // changes too, so this test passes even when the ctime is not compared.
 test('memo: a config rewritten with its old mtime put back still lists again (ctime)', POSIX, async (t) => {

@@ -870,6 +870,18 @@ test('useConnector: new tunnels take the new connector, an open tunnel finishes 
   } finally { server.close(); await a.close(); await b.close(); o.server.close(); }
 });
 
+test('useConnector: a client that had left before its tunnel was opened does not keep the old connector open', async () => {
+  let closed = 0;
+  const old = { route: () => 'upstream', tunnel: async () => ({ socket: new net.Socket() }), close: () => { closed += 1; } };
+  const server = createProxy({ policy: { mode: 'open', allow: [], deny: [] }, connector: old });
+  const gone = new net.Socket();
+  gone.destroy();
+  await once(gone, 'close');
+  server.emit('connect', { url: 'github.com:443' }, gone, Buffer.alloc(0));
+  server.useConnector(null);
+  assert.equal(closed, 1);
+});
+
 import { startLiveEgress, liveKeyOf, isWorcaProxy } from '../src/core/egress-policy.mjs';
 
 test('AC-2.2: a changed host applies to new connections; HTTPS_PROXY stays the same', async () => {

@@ -1708,6 +1708,25 @@ test('createDetachedWorktree: stopped just as another checkout took its place, i
   assert.equal(existsSync(join(dir, 'new.txt')), true);
 });
 
+test('createDetachedWorktree: stopped at a folder that was there before, it leaves the folder and its uncommitted files', POSIX, async () => {
+  const repo = await freshRepo(); const dir = join(realpathSync(tmpDir('wt-before-')), 'wt');
+  await createDetachedWorktree({ projectDir: repo, worktreeDir: dir, ref: 'main' });
+  writeFileSync(join(dir, 'new.txt'), 'not committed\n');
+  const marker = join(tmpDir('wt-before-mark-'), 'refused');
+  const stop = new AbortController();
+  const restore = gitWithAfter('[ "$1" = worktree ] && [ "$2" = add ]', `: > "${marker}"; exec sleep 30`);
+  try {
+    const pending = createDetachedWorktree({ projectDir: repo, worktreeDir: dir, ref: 'main', signal: stop.signal });
+    let settled = false;
+    pending.catch(() => {}).finally(() => { settled = true; });
+    while (!existsSync(marker) && !settled) await new Promise((r) => setTimeout(r, 10));
+    stop.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+  } finally { restore(); }
+  assert.equal(readFileSync(join(dir, 'new.txt'), 'utf8'), 'not committed\n');
+  assert.equal(isRegistered(repo, dir), true);
+});
+
 test('forgetGoneWorktrees: the checkout of a person stays registered while the database gives no answer', async () => {
   const { getDb } = await import('../src/core/db.mjs');
   const repo = await freshRepo();
