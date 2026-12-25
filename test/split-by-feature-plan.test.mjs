@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadMap, featureForRoute } from '../tools/split-by-feature/plan.mjs';
 import { planSplit, main, nextCaps, spikeGate, serverCeiling, writeFiles, codeLineCounts, SPIKE_GATE, catchUpHint, withCatchUpHint } from '../tools/split-by-feature.mjs';
+import { FALLBACK_ANCHOR } from '../tools/split-by-feature/routes.mjs';
 import * as NAMES from '../tools/split-by-feature/file-names.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -13,6 +14,7 @@ const ROOT = new URL('../', import.meta.url).pathname;
 // post-split invariants instead (nothing left to move, --apply changes 0 files), so the migrated suite stays green.
 const SPLIT = planSplit({ root: ROOT }).alreadySplit === true;
 const UNSPLIT_ONLY = SPLIT && 'this checkout is already split (ui/public/parts.json): there is no unsplit tree to refuse';
+const fallbackStart = (server) => server.lastIndexOf('\napp.use(', server.indexOf(FALLBACK_ANCHOR)) + 1;
 const map = (features, docless = {}) => JSON.stringify({ version: 1, docless, features });
 const F = (name, routes = [], css = [], doc = null) => ({ name, doc, routes, css, html: [] });
 const MINI = map([F('shell', [], ['.*']), F('runs', ['/api/runs'], [], 'docs/runs.md')]);
@@ -53,7 +55,7 @@ test('--root: the map is read from that root, not from the tool\'s own copy', ()
 
 test('an unmapped route fails the coverage check, with its file:line', () => {
   const server = "import express from 'express';\nconst app = express();\napp.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));\n"
-    + "app.get('/api/runs', (q, s) => s.json([]));\napp.get('/api/x', (q, s) => s.json({}));\n// SPA fallback: x\napp.use((q, s, n) => n());\n";
+    + "app.get('/api/runs', (q, s) => s.json([]));\napp.get('/api/x', (q, s) => s.json({}));\napp.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\n";
   const r = planSplit({ root: ROOT, serverSrc: server, css: '', html: '', mapText: MINI });
   assert.deepEqual(r.problems.filter((p) => p.startsWith('unmapped route')), ['unmapped route: GET /api/x (ui/server.mjs:5)']);
   for (const p of r.problems) assert.match(p, /\((?:ui|tools)\/[^\s:]+:\d+\)$/, p);
@@ -233,7 +235,7 @@ test('a guard failure (an unmapped route) ends with the catch-up hint', async (t
   if (SPLIT) return t.skip(UNSPLIT_ONLY);
   const d = plannerCopy(t);
   const s = readFileSync(join(d, 'ui/server.mjs'), 'utf8');
-  const i = s.indexOf('// SPA fallback');
+  const i = fallbackStart(s);
   writeFileSync(join(d, 'ui/server.mjs'), `${s.slice(0, i)}app.get('/api/zz-unmapped-hint', (q, r) => r.json({}));\n${s.slice(i)}`);
   const errs = [];
   assert.equal(await main(['--check', '--root', d], { out: () => {}, err: (m) => errs.push(m) }), 1);
@@ -259,7 +261,7 @@ test('on the split tree, --check fails on a movable route left in ui/server.mjs 
   const s = readFileSync(join(d, 'ui/server.mjs'), 'utf8');
   const j = s.indexOf('app.use(function servePublic(');
   const top = s.slice(0, j).split('\n').length;
-  const i = s.indexOf('// SPA fallback:');
+  const i = fallbackStart(s);
   const line = s.slice(0, i).split('\n').length + 1;
   writeFileSync(join(d, 'ui/server.mjs'), `${s.slice(0, j)}app.get('/api/settings/zz-top', (q, r) => r.json({}));\n${s.slice(j, i)}app.get('/api/settings/zz-residual', (q, r) => r.json({}));\n${s.slice(i)}`);
   writeFileSync(join(d, 'ui/public/style.css'), ':root{}\n');
@@ -324,7 +326,7 @@ test('a route area over the cap with no sub-resource to split is an over-cap pro
   if (SPLIT) return t.skip(UNSPLIT_ONLY);
   const d = plannerCopy(t);
   const s = readFileSync(join(d, 'ui/server.mjs'), 'utf8');
-  const i = s.indexOf('// SPA fallback');
+  const i = fallbackStart(s);
   const big = `app.get('/api/runs/zz-big', (q, r) => {\n${'  r.locals.x = 1;\n'.repeat(1100)}  r.json({});\n});\n`;
   writeFileSync(join(d, 'ui/server.mjs'), `${s.slice(0, i)}${big}${s.slice(i)}`);
   const errs = [];
