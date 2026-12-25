@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readStoreMeta, writeStoreMeta, deleteStoreMeta } from '../src/core/artifacts.mjs';
 import { ensureArtifactDirs, writeState, appendAudit, createPipeline, updatePipelineTitle } from '../src/core/artifacts.mjs';
-import { recordArtifact, listArtifacts } from '../src/core/artifacts.mjs';
+import { recordArtifact, listArtifacts, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
 import { writeReview, readReviewRow, readPipelineExtras, readPipelineByKey, writeClarify, _resetSoftWriteWarnsForTests } from '../src/core/artifacts.mjs';
 import { readRunLogText } from '../src/core/artifacts.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -188,6 +188,37 @@ test('writeState fills base_name/date_prefix from a later state then never clobb
   assert.equal(row.base_name, 'cp-base', 'base_name NOT clobbered to NULL by a later omitting state');
   assert.equal(row.date_prefix, '01-06-26', 'date_prefix NOT clobbered to NULL by a later omitting state');
   assert.equal(row.status, 'done', 'status still mutates on the final write');
+});
+
+const WRITTEN_ELSEWHERE = [
+  'owner_pid', 'owner_host', 'heartbeat_at', 'archived_at', 'deleted_at', 'cost_cap_override', 'credit_key', 'policy_state',
+  'scheduled_for', 'schedule_id', 'pr_url', 'pr_number', 'pr_state', 'pr_checked_at', 'pr_verdict', 'pr_base',
+  'release_version', 'release_target', 'release_at', 'release_url', 'release_error',
+];
+
+test('a later state that holds nothing but the id and the project resets the live columns and no other', async () => {
+  const readRow = () => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get('gggg7777');
+  await writeState('/d-gggg7777', fullState({
+    id: 'gggg7777', target: 'workspace', workspaceKey: 'wks-1', status: 'done', baseName: 'b', datePrefix: 'd', elapsedMs: 5000, elapsedSince: 7,
+    humanHours: 2, resumePoint: { pausedBy: 'x' }, sourceType: 'jira', sourceMeta: { key: 'J-1' }, guardrailsId: 'g', engine: 2,
+    startedBy: 'ada@example.com', startedBySource: 'header', roleReviews: { rounds: [{ roles: [{ key: 'security' }] }] },
+  }), { runSetup: '{}', prAuto: { on: true }, isTest: true, rerunOf: 'old', planRef: { id: 'p' }, extrasNames: ['a.txt'] });
+  const before = readRow();
+  assert.deepEqual(Object.keys(before).filter((c) => before[c] === null && !WRITTEN_ELSEWHERE.includes(c)), [], 'every column writeState writes holds a value');
+  await new Promise((r) => setTimeout(r, 5));
+  await writeState('/d-gggg7777', { id: 'gggg7777', projectKey: 'other' });
+  const after = readRow();
+  assert.deepEqual(Object.keys(before).filter((c) => before[c] !== after[c]).sort(), [
+    'branch', 'cycle', 'human_hours', 'outcome', 'phase', 'resume_point', 'status', 'stepper', 'tools',
+    'total_active_ms', 'total_cost_usd', 'updated_at', 'workspace_meta',
+  ]);
+});
+
+test('every column of pipelines is in exactly one list: how writeState writes it, or that another writer does', () => {
+  const { creationOnly, live, keptWhenNull, clock } = PIPELINE_COLUMNS;
+  const listed = [...creationOnly, ...live, ...keptWhenNull, ...Object.keys(clock), ...WRITTEN_ELSEWHERE];
+  const inTable = getDb().prepare('PRAGMA table_info(pipelines)').all().map((c) => c.name);
+  assert.deepEqual(listed.sort(), inTable.sort());
 });
 
 test('writeState derives project_key from projectDir when projectKey is absent (C1)', async () => {

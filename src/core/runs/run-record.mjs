@@ -175,43 +175,63 @@ export function appendAuditById(id, markdownLine, { actor = null } = {}) {
   });
 }
 
+export const PIPELINE_COLUMNS = {
+  creationOnly: [
+    'id', 'project_key', 'workspace_key', 'target', 'title', 'prompt', 'started_at', 'source_type', 'source_ref', 'guardrails_id',
+    'started_by', 'started_by_source', 'run_setup', 'pr_auto', 'rerun_of', 'plan_ref', 'extras_names', 'is_test',
+  ],
+  live: [
+    'status', 'phase', 'cycle', 'updated_at', 'total_cost_usd', 'total_active_ms', 'human_hours', 'branch', 'workspace_meta',
+    'stepper', 'tools', 'resume_point', 'outcome',
+  ],
+  keptWhenNull: ['base_name', 'date_prefix', 'review_stats'],
+  clock: {
+    elapsed_ms: {
+      insert: 'COALESCE(@elapsed_ms, 0)',
+      update: 'COALESCE(@elapsed_ms, elapsed_ms)',
+    },
+    elapsed_since: {
+      insert: '@elapsed_since',
+      update: 'CASE WHEN @elapsed_ms IS NULL THEN elapsed_since ELSE excluded.elapsed_since END',
+    },
+    finished_at: {
+      insert: "CASE WHEN @status = 'done' THEN @updated_at END",
+      update: "CASE WHEN excluded.status = 'done' THEN COALESCE(pipelines.finished_at, excluded.updated_at) ELSE pipelines.finished_at END",
+    },
+  },
+};
+
+function pipelineUpsertSql({ creationOnly, live, keptWhenNull, clock }) {
+  const insert = [
+    ...[...creationOnly, ...live, ...keptWhenNull].map((c) => [c, `@${c}`]),
+    ...Object.entries(clock).map(([c, sql]) => [c, sql.insert]),
+  ];
+  const update = [
+    ...live.map((c) => [c, `excluded.${c}`]),
+    ...keptWhenNull.map((c) => [c, `COALESCE(excluded.${c}, ${c})`]),
+    ...Object.entries(clock).map(([c, sql]) => [c, sql.update]),
+  ];
+  return `INSERT INTO pipelines (${insert.map(([c]) => c).join(', ')})
+    VALUES (${insert.map(([, value]) => value).join(', ')})
+    ON CONFLICT(id) DO UPDATE SET ${update.map(([c, value]) => `${c} = ${value}`).join(', ')}`;
+}
+const PIPELINE_UPSERT = pipelineUpsertSql(PIPELINE_COLUMNS);
+
 export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, runSetup = null, prAuto = null, isTest = false, rerunOf = null, planRef = null, extrasNames = null } = {}) {
   const obj = { ...stateObj, updatedAt: new Date().toISOString() };
   const id = obj.id;
   if (!id) return obj;
   rememberDir(pipelineDir, id);
   tx(() => {
-    getDb().prepare(`
-      INSERT INTO pipelines (id, project_key, workspace_key, target, title, base_name,
-        date_prefix, status, phase, cycle, started_at, updated_at, total_cost_usd,
-        total_active_ms, prompt, branch, workspace_meta, stepper, tools, resume_point,
-        source_type, source_ref, guardrails_id, outcome, human_hours, started_by, started_by_source, run_setup, review_stats, pr_auto, rerun_of, plan_ref, extras_names, is_test,
-        elapsed_ms, elapsed_since, finished_at)
-      VALUES (@id,@project_key,@workspace_key,@target,@title,@base_name,@date_prefix,
-        @status,@phase,@cycle,@started_at,@updated_at,@total_cost_usd,@total_active_ms,
-        @prompt,@branch,@workspace_meta,@stepper,@tools,@resume_point,
-        @source_type,@source_ref,@guardrails_id,@outcome,@human_hours,@started_by,@started_by_source,@run_setup,@review_stats,@pr_auto,@rerun_of,@plan_ref,@extras_names,@is_test,
-        COALESCE(@elapsed_ms, 0),@elapsed_since,
-        CASE WHEN @status = 'done' THEN @updated_at END)
-      ON CONFLICT(id) DO UPDATE SET
-        status=excluded.status, phase=excluded.phase, cycle=excluded.cycle,
-        updated_at=excluded.updated_at, total_cost_usd=excluded.total_cost_usd,
-        total_active_ms=excluded.total_active_ms, human_hours=excluded.human_hours,
-        elapsed_ms=COALESCE(@elapsed_ms, elapsed_ms),
-        elapsed_since=CASE WHEN @elapsed_ms IS NULL THEN elapsed_since ELSE excluded.elapsed_since END,
-        branch=excluded.branch,
-        workspace_meta=excluded.workspace_meta, stepper=excluded.stepper,
-        tools=excluded.tools,
-        resume_point=excluded.resume_point,
-        outcome=excluded.outcome,
-        finished_at=CASE WHEN excluded.status='done' THEN COALESCE(pipelines.finished_at, excluded.updated_at) ELSE pipelines.finished_at END,
-        review_stats=COALESCE(excluded.review_stats, review_stats),
-        base_name=COALESCE(excluded.base_name, base_name),
-        date_prefix=COALESCE(excluded.date_prefix, date_prefix)
-    `).run({ ...toPipelineRow(obj), run_setup: typeof runSetup === 'string' ? runSetup : null, pr_auto: prAuto ? JSON.stringify(prAuto) : null,
+    getDb().prepare(PIPELINE_UPSERT).run({
+      ...toPipelineRow(obj),
+      run_setup: typeof runSetup === 'string' ? runSetup : null,
+      pr_auto: prAuto ? JSON.stringify(prAuto) : null,
       rerun_of: typeof rerunOf === 'string' ? rerunOf : null,
       plan_ref: planRef ? JSON.stringify(planRef) : null,
-      extras_names: Array.isArray(extrasNames) ? JSON.stringify(extrasNames) : null, is_test: isTest ? 1 : null });
+      extras_names: Array.isArray(extrasNames) ? JSON.stringify(extrasNames) : null,
+      is_test: isTest ? 1 : null,
+    });
 
     if (prWatchRunId) attachWatchPipeline(prWatchRunId, id, obj.updatedAt);
 
