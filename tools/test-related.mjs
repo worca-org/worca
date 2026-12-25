@@ -10,6 +10,7 @@ const CODE = /\.(mjs|cjs|js)$/;
 export const FULL_SUITE = [/^package\.json$/, /^npm-shrinkwrap\.json$/, /^tools\/test(-run|-related)?\.mjs$/, /^test\/tiers\.json$/,
   /^test\/helpers\/no-real-claude\//, /^\.nvmrc$/];
 const TEST_FILE = /^test\/[^/]+\.test\.mjs$/;
+const COMMENT_GUARD = 'test/comments.test.mjs';
 
 const posix = (p) => p.split(sep).join('/');
 const ROOT_DIRS = new Set(['src', 'ui', 'test', 'tools', 'docs']);
@@ -97,6 +98,7 @@ export function relatedTests(root, changed, graph = buildGraph(root)) {
   while (queue.length) {
     for (const r of graph.referrers(queue.pop())) if (!seen.has(r)) { seen.add(r); queue.push(r); }
   }
+  if (changed.length) seen.add(COMMENT_GUARD);
   const tests = [...seen].filter((f) => TEST_FILE.test(f) && existsSync(join(root, f))).sort();
   return { full: false, tests };
 }

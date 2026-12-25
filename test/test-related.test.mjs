@@ -146,3 +146,8 @@ test('the shell monoliths keep their reader edges when the file is gone (a split
   writeFileSync(join(d, 'src/core/read-style-css.mjs'), `export const STYLE_CSS = new URL('../../${STYLE_CSS}', import.meta.url);\n`);
   assert.ok(referencesOf(d, 'src/core/read-style-css.mjs', readFileSync(join(d, 'src/core/read-style-css.mjs'), 'utf8')).has(STYLE_CSS));
 });
+test('any change brings the comment guard, which reads the whole tree and imports none of it', () => {
+  const root = repo({ ...FIXTURE, 'test/comments.test.mjs': '' });
+  assert.deepEqual(related(root, ['src/b.mjs']).tests, ['test/chain.test.mjs', 'test/comments.test.mjs']);
+  assert.deepEqual(related(root, []).tests, []);
+});
