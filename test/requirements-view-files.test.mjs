@@ -1244,6 +1244,7 @@ test('style.css: board 18 on the type scale and the 6px corner; AA inks; 44px hi
   assert.doesNotMatch(block, /\.req-fpick\[aria-pressed/, 'no aria-pressed selector beside .on');
   assert.match(rule('.req-fpick-group'), /color:var\(--ink-2\)/);
   const phoneAt = block.lastIndexOf('@media (max-width:600px){', block.indexOf('.req-fpick::after'));
+  assert.ok(phoneAt >= 0, 'the phone rules');
   const phone = block.slice(phoneAt, block.indexOf('\n}', phoneAt));
   assert.match(phone, /\.req-fpick::after\{content:"";position:absolute;inset:-8px 0\}/);
   assert.match(phone, /\.req-fpicks\{row-gap:14px\}/);

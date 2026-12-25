@@ -5,7 +5,7 @@ const withoutComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const parts = new Map();
 let css = '';
 for (const [file, text] of readStyleParts()) {
-  const rules = withoutComments(text);
+  const rules = `\n${withoutComments(text)}`;
   parts.set(file, { text: rules, start: css.length, end: css.length + rules.length });
   css += rules;
 }

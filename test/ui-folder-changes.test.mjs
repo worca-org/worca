@@ -330,8 +330,9 @@ test('discardChanges: POST discard; the server\'s reason when it refuses', async
 
 test('folder CSS: the bar and dialog use theme tokens, no amber wash, no accent edge', () => {
   const { text } = stylePart('history/history-detail-meta.css');
-  const block = text.slice(text.indexOf('.fc-counts{'), text.indexOf('#run-form:is('));
-  assert.ok(block.length > 200, 'the block is there');
+  const [start, end] = [text.indexOf('.fc-counts{'), text.indexOf('#run-form:is(')];
+  assert.ok(start >= 0 && end > start, 'the .fc- rules, up to the New run rule');
+  const block = text.slice(start, end);
   assert.match(block, /\.fc-bar\{[^}]*background:color-mix\(in srgb,var\(--teal-bg\) 60%,var\(--panel\)\)/);
   assert.match(block, /\.confirm-modal \.fc-dlg\{width:min\(520px,100%\)/);
   assert.match(block, /\.fc-skipped\{[^}]*background:var\(--field\)/, 'the skipped list is a field panel, not an amber wash');
