@@ -12,9 +12,6 @@ const ICON_OF = Object.freeze({ catalogue: 'layers', jobs: 'briefcase', provider
 // Card addresses written before the tabs (#models/engine, a search pick of a card): their cards now sit on Jobs.
 const JOBS_CARDS = new Set(['engine', 'engine-settings-card', 'model-roles-card', 'title-model']);
 
-/** '' → {tab:'catalogue', rest:''}; 'model/x' → catalogue, rest 'model/x'; 'jobs/steps' → jobs, rest 'steps';
- *  'providers/openai' → providers, rest 'openai'; the old card addresses 'engine', 'engine-settings-card',
- *  'model-roles-card', 'title-model' → jobs, rest = that word; anything else → catalogue, rest = param. */
 export function parseModelsParam(param = '') {
   const text = String(param ?? '');
   const cut = text.indexOf('/');

@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as acorn from 'acorn';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const RAW = /\b(?:execFile|execFileSync|execFileP|spawn|spawnSync|exec|execSync)\(\s*['"`]git\b/g;
@@ -29,9 +30,8 @@ const ALLOWED = {
   'src/core/workspaces.mjs': [1, 'plumbing: rev-parse (isGitRepo; the scan launch check asks through workspace-import)'],
   'src/core/script-bench.mjs': [1, 'plumbing: rev-parse HEAD'],
   'src/core/workspace-map/detectors/git-submodules.mjs': [1, 'plumbing: remote get-url'],
-  'src/core/git-available.mjs': [1, 'a comment names the call; the probe itself runs git --version, no repository'],
   'src/core/chat-links.mjs': [1, 'readBlobHead(): cat-file blob <sha> with a byte cap (binary-safe, no textconv/filters); env from guardedGitEnv'],
-  'src/core/project-create.mjs': [3, 'git init in a folder worca creates or the person asks to make a git project; git remote get-url / add origin: plumbing, no index refresh, hook or network; a comment names the call'],
+  'src/core/project-create.mjs': [2, 'git init in a folder worca creates or the person asks to make a git project; git remote get-url / add origin: plumbing, no index refresh, hook or network'],
   'src/core/skills-registry/import.mjs': [1, 'fetch into a bare repository worca makes for one import and removes again, never a project'],
   'src/core/marketplace-publish.mjs': [1, 'a worca-owned clone of a marketplace repository, hook-free'],
   'src/core/plugin-repo.mjs': [2, 'a worca-owned bare cache of a plugin repository (--git-dir), no work tree'],
@@ -57,11 +57,18 @@ function* files(dir) {
   }
 }
 
-/** How often `re` stands in each file of src/ (path → count, files without one left out). */
+function outsideComments(src, matches) {
+  const comments = [];
+  acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true, onComment: (_block, _text, start, end) => comments.push([start, end]) });
+  return matches.filter(({ index }) => !comments.some(([start, end]) => start <= index && index < end));
+}
+
 function countIn(re) {
   const found = {};
   for (const f of files(join(ROOT, 'src'))) {
-    const n = (readFileSync(f, 'utf8').match(re) || []).length;
+    const src = readFileSync(f, 'utf8');
+    const matches = [...src.matchAll(re)];
+    const n = matches.length && outsideComments(src, matches).length;
     if (n) found[relative(ROOT, f).split('\\').join('/')] = n;
   }
   return found;
@@ -70,6 +77,11 @@ const counts = (table) => Object.fromEntries(Object.entries(table).map(([f, [n]]
 
 test('no raw git spawn outside git-guard and the listed, reviewed call sites', () => {
   assert.deepEqual(countIn(RAW), counts(ALLOWED), 'a new raw git spawn: use runGit (src/core/git-run.mjs), or add it to ALLOWED with why it is safe');
+});
+
+test('a call named only in a comment does not count; a call beside comment-like text does', () => {
+  const src = "// execFile('git', a)\n/* spawn('git', b) */\nconst glob = 'src/*'; execFile('git', c); const url = 'https://x'; spawn('git', d);\nconst end = '*/';\n";
+  assert.deepEqual(outsideComments(src, [...src.matchAll(RAW)]).map((m) => src.slice(m.index).match(/, (\w)\)/)[1]), ['c', 'd']);
 });
 
 test('a runGit call skips the guard only where it is listed, with why', () => {

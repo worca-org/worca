@@ -255,7 +255,7 @@ export function renderSessionCard(session, { doc, labelOf = (id) => id, engineCo
     if (!engineCost) rec.appendChild(el(doc, 'span', 'rs-na', s.mode === 'shared' ? 'no cost from this engine' : 'no cost from this engine · tokens only'));
     else if (stillWorking) rec.appendChild(el(doc, 'span', 'rs-na', 'reconciles after each turn'));
     else if (okWord === true) {
-      const ok = el(doc, 'span', 'rs-ok', '✓ reconciled');   // glyph-ok: the check's status word; Task 58 pins this text
+      const ok = el(doc, 'span', 'rs-ok', '✓ reconciled');
       ok.title = s.mode === 'shared' ? 'The steps add up to the harness total.' : 'The steps and the hand-offs add up to the harness total.';
       rec.appendChild(ok);
     }

@@ -1104,14 +1104,16 @@ test('no typed uppercase kicker in app.js, its feature modules or team-metrics-v
   assert.deepEqual(hits, []);
 });
 
-// F-12: a visible string that starts or ends with a glyph. `// glyph-ok` on the line keeps one (tool output, ANSI).
+const KEPT_EDGE_GLYPHS = Object.entries({ 'run-sessions-view.mjs': "'✓ reconciled'" });
 const EDGE_GLYPH = /['"`]\s*[✓✕✗▾▸⋯↻]\s|\s[✓✕✗▾▸⋯↻]\s*['"`]/;
 test('no glyph at the edge of a visible string; use icon(doc, …) (F-12)', () => {
   assert.equal(EDGE_GLYPH.test("'✓ Saved'"), true);
   assert.equal(EDGE_GLYPH.test("'in catalog ✓'"), true);
   assert.equal(EDGE_GLYPH.test("'a ✓ b'"), false);
+  for (const [file, text] of KEPT_EDGE_GLYPHS) assert.ok(readFileSync(join(ROOT, 'ui/public', file), 'utf8').includes(text), `${file} no longer shows ${text}: drop it from the list`);
+  const kept = (f) => KEPT_EDGE_GLYPHS.find(([file]) => f === join(ROOT, 'ui/public', file))?.[1] ?? '';
   const raw = FILES.filter((f) => /\.m?js$/.test(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')
-    .map((l, i) => [`${rel(f)}:${i + 1}: ${l.trim().slice(0, 120)}`, l]).filter(([, l]) => EDGE_GLYPH.test(l) && !/\/\/ glyph-ok/.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l)));
+    .map((l, i) => [`${rel(f)}:${i + 1}: ${l.trim().slice(0, 120)}`, l]).filter(([, l]) => EDGE_GLYPH.test(l.replace(kept(f), '')) && !/^\s*(?:\/\/|\*|\/\*)/.test(l)));
   assert.deepEqual(raw.map(([h]) => h), []);
 });
 
