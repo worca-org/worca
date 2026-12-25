@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome } from '../src/core/engines/spawn.mjs';
+import childProcess from 'node:child_process';
+import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome, DEFAULT_SIGKILL_GRACE_MS } from '../src/core/engines/spawn.mjs';
 import { GENERIC_CLI } from '../src/core/cli-resolve.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
@@ -120,6 +122,38 @@ test('stdin is written when given', POSIX, async () => {
   const file = script('cat');
   await superviseSpawn(base({ file, args: [], stdin: 'hello', onStdoutLine: (l) => seen.push(l) }));
   assert.deepEqual(seen, ['hello']);
+});
+
+test('a CLI that ends before it has read its prompt fails that step with its own error, never the server', POSIX, async () => {
+  const file = script('echo "unknown option" 1>&2; exit 2');
+  const err = await superviseSpawn(base({ file, args: [], stdin: 'x'.repeat(4_000_000) })).then(() => null, (e) => e);
+  assert.equal(err?.message, 'fake exited with code 2: unknown option');
+});
+
+test('an agent of another OS user that has ended is not killed again: its process group may belong to a stranger by then', POSIX, async (t) => {
+  const release = join(tmp(), 'release');
+  const file = script(`( while kill -0 $$ 2>/dev/null; do sleep 0.02; done; echo gone; while [ ! -e "${release}" ]; do sleep 0.02; done ) &\nexit 0`);
+  const kills = [];
+  const unpatch = patchFs('spawn', (real) => (bin, args, ...rest) => {
+    if (bin !== 'sudo') return real(bin, args, ...rest);
+    const cmd = args.slice(args.indexOf('--') + 1);
+    if (cmd[0] !== 'kill') return real(cmd[0], cmd.slice(1), ...rest);
+    kills.push(cmd);
+    return { on() {}, unref() {} };
+  }, childProcess);
+  const ac = new AbortController();
+  try {
+    await withEnv({ WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: tmp(), WORCA_AGENT_GID: undefined, WORCA_AGENT_POOL: undefined }, async () => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const err = await superviseSpawn(base({ file, args: [], env: { ...process.env }, asAgent: true, signal: ac.signal, onStdoutLine: () => {
+        ac.abort();
+        t.mock.timers.tick(DEFAULT_SIGKILL_GRACE_MS);
+        writeFileSync(release, '');
+      } })).then(() => null, (e) => e);
+      assert.equal(err?.name, 'AbortError');
+    });
+  } finally { t.mock.timers.reset(); unpatch(); }
+  assert.deepEqual(kills, []);
 });
 
 test('a spawn failure runs cleanup and rejects through spawnError', async () => {

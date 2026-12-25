@@ -40,6 +40,14 @@ test('a fresh heartbeat is kept on this host (live pid) and on another host (nev
   ]);
 });
 
+test('a run whose process belongs to another system user is alive: it is never taken over', (t) => {
+  t.mock.method(process, 'kill', () => { throw Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' }); });
+  seedPipelineRow({ id: 'live0008', status: 'running', startedAt: FRESH, updatedAt: FRESH,
+    ownerPid: 12345, ownerHost: HOST, heartbeatAt: FRESH });
+  assert.ok(!reconcileStaleRunning({ host: HOST, now: NOW }).ids.includes('live0008'));
+  assert.equal(statusOf('live0008'), 'running');
+});
+
 test('live pid on THIS host with STALE heartbeat is reaped (Arm 2 — PID reuse scenario)', () => {
   seedPipelineRow({ id: 'live0007', status: 'running', startedAt: FRESH, updatedAt: FRESH,
     ownerPid: 12345, ownerHost: HOST, heartbeatAt: HB_STALE });

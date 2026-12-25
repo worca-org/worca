@@ -140,6 +140,15 @@ test('out of file handles: the call fails with that reason', async () => {
   await rejectsKind(withNoDescriptors(() => callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp' })), 'protocol', /spawn failed: spawn EMFILE/);
 });
 
+test('a child that ends before it has read its input fails that call with its own error, never the server', { skip: process.platform === 'win32' ? 'POSIX shell fixture' : false }, async () => {
+  const dies = join(tmpDir('worca-shim-dies-'), 'node');
+  writeFileSync(dies, '#!/bin/sh\necho "cannot start" 1>&2\nexit 3\n', { mode: 0o755 });
+  const real = process.execPath;
+  process.execPath = dies;
+  const call = callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp', args: { long: 'x'.repeat(4_000_000) } });
+  try { await rejectsKind(call, 'protocol', /child exited 3: cannot start/); } finally { process.execPath = real; }
+});
+
 test("unimplemented op yields kind 'unimplemented' + a 'does not implement' message", async () => {
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'main', op: 'capabilities' }),

@@ -1,9 +1,10 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, realpath } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 
 import { getDb, closeDb, _resetForTests, tx, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
@@ -733,6 +734,25 @@ test('getDb() calls maybeMigrateFromFs(db) once after migrate()', () => {
   assert.equal(user_version, SCHEMA_VERSION, 'migrate() ran before the hook');
   getDb();
   assert.equal(_migrateFromFsCallCount(), 1, 'hook not re-run on cached getDb()');
+});
+
+test('a start waits while another process holds the database: it does not give up at once', async (t) => {
+  mkdirSync(worcaHome(), { recursive: true });
+  const holder = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', `
+    import { DatabaseSync } from 'node:sqlite';
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec('CREATE TABLE held (a); BEGIN EXCLUSIVE; INSERT INTO held VALUES (1)');
+    console.log('held');
+    setTimeout(() => { db.exec('COMMIT'); db.close(); }, 300);
+  `, join(worcaHome(), 'worca-cc.db')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const ended = new Promise((r) => holder.once('close', r));
+  await Promise.race([once(holder.stdout, 'data'), ended]);
+  const wait = Atomics.wait;
+  const gaveUp = t.mock.method(Atomics, 'wait', (...args) => wait(...args));
+  const { user_version } = getDb().prepare('PRAGMA user_version').get();
+  assert.equal(user_version, SCHEMA_VERSION);
+  assert.equal(gaveUp.mock.callCount(), 0, 'the first try waited for the lock');
+  assert.equal(await ended, 0);
 });
 
 test('getDb() first-launch is concurrency-safe across N processes (no lock/exists crash)', async () => {
