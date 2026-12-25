@@ -32,10 +32,7 @@ import { sweepRepoLooks } from '../../src/core/auto/repo-look.mjs';
 import { runBootStep } from '../../src/core/boot-steps.mjs';
 
 export function createBootMaintenance(ctx) {
-async function bootMaintenance({ log, onReconciled } = {}) {
-  const summary = { reconciled: 0, sweptV1: 0, recoveredBriefs: 0, recoveredAttachmentReads: 0, attachmentReadFolders: null, attachmentTempBodies: null, runRoots: null, testCopies: null, legacy: null, ask: null, askWorktrees: null, repoLooks: null, requirementsRepoLooks: null, bench: null, e2b: null };
-  const sink = (scope) => (typeof log === 'function' ? (level, msg) => log(scope, level, msg) : undefined);
-
+function settleBeforeListen(summary, onReconciled) {
   try {
     const { reconciled, ids } = reconcileStaleRunning({ liveIds: [] });
     summary.reconciled = reconciled;
@@ -67,6 +64,14 @@ async function bootMaintenance({ log, onReconciled } = {}) {
   runBootStep(summary, { key: 'recoveredAttachmentReads', label: 'requirements file-read sweep', run: () => recoverAttachmentReads(), report: (n) => {
     if (n) console.log(`[worca-ui] requirements: ${n} interrupted file read(s) marked`);
   } });
+  return askEarly;
+}
+
+async function bootMaintenance({ log, onReconciled } = {}) {
+  const summary = { reconciled: 0, sweptV1: 0, recoveredBriefs: 0, recoveredAttachmentReads: 0, attachmentReadFolders: null, attachmentTempBodies: null, runRoots: null, testCopies: null, legacy: null, ask: null, askWorktrees: null, repoLooks: null, requirementsRepoLooks: null, bench: null, e2b: null };
+  const sink = (scope) => (typeof log === 'function' ? (level, msg) => log(scope, level, msg) : undefined);
+
+  const askEarly = settleBeforeListen(summary, onReconciled);
 
   await runBootStep(summary, { key: 'runRoots', label: 'run-root sweep', run: () => finishCutShortArchives({ log: sink('run-root') }).then(() => sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), lock: withRunLock, log: sink('run-root') })), report: (r) => {
     if (r.removed.length || r.quarantined.length) {
