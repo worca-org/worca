@@ -12,9 +12,11 @@ export function createPrLabel(n = 1) {
   return n > 1 ? `Create ${n} PRs` : CREATE_PR_LABEL;
 }
 
-/** A menu item or link to one PR: "View PR #812", or "View PR" when the number is unknown. */
-export function viewPrLabel(number) {
-  return number ? `${VIEW_PR_LABEL} #${number}` : VIEW_PR_LABEL;
+/** A menu item or link to one PR: "View PR #812" ("View MR #12" for a GitLab merge request), or "View PR" when the
+ *  number is unknown. */
+export function viewPrLabel(number, url = '') {
+  const mr = /\/-\/merge_requests\/\d+/.test(String(url || ''));
+  return number ? `${mr ? 'View MR' : VIEW_PR_LABEL} #${number}` : VIEW_PR_LABEL;
 }
 
 // runModel(run).state in src/shared/run-model.mjs gives 'ready' | 'in-review' | 'merged' | 'needs-you' for a done run.

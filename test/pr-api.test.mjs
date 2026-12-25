@@ -11,7 +11,7 @@ import { appServer } from './helpers/app-server.mjs';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { app } from '../ui/server.mjs';
+import { app, forkPrRefusal } from '../ui/server.mjs';
 import { setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
@@ -33,7 +33,8 @@ import { withEnv } from './helpers/with-env.mjs';
 import { setMockSourceResponses } from '../src/core/plugin-shim.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
+const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined,
+  WORCA_GITLAB_TOKEN: undefined, WORCA_GITLAB_READ_TOKEN: undefined, WORCA_GITLAB_WRITE_TOKEN: undefined, WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
 const WITH_ADO = { ...NO_ADO, WORCA_ADO_TOKEN: 'pat' };
 const NO_BB = { WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined, WORCA_BB_EMAIL: undefined };
 const WITH_BB = { ...NO_ADO, ...NO_BB, WORCA_BB_TOKEN: 'bbtok' };
@@ -1291,7 +1292,14 @@ test('GET /api/pr/remotes names each remote\'s PR host and whether PRs can be op
     const j = await (await getRemotes({ projectKey: betaKey, id: betaId })).json();
     const [az, gl] = [j.remotes.find((x) => x.name === 'origin'), j.remotes.find((x) => x.name === 'gl')];
     assert.deepEqual([az.forge, az.prHost, az.prSupported, 'prReason' in az], ['azure', 'Azure DevOps', true, false]);
-    assert.deepEqual([gl.forge, gl.prHost, gl.prSupported], [null, null, true], 'other hosts keep gh, but are not labelled GitHub');
+    assert.deepEqual([gl.forge, gl.prHost, gl.prSupported], ['gitlab', 'GitLab', false], 'a GitLab remote reads the GitLab credential, not gh, and is labelled GitLab');
+    assert.match(gl.prReason, /WORCA_GITLAB_TOKEN/);
+  });
+  await withEnv({ ...WITH_ADO, WORCA_GITLAB_TOKEN: 'glpat-test' }, async () => {
+    stubAzureRepo([], { remotesV });
+    const j = await (await getRemotes({ projectKey: betaKey, id: betaId })).json();
+    const gl = j.remotes.find((x) => x.name === 'gl');
+    assert.deepEqual([gl.forge, gl.prHost, gl.prSupported], ['gitlab', 'GitLab', true]);
   });
   await withEnv(NO_ADO, async () => {
     stubAzureRepo([], { remotesV });
@@ -1318,11 +1326,31 @@ test('POST /api/pr/mergeable reads an Azure PR URL over REST', () => withEnv(WIT
 test('GET /api/history and /api/runs expose prHosts next to ghAvailable', () => withEnv(WITH_ADO, async () => {
   stubAzureRepo([]);
   const h = await (await fetch(`${base}/api/history`)).json();
-  assert.deepEqual(h.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false });
+  assert.deepEqual(h.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false, gitlab: false });
   assert.equal(h.ghAvailable, true);
   const r = await (await fetch(`${base}/api/runs?projectDir=${encodeURIComponent(betaRepo)}`)).json();
-  assert.deepEqual(r.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false });
+  assert.deepEqual(r.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false, gitlab: false });
 }));
+
+test('GET /api/history exposes prHosts.gitlab when a GitLab token is set', () => withEnv({ ...WITH_ADO, WORCA_GITLAB_TOKEN: 'glpat-test' }, async () => {
+  stubAzureRepo([]);
+  const h = await (await fetch(`${base}/api/history`)).json();
+  assert.deepEqual(h.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false, gitlab: true });
+}));
+
+test('forkPrRefusal passes both remotes: a same-instance GitLab fork is allowed, another instance is refused', async () => {
+  const base = { name: 'origin', host: 'gitlab.com', owner: 'group', repo: 'api', forge: 'gitlab' };
+  const sameInstance = { name: 'fork', host: 'gitlab.com', owner: 'me', repo: 'api', forge: 'gitlab' };
+  assert.equal(forkPrRefusal(sameInstance, base), null, 'a same-instance GitLab fork opens a cross-project MR');
+  await withEnv({ WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_BB_SERVER_HOSTS: undefined }, async () => {
+    const selfBase = { name: 'origin', host: 'gitlab.example.com', owner: 'group', repo: 'api', forge: 'gitlab' };
+    const other = { name: 'fork', host: 'gitlab.com', owner: 'me', repo: 'api', forge: 'gitlab' };
+    assert.match(forkPrRefusal(other, selfBase), /cannot cross GitLab instances/);
+  });
+  const azBase = { name: 'origin', host: 'dev.azure.com', org: 'a', owner: 'a/p', repo: 'api', forge: 'azure' };
+  const azFork = { name: 'fork', host: 'dev.azure.com', org: 'a', owner: 'a/p', repo: 'api-fork', forge: 'azure' };
+  assert.match(forkPrRefusal(azFork, azBase), /forks\) are not supported yet; push to origin/, 'the Azure DevOps refusal ignores the push remote');
+});
 
 test('POST /api/pr links the Azure Boards work item a run came from', () => withEnv(WITH_ADO, async () => {
   const { id, dir } = await createPipeline(betaRepo, { prompt: 'p', title: 'Board item',
@@ -1344,7 +1372,8 @@ test('POST /api/pr/describe drafts for the PR host the modal names', async () =>
   assert.equal((await postDescribe({ projectKey: betaKey, id: betaId, forge: 'gitlab' })).status, 200);
   assert.equal((await postDescribe({ projectKey: betaKey, id: betaId })).status, 200);
   assert.match(seen[0].systemPrompt, /Azure DevOps/);
-  assert.doesNotMatch(seen[1].systemPrompt, /Azure DevOps/, 'anything else is GitHub');
+  assert.match(seen[1].systemPrompt, /a GitLab merge request/, 'gitlab names its merge request');
+  assert.doesNotMatch(seen[1].systemPrompt, /Azure DevOps/);
   assert.doesNotMatch(seen[2].systemPrompt, /Azure DevOps/);
   assert.equal((await postDescribe({ projectKey: betaKey, id: betaId, forge: 'bitbucket' })).status, 200);
   assert.match(seen[3].systemPrompt, /a Bitbucket pull request/);

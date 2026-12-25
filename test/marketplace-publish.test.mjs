@@ -184,6 +184,25 @@ test('findCredentialLeaks: token shapes, URL userinfo and live credential values
   assert.deepEqual(findCredentialLeaks([{ rel: 'a', text: 'nothing here' }], []), []);
 });
 
+test('findCredentialLeaks recognises a GitLab PAT shape (glpat-) even when this Worca does not hold it', () => {
+  assert.deepEqual(
+    findCredentialLeaks([{ rel: 'plugins/x/skills/k/notes.txt', text: 'TOKEN=glpat-ABCDEFGHIJKLMNOPQRST' }], []),
+    [{ rel: 'plugins/x/skills/k/notes.txt', kind: 'a token-shaped string' }]);
+});
+
+test('publish leak scan: a GitLab token in the env is a live credential the scan catches', async () => {
+  await withEnv({ WORCA_GITLAB_TOKEN: 'GlTokenValue_0123456789', WORCA_GITLAB_READ_TOKEN: 'GlRead_0123456789',
+    WORCA_GITLAB_WRITE_TOKEN: 'GlWrite_0123456789' }, async () => {
+    const live = mktPublish.liveCredentialValues();
+    assert.ok(live.includes('GlTokenValue_0123456789'), 'the single GitLab token is scanned');
+    assert.ok(live.includes('GlRead_0123456789'), 'the split read token is scanned');
+    assert.ok(live.includes('GlWrite_0123456789'), 'the split write token is scanned');
+    const hits = findCredentialLeaks([{ rel: 'plugins/x/skills/k/notes.txt', text: 'token=GlTokenValue_0123456789' }], live);
+    assert.deepEqual(hits, [{ rel: 'plugins/x/skills/k/notes.txt', kind: 'a credential this Worca uses' }]);
+    assert.doesNotMatch(JSON.stringify(hits), /GlTokenValue|GlRead|GlWrite/);
+  });
+});
+
 test('publish leak scan: a Bitbucket Server token in the env is a live credential the scan catches', async () => {
   await withEnv({ WORCA_BB_SERVER_TOKEN: 'SrvTokenValue_0123456789', WORCA_BB_SERVER_READ_TOKEN: 'SrvRead_0123456789', WORCA_BB_SERVER_WRITE_TOKEN: undefined }, async () => {
     const live = mktPublish.liveCredentialValues();

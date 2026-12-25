@@ -6,6 +6,7 @@ import { githubEnv, stripGithubCredentials, readGithubCredentials, asPersonMode 
 import { azureEnv, stripAzureCredentials, readAzureCredentials } from './azure-credentials.mjs';
 import { bitbucketEnv, stripBitbucketCredentials, readBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { bitbucketServerEnv, stripBitbucketServerCredentials, readBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
+import { gitlabEnv, stripGitlabCredentials, stripGitlabApiBase, readGitlabCredentials } from './gitlab-credentials.mjs';
 
 /**
  * Tracker tokens worca never hands to a child: the documented {"$env":…} targets of task-source plugin token
@@ -22,7 +23,7 @@ export function isTrackerTokenKey(key) {
   return TRACKER_STRIP_ONLY_KEYS.includes(k) || TRACKER_STRIP_ONLY_PREFIXES.some((p) => k.startsWith(p) && k.length > p.length);
 }
 
-function stripTrackerTokens(env) {
+export function stripTrackerTokens(env) {
   const out = { ...env };
   for (const k of Object.keys(out)) if (isTrackerTokenKey(k)) delete out[k];
   return out;
@@ -36,10 +37,19 @@ export function registerHostSecretEnv(re) {
   if (re instanceof RegExp && !BACKEND_SECRET_ENV.some((r) => String(r) === String(re))) BACKEND_SECRET_ENV.push(re);
 }
 export const isBackendSecret = (k) => BACKEND_SECRET_ENV.some((re) => re.test(k));
-export function stripHostCredentials(env) {
-  const out = stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env)))));
+/** A copy of `env` without any execution-backend secret. The host-credential branches that build their own env
+ *  (GitLab, and any added later) must apply it, so a git child never carries the key that provisions a sandbox. */
+export function stripBackendSecrets(env) {
+  const out = { ...env };
   for (const k of Object.keys(out)) if (isBackendSecret(k)) delete out[k];
   return out;
+}
+export function stripHostCredentials(env) {
+  const out = stripBackendSecrets(stripTrackerTokens(stripGitlabCredentials(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(stripGithubCredentials(env)))))));
+  // WORCA_GITLAB_API_BASE is configuration when well-formed, but its userinfo/query/fragment form carries a
+  // credential (gitlabApiBase refuses it as such), and no child needs a code host's REST base. Drop it from
+  // every spawn so a credential-bearing form can never be read by an agent, script, action or git child.
+  return stripGitlabApiBase(out);
 }
 /** The backend-secret keys of `env` (string values only), e.g. { E2B_API_KEY, E2B_API_URL }. */
 export function pickBackendSecrets(env) {
@@ -59,6 +69,7 @@ export function hostLookupNeeded({ push = false, env = process.env } = {}) {
     || readAzureCredentials(env).mode !== 'none'
     || readBitbucketCredentials(env).mode !== 'none'
     || readBitbucketServerCredentials(env).mode !== 'none'
+    || readGitlabCredentials(env).mode !== 'none'
     || (push && asPersonMode(env) !== null);
 }
 
@@ -70,15 +81,24 @@ export function hostLookupNeeded({ push = false, env = process.env } = {}) {
  */
 export async function gitEnvFor(role, remoteUrl, { base, githubEnvImpl = githubEnv, ...githubOpts } = {}) {
   const env0 = base || process.env;
-  const p = parseRemoteUrl(remoteUrl);
-  switch (forgeOf(p)) {
+  // Classify the host from the SAME environment the credential comes from, so an injected base's allow-list is
+  // honoured (parseRemoteUrl / forgeOf read WORCA_GITLAB_HOSTS and WORCA_BB_SERVER_HOSTS). A partial injected base
+  // (credentials only) still falls back to the process allow-lists, as it did before.
+  const classEnv = base ? { ...process.env, ...base } : env0;
+  const p = parseRemoteUrl(remoteUrl, classEnv);
+  switch (forgeOf(p, classEnv)) {
     case 'github': {
       const r = await githubEnvImpl(role, { ...githubOpts, ...(base ? { base } : {}), repo: `${p.owner}/${p.repo}` });
-      return { ...r, env: stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env)))) };
+      // The forge branches build their own env without stripHostCredentials (that would strip the credential they
+      // just attached), so each drops the API base explicitly — no git child, for any host, carries it.
+      return { ...r, env: stripGitlabApiBase(stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env))))) };
     }
-    case 'azure': return { env: stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv(role, env0)))), error: null };
-    case 'bitbucket': return { env: stripTrackerTokens(stripBitbucketServerCredentials(bitbucketEnv(role, env0))), error: null };
-    case 'bitbucket-server': return { env: stripTrackerTokens(bitbucketServerEnv(role, p.host, env0)), error: null };
+    case 'azure': return { env: stripGitlabApiBase(stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv(role, env0))))), error: null };
+    case 'bitbucket': return { env: stripGitlabApiBase(stripTrackerTokens(stripBitbucketServerCredentials(bitbucketEnv(role, env0)))), error: null };
+    case 'bitbucket-server': return { env: stripGitlabApiBase(stripTrackerTokens(bitbucketServerEnv(role, p.host, env0))), error: null };
+    // gitlabEnv strips every code-host credential and the API base but not the execution-backend keys; the
+    // checkpoint's `default:` (stripHostCredentials) did, so this branch strips them too — the two must agree.
+    case 'gitlab': return { env: stripTrackerTokens(stripBackendSecrets(gitlabEnv(role, p.host, env0))), error: null };
     default: return { env: stripHostCredentials(env0), error: null };
   }
 }
@@ -91,5 +111,5 @@ export async function gitEnvFor(role, remoteUrl, { base, githubEnvImpl = githubE
  */
 export async function githubOnlyEnv(role, opts = {}) {
   const r = await githubEnv(role, opts);
-  return { ...r, env: stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env)))) };
+  return { ...r, env: stripGitlabApiBase(stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(stripAzureCredentials(r.env))))) };
 }

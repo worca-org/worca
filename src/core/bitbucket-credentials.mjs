@@ -5,6 +5,7 @@
 //   a repository / project / workspace access token (no email). REST: Bearer; git user x-token-auth.
 import { stripGithubCredentials } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
+import { stripGitlabCredentials, stripGitlabApiBase } from './gitlab-credential-keys.mjs';
 
 /** Every variable worca reads (or sets for one git call) as its own Bitbucket credential. Never reaches an agent. */
 export const BITBUCKET_CREDENTIAL_KEYS = Object.freeze([
@@ -14,7 +15,7 @@ export const BITBUCKET_CREDENTIAL_KEYS = Object.freeze([
 const val = (v) => (typeof v === 'string' ? v.trim() : '');
 
 export function stripBitbucketCredentials(env) {
-  const out = { ...env };
+  const out = stripGitlabApiBase(stripGitlabCredentials(env));
   for (const k of BITBUCKET_CREDENTIAL_KEYS) delete out[k];
   return out;
 }

@@ -401,6 +401,17 @@ test('plugin repo git calls carry the host-scoped Bitbucket helper too (a git-ba
   assert.ok(Object.values(env).includes(BB_GIT_CREDENTIAL_HELPER));
 });
 
+test('plugin repo git calls never carry the raw WORCA_GITLAB_API_BASE or a GitLab credential', async () => {
+  // pluginGitEnv builds its env from githubEnv and the Azure/Bitbucket helpers, whose strip chains now drop the
+  // GitLab base too; a marketplace clone/fetch/archive child must never inherit it (major, cycle 8).
+  const NO_APP = { WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
+  const env = await withEnv({ ...NO_APP, GH_TOKEN: 'ghp_x', WORCA_GITLAB_TOKEN: 'glpat_x',
+    WORCA_GITLAB_API_BASE: 'https://user:pass@gitlab.example.com/gitlab/api/v4' }, () => pluginGitEnv());
+  assert.equal(env.WORCA_GITLAB_API_BASE, undefined, 'the raw API base never reaches a marketplace git child');
+  assert.equal(env.WORCA_GITLAB_TOKEN, undefined, 'the GitLab token never reaches a marketplace git child');
+  assert.equal(env.GH_TOKEN, 'ghp_x', 'the GitHub read env is still built');
+});
+
 test('discoverAtCommit: discovery at a given commit of a checkout — index authoritative, version read from that commit', async () => {
   const root = mkdtempSync(join(scratch, 'disc-'));
   await git(root, 'init', '-q', '-b', 'main');

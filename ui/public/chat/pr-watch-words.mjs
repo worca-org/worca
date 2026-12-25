@@ -41,9 +41,11 @@ export function prWatchReasonText(reason) {
   return baseNotFetchedText(reason) || REASONS[reason] || String(reason || 'unknown').replace(/-/g, ' ');
 }
 
-/** Shaper s5 (D23): the PR link's tooltip — the watch as a detail, never a line under the card. */
-export function prWatchTooltip(number, view) {
-  const head = `PR #${number}`;
+/** Shaper s5 (D23): the PR link's tooltip — the watch as a detail, never a line under the card. A GitLab merge request
+ *  (`href` naming `/-/merge_requests/<iid>`) reads "MR #12", every other forge "PR #12". */
+export function prWatchTooltip(number, view, href = '') {
+  const mr = /\/-\/merge_requests\/(\d+)(?:[/?#]|$)/.exec(String(href || ''));
+  const head = `${mr ? 'MR' : 'PR'} #${number ?? (mr ? mr[1] : '')}`;
   if (!view || typeof view !== 'object') return head;
   if (view.status === 'needs-person') return `${head} · watch stopped`;
   if (prWatchWaiting(view)) return `${head} · watch waiting`;

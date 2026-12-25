@@ -79,7 +79,8 @@ export async function applyRunChanges(card, deps) {
     const round = deps.nextRound ? deps.nextRound(target.roundOf) : target.round;
     const _roundOf = { pipelineId: target.roundOf, round, request: firstLine(card.text) };
     const r = await startFrom(deps, card.run, target.roundOf, { _roundOf });
-    return r.status < 300 ? { ok: true, result: { runId: r.body.runId, round, pr: (target.pr && target.pr.number) || null } } : startError(r);
+    return r.status < 300 ? { ok: true, result: { runId: r.body.runId, round, pr: (target.pr && target.pr.number) || null,
+      prRef: (target.pr && (target.pr.ref || (target.pr.number ? `PR #${target.pr.number}` : null))) || null } } : startError(r);
   }
   const r = await startFrom(deps, card.run, card.pipelineId);         // a plain run's follow-up from its base
   return r.status < 300 ? { ok: true, result: { runId: r.body.runId } } : startError(r);
@@ -116,6 +117,7 @@ export function runChangesCheck(input, links, deps) {
 
 /** The read-only facts of the run a chat follows (the turn context), or null. */
 export function runThreadFacts(run) {
-  const prOf = (pr) => (pr && pr.url ? { number: pr.number ?? null, state: String(pr.state || 'open').toLowerCase() } : null);
+  const prOf = (pr) => (pr && pr.url ? { number: pr.number ?? null, state: String(pr.state || 'open').toLowerCase(),
+    ...(/\/-\/merge_requests\/\d+/.test(String(pr.url)) ? { mr: true } : {}) } : null);
   return run ? { run: { id: run.pipelineId, title: run.title, status: run.status || '', finished: run.finished !== false, pr: prOf(run.pr), rounds: run.rounds || 1 } } : null;
 }

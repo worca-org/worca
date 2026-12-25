@@ -1,5 +1,5 @@
-// ui/public/ask-ref-chips.mjs — inline chips for what an assistant answer names: a GitHub or Azure DevOps pull
-// request, a GitHub issue, an Azure DevOps work item, a worca run or a chat (src/shared/chip-refs.mjs decides which).
+// ui/public/ask-ref-chips.mjs — inline chips for what an assistant answer names: a GitHub, Azure DevOps or GitLab
+// pull request, a GitHub issue, an Azure DevOps work item, a worca run or a chat (src/shared/chip-refs.mjs decides which).
 // The Chat page's answer pass only (ask-panel.mjs renderAnswerPiece); the markdown renderer and its other surfaces
 // stay as they are. It reads the SANITIZED fragment (links, and text outside code/pre) and builds every chip with DOM
 // APIs and textContent, never from markup. One controller per panel: a cache keyed by ref, one batched
@@ -27,12 +27,12 @@ const GLYPHS = {
   run: ['M8 5.5v13l10.5-6.5z'],
   chat: ['M5 5.5h14A1.5 1.5 0 0 1 20.5 7v8a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z'],
 };
-const PROVIDER = { gh: 'GitHub', adopr: 'Azure DevOps', adowi: 'Azure DevOps' };
+const PROVIDER = { gh: 'GitHub', adopr: 'Azure DevOps', adowi: 'Azure DevOps', glmr: 'GitLab' };
 /** The short ref a chip shows: `owner/repo#7`, `api!7`, `AB#123`, `#<run id>`; a chat shows its title only. */
 const labelOf = (ref) => ref.label || (ref.kind === 'run' ? `#${ref.id.slice(0, 8)}` : '');
 /** A PR's state → [pill tone, pill text] (the chips; the tool panel Overview's Pull requests). */
 export const ITEM_PILL = Object.freeze({ open: ['green', 'Open'], draft: ['slate', 'Draft'], merged: ['slate', 'Merged'], closed: ['red', 'Closed'] });
-const RESULT_KINDS = { gh: ['pr', 'issue'], adopr: ['pr'], adowi: ['workitem'], run: ['run'], chat: ['chat'] };
+const RESULT_KINDS = { gh: ['pr', 'issue'], adopr: ['pr'], glmr: ['pr'], adowi: ['workitem'], run: ['run'], chat: ['chat'] };
 
 /**
  * The chip lookup for a list of ref keys outside a transcript (the tool panel Overview): the same
@@ -122,7 +122,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     if (!meta) return;
     const { ref, fallback, parts } = meta;
     const r = resultOf(ref);
-    let icon = ref.kind === 'adowi' ? 'workitem' : ref.kind === 'gh' ? (ref.type || 'ref') : ref.kind === 'adopr' ? 'pr' : ref.kind;
+    let icon = ref.kind === 'adowi' ? 'workitem' : ref.kind === 'gh' ? (ref.type || 'ref') : ref.kind === 'adopr' || ref.kind === 'glmr' ? 'pr' : ref.kind;
     let title = '', tone = '', text = '';
     if (ref.kind === 'run') {
       const snap = runSnap(ref, r);
@@ -146,7 +146,7 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     put(parts.pill, 'className', `ask-ref-pill tone-${tone || 'slate'}`);
     put(parts.pill, 'hidden', !text);
     const what = ref.kind === 'gh' ? (r ? (r.kind === 'issue' ? 'issue' : 'pull request') : 'issue or pull request')
-      : ref.kind === 'adopr' ? 'pull request' : ref.kind === 'adowi' ? (r && r.type ? r.type : 'work item') : ref.kind === 'run' ? 'Run' : 'Chat';
+      : ref.kind === 'adopr' || ref.kind === 'glmr' ? 'pull request' : ref.kind === 'adowi' ? (r && r.type ? r.type : 'work item') : ref.kind === 'run' ? 'Run' : 'Chat';
     put(el, 'title', [`${PROVIDER[ref.kind] ? `${PROVIDER[ref.kind]} ` : ''}${what} ${parts.label.textContent}`.trim(), title, text].filter(Boolean).join(' · '));
   }
 

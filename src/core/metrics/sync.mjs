@@ -10,6 +10,8 @@ import { worcaHome, listProjects } from '../projects.mjs';
 import { projectKey, canonicalProjectRoot } from '../store.mjs';
 import { listRemotes, parseRemoteUrl } from '../git-info.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripHostCredentials } from '../host-credentials.mjs';
+import { isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
+import { isGitlabHostAllowed } from '../gitlab-credentials.mjs';
 import { gitAvailable, gitMissingResult, gitMissingMessage, GIT_MISSING, onGitChange } from '../git-available.mjs';
 import { guardedGitEnv, guardedWorktreeAdd } from '../git-guard.mjs';
 import { teamOverHttps, projectSlugHttps } from '../git-free/team-repo.mjs';
@@ -168,14 +170,21 @@ function slugSegment(x) {
 /**
  * Machine- AND protocol-independent metrics identity from a remote URL (§4.3, decision 35).
  * github.com keeps the familiar "owner/repo"; every other host keeps `host` + the FULL repo path.
- * `remoteRepoSlug` keeps only the last two segments off github.com, which collides
- * (gitlab.com/g1/sub/api vs g2/sub/api → both "gitlab.com/sub/api") and mangles Azure DevOps
- * ("dev.azure.com/_git/api" for every repo named api, in every org).
+ * GitLab keeps the whole namespace (never the last two segments) and drops a self-managed install
+ * prefix, so `gitlab.com/g1/sub/api` and `gitlab.com/g2/sub/api` stay distinct and a sub-path install
+ * never leaks into the slug. Other hosts keep `remoteRepoSlug`'s last-two-segment collapse, which
+ * mangles Azure DevOps ("dev.azure.com/_git/api" for every repo named api, in every org) — Azure is
+ * folded above instead.
  * @returns {string|null} null when the URL has no usable repo path (caller falls back to the basename)
  */
-export function metricsSlugFromUrl(url) {
-  const parsed = parseRemoteUrl(url);
+export function metricsSlugFromUrl(url, env = process.env) {
+  const parsed = parseRemoteUrl(url, env);
   if (parsed?.org) return azureMetricsSlug(parsed);      // every Azure spelling the parser knows, incl. *.visualstudio.com
+  // GitLab: the identity `parseRemoteUrl` already produced keeps the namespace and has the install
+  // prefix dropped, so a sub-path install can never appear as a namespace segment.
+  if (parsed && isGitlabHostAllowed(parsed.host, env) && !isBitbucketServerHost(parsed.host, env)) {
+    return canonicalMetricsSlug([slugSegment(parsed.host), ...`${parsed.owner}/${parsed.repo}`.split('/').map(slugSegment)].join('/'));
+  }
   const s = String(url || '').trim();
   const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(s) || /^(?:[^@/\s]+@)?([^:/\s]+):(.+)$/.exec(s);
   // An Azure-host URL the strict parser rejects keeps the old generic slug rather than losing its metrics sink (D19).

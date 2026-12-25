@@ -70,7 +70,7 @@ test('without merge data: Completed tile, no lead time, and the notice says why'
   // The Action answers → no gh nag.
   assert.equal(prNotice(doc, { status: { gh: 'missing', actionRepos: ['acme/api'], unsupportedRepos: [] } }), null);
   assert.match(prNotice(doc, { status: { gh: 'unauthenticated', actionRepos: [] } }).textContent, /not signed in/);
-  assert.match(prNotice(doc, { status: { gh: 'ok', actionRepos: [], unsupportedRepos: ['gitlab.com/g/api'] } }).textContent, /gitlab\.com\/g\/api shows without merge data/);
+  assert.match(prNotice(doc, { status: { gh: 'ok', actionRepos: [], unsupportedRepos: ['example.org/team/api'] } }).textContent, /example\.org\/team\/api shows without merge data/);
   assert.match(prNotice(doc, { loading: true }).textContent, /Checking pull requests/);
   assert.equal(prNotice(doc, { status: { gh: 'ok', actionRepos: [] } }), null);
 });
@@ -79,8 +79,8 @@ test('prNotice: Azure DevOps token, errors, cut-off listings and the unsupported
   assert.match(prNotice(doc, { status: { gh: 'ok', azure: 'missing', actionRepos: [], unsupportedRepos: [] } }).textContent, /set WORCA_ADO_TOKEN/);
   assert.match(prNotice(doc, { status: { gh: 'ok', azure: 'unauthenticated', actionRepos: [], unsupportedRepos: [] } }).textContent, /Azure DevOps refused the token/);
   assert.match(prNotice(doc, { status: { gh: 'ok', azure: 'ok', azureError: 'Azure DevOps 500: boom', actionRepos: [], unsupportedRepos: [] } }).textContent, /did not answer for some pull requests: Azure DevOps 500: boom/);
-  assert.match(prNotice(doc, { status: { gh: 'ok', actionRepos: [], unsupportedRepos: ['gitlab.com/g/api'] } }).textContent,
-    /Merge tracking covers GitHub, Azure DevOps and Bitbucket repositories; gitlab\.com\/g\/api shows without merge data/);
+  assert.match(prNotice(doc, { status: { gh: 'ok', actionRepos: [], unsupportedRepos: ['example.org/team/api'] } }).textContent,
+    /Merge tracking covers GitHub, Azure DevOps, Bitbucket and GitLab repositories; example\.org\/team\/api shows without merge data/);
   assert.match(prNotice(doc, { status: { gh: 'ok', azure: 'ok', azureTruncated: ['dev.azure.com/acme/shop/api'], actionRepos: [], unsupportedRepos: [] } }).textContent,
     /dev\.azure\.com\/acme\/shop\/api has more pull requests than one listing covers; older runs there may show without merge data/);
   assert.equal(prNotice(doc, { status: { gh: 'ok', azure: 'ok', azureTruncated: [], actionRepos: [], unsupportedRepos: [] } }), null);
@@ -91,6 +91,18 @@ test('prNotice: Azure DevOps token, errors, cut-off listings and the unsupported
   assert.match(prNotice(doc, { status: { gh: 'ok', bitbucket: 'ok', bitbucketTruncated: ['bitbucket.org/acme/api'], actionRepos: [], unsupportedRepos: [] } }).textContent,
     /bitbucket\.org\/acme\/api has more pull requests than one listing covers; older runs there may show without merge data/);
   assert.equal(prNotice(doc, { status: { gh: 'ok', bitbucket: 'ok', bitbucketTruncated: [], actionRepos: [], unsupportedRepos: [] } }), null);
+});
+
+test('prNotice: GitLab token, refusal, errors and cut-off listings', () => {
+  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'missing', actionRepos: [], unsupportedRepos: [] } }).textContent,
+    /Merge dates for GitLab repositories need a token: set WORCA_GITLAB_TOKEN \(api scope\) where worca runs\./);
+  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'unauthenticated', actionRepos: [], unsupportedRepos: [] } }).textContent,
+    /GitLab refused the token in WORCA_GITLAB_TOKEN: check that it has not expired and has the api scope\./);
+  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'ok', gitlabError: 'GitLab 500: boom', actionRepos: [], unsupportedRepos: [] } }).textContent,
+    /GitLab did not answer for some pull requests: GitLab 500: boom/);
+  assert.match(prNotice(doc, { status: { gh: 'ok', gitlab: 'ok', gitlabTruncated: ['gitlab.com/group/sub/api'], actionRepos: [], unsupportedRepos: [] } }).textContent,
+    /gitlab\.com\/group\/sub\/api has more pull requests than one listing covers; older runs there may show without merge data/);
+  assert.equal(prNotice(doc, { status: { gh: 'ok', gitlab: 'ok', gitlabTruncated: [], actionRepos: [], unsupportedRepos: [] } }), null);
 });
 
 test('prNotice: a failed request to Worca is its own line and names no git host', () => {

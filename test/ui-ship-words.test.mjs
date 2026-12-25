@@ -10,7 +10,7 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const read = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8');
-const noComments = (s) => s.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => l.replace(/\s\/\/.*$/, '')).join('\n');
+const noComments = (s) => s.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => l.replace(/\s\/\/.*$/, '')).join('\n');
 
 test('CREATE_PR_LABEL and doneStatusWord', () => {
   assert.equal(CREATE_PR_LABEL, 'Create PR');
@@ -22,6 +22,7 @@ test('CREATE_PR_LABEL and doneStatusWord', () => {
   assert.equal(createPrLabel(1), 'Create PR');
   assert.equal(createPrLabel(3), 'Create 3 PRs');
   assert.equal(viewPrLabel(812), 'View PR #812');
+  assert.equal(viewPrLabel(12, 'https://gitlab.com/group/sub/project/-/merge_requests/12'), 'View MR #12', 'a GitLab merge request is an MR');
   assert.equal(viewPrLabel(), 'View PR');
   assert.equal(ACTION_LABEL.ship, CREATE_PR_LABEL, 'run-model keeps its own copy (the server cannot import ui/public)');
   assert.equal(ACTION_LABEL['open-pr'], VIEW_PR_LABEL);

@@ -8,6 +8,7 @@ import { app, runs, _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as serverPr from '../src/core/pr/bitbucket-server.mjs';
+import * as gitlabPr from '../src/core/pr/gitlab.mjs';
 import { noteLimited, limitBlocked, _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -206,8 +207,44 @@ test('a Bitbucket Server PR reads its checks and is watchable (bb-server-pr foll
   }
 });
 
+const GL_MR = 'https://gitlab.com/me/repo/-/merge_requests/7';
+test('a GitLab merge request reads its checks and is watchable (reach)', async () => {
+  const prevTok = process.env.WORCA_GITLAB_TOKEN; process.env.WORCA_GITLAB_TOKEN = 'glpat-test';
+  const ok = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
+  const head = 'a'.repeat(40), baseSha = 'b'.repeat(40);
+  gitlabPr._testing.setFetch(async (url, init = {}) => {
+    const u = String(url); const method = (init.method || 'GET').toUpperCase();
+    if (/\/projects\/me%2Frepo\/merge_requests\/7(?:\?|$)/.test(u) && method === 'GET') return ok({ iid: 7, state: 'opened', draft: false, title: 'T',
+      source_branch: 'worca-cc/watch-me', target_branch: 'main', author: { username: 'me' }, detailed_merge_status: 'conflict', has_conflicts: true,
+      diverged_commits_count: 0, sha: head, diff_refs: { head_sha: head, base_sha: baseSha } });
+    if (/\/repository\/branches\/worca-cc%2Fwatch-me$/.test(u)) return ok({ commit: { id: head } });
+    if (/\/repository\/branches\/main$/.test(u)) return ok({ commit: { id: baseSha } });
+    if (new RegExp(`/commits/${head}/statuses`).test(u)) return ok([{ name: 'rspec', status: 'failed', target_url: 'https://gitlab.com/me/repo/-/jobs/555' }]);
+    if (new RegExp(`/commits/${baseSha}/statuses`).test(u)) return ok([{ name: 'ci', status: 'success', target_url: '' }]);
+    throw new Error(`unrouted ${method} ${u}`);
+  });
+  try {
+    persistPrState(seeded.id, { url: GL_MR, number: 7, state: 'OPEN' });
+    let r = await post('/api/pr/watch', { ...scope(), watch: true });
+    let out = await r.json();
+    assert.deepEqual([r.status, out.watching, out.status], [200, true, 'watching']);
+    assert.equal(getWatch(GL_MR).pipelineId, seeded.id);
+    r = await fetch(`${base}/api/pr/checks?${new URLSearchParams(scope())}`);
+    out = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(out));
+    assert.deepEqual([out.mergeable, out.base, out.checks.failed, out.status.label, out.watch.watching],
+      ['CONFLICTING', 'main', 1, 'Merge conflicts', true]);
+    await (await post('/api/pr/watch', { ...scope(), watch: false })).json();
+  } finally {
+    gitlabPr._testing.reset();
+    if (prevTok === undefined) delete process.env.WORCA_GITLAB_TOKEN; else process.env.WORCA_GITLAB_TOKEN = prevTok;
+  }
+});
+
 test('another host or a closed PR, a scope mismatch and an archived origin are refused', async () => {
-  persistPrState(seeded.id, { url: 'https://gitlab.com/me/repo/-/merge_requests/7', number: 7, state: 'OPEN' });
+  // A self-managed GitLab host that is not in WORCA_GITLAB_HOSTS is another host (gitlab.com and allow-listed hosts
+  // are known REST forges now).
+  persistPrState(seeded.id, { url: 'https://gitlab.example.com/me/repo/-/merge_requests/7', number: 7, state: 'OPEN' });
   let r = await get(scope());
   assert.equal(r.status, 400); await r.json();
   persistPrState(seeded.id, { url: 'https://ghe.corp/me/repo/pull/7', number: 7, state: 'OPEN' });

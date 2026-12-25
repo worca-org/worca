@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  limitsPath, limitBlocked, noteLimited, parseRetryAfter, isRateLimitText, probeGhReset, RateLimitedError,
+  limitsPath, limitBlocked, noteLimited, parseRetryAfter, isRateLimitText, probeGhReset, readLimitKey, RateLimitedError,
   _testing as limits,
 } from '../src/core/host-rate-limit.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { ghApi, pushBranch, createPr, markPrReady, prLifecycleState, prChecks, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -98,6 +99,20 @@ test('windows: path, clamp, never shortened, per host and resource', async () =>
     } },
   ]);
 });
+
+test('readLimitKey: a GitLab host counts against the api window its client notes (reach)', () => withEnv(
+  { WORCA_GITLAB_HOSTS: 'gitlab.example.com,both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com' }, () => {
+    use();
+    const gl = readLimitKey('gitlab.com');
+    assert.deepEqual(gl, { host: 'gitlab.com', resource: 'api' });
+    assert.deepEqual(readLimitKey('gitlab.example.com'), { host: 'gitlab.example.com', resource: 'api' });
+    assert.deepEqual(readLimitKey('both.example.com'), { host: 'both.example.com', resource: 'graphql' },
+      'a host in both allow-lists stays Bitbucket Server');
+    assert.equal(readLimitKey('ghe.corp').resource, 'graphql', 'an unknown host keeps the GitHub default');
+    noteLimited(gl, { resetAt: NOW + 10 * MIN });
+    assert.deepEqual(limitBlocked(readLimitKey('gitlab.com')), { until: NOW + 10 * MIN },
+      'the window the GitLab client recorded holds the read that resolves the same host');
+  }));
 
 test('parseRetryAfter and isRateLimitText', async () => {
   await checkRows([

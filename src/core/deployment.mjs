@@ -9,6 +9,7 @@
 // Pure: reads only `env` and the remote-mode flag the server already computed.
 import { asPersonMode, readGithubCredentials } from './github-credentials.mjs';
 import { readAzureCredentials } from './azure-credentials.mjs';
+import { readGitlabCredentials } from './gitlab-credentials.mjs';
 import { readEgressPolicy } from './egress-proxy.mjs';
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -37,6 +38,8 @@ export function deploymentFacts(env = process.env, { remoteMode = false, project
   // Azure DevOps (docs/azure-devops.md): named only when worca holds a credential, so the line
   // stays as before for a GitHub-only deployment.
   const ado = readAzureCredentials(env).mode;
+  // GitLab: likewise only the mode, and only when worca holds a credential.
+  const gitlab = readGitlabCredentials(env).mode;
   // A hosting platform's outbound network policy (src/core/egress-policy.mjs): the mode only.
   const egress = readEgressPolicy(env);
   // "Push as me" (docs/credential-broker.md): GitHub calls go out as the acting person who connected GitHub.
@@ -44,6 +47,7 @@ export function deploymentFacts(env = process.env, { remoteMode = false, project
   return { deployment, projectsRoot: projectsRoot || null, github: githubMode(env),
     ...(asPerson ? { githubAsPerson: asPerson } : {}),
     ...(ado !== 'none' ? { azureDevOps: ado } : {}),
+    ...(gitlab !== 'none' ? { gitlab } : {}),
     ...(egress.enforced ? { egress: egress.mode } : {}),
     ...(hosted && !on(env.WORCA_ACTIONS_REMOTE) ? { actions: 'off' } : {}),
     ...(hosted && !on(env.WORCA_TERMINAL_REMOTE) ? { terminal: 'off' } : {}) };

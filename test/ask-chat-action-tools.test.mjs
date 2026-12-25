@@ -167,6 +167,7 @@ test('tool labels and the act-then-undo rules', () => {
   assert.match(ASK_SYSTEM_RULES, /never claim it stopped/);
   assert.match(ASK_SYSTEM_RULES, /ONE setting per call/);
   assert.match(ASK_SYSTEM_RULES, /Never repeat a secret back/);
+  assert.match(ASK_SYSTEM_RULES, /a GitLab merge request as its full URL/, 'the chip rule names the GitLab merge request URL (reach)');
 });
 
 test('propose_pull_request refuses an archived run (mutation killer)', async () => {

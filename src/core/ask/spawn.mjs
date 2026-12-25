@@ -30,6 +30,8 @@ import { ASK_DENY_RULES } from './deny-rules.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { chatSignInEnv } from '../engines/chat-descriptor.mjs';
 import { homeConfigsAllowed } from '../mcp/discover.mjs';
+import { isGitlabHostAllowed, gitlabApiBase } from '../gitlab-credentials.mjs';
+import { isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
 
 /** Absolute path of the worca MCP server script — the `serverPath` of buildMcpConfig (P2 never guesses it). */
 export const ASK_MCP_SERVER_PATH = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
@@ -288,11 +290,31 @@ function buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, 
 // WORCA_PROJECTS_ROOT / WORCA_CLONE_ALLOW: propose_clone_project validates against the same projects
 // folder and allowlist the server clones with (neither is a secret; no credential is ever forwarded).
 // The engines' binary overrides: a locked-down chat's classifier runs its own engine from the child (workflow-deps.mjs).
+// WORCA_GITLAB_HOSTS / WORCA_BB_SERVER_HOSTS: the self-managed host allow-lists (plain names), so the child's clone
+// validator recognises the same hosts the server does; neither is a secret.
 export const MCP_FORWARD_ENV = Object.freeze(['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW',
   'WORCA_SETTINGS_FILE', // a scratch UI's settings file: the child reads the same file as the server
+  'WORCA_GITLAB_HOSTS', 'WORCA_BB_SERVER_HOSTS',
   'WORCA_FLAGS',   // a WORCA_FLAGS lock (propose_run's flag checks) reaches the child too
   'WORCA_BOX',     // the hardened box's mode (security-posture.mjs isHardenedBox): its add-project card offers clone only
   'WORCA_CODEX_BIN', 'WORCA_COPILOT_BIN', 'WORCA_GEMINI_BIN', 'WORCA_AGY_BIN', 'WORCA_GOOSE_BIN', 'WORCA_OPENCODE_BIN', 'WORCA_QWEN_BIN']);
+
+/**
+ * The sanitised GitLab API base for the child. The child's clone validator derives a repository's owner with the same
+ * install prefix the server uses (gitlabWebPrefix), so the prefix must travel WITH the host allow-list: without it a
+ * sub-path install's namespace becomes `gitlab/group/sub`, and the clone allow-list key no longer matches the
+ * server's. The RAW value may carry a credential (userinfo/query/fragment), so only gitlabApiBase's rebuilt form
+ * rides — and only for a host the child knows is GitLab. Empty when there is nothing to forward.
+ */
+function gitlabBaseEnv(env) {
+  const raw = typeof env?.WORCA_GITLAB_API_BASE === 'string' ? env.WORCA_GITLAB_API_BASE.trim() : '';
+  if (!raw) return {};
+  let host;
+  try { host = new URL(raw).hostname.toLowerCase(); } catch { return {}; }
+  if (!isGitlabHostAllowed(host, env) || isBitbucketServerHost(host, env)) return {};
+  return { WORCA_GITLAB_API_BASE: gitlabApiBase(host, env) };
+}
+
 /** The parent turn's Claude Code sign-in for the child's propose_run check (proposal.mjs claudeAuth): the child runs
  *  inside the chat's env, where the chat model's routing (ANTHROPIC_BASE_URL …) reads as a sign-in. Only the probe's
  *  three answers ride. */
@@ -350,7 +372,7 @@ export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath
     args: ['--disable-warning=ExperimentalWarning', serverPath, '--home', base, '--thread', thread],
     // WORCA_ASK_READER: the shared sign-in behind this turn (identity.mjs), so the child's
     // notification reads/marks are per person; absent on local/operator deployments.
-    env: { WORCA_HOME: base, WORCA_ASK_THREAD_ID: thread, ...forwarded, ...authEnv(claudeAuth), ...(typeof reader === 'string' && reader ? { WORCA_ASK_READER: reader } : {}), ...webMcpEnv(web),
+    env: { WORCA_HOME: base, WORCA_ASK_THREAD_ID: thread, ...forwarded, ...gitlabBaseEnv(env), ...authEnv(claudeAuth), ...(typeof reader === 'string' && reader ? { WORCA_ASK_READER: reader } : {}), ...webMcpEnv(web),
       // The parent's git answer (P0): the child's gitAvailable() reads it, so git-only tools follow this machine.
       ...(typeof git === 'boolean' ? { WORCA_GIT: git ? '1' : '0' } : {}),
       // MCP discovery (mcp/discover.mjs): a container or hosted worca never lists its own user's tool configs.

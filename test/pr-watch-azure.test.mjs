@@ -94,17 +94,18 @@ const settledSnapshot = async (opts) => {
   return snap.pr;
 };
 
-test('forgeOfPrUrl is the Watch gate: every forge with a watch client is named (github, Azure, Bitbucket Cloud, allow-listed Server)', () => {
+test('forgeOfPrUrl is the Watch gate: every forge with a watch client is named (github, Azure, Bitbucket Cloud, allow-listed Server, GitLab)', () => {
   assert.equal(forgeOfPrUrl(PR), 'azure');
   assert.equal(forgeOfPrUrl('https://acme.visualstudio.com/Shop/_git/api/pullrequest/3'), 'azure');
   assert.equal(forgeOfPrUrl('https://github.com/acme/app/pull/7'), 'github');
   assert.equal(forgeOfPrUrl('https://bitbucket.org/acme/api/pull-requests/12'), 'bitbucket');
+  assert.equal(forgeOfPrUrl('https://gitlab.com/a/b/-/merge_requests/1'), 'gitlab', 'a GitLab merge request');
   const prev = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
   try { assert.equal(forgeOfPrUrl('https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'), 'bitbucket-server', 'a Server PR on an allow-listed host'); }
   finally { if (prev === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prev; }
-  // Not watchable: an unknown host's Server URL (not allow-listed), a GHE host, GitLab, nothing.
+  // Not watchable: an unknown host's Server URL (not allow-listed), a GHE host, nothing.
   assert.equal(forgeOfPrUrl('https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'), null, 'Server host not allow-listed here');
-  for (const bad of ['https://ghe.corp/acme/app/pull/7', 'https://gitlab.com/a/b/-/merge_requests/1', null]) assert.equal(forgeOfPrUrl(bad), null, String(bad));
+  for (const bad of ['https://ghe.corp/acme/app/pull/7', null]) assert.equal(forgeOfPrUrl(bad), null, String(bad));
 });
 
 test('snapshot: PR facts, live base, policy checks, statuses, unresolved threads and rejecting votes in the watcher\'s shape', async () => {

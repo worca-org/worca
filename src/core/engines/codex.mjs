@@ -38,6 +38,7 @@ import { codexEndpointSpawn, codexModelEfforts, findCodexEndpointEntry, hasCodex
 import { makeChatDescriptor, openaiListRates } from './chat-descriptor.mjs';
 import { chatEnginesTaking } from '../../shared/engine-switch.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
+import { sanitisedGitlabApiBase } from '../gitlab-credentials.mjs';
 
 export const CODEX_DEFAULT_BIN = process.env.WORCA_CODEX_BIN || 'codex';
 
@@ -1047,6 +1048,12 @@ export async function runCodexProcess({
   if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
   if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
   if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
+  // The sanitised GitLab install prefix an Ask chat's MCP config carries (ask/spawn.mjs gitlabBaseEnv) is configuration,
+  // not a secret, but its userinfo/query form can carry one: composeSpawnEnv strips WORCA_GITLAB_API_BASE from every
+  // spawn, so the rebuilt, credential-free value is put back — codex needs it in its own env for the server's
+  // env_vars to copy into the child, which then derives the same namespace the server does. A raw form never rides.
+  const gitlabBase = sanitisedGitlabApiBase(serverEnv.WORCA_GITLAB_API_BASE);
+  if (gitlabBase) env.WORCA_GITLAB_API_BASE = gitlabBase;
   // Command rules live in a worca-managed CODEX_HOME.
   if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
   // This machine's CODEX_HOME. A remote spawn never reads it: its threads and session files live in the sandbox.

@@ -1,6 +1,6 @@
 // src/core/ask/refs.mjs — POST /api/ask/refs/resolve (Chat answer chips, ui/public/ask-ref-chips.mjs): one batch of
 // ref keys (src/shared/chip-refs.mjs) → a title and a status per ref. worca's own runs and chats are read fresh on
-// every call (the route passes those lookups in). GitHub and Azure DevOps answers are cached per key — OK_TTL_MS for
+// every call (the route passes those lookups in). GitHub, Azure DevOps and GitLab answers are cached per key — OK_TTL_MS for
 // an answer, MISS_TTL_MS for none — with one lookup in flight per key (however long it takes), at most PROVIDER_CAP
 // provider calls at once across every batch, and a lookup that fails (no credential, 404, offline, a timeout) answers
 // { ok:false }: the chip keeps its plain ref. A batch answers within REFS_DEADLINE_MS: a ref still pending then is
@@ -38,9 +38,11 @@ const safely = (fn, id) => { try { return typeof fn === 'function' ? fn(id) : nu
 /**
  * @param {{ github?: (repo: string, numbers: number[]) => Promise<Map<number, object>>,
  *   azurePr?: (ref: {org: string, project: string, number: number}) => Promise<object|null>,
- *   workItems?: (org: string, ids: number[]) => Promise<Map<number, object>>, now?: () => number }} providers
+ *   workItems?: (org: string, ids: number[]) => Promise<Map<number, object>>,
+ *   gitlabPr?: (ref: {host: string, owner: string, repo: string, number: number, url: string}) => Promise<object|null>,
+ *   now?: () => number }} providers
  */
-export function createRefResolver({ github = null, azurePr = null, workItems = null, now = () => Date.now() } = {}) {
+export function createRefResolver({ github = null, azurePr = null, workItems = null, gitlabPr = null, now = () => Date.now() } = {}) {
   const cache = new Map();   // key -> { at, ttl, promise } — insertion order is age (a refresh re-inserts)
   const queue = [];          // provider calls waiting for one of the PROVIDER_CAP slots, oldest first
   let busy = 0;
@@ -65,7 +67,7 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
     return promise;
   }
 
-  /** One provider call per GitHub repo, per Azure PR, per Azure organization's work items. → key -> Promise<result>. */
+  /** One provider call per GitHub repo, per Azure PR, per Azure organization's work items, per GitLab MR. → key -> Promise<result>. */
   function lookup(refs) {
     const groups = new Map();
     const add = (gk, make, r) => { if (!groups.has(gk)) groups.set(gk, { refs: [], make }); groups.get(gk).refs.push(r); };
@@ -75,6 +77,7 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
         return rs.map((x) => item(m instanceof Map ? m.get(x.number) : null, ['pr', 'issue']));
       }, r);
       else if (r.kind === 'adopr') add(r.key, async (rs) => [item(azurePr ? await azurePr({ org: rs[0].org, project: rs[0].project, number: rs[0].number }) : null, ['pr'])], r);
+      else if (r.kind === 'glmr') add(r.key, async (rs) => [item(gitlabPr ? await gitlabPr(rs[0]) : null, ['pr'])], r);
       else if (r.kind === 'adowi') add(`adowi:${r.org}`.toLowerCase(), async (rs) => {
         const m = workItems ? await workItems(rs[0].org, rs.map((x) => x.number)) : null;
         return rs.map((x) => item(m instanceof Map ? m.get(x.number) : null, ['workitem']));
@@ -90,7 +93,7 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
   /**
    * @param {string[]} keys   unparseable keys are dropped from the answer
    * @param {{ run?: (id: string) => object|null, chat?: (id: string) => object|null, external?: boolean }} local
-   *   the request's own lookups (a chat the caller may not see answers null); external:false = no GitHub / Azure call
+   *   the request's own lookups (a chat the caller may not see answers null); external:false = no GitHub / Azure / GitLab call
    * @returns {Promise<Record<string, object>>} key -> { ok:true, kind, … } | { ok:false }
    */
   async function resolve(keys, { run: runOf = null, chat: chatOf = null, external = true } = {}) {

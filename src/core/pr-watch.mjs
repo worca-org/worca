@@ -295,21 +295,27 @@ function failedCheckBlocks(failures = [], logs = []) {
   return { blocks, logged };
 }
 
+/** A GitLab merge request URL (`/-/merge_requests/<iid>`) vs a pull request URL: the fix-run brief's words. */
+const isGitlabMrUrl = (url) => /\/-\/merge_requests\/\d+/.test(String(url || ''));
+
 export function buildFixTask({ pr, triggers, logs = [] }) {
+  const mr = isGitlabMrUrl(pr.url);
+  const noun = mr ? 'merge request' : 'pull request';
+  const Subject = mr ? 'Merge request' : 'Pull request';
   if (triggers.conflict?.why === 'behind') {
     const { base, checks = [] } = triggers.conflict;
     const { blocks, logged } = failedCheckBlocks(triggers.failures, logs);
-    return [`Pull request ${pr.url} is behind its base branch \`${base}\`, whose latest commit passes checks that fail here: ${checks.join(', ')}.`,
+    return [`${Subject} ${pr.url} is behind its base branch \`${base}\`, whose latest commit passes checks that fail here: ${checks.join(', ')}.`,
       `Merge the base in first; that may be the whole fix. Worca already fetched it: run \`git merge --no-ff ${conflictRef(triggers.conflict)}\`,`,
       `resolve any conflicts so both sides' changes keep working, run the tests that failed in those checks${logged ? ' (their logs are below)' : ''}`,
       `and ${branchTests(conflictRef(triggers.conflict))}, and commit the merge. Change nothing else in this run.`,
       NEVER, ...(blocks.length ? [UNTRUSTED, ...blocks] : [])].join('\n');
   }
   if (triggers.conflict) {
-    return conflictBrief({ subject: `Pull request ${pr.url}`, base: triggers.conflict.base, ref: conflictRef(triggers.conflict) });
+    return conflictBrief({ subject: `${Subject} ${pr.url}`, base: triggers.conflict.base, ref: conflictRef(triggers.conflict) });
   }
-  const out = [`Fix the newly reported problems on pull request ${pr.url}.`, UNTRUSTED];
-  if (triggers.skipped?.length) out.push(`Also failing on the base branch \`${pr.base || 'base'}\`, not this PR's to fix; leave them alone: ${triggers.skipped.join(', ')}.`);
+  const out = [`Fix the newly reported problems on ${noun} ${pr.url}.`, UNTRUSTED];
+  if (triggers.skipped?.length) out.push(`Also failing on the base branch \`${pr.base || 'base'}\`, not this ${mr ? 'merge request' : 'PR'}'s to fix; leave them alone: ${triggers.skipped.join(', ')}.`);
   out.push(...failedCheckBlocks(triggers.failures, logs).blocks);
   for (const t of triggers.threads || []) for (const c of t.comments || []) out.push(`\nReview comment:\n${quote(c.body)}`);
   for (const c of triggers.comments || []) out.push(`\nReview comment:\n${quote(c.body)}`);
@@ -324,7 +330,7 @@ const TRIGGER_WORDS = [
 ];
 /** What a fix run was started for, from its reserved `pending` (the conflict, else its handled keys): the chat's
  *  fix-run card names it. → { kinds, label } */
-export function fixTrigger(pending) {
+export function fixTrigger(pending, prUrl = null) {
   const p = pending && typeof pending === 'object' ? pending : {};
   if (p.conflict) {
     return p.conflict.why === 'behind'
@@ -333,7 +339,7 @@ export function fixTrigger(pending) {
   }
   const keys = (Array.isArray(p.handledKeys) ? p.handledKeys : []).map(String);
   const hit = TRIGGER_WORDS.filter(([, prefixes]) => keys.some((k) => prefixes.some((x) => k.startsWith(x))));
-  if (!hit.length) return { kinds: [], label: 'Pull request feedback' };
+  if (!hit.length) return { kinds: [], label: isGitlabMrUrl(prUrl) ? 'Merge request feedback' : 'Pull request feedback' };
   const words = hit.map(([, , w]) => w);
   const text = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0];
   return { kinds: hit.map(([k]) => k), label: text[0].toUpperCase() + text.slice(1) };
@@ -343,11 +349,11 @@ const ROUND_WORDS = Object.freeze({ checks: 'fix failing checks', comments: 'fix
   changes: 'address changes requested', conflict: 'resolve conflicts' });
 /** Shaper s5 (D20): a fix run's round words, lower case, from the same reserved `pending` as fixTrigger. A workspace
  *  member's PR is prefixed with its member key. → { request, kinds } */
-export function fixRoundWords(pending, memberKey = '') {
-  const { kinds } = fixTrigger(pending);
+export function fixRoundWords(pending, memberKey = '', prUrl = null) {
+  const { kinds } = fixTrigger(pending, prUrl);
   const base = pending && pending.conflict && pending.conflict.base;
   const words = kinds.map((k) => (k === 'behind' ? `merge ${base || 'the base'} in` : ROUND_WORDS[k])).filter(Boolean);
-  const text = words.length ? words.join(' and ') : 'address pull request feedback';
+  const text = words.length ? words.join(' and ') : (isGitlabMrUrl(prUrl) ? 'address merge request feedback' : 'address pull request feedback');
   return { request: memberKey ? `${memberKey} · ${text}` : text, kinds };
 }
 
@@ -404,7 +410,7 @@ export function createPrWatchRunner({ tick, intervalMs = 60_000, env = process.e
   return { start, kick, stop };
 }
 
-// One process-global pause: a rate limit on any watched PR (GitHub, Azure DevOps or Bitbucket) stops every host call.
+// One process-global pause: a rate limit on any watched PR (GitHub, Azure DevOps, Bitbucket or GitLab) stops every host call.
 let hostPauseUntil = 0;
 const START_TIMEOUT_MS = 10 * 60_000;
 /** How long a failure waits for the base head's result on the same check before it counts as the PR's. */
@@ -414,7 +420,7 @@ const LIVE = new Set(['starting', 'running', 'paused']);
 /**
  * The Watch PR state machine. Every side effect is injected so the server owns the IO:
  *   originOf(w)                       → { pipelineId, projectKey, projectDir, branch, sourceBranch, baseRemote, guardrailsId, engine, mock, tags?: string[], labels?: string[] } | null
- *   host.{snapshot, jobLog, reply, comment}  (by the PR URL's forge: GitHub, Azure DevOps or Bitbucket)
+ *   host.{snapshot, jobLog, reply, comment}  (by the PR URL's forge: GitHub, Azure DevOps, Bitbucket or GitLab)
  *   git.{fetch, status, fastForward, push}   ({ projectDir, branch, remote }); git.subjects({ projectDir, from, to }) → { ok, subjects }
  *                                     git.checkMerge({ projectDir, baseSha, from, to }) → { ok, merged, markers }
  *                                     git.mergeBase({ projectDir, branch, base, remote, headSha }) → { ok, merged, to?, baseSha? }:
@@ -711,11 +717,13 @@ export function createPrWatcher(deps = {}) {
     if (!reserved) return getWatch(w.prUrl);           // someone else changed the watch first
     try { deps.onChange?.(reserved); } catch { /* broadcast only */ }
     // The origin's per-node models do not map onto another workflow: the project defaults apply.
-    const num = String(pr.url || w.prUrl).split('/').pop();
+    const prUrl = String(pr.url || w.prUrl);
+    const num = prUrl.split('/').filter(Boolean).pop();
+    const prTag = isGitlabMrUrl(prUrl) ? 'MR' : 'PR';   // a GitLab merge request reads MR #n
     const body = {
       prompt: buildFixTask({ pr, triggers, logs }),
-      title: triggers.conflict?.why === 'behind' ? `Merge ${triggers.conflict.base} into PR #${num}`
-        : `${triggers.conflict ? 'Resolve' : 'Fix'} PR #${num} ${triggers.conflict ? 'merge conflicts' : 'feedback'}`,
+      title: triggers.conflict?.why === 'behind' ? `Merge ${triggers.conflict.base} into ${prTag} #${num}`
+        : `${triggers.conflict ? 'Resolve' : 'Fix'} ${prTag} #${num} ${triggers.conflict ? 'merge conflicts' : 'feedback'}`,
       projectDir: origin.projectDir,
       workflowId: FIX_WORKFLOW_ID,
       humanInLoop: false,
@@ -743,7 +751,7 @@ export function createPrWatcher(deps = {}) {
     try { i = await (deps.inherit ?? inheritFromRun)(body, w.pipelineId);
       r = await deps.startRun(i.body, { startedBy: 'pr-watch', runId, prWatchRunId: runId,
       ...(i.extrasPaths.length ? { extrasFiles: stagedFilesOf(i.extrasPaths) } : {}),
-      roundOf: { pipelineId: w.pipelineId, ...fixRoundWords(pending, w.memberKey) },
+      roundOf: { pipelineId: w.pipelineId, ...fixRoundWords(pending, w.memberKey, w.prUrl) },
       ...(triggers.conflict ? { mergeIn: { ref: conflictRef(triggers.conflict) } } : {}) }); }
     catch { r = { status: 500 }; }
     finally { await i?.drop?.(); }
@@ -754,7 +762,7 @@ export function createPrWatcher(deps = {}) {
       return cur;
     }
     notify('started', cur || reserved, once ? 'Conflict fix started.' : `Fix run ${reserved.fixRuns} of ${MAX_FIX_RUNS} started.`);
-    fixRun({ phase: 'started', watch: cur || reserved, runId, trigger: fixTrigger(pending), once });
+    fixRun({ phase: 'started', watch: cur || reserved, runId, trigger: fixTrigger(pending, w.prUrl), once });
     return cur;
   }
 

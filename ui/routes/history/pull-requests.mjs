@@ -36,8 +36,8 @@ export function register(app) {
 // the run's own feature branch. The base remote is fetched first (45 s TTL, 8 s bound,
 // negative-cached) so `baseStatus` can warn when the base moved since the run started
 // (warn only, #527). A git remote failure still carries the chain so the dialog can offer it.
-// Each remote carries its PR host (`prHost`: GitHub | Azure DevOps | Bitbucket | null for other hosts,
-// which still use gh) and whether PRs can be opened there now (`prSupported`, else `prReason`).
+// Each remote carries its PR host (`prHost`: GitHub | Azure DevOps | Bitbucket | Bitbucket Server | GitLab |
+// null for a local remote) and whether PRs can be opened there now (`prSupported`, else `prReason`).
 // -> { ok, remotes:[{name,fetchUrl,pushUrl,host,owner,repo,slug,forge,org,project,prHost,prSupported,prReason?}],
 // `issue` is the run's GitHub issue the PR would close (the dialog's "Will close" line), on failure too.
 //      defaults:{pushRemote,baseRemote}, remembered:{pushRemote,baseRemote}|null,
@@ -98,7 +98,8 @@ app.get('/api/pr/remotes', async (req, res) => {
   const remotes = await Promise.all(rl.remotes.map(async (r) => {
     const p = prProviderFor(r);
     const a = await p.available();
-    // Name the host only where it is that host: gitlab/local remotes still go through gh (D4), but the modal must not label them "GitHub".
+    // Name the host only where the modal should label it: a local remote keeps the plain label, while a GitLab
+    // remote is that host now (GitLab), like GitHub, Azure DevOps and Bitbucket.
     return { ...r, prHost: r.forge ? p.label : null, prSupported: a.ok, ...(a.ok ? {} : { prReason: a.reason }) };
   }));
   res.json({ ok: true, remotes, defaults, remembered,
@@ -248,10 +249,10 @@ async function prWatchTarget(src, res) {
   const pr = target.memberKey
     ? readMemberPrStates(state.id || id)[target.memberKey]
     : readPrState(state.id || id);
-  // The gate is a recognized forge: every forge Worca automates (GitHub, Azure DevOps, Bitbucket Cloud and
-  // Bitbucket Server, #1792) has a real checks read and can be followed by PR Watch.
+  // The gate is a recognized forge: every forge Worca automates (GitHub, Azure DevOps, Bitbucket Cloud,
+  // Bitbucket Server (#1792) and GitLab) has a real checks read and can be followed by PR Watch.
   const forge = forgeOfPrUrl(pr?.url);
-  if (!pr?.url || pr.state !== 'OPEN' || !forge) { badRequest(res, 'an open GitHub, Azure DevOps or Bitbucket pull request is required'); return null; }
+  if (!pr?.url || pr.state !== 'OPEN' || !forge) { badRequest(res, 'an open GitHub, Azure DevOps, Bitbucket or GitLab pull request is required'); return null; }
   return { state, id: state.id || id, target, pr, forge };
 }
 app.get('/api/pr/watch', async (req, res) => {
@@ -259,7 +260,7 @@ app.get('/api/pr/watch', async (req, res) => {
   catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
 });
 // GET /api/pr/checks -> { checks: { state: passing|pending|failing|none, total, failed, pending, skipped, inherited }, mergeable,
-// base, status, watch } for a run's open GitHub, Azure DevOps or Bitbucket PR: the run page's PR card in one request (checks null when gh cannot
+// base, status, watch } for a run's open GitHub, Azure DevOps, Bitbucket or GitLab PR: the run page's PR card in one request (checks null when gh cannot
 // answer; with `rateLimitedUntil` (ISO) when the host's limit holds the read). `inherited` counts failures that also fail on the base branch head;
 // they are not in `failed`.
 app.get('/api/pr/checks', async (req, res) => {
@@ -287,7 +288,7 @@ app.post('/api/pr/watch', async (req, res) => {
 });
 // POST /api/pr/resolve { id, projectKey, memberKey? } -> watchView: Resolve on a PR card with merge
 // conflicts. One fix run merges the base into the PR branch and pushes, Watch on or off.
-/** Resolve's refusals, naming the PR's host (GitHub, Azure DevOps or Bitbucket). */
+/** Resolve's refusals, naming the PR's host (GitHub, Azure DevOps, Bitbucket or GitLab). */
 const resolveRefusals = (host) => ({
   BUSY: [409, 'A fix run is already working on this pull request.'],
   RATE_LIMITED: [429, `${host} is rate limiting Worca; try again in a minute.`],
@@ -324,7 +325,8 @@ app.post('/api/pr/resolve', async (req, res) => {
 // Without one, or when that diff cannot be read, it is the run's stored patch.
 // Never cached and never submitted — the text only fills the modal's textarea.
 // No gh needed. A request the client abandons (Cancel, the modal closing) aborts
-// the call. `forge` ('azure' | 'bitbucket', else GitHub) picks the host's system prompt. `baseRemote`, trimmed, when
+// the call. `forge` ('azure' | 'bitbucket' | 'bitbucket-server' | 'gitlab', else GitHub) picks the host's system
+// prompt. `baseRemote`, trimmed, when
 // it is one of the repo's remotes (any name git accepts), else the dialog's default, is resolved once and used for
 // both the PR template (read at that remote's default branch first) and the diff; a remote name reaches git only
 // inside a full ref name (`refs/remotes/<name>/…`). On GitHub, the run's source issue fills the template's empty
@@ -386,7 +388,7 @@ app.post('/api/pr/describe', async (req, res) => {
   const life = new AbortController();
   res.on('close', () => { if (!res.writableEnded) life.abort(); });
   try {
-    const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' ? body.forge : 'github';
+    const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' || body.forge === 'gitlab' ? body.forge : 'github';
     const { baseRemote, issueRef } = await describeTarget(state, id, body.baseRemote, forge).catch(() => ({ issueRef: null }));
     const diff = baseBranch ? await prTargetDiffOf(state, baseBranch, body.baseRemote, baseRemote) : null;
     const text = await generatePrDescription(key, state.id || id, { baseBranch, baseRemote, issueRef, signal: life.signal, forge, diff });

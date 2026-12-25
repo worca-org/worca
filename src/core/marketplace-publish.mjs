@@ -26,6 +26,7 @@ import { readAzureCredentials, AZURE_DEVOPS_CREDENTIAL_KEYS } from './azure-cred
 import { GITHUB_CREDENTIAL_KEYS } from './github-credentials.mjs';
 import { BITBUCKET_CREDENTIAL_KEYS, readBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { BITBUCKET_SERVER_CREDENTIAL_KEYS, readBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
+import { GITLAB_CREDENTIAL_KEYS, readGitlabCredentials } from './gitlab-credentials.mjs';
 import { parseCloneAllow, cloneAllowed } from './clone-project.mjs';
 import { hasTokenShape } from './mcp-secrets.mjs';
 import { createPr, editPrBody, ghRepoAccess, ghForkRepo, prProviderFor } from './git-info.mjs';
@@ -333,15 +334,16 @@ async function scrubbed(scrub, fn) {
 
 // D15: the token-VALUED credential variables (an App id, installation id or key-file path is not a secret
 // and would match ordinary numbers/paths). WORCA_GIT_TOKEN / GH_TOKEN carry a minted or push-as-me token.
-const TOKEN_ENV_KEYS = [...GITHUB_CREDENTIAL_KEYS, ...AZURE_DEVOPS_CREDENTIAL_KEYS, 'WORCA_ADO_BOARDS_TOKEN', ...BITBUCKET_CREDENTIAL_KEYS, ...BITBUCKET_SERVER_CREDENTIAL_KEYS]
+const TOKEN_ENV_KEYS = [...GITHUB_CREDENTIAL_KEYS, ...AZURE_DEVOPS_CREDENTIAL_KEYS, 'WORCA_ADO_BOARDS_TOKEN', ...BITBUCKET_CREDENTIAL_KEYS, ...BITBUCKET_SERVER_CREDENTIAL_KEYS, ...GITLAB_CREDENTIAL_KEYS]
   .filter((k) => !/_APP_ID$|_INSTALLATION_ID$|_KEY_FILE$|^WORCA_BB_EMAIL$|^WORCA_BB_GIT_USER$/.test(k));
 /** D15: the credential VALUES this Worca holds (never logged; only compared). */
 function liveCredentialValues(...envs) {
   const az = readAzureCredentials();
   const bb = readBitbucketCredentials();
   const bs = readBitbucketServerCredentials();
+  const gl = readGitlabCredentials();
   const trackers = (e) => Object.keys(e || {}).filter(isTrackerTokenKey).map((k) => e[k]);   // WORCA_JIRA_TOKEN(_*)
-  return [...[process.env, ...envs].flatMap((e) => [...TOKEN_ENV_KEYS.map((k) => e && e[k]), ...trackers(e)]), az.read, az.write, bb.read, bb.write, bs.read, bs.write]
+  return [...[process.env, ...envs].flatMap((e) => [...TOKEN_ENV_KEYS.map((k) => e && e[k]), ...trackers(e)]), az.read, az.write, bb.read, bb.write, bs.read, bs.write, gl.read, gl.write]
     .filter((v) => typeof v === 'string' && v);
 }
 

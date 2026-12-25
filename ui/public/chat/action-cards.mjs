@@ -180,7 +180,7 @@ export function buildRunStopCard(block, ctx) {
 const watchLines = new Set();
 
 function paintWatchLine(line, view) {
-  line.el.title = prWatchTooltip(line.number, view);
+  line.el.title = prWatchTooltip(line.number, view, line.href);
 }
 /** GET /api/pr/watch for one line; a change announced while a read is out reads once more after it. */
 function loadWatchLine(line) {
@@ -253,7 +253,9 @@ export function buildPullRequestCard(block, ctx) {
     // Watch PR: each link's tooltip says whether its PR is watched (the run page keeps the switch).
     if (card.pipelineId && typeof ctx.fetch === 'function') {
       for (const [m, el] of anchors) {
-        const line = { el, number: String(m.url).split('/').filter(Boolean).pop(), fetch: ctx.fetch, pipelineId: card.pipelineId,
+        const url = String(m.url);
+        const mr = /\/-\/merge_requests\/(\d+)(?:[/?#]|$)/.exec(url);
+        const line = { el, number: mr ? mr[1] : url.split('/').filter(Boolean).pop(), href: url, fetch: ctx.fetch, pipelineId: card.pipelineId,
           projectKey: card.projectKey || '', memberKey: m.memberKey || null, loading: false, again: false, dead: false };
         watchLines.add(line);
         lines.push(line);

@@ -42,6 +42,14 @@ test('deploymentFacts: azureDevOps names the Azure DevOps mode, and is absent wi
   assert.equal('azureDevOps' in deploymentFacts({ WORCA_CONTAINER: '1', GH_TOKEN: 'ghp_secret' }, { remoteMode: true }), false);
 });
 
+test('deploymentFacts: gitlab names the GitLab mode only, and is absent without one', () => {
+  assert.equal(deploymentFacts({ WORCA_CONTAINER: '1', WORCA_GITLAB_TOKEN: 'x' }).gitlab, 'single');
+  assert.equal(deploymentFacts({ WORCA_CONTAINER: '1', WORCA_GITLAB_READ_TOKEN: 'r', WORCA_GITLAB_WRITE_TOKEN: 'w' }).gitlab, 'split');
+  assert.equal('gitlab' in deploymentFacts({ WORCA_CONTAINER: '1' }), false);
+  assert.equal('gitlab' in deploymentFacts({ WORCA_CONTAINER: '1', GH_TOKEN: 'ghp_secret' }, { remoteMode: true }), false);
+  assert.ok(!JSON.stringify(deploymentFacts({ WORCA_CONTAINER: '1', WORCA_GITLAB_TOKEN: 'glpat_secret' })).includes('glpat_secret'));
+});
+
 test('deploymentFacts: githubAsPerson only with "push as me" on and a broker', () => {
   const on = deploymentFacts({ WORCA_CONTAINER: '1', WORCA_GH_AS_PERSON: 'prefer', WORCA_BROKER_URL: 'http://broker:8080' });
   assert.equal(on.githubAsPerson, 'prefer');

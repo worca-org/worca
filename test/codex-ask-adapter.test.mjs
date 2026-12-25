@@ -14,6 +14,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { planClone } from '../src/core/clone-project.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX fake bin' } : {};
 const dirs = [];
@@ -157,6 +158,27 @@ test('runCodexProcess: an Ask lockdown spawn reads the MCP config, keeps its env
   const names = JSON.parse(args.find((a) => a.startsWith('mcp_servers.worca.env_vars=')).slice('mcp_servers.worca.env_vars='.length));
   for (const k of ['PATH', 'HOME', 'CODEX_TEST_MARK']) assert.ok(names.includes(k), k);
   assert.equal(fake.env().CODEX_TEST_MARK, '1');
+});
+
+test('runCodexProcess: the codex child gets the sanitised GitLab install prefix, so a nested-namespace clone is not refused (M2 on codex)', POSIX, async () => {
+  const dir = tmp();
+  const fake = fakeCodex(dir, 'ok');
+  const cfg = join(dir, 'mcp.json');
+  writeFileSync(cfg, JSON.stringify({ mcpServers: { worca: { type: 'stdio', command: process.execPath, args: ['/s.mjs'], env: {
+    WORCA_GITLAB_HOSTS: 'gitlab.example.com',
+    WORCA_CLONE_ALLOW: 'gitlab.example.com/group/sub/project',
+    WORCA_GITLAB_API_BASE: 'https://user:glpat-RAWTOKEN@gitlab.example.com/gitlab/api/v4?private_token=glpat-RAWTOKEN',
+  } } } }));
+  await runCodexProcess({ cwd: dir, bin: fake.bin, prompt: 'P', sandbox: 'read-only', askLockdown: CANDIDATE_LOCKDOWN, mcpConfigPath: cfg, envScrub: true, envAllowlist: [], usageDir: dir });
+  const env = fake.env();
+  assert.equal(env.WORCA_GITLAB_API_BASE, 'https://gitlab.example.com/gitlab/api/v4', 'the sanitised prefix reaches the codex process env so env_vars can copy it into the child');
+  assert.equal(JSON.stringify(env).includes('RAWTOKEN'), false, 'the credential-bearing form never rides');
+  const names = JSON.parse(fake.args().find((a) => a.startsWith('mcp_servers.worca.env_vars=')).slice('mcp_servers.worca.env_vars='.length));
+  assert.ok(names.includes('WORCA_GITLAB_API_BASE'), 'and codex is told to hand it to the worca server');
+  // The child's own clone validator now derives the same namespace the server does.
+  const planned = planClone({ url: 'https://gitlab.example.com/gitlab/group/sub/project.git' }, { projectsRoot: tmp(), env, exists: () => false });
+  assert.equal(planned.owner, 'group/sub');
+  assert.equal(planned.url, 'https://gitlab.example.com/gitlab/group/sub/project.git', 'the canonical URL keeps the /gitlab install path');
 });
 
 test('runCodexProcess: a pipeline spawn attaches its stdio servers, fills ${VAR} refs from the spawn env, redacts the secrets, skips remote ones', POSIX, async () => {

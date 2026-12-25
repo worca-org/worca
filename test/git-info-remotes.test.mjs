@@ -9,7 +9,7 @@ import {
   markPrReady, closePr, lookupPrForBranch, _testing as gitInfo, branchPushedTo, withRefSnapshot } from '../src/core/git-info.mjs';
 import { _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { prBaseRemote } from '../src/core/git-sync.mjs';
-import { forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMatches, sshUrlHost } from '../src/core/forge.mjs';
+import { FORGE_LABEL, forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMatches, sshUrlHost } from '../src/core/forge.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 import { execFileSync } from 'node:child_process';
@@ -19,7 +19,8 @@ import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined, WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined };
+const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined, WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined,
+  WORCA_GITLAB_TOKEN: undefined, WORCA_GITLAB_READ_TOKEN: undefined, WORCA_GITLAB_WRITE_TOKEN: undefined, WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
 /** Every ambient variable that opens a D6/D7/D20 host-lookup gate: Azure credentials, push-as-person, App mode. */
 const CLOSED_GATES = { ...NO_ADO, WORCA_GH_AS_PERSON: undefined, WORCA_BROKER_URL: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
@@ -243,13 +244,15 @@ test('Azure DevOps remotes: one identity for every spelling; sameRepo across ssh
     { name: 'forgeOf / forgeOfPrUrl / prNumberFromUrl', run: () => {
       assert.equal(forgeOf(parseRemoteUrl('https://github.com/o/r')), 'github');
       assert.equal(forgeOf(parseRemoteUrl('https://dev.azure.com/acme/Shop/_git/api')), 'azure');
-      assert.equal(forgeOf(parseRemoteUrl('https://gitlab.com/g/r')), null);
+      assert.equal(forgeOf(parseRemoteUrl('https://gitlab.com/g/r')), 'gitlab');
       assert.equal(forgeOf(parseRemoteUrl('git@bitbucket.org:acme/api.git')), 'bitbucket');
       assert.equal(forgeOf(null), null);
       assert.equal(forgeOfPrUrl('https://github.com/o/r/pull/3'), 'github');
       assert.equal(forgeOfPrUrl('https://dev.azure.com/acme/Shop/_git/api/pullrequest/9'), 'azure');
+      assert.equal(forgeOfPrUrl('https://gitlab.com/o/r/-/merge_requests/1'), 'gitlab');
       assert.equal(prNumberFromUrl('https://github.com/o/r/pull/3'), 3);
       assert.equal(prNumberFromUrl('https://dev.azure.com/acme/Shop/_git/api/pullrequest/9'), 9);
+      assert.equal(prNumberFromUrl('https://gitlab.com/o/r/-/merge_requests/1'), 1);
       assert.equal(prNumberFromUrl('nope'), null);
     } },
     { name: 'listRemotes adds forge/org/project', run: async () => {
@@ -260,6 +263,73 @@ test('Azure DevOps remotes: one identity for every spelling; sameRepo across ssh
         { forge: 'azure', org: 'acme', project: 'Shop', slug: 'dev.azure.com/acme/Shop/api' });
     } },
   ]);
+});
+
+test('GitLab: the forge id and the namespace-preserving remote parse (P3-T1)', async () => {
+  // Clear every GitLab/Bitbucket Server setting so an ambient value cannot change these cases.
+  const clear = { WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined, WORCA_BB_SERVER_HOSTS: undefined };
+  await withEnv(clear, async () => {
+    await checkRows([
+      { name: 'a nested gitlab.com namespace keeps every segment in owner', run: () => {
+        assert.deepEqual(parseRemoteUrl('https://gitlab.com/group/sub/project.git'),
+          { host: 'gitlab.com', owner: 'group/sub', repo: 'project' });
+      } },
+      { name: 'a self-managed sub-path install: the web-base prefix is dropped when allow-listed; without the allow-list the generic rule applies', run: () => {
+        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
+        assert.deepEqual(parseRemoteUrl('https://gitlab.example.com/gitlab/group/sub/project.git', env),
+          { host: 'gitlab.example.com', owner: 'group/sub', repo: 'project' });
+        const bare = { ...process.env, WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
+        assert.deepEqual(parseRemoteUrl('https://gitlab.example.com/gitlab/group/sub/project.git', bare),
+          { host: 'gitlab.example.com', owner: 'sub', repo: 'project' }, 'not allow-listed: the last two segments');
+      } },
+      { name: 'forgeOf answers gitlab for gitlab.com and an allow-listed self-managed host only', run: () => {
+        assert.equal(forgeOf(parseRemoteUrl('https://gitlab.com/g/r')), 'gitlab');
+        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
+        assert.equal(forgeOf(parseRemoteUrl('https://gitlab.example.com/g/r', env), env), 'gitlab');
+        assert.equal(forgeOf(parseRemoteUrl('https://example.com/g/r')), null, 'a host that is neither stays null');
+      } },
+      { name: 'a host named in both allow-lists is Bitbucket Server (parse and forge stay consistent)', run: () => {
+        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com', WORCA_GITLAB_API_BASE: undefined };
+        // Not a GitLab fold: the generic parse, exactly as a Bitbucket Server remote is parsed today.
+        assert.deepEqual(parseRemoteUrl('https://both.example.com/g/sub/r', env),
+          { host: 'both.example.com', owner: 'sub', repo: 'r' });
+        assert.equal(forgeOf(parseRemoteUrl('https://both.example.com/g/sub/r', env), env), 'bitbucket-server');
+      } },
+      { name: 'FORGE_LABEL.gitlab is GitLab', run: () => {
+        assert.equal(FORGE_LABEL.gitlab, 'GitLab');
+      } },
+      { name: 'GitLab merge-request URLs: forge, iid, identity and namespace', run: () => {
+        const url = 'https://gitlab.com/Group/Sub/Project/-/merge_requests/7';
+        assert.equal(forgeOfPrUrl(url), 'gitlab');
+        assert.equal(prNumberFromUrl(url), 7);
+        assert.deepEqual(prIdentity(url),
+          { forge: 'gitlab', host: 'gitlab.com', owner: 'Group/Sub', repo: 'Project', number: 7,
+            key: 'gitlab.com/group/sub/project/merge_requests/7' });
+        assert.equal(prIdentity(`${url}/files?x=1#note`).key, 'gitlab.com/group/sub/project/merge_requests/7', 'tail, query and fragment ignored');
+        assert.equal(forgeOfPrUrl('https://gitlab.com/Group/Sub/Project/-/issues/7'), null, 'a GitLab issue is not a merge request');
+      } },
+      { name: 'a self-managed GitLab host is GitLab only when allow-listed; an install sub-path is dropped from the namespace', run: () => {
+        const url = 'https://gitlab.example.com/group/sub/project/-/merge_requests/7';
+        assert.equal(forgeOfPrUrl(url), null, 'not allow-listed');
+        assert.equal(prIdentity(url), null, 'not allow-listed');
+        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
+        assert.equal(forgeOfPrUrl(url, env), 'gitlab');
+        assert.equal(prNumberFromUrl(url, env), 7);
+        assert.equal(prIdentity(url, env).owner, 'group/sub');
+        const subUrl = 'https://gitlab.iliyans.net/gitlab/group/sub/project/-/merge_requests/7';
+        const sub = { ...process.env, WORCA_GITLAB_HOSTS: 'gitlab.iliyans.net', WORCA_GITLAB_API_BASE: 'https://gitlab.iliyans.net/gitlab/api/v4' };
+        assert.deepEqual(prIdentity(subUrl, sub),
+          { forge: 'gitlab', host: 'gitlab.iliyans.net', owner: 'group/sub', repo: 'project', number: 7,
+            key: 'gitlab.iliyans.net/group/sub/project/merge_requests/7' });
+        assert.equal(forgeOfPrUrl(subUrl, sub), 'gitlab');
+        assert.equal(prNumberFromUrl(subUrl, sub), 7);
+      } },
+      { name: 'a host named in both allow-lists is never GitLab', run: () => {
+        const env = { ...process.env, WORCA_GITLAB_HOSTS: 'both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com', WORCA_GITLAB_API_BASE: undefined };
+        assert.equal(forgeOfPrUrl('https://both.example.com/group/project/-/merge_requests/3', env), null);
+      } },
+    ]);
+  });
 });
 
 test('listRemoteBranches: groups local refs by remote (longest prefix), drops HEAD; failures never throw', async () => {
@@ -647,8 +717,17 @@ test('prProviderFor / prHostsAvailable / anyPrHost', async () => {
     assert.equal(prProviderFor({ host: 'bitbucket.org', owner: 'acme', repo: 'api' }).label, 'Bitbucket');
     assert.deepEqual(await prProviderFor({ host: 'bitbucket.org', owner: 'acme', repo: 'api' }).available(),
       { ok: false, reason: 'Bitbucket is not configured: set WORCA_BB_TOKEN (an access token, or an Atlassian API token with WORCA_BB_EMAIL) with Repositories and Pull requests: Read & Write, and Pipelines: Read, where worca runs' });
-    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false });
+    assert.equal(prProviderFor({ host: 'gitlab.com', owner: 'g', repo: 'r' }).label, 'GitLab');
+    assert.equal(prProviderFor({ host: 'gitlab.com', owner: 'g', repo: 'r' }).forge, 'gitlab');
+    assert.deepEqual(await prProviderFor({ host: 'gitlab.com', owner: 'g', repo: 'r' }).available(),
+      { ok: false, reason: 'GitLab is not configured: set WORCA_GITLAB_TOKEN (a personal access token with the api scope) where worca runs' });
+    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false, gitlab: false });
     assert.equal(await anyPrHost(), false);
+  });
+  await withEnv({ ...NO_ADO, WORCA_GITLAB_TOKEN: 'glpat-test' }, async () => {
+    assert.equal((await prHostsAvailable()).gitlab, true);
+    assert.equal(await anyPrHost(), true);
+    assert.deepEqual(await prProviderFor({ host: 'gitlab.com', owner: 'g', repo: 'r' }).available(), { ok: true });
   });
   await withEnv({ ...NO_ADO, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 't' }, async () => {
     const provider = prProviderFor({ host: 'bbs.example.com', owner: 'PROJ', repo: 'api' });
@@ -661,7 +740,7 @@ test('prProviderFor / prHostsAvailable / anyPrHost', async () => {
   await withEnv({ ...NO_ADO, WORCA_BB_SERVER_TOKEN: 't' }, async () => {
     // Without the allowlist the host is not a Server at all: it falls back to the default gh provider.
     assert.equal(prProviderFor({ host: 'bbs.example.com', owner: 'PROJ', repo: 'api' }).forge, 'github');
-    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false });
+    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false, gitlab: false });
     assert.equal(await anyPrHost(), false);
   });
 });
@@ -770,7 +849,7 @@ test('Bitbucket base remote: createPr, mergeable and findPrForBranch go over RES
   } finally { bitbucketPr._testing.reset(); }
 }));
 
-test('prIdentity: GitHub / Azure (both spellings) / Bitbucket canonical keys; tails, case, query ignored; unsupported hosts null', () => {
+test('prIdentity: GitHub / Azure (both spellings) / Bitbucket / GitLab canonical keys; tails, case, query ignored; unsupported hosts null', () => {
   const k = 'github.com/o/r/pull/7';
   for (const u of ['https://github.com/o/r/pull/7', 'https://www.GitHub.com/O/R/pull/7/files', 'http://github.com/o/r/pull/7?x=1#c', ' https://github.com/o/r/pull/7/ ']) {
     assert.equal(prIdentity(u)?.key, k, u);
@@ -780,20 +859,25 @@ test('prIdentity: GitHub / Azure (both spellings) / Bitbucket canonical keys; ta
   assert.equal(az.key, 'dev.azure.com/acme/shop/api/pullrequest/9');
   assert.equal(prIdentity('https://acme.visualstudio.com/Shop/_git/api/pullrequest/9?a=1').key, az.key);
   assert.equal(prIdentity('https://bitbucket.org/o/r/pull-requests/3').key, 'bitbucket.org/o/r/pull-requests/3');
-  assert.equal(prIdentity('https://gitlab.com/o/r/-/merge_requests/1'), null);
+  assert.deepEqual(prIdentity('https://gitlab.com/O/r/-/merge_requests/1', {}),
+    { forge: 'gitlab', host: 'gitlab.com', owner: 'O', repo: 'r', number: 1, key: 'gitlab.com/o/r/merge_requests/1' });
+  assert.equal(prIdentity('https://gitlab.com/O/r/-/merge_requests/1/files', {}).key, 'gitlab.com/o/r/merge_requests/1');
+  assert.equal(prIdentity('https://gitlab.example.com/o/r/-/merge_requests/1', { WORCA_GITLAB_HOSTS: undefined }), null, 'a self-managed host is not GitLab until allow-listed');
   assert.equal(prIdentity('https://github.com/o/r/pull/0'), null);
   assert.equal(prIdentity(null), null);
 });
 
-test('parsePrRef: url, owner/repo#N, number, #number; rejects zero, non-numeric, gitlab', () => {
+test('parsePrRef: url, owner/repo#N, namespaced group/sub/project#N, number, #number; rejects zero, non-numeric, malformed slugs', () => {
   assert.deepEqual(parsePrRef(' 1069 '), { kind: 'number', number: 1069 });
   assert.deepEqual(parsePrRef('#1069'), { kind: 'number', number: 1069 });
   assert.deepEqual(parsePrRef('o/r#5'), { kind: 'slug', owner: 'o', repo: 'r', number: 5 });
+  assert.deepEqual(parsePrRef('group/sub/project#12'), { kind: 'slug', owner: 'group/sub', repo: 'project', number: 12 });
   assert.deepEqual(parsePrRef('https://github.com/o/r/pull/5/files'), { kind: 'url', number: 5, key: 'github.com/o/r/pull/5', forge: 'github' });
-  for (const bad of ['0', '#0', 'abc', '', 'o/r', 'https://gitlab.com/o/r/-/merge_requests/1', null, 5]) assert.equal(parsePrRef(bad), null, String(bad));
+  assert.deepEqual(parsePrRef('https://gitlab.com/o/r/-/merge_requests/1'), { kind: 'url', number: 1, key: 'gitlab.com/o/r/merge_requests/1', forge: 'gitlab' });
+  for (const bad of ['0', '#0', 'abc', '', 'o/r', '/group/project#12', 'group/project/#12', null, 5]) assert.equal(parsePrRef(bad), null, String(bad));
 });
 
-test('prRefMatches: number via pr_number or URL tail; slug owner/repo incl. Azure org|project; never throws on null', () => {
+test('prRefMatches: number via pr_number or URL tail; slug owner/repo incl. Azure org|project and a GitLab namespace; never throws on null', () => {
   const gh = { url: 'https://github.com/Own/Repo/pull/12', number: null };
   assert.equal(prRefMatches(parsePrRef('12'), gh), true);
   assert.equal(prRefMatches(parsePrRef('13'), gh), false);
@@ -804,7 +888,17 @@ test('prRefMatches: number via pr_number or URL tail; slug owner/repo incl. Azur
   const az = { url: 'https://dev.azure.com/Acme/Shop/_git/api/pullrequest/9' };
   assert.equal(prRefMatches(parsePrRef('acme/api#9'), az), true);
   assert.equal(prRefMatches(parsePrRef('shop/api#9'), az), true);
+  assert.equal(prRefMatches(parsePrRef('acme/Shop/api#9'), az), true, 'the 3-segment org/project/repo slug names the Azure PR');
+  assert.equal(prRefMatches(parsePrRef('other/Shop/api#9'), az), false);
   assert.equal(prRefMatches(parsePrRef('nope/api#9'), az), false);
+  const gl = { url: 'https://gitlab.com/Group/Sub/Project/-/merge_requests/12' };
+  assert.equal(prRefMatches(parsePrRef('group/sub/project#12', {}), gl, {}), true);
+  assert.equal(prRefMatches(parsePrRef('sub/project#12', {}), gl, {}), false, 'the whole namespace is the owner');
+  // The env reaches prIdentity on both sides: an allow-listed self-managed host matches when both are given it.
+  const allow = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
+  const sm = { url: 'https://gitlab.example.com/group/sub/project/-/merge_requests/12' };
+  assert.equal(prRefMatches(parsePrRef('group/sub/project#12', allow), sm, allow), true);
+  assert.equal(prRefMatches(parsePrRef('group/sub/project#12', {}), sm, {}), false, 'without the allow-list the host is not GitLab');
   assert.equal(prRefMatches(null, gh), false);
   assert.equal(prRefMatches(parsePrRef('12'), null), false);
 });

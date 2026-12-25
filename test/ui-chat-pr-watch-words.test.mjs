@@ -51,3 +51,11 @@ test('a base that was not fetched reads as words, with the ref when the reason n
     "Watch stopped · the pull request's base commit is not in upstream/release/1.x: fetch release/1.x from its repository");
   assert.equal(prWatchReasonText('base-not-fetched'), "the pull request's base commit was not fetched");
 });
+
+test('a GitLab merge request link tooltip reads MR #12 (reach)', () => {
+  const mr = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  assert.equal(prWatchTooltip(12, { watching: true, status: 'watching' }, mr), 'MR #12 · watched');
+  assert.equal(prWatchTooltip('12', { watching: true, status: 'needs-person' }, mr), 'MR #12 · watch stopped');
+  assert.equal(prWatchTooltip(12, null, mr), 'MR #12');
+  assert.equal(prWatchTooltip(781, { watching: true, status: 'watching' }, 'https://github.com/o/r/pull/781'), 'PR #781 · watched');
+});

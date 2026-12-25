@@ -9,6 +9,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { seedPipeline, seedWorkspacePipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { createAskTools, AskToolError, splitUnifiedDiff, sliceBytes, isByteArtifact } from '../src/core/ask/tools.mjs';
 import { isSecretPath as isProtectedBasename } from '../src/core/secret-paths.mjs';
@@ -982,12 +983,21 @@ test('list_runs pr: no run recorded that PR → []', async () => {
 
 test('list_runs pr: unparseable refs are refused before any read', async () => {
   const { t, log } = prTools({ prs: PRS });
-  for (const pr of ['https://gitlab.com/o/r/-/merge_requests/1', 'abc']) {
-    await assert.rejects(() => t.call('list_runs', { pr }), { message: /pr must be a pull request URL/ });
+  for (const pr of ['abc']) {
+    await assert.rejects(() => t.call('list_runs', { pr }),
+      { message: 'list_runs: pr must be a pull request URL (GitHub, Azure DevOps, Bitbucket or GitLab), owner/repo#N, or a number' });
   }
   assert.equal(log.index, 0);
   const noDep = createAskTools({ ...fake, listAllPipelines: async () => { throw new Error('read'); } });
   await assert.rejects(() => noDep.call('list_runs', { pr: '1' }), { message: 'list_runs: PR lookup is not available' });
+});
+
+test('list_runs pr: a GitLab merge-request URL and a namespaced group/sub/project#N slug are refs', async () => {
+  const GL = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const prs = [['cccccc01', { pr: open(GL, 12), members: {} }]];
+  const { t } = prTools({ prs });
+  assert.deepEqual((await t.call('list_runs', { pr: GL })).map((r) => r.id), ['cccccc01']);
+  assert.deepEqual((await t.call('list_runs', { pr: 'group/sub/project#12' })).map((r) => r.id), ['cccccc01']);
 });
 
 test('list_runs: a run without a PR keeps today\'s exact row; a run with one gains pr', async () => {
@@ -1052,6 +1062,27 @@ test('get_run PR urls are sanitised: control chars, scheme, credentials, query, 
   const nl = (await t.call('get_run', { id: 'bbbbbbbb' })).pr;
   assert.equal(nl, undefined, 'a URL with an injected line is dropped');
   assert.equal('pr' in (await t.call('get_run', { id: 'cccccccc' })), false);
+});
+
+test('get_run PR urls: a GitLab merge request on gitlab.com or an allow-listed host is kept; another self-managed host is dropped', async () => {
+  const GL = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const SM = 'https://gitlab.example.com/group/project/-/merge_requests/4';
+  const reads = {
+    '4e1f2a9b': { pr: open(`${GL}?x=1#note`, 12), members: {}, fixesPrUrl: null },
+    '8c3d12ab': { pr: open(SM, 4), members: {}, fixesPrUrl: null },
+  };
+  const t = createAskTools({ ...fake, parsePrRef, readRunPrs: (row) => reads[row.id] ?? { pr: null, members: {}, fixesPrUrl: null } });
+  assert.deepEqual((await t.call('get_run', { id: '4e1f2a9b' })).pr, { url: GL, number: 12, state: 'OPEN' }, 'gitlab.com kept; query and fragment cut');
+  await withEnv({ WORCA_GITLAB_HOSTS: undefined }, async () => {
+    assert.equal('pr' in (await t.call('get_run', { id: '8c3d12ab' })), false, 'a self-managed host is not a PR host until allow-listed');
+  });
+  await withEnv({ WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_BB_SERVER_HOSTS: undefined }, async () => {
+    assert.deepEqual((await t.call('get_run', { id: '8c3d12ab' })).pr, { url: SM, number: 4, state: 'OPEN' });
+  });
+  await withEnv({ WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_BB_SERVER_HOSTS: 'gitlab.example.com' }, async () => {
+    assert.equal('pr' in (await t.call('get_run', { id: '8c3d12ab' })), false,
+      'a host in both allow-lists is Bitbucket Server, so its URL is not a PR host');
+  });
 });
 
 // ── real readers on a temp home ──────────────────────────────────────────────
@@ -1295,7 +1326,7 @@ test('get_run_logs / get_step_transcript / get_run_timeline over real deps: shap
 // and that owner itself only reads the file system.
 test('the secret-path owner the chat tools are given never writes', () => {
   const src = readFileSync(new URL('../src/core/secret-paths.mjs', import.meta.url), 'utf8');
-  assert.deepEqual(src.split('\n').filter((l) => /^import /.test(l)), ["import { lstat, readdir } from 'node:fs/promises';", "import { join } from 'node:path';"]);
+  assert.deepEqual(src.split(/\r?\n/).filter((l) => /^import /.test(l)), ["import { lstat, readdir } from 'node:fs/promises';", "import { join } from 'node:path';"]);
 });
 
 // The one repo guard for the read-only chat tool layer (§6.1): tools.mjs, tool-deps.mjs and every

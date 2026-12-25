@@ -271,6 +271,16 @@ test('detail header lists every member repo with its status', async () => {
   assert.equal(hdPrLink(ctx.window).hidden, true, 'never the single-PR link');
 });
 
+test('a GitLab merge request member row reads MR: View MR link', async () => {
+  const glUrl = 'https://gitlab.com/g/api/-/merge_requests/4';
+  const ctx = await bootShip({ detail: WS_DETAIL, rows: [wsRow([
+    member(API, 'api', { pr: { state: 'MERGED', url: glUrl } }), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  const link = hdRepos(ctx.window).querySelector('.hd-pr-repo-link');
+  assert.equal(link.textContent, 'View MR');
+  assert.equal(link.href, glUrl);
+});
+
 test('a member whose PR is merged or closed has no mergeability pill; an open member still has one', async () => {
   const ctx = await bootShip({ detail: WS_DETAIL, rows: [wsRow([
     member(API, 'api', { pr: { state: 'MERGED', url: 'https://x/api/pull/1' } }),

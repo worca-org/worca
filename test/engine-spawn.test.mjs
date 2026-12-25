@@ -220,6 +220,16 @@ test('composeSpawnEnv: no E2B credential reaches a local agent, scrub on or off,
   });
 });
 
+test('composeSpawnEnv: no WORCA_GITLAB_API_BASE reaches a local agent, scrub on or off, allowlisted or in the overlay', async () => {
+  const apiBase = { WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/api/v4?private_token=glpat-SECRETVALUE' };
+  await withEnv(apiBase, () => {
+    for (const o of [{ envScrub: false }, { envScrub: true, envAllowlist: Object.keys(apiBase) }, { envScrub: false, overlay: { ...apiBase } }]) {
+      const { env } = composeSpawnEnv(o);
+      assert.equal('WORCA_GITLAB_API_BASE' in env, false, `a credential-bearing base never reaches the agent (${JSON.stringify(o)})`);
+    }
+  });
+});
+
 // ── the Claude adapter on top of the supervisor ───────────────────────────────
 import { runClaudeProcess } from '../src/core/engines/claude.mjs';
 import { readdirSync } from 'node:fs';

@@ -157,7 +157,7 @@ export function lineEndFor({ run, model } = {}) {
   const base = sourceOf(r);
   return {
     key, line: str(m.line), base, prBase: base,
-    pr: pr && webUrl(pr.url) ? { ref: pr.number != null ? `PR #${pr.number}` : 'Pull request', href: pr.url } : null,
+    pr: pr && webUrl(pr.url) ? { ref: pr.prRefText || (pr.number != null ? `PR #${pr.number}` : 'Pull request'), href: pr.url } : null,
     pushed: '',
   };
 }

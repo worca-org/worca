@@ -351,6 +351,13 @@ test('pull-request: an applied card shows no watch line; each PR link\'s tooltip
       const bare = buildPullRequestCard({ ...PR, state: 'applied', card: { ...PR.card, result: { url: 'https://x/pull/7' } } }, ctxOf().ctx);
       assert.equal(bare.el.querySelector('.ask-prcard-link').title, '');
     } },
+    { name: 'a GitLab merge request link reads MR #12 (reach)', run: async () => {
+      views[''] = { watching: true, status: 'watching', reason: null, activePipelineId: null, resolving: false, mergingBase: null };
+      const card = buildPullRequestCard({ ...PR, state: 'applied', card: { ...PR.card, result: { url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', draft: false, existed: false } } }, ctx);
+      await tick(); await tick();
+      assert.equal(card.el.querySelector('.ask-prcard-link').title, 'MR #12 · watched');
+      card.dispose();
+    } },
   ]);
 });
 

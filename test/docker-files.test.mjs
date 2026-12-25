@@ -241,6 +241,23 @@ test('Bitbucket: compose passes the tokens, egress names the hosts, the entrypoi
   assert.match(e, /log "Bitbucket: one token for clone, push and PRs, per call"/);
 });
 
+test('GitLab: compose passes the tokens and the host allow-list, egress names the host, the entrypoint logs the mode after Bitbucket Server', () => {
+  const c = read('docker/compose.yml');
+  for (const k of ['WORCA_GITLAB_TOKEN', 'WORCA_GITLAB_READ_TOKEN', 'WORCA_GITLAB_WRITE_TOKEN', 'WORCA_GITLAB_HOSTS', 'WORCA_GITLAB_API_BASE']) {
+    assert.match(c, new RegExp(`^\\s+${k}: \\$\\{${k}:-\\}$`, 'm'), `${k} reaches the container`);
+  }
+  assert.match(read('docker/compose.egress.yml'), /GitLab: add gitlab\.com/, 'the overlay tells GitLab users what to add');
+  const e = read('docker/entrypoint.sh');
+  const bbs = e.indexOf('log "Bitbucket Server: one token for clone, push and PRs, per call (host allowlist WORCA_BB_SERVER_HOSTS)"');
+  const gl = e.indexOf('if [ -n "${WORCA_GITLAB_READ_TOKEN:-}${WORCA_GITLAB_WRITE_TOKEN:-}" ]; then');
+  assert.ok(bbs > 0 && gl > bbs, 'the GitLab mode is logged after the Bitbucket Server mode');
+  assert.match(e, /log "GitLab: split read\/write tokens, per call \(host allowlist WORCA_GITLAB_HOSTS\)"/);
+  assert.match(e, /elif \[ -n "\$\{WORCA_GITLAB_TOKEN:-\}" \]; then\r?\n\s+log "GitLab: one token for clone, push and PRs, per call \(host allowlist WORCA_GITLAB_HOSTS\)"/);
+  // The deployment contract names the variables (docs/docker.md's reference table, docs/instance-contract.md).
+  assert.match(read('docs/docker.md'), /\| `WORCA_GITLAB_TOKEN`.*\|.*GitLab over HTTPS/);
+  assert.match(read('docs/instance-contract.md'), /\| `WORCA_GITLAB_HOSTS`, `WORCA_GITLAB_TOKEN`.*\|.*GitLab/);
+});
+
 test('overlays: egress confines worca to an internal network; clone-in drops the bind mount; ssh mounts only the socket', () => {
   const eg = read('docker/compose.egress.yml');
   assert.match(eg, /internal:\s*true/);

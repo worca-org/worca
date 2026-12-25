@@ -2213,7 +2213,7 @@ test('app.js wiring: a group row rebuilds on its words, and every ring is repain
   // Source pins (a jsdom state that changes only the group word is not reachable without also changing another signature
   // field): the signature carries the group line and the ring's form, and the in-place repaint moves the rings.
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(src, /r\.kind === 'chain' \? groupLineSig\(r\)/);
   assert.match(src, /r\.ring \? r\.ring\.form : ''/);
   assert.match(src, /function paintRunsProgress\(host, model\) \{\n  paintRings\(host, model\);\n\}/);

@@ -1,6 +1,7 @@
 // src/shared/chip-refs.mjs
 // Chat answer chips (ui/public/ask-ref-chips.mjs): which links and which text in an assistant answer name a GitHub
-// pull request or issue, an Azure DevOps pull request or work item, a worca run or a chat, and the ONE key string
+// pull request or issue, an Azure DevOps pull request or work item, a GitLab merge request, a worca run or a chat,
+// and the ONE key string
 // the browser sends to POST /api/ask/refs/resolve and the server re-parses (parseRefKey) before it looks anything
 // up. Bare refs that name no repo or organization (`PR #777`, `AB#123`) are never refs: a chat has no fixed project.
 // Pure: no I/O, browser-importable.
@@ -21,6 +22,13 @@ const VS_HOST_RE = /^([a-z0-9][a-z0-9-]*)\.visualstudio\.com$/i;
 const PIPELINE_RE = new RegExp(`^${PIPELINE_ID}$`);
 const LIVE_RE = new RegExp(`^${LIVE_ID}$`);
 const CHAT_RE = /^ask_[0-9a-f]{8}$/;
+// GitLab merge-request link and key (glmr): https://<host>/<namespace…>/<project>/-/merge_requests/<iid>. The key keeps
+// the URL's full path (a self-managed sub-path install included): glmr:<host>/<namespace>/<project>#<iid>.
+const GL_HOST = '[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?';
+const GL_SEG = '[A-Za-z0-9_][A-Za-z0-9._-]*';
+const GL_PATH = `${GL_SEG}(?:/${GL_SEG})+`;
+const GL_URL_RE = new RegExp(`^https://(${GL_HOST})/(${GL_PATH})/-/merge_requests/(${NUM})(?:[/?#].*)?$`, 'i');
+const GL_KEY_RE = new RegExp(`^glmr:(${GL_HOST})/(${GL_PATH})#(${NUM})$`);
 // Text refs. `gh` never follows a path, a URL or an address character; `run` (a bare History id) never sits inside a
 // longer hex string, an id such as ask_… or proj-…, a path, or a file name. The server confirms every run candidate.
 const TEXT_RE = new RegExp([
@@ -34,6 +42,7 @@ const KEY_RES = {
   adowi: new RegExp(`^adowi:([^/#\\s]{1,200})#(${NUM})$`),
   run: new RegExp(`^run:(${PIPELINE_ID}|${LIVE_ID})$`),
   chat: /^chat:(ask_[0-9a-f]{8})$/,
+  glmr: GL_KEY_RE,
 };
 
 const dec = (x) => { try { return decodeURIComponent(x); } catch { return null; } };
@@ -46,6 +55,13 @@ const okProject = (p) => typeof p === 'string' && p.length > 0 && p.length <= 64
 function gh(owner, repo, number, type = null) {
   return { kind: 'gh', key: `gh:${owner}/${repo}#${number}`, owner, repo, number, type, label: `${owner}/${repo}#${number}`,
     url: `https://github.com/${owner}/${repo}/${type === 'pr' ? 'pull' : 'issues'}/${number}` };
+}
+
+/** A GitLab merge-request ref from its host, full project path (namespace/project) and iid; url is canonical. */
+function glMr(host, path, number) {
+  const segs = path.split('/');
+  return { kind: 'glmr', key: `glmr:${host}/${path}#${number}`, host, owner: segs.slice(0, -1).join('/'), repo: segs[segs.length - 1],
+    number, label: `${path}#${number}`, url: `https://${host}/${path}/-/merge_requests/${number}` };
 }
 
 function adoWorkItem(href) {
@@ -81,12 +97,14 @@ function hashRef(href) {
   return { kind: 'run', key: `run:${id}`, id, url: href };
 }
 
-/** What an answer link's href names, or null: { kind:'gh'|'adopr'|'adowi'|'run'|'chat', key, label?, url, … }. */
+/** What an answer link's href names, or null: { kind:'gh'|'adopr'|'adowi'|'glmr'|'run'|'chat', key, label?, url, … }. */
 export function refFromHref(href) {
   const s = String(href || '').trim();
   if (s.startsWith('#')) return hashRef(s);
   const g = GH_URL_RE.exec(s);
   if (g) return { ...gh(g[1], g[2], Number(g[4]), g[3] === 'pull' ? 'pr' : 'issue'), url: s };
+  const gl = GL_URL_RE.exec(s);
+  if (gl) return { ...glMr(gl[1].toLowerCase(), gl[2], Number(gl[3])), url: s };
   const pr = /\/pullrequest\//i.test(s) ? parseAzurePrUrl(s) : null;
   if (pr) {
     if (!ORG_RE.test(pr.org) || !okProject(pr.project) || !Number.isSafeInteger(pr.number) || pr.number < 1 || pr.number > 999_999_999) return null;
@@ -119,6 +137,10 @@ export function parseRefKey(key) {
   if (!m) return null;
   if (kind === 'gh') return { kind, key, owner: m[1], repo: m[2], number: Number(m[3]) };
   if (kind === 'run' || kind === 'chat') return { kind, key, id: m[1] };
+  if (kind === 'glmr') {
+    const r = glMr(m[1].toLowerCase(), m[2], Number(m[3]));
+    return { kind, key, host: r.host, owner: r.owner, repo: r.repo, number: r.number, url: r.url };
+  }
   const org = dec(m[1]);
   if (!org || !ORG_RE.test(org)) return null;
   if (kind === 'adowi') return { kind, key, org, number: Number(m[2]) };

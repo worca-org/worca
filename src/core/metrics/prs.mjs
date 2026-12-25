@@ -5,7 +5,8 @@
 //   1. PR event files on the worca-metrics branch (`.worca-metrics/prs/<number>.json`), written
 //      by the optional GitHub Action (docs/team-metrics-pr-events.md);
 //   2. the GitHub CLI: one batched GraphQL query per 30 branches, or for an Azure DevOps repo one
-//      REST listing of its PRs for the window (a Bitbucket repo: one query per 10 branches), cached in
+//      REST listing of its PRs for the window (a Bitbucket repo: one query per 10 branches; a GitLab
+//      repo: one listing of its merge requests), cached in
 //      ~/.worca-cc/metrics/pr-cache.json (a merged PR is never asked about again);
 //   3. this machine's own pipelines table (pr_url / pr_state, no dates).
 // Every source is optional. Without gh and without the Action the page still renders; the
@@ -22,6 +23,10 @@ import { mapWithCap } from '../fanout.mjs';
 import { listPullRequestsForBranches, mergedAt as bitbucketMergedAt } from '../pr/bitbucket.mjs';
 import { readBitbucketCredentials } from '../bitbucket-credentials.mjs';
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
+import { listPullRequestsForBranches as listGitlabMrs, mergedAt as gitlabMergedAt } from '../pr/gitlab.mjs';
+import { readGitlabCredentials, isGitlabHostAllowed, gitlabWebBase } from '../gitlab-credentials.mjs';
+import { gitlabMrUrl, parseGitlabMrUrl } from '../../shared/gitlab-remote.mjs';
+import { isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
 
 export const PR_EVENTS_DIR = 'prs';
 export const MAX_EVENT_FILE_BYTES = 64 * 1024;
@@ -36,6 +41,7 @@ export const AZURE_LOOKBACK_MS = 60 * DAY;   // a PR is looked for from 60 days 
 export const AZURE_MAX_PAGES = 10;
 const AZ_STATE = { active: 'OPEN', completed: 'MERGED', abandoned: 'CLOSED' };
 const BB_STATE = { OPEN: 'OPEN', MERGED: 'MERGED', DECLINED: 'CLOSED', SUPERSEDED: 'CLOSED' };
+const GL_STATE = { opened: 'OPEN', merged: 'MERGED', closed: 'CLOSED', locked: 'CLOSED' };
 const STATES = new Set(['OPEN', 'MERGED', 'CLOSED']);
 
 function defaultRun(cmd, args, { timeout = 30_000 } = {}) {
@@ -58,22 +64,46 @@ const lower = (s) => String(s || '').toLowerCase();
 export const isGithubSlug = (slug) => typeof slug === 'string' && /^[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(slug);
 export const isAzureSlug = (slug) => typeof slug === 'string' && /^dev\.azure\.com\/[^/]+\/[^/]+\/[^/]+$/i.test(slug);
 export const isBitbucketSlug = (slug) => typeof slug === 'string' && /^bitbucket\.org\/[^/]+\/[^/]+$/i.test(slug);
-/** 'github' | 'azure' | 'bitbucket' | null — which lookup a record slug can use. */
-export const forgeOfSlug = (slug) => (isGithubSlug(slug) ? 'github' : isAzureSlug(slug) ? 'azure' : isBitbucketSlug(slug) ? 'bitbucket' : null);
+/** A GitLab metrics slug: a host segment (with a dot) followed by at least a namespace and a project. The host
+ *  must be allow-listed (gitlab.com or WORCA_GITLAB_HOSTS); a host named in both allow-lists stays Bitbucket Server. */
+export const isGitlabSlug = (slug, env = process.env) => {
+  if (typeof slug !== 'string') return false;
+  const segs = slug.split('/');
+  if (segs.length < 3 || !segs[0].includes('.') || !segs.every((s) => /^[a-z0-9._-]+$/i.test(s))) return false;
+  return isGitlabHostAllowed(segs[0], env) && !isBitbucketServerHost(segs[0], env);
+};
+/** 'github' | 'azure' | 'bitbucket' | 'gitlab' | null — which lookup a record slug can use. */
+export const forgeOfSlug = (slug, env = process.env) => (isGithubSlug(slug) ? 'github' : isAzureSlug(slug) ? 'azure' : isBitbucketSlug(slug) ? 'bitbucket' : isGitlabSlug(slug, env) ? 'gitlab' : null);
 /** A Bitbucket metrics slug → its repository coordinates (Bitbucket workspace ids and repo slugs are lowercase). */
 export const bitbucketCoordsForSlug = (slug) => {
   const m = /^bitbucket\.org\/([^/]+)\/([^/]+)$/i.exec(String(slug || ''));
   return m ? { host: 'bitbucket.org', owner: m[1].toLowerCase(), repo: m[2].toLowerCase() } : null;
 };
+/** A GitLab metrics slug → its repository coordinates; the owner keeps the whole namespace. Prefix-free (the install
+ *  path is not part of the slug) and lower-cased like bitbucketCoordsForSlug. */
+export const gitlabCoordsForSlug = (slug) => {
+  const segs = String(slug || '').split('/');
+  if (segs.length < 3 || !segs[0].includes('.') || !segs.every((s) => /^[a-z0-9._-]+$/i.test(s))) return null;
+  return { host: segs[0].toLowerCase(), owner: segs.slice(1, -1).join('/').toLowerCase(), repo: segs[segs.length - 1].toLowerCase() };
+};
 
-/** GitHub "…/pull/12", Azure DevOps "…/pullrequest/12" or Bitbucket "…/pull-requests/12" → { repo: <metrics slug>, number } | null */
-export function parsePrUrl(url) {
+/** GitHub "…/pull/12", Azure DevOps "…/pullrequest/12", Bitbucket "…/pull-requests/12" or GitLab
+ *  "…/-/merge_requests/12" → { repo: <metrics slug>, number } | null. The GitLab branch is gated on the same
+ *  allow-list as forgeOfSlug (a host in both allow-lists stays Bitbucket Server) and reads `env` for the slug. */
+export function parsePrUrl(url, env = process.env) {
   const m = /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/i.exec(String(url || ''));
   if (m) return { repo: `${m[1]}/${m[2]}`, number: Number(m[3]) };
   const az = parseAzurePrUrl(url);
   if (az) return { repo: azureMetricsSlug(az), number: az.number };
   const bb = parseBitbucketPrUrl(url);
   if (bb) return { repo: metricsSlugFromUrl(`https://bitbucket.org/${bb.owner}/${bb.repo}.git`), number: bb.number };
+  // Read without the web base: a recorded URL may or may not carry a sub-path install's prefix, and
+  // metricsSlugFromUrl (with `env`) drops it either way, so both spellings give the same slug.
+  const gl = parseGitlabMrUrl(url);
+  if (gl && isGitlabHostAllowed(gl.host, env) && !isBitbucketServerHost(gl.host, env)) {
+    const repo = metricsSlugFromUrl(`https://${gl.host}/${gl.owner}/${gl.repo}.git`, env);
+    if (repo) return { repo, number: gl.number };
+  }
   return null;
 }
 
@@ -285,6 +315,66 @@ export async function lookupBranchesViaBitbucket(lookups, { coordsFor = bitbucke
   return { results, error, auth, truncated: truncated.sort() };
 }
 
+// ---- GitLab ---------------------------------------------------------------------------------
+
+/** A raw GitLab merge request → the normalised metrics record, or null when it is not one. The URL carries the
+ *  instance's web base, so a sub-path install's link still opens. */
+export function fromGitlabPr(slug, coords, mr, env = process.env) {
+  const state = GL_STATE[mr?.state];
+  if (!state || !Number.isInteger(mr?.iid)) return null;
+  return { repo: slug, number: mr.iid, url: gitlabMrUrl(coords, mr.iid, gitlabWebBase(coords.host, env)),
+    title: mr.title || null, head: mr.source_branch || null, base: mr.target_branch || null, state,
+    createdAt: isoOrNull(mr.created_at), mergedAt: state === 'MERGED' ? isoOrNull(mr.merged_at) : null,
+    closedAt: isoOrNull(mr.closed_at), via: 'gitlab' };
+}
+
+/**
+ * GitLab lists a project's merge requests once for the window (`state=all`, every branch matched locally), the
+ * Azure DevOps shape. A MERGED MR's merge date is its own `merged_at` — no extra read. `truncated`: repos whose
+ * listing hit the page cap and left a branch unknown (the Azure n8 rule).
+ * @returns {Promise<{results: Map<string, object[]>, error: string|null, auth: 'unauthenticated'|null, truncated: string[]}>}
+ */
+export async function lookupBranchesViaGitlab(lookups, { coordsFor = gitlabCoordsForSlug, env = process.env, now = _now() } = {}) {
+  const byRepo = new Map();
+  for (const l of lookups) {
+    const g = byRepo.get(l.repo) || { slug: l.repo, branches: new Set(), from: Infinity };
+    g.branches.add(l.branch);
+    g.from = Math.min(g.from, l.endedMs ?? now);
+    byRepo.set(l.repo, g);
+  }
+  const results = new Map();
+  const truncated = [];
+  let error = null;
+  let auth = null;
+  await mapWithCap([...byRepo.values()], AZURE_CONCURRENCY, async (g) => {
+    try {                                          // everything that can throw stays inside: mapWithCap is Promise.all
+      const coords = await coordsFor(g.slug);
+      if (!coords) { error ||= `no GitLab repository is known for ${g.slug}`; return; }
+      const listing = await listGitlabMrs(coords, [...g.branches], {
+        maxPages: AZURE_MAX_PAGES, minTime: new Date(g.from - AZURE_LOOKBACK_MS).toISOString(), env,
+      });
+      const merged = new Map();
+      for (const p of listing.prs) if (p?.state === 'merged' && Number.isInteger(p.iid)) merged.set(p.iid, await gitlabMergedAt(coords, p, { env }));
+      let unset = false;
+      for (const b of g.branches) {
+        const found = listing.prs.filter((p) => p?.source_branch === b)
+          .map((p) => {
+            const rec = fromGitlabPr(g.slug, coords, p, env);
+            return rec && rec.state === 'MERGED' && merged.has(rec.number) ? { ...rec, mergedAt: merged.get(rec.number) } : rec;
+          }).filter(Boolean);
+        // A listing cut off by its page cap proves nothing about a branch it did not reach (M2): leave it unknown.
+        if (found.length || listing.complete) results.set(`${lower(g.slug)}#${b}`, found);
+        else unset = true;
+      }
+      if (unset) truncated.push(g.slug);         // n8: name the repo only when the cap actually left a branch unknown
+    } catch (e) {
+      if (e.kind === 'auth') auth = 'unauthenticated';
+      error ||= String(e.message || e);
+    }
+  });
+  return { results, error, auth, truncated: truncated.sort() };
+}
+
 // ---- cache ---------------------------------------------------------------------------------
 
 export function cachePath() { return join(metricsRoot(), 'pr-cache.json'); }
@@ -316,7 +406,7 @@ export function cacheFresh(entry, { now = _now(), runEndedMs = null } = {}) {
 
 // ---- local pipelines -----------------------------------------------------------------------
 
-function localPrs(ids) {
+function localPrs(ids, env = process.env) {
   const out = new Map();
   if (!ids.length) return out;
   try {
@@ -324,7 +414,7 @@ function localPrs(ids) {
       const chunk = ids.slice(i, i + 500);
       const rows = prepare(`SELECT id, pr_url, pr_number, pr_state FROM pipelines WHERE pr_url IS NOT NULL AND id IN (${chunk.map(() => '?').join(',')})`).all(...chunk);
       for (const row of rows) {
-        const parsed = parsePrUrl(row.pr_url);
+        const parsed = parsePrUrl(row.pr_url, env);
         const state = STATES.has(String(row.pr_state || '').toUpperCase()) ? String(row.pr_state).toUpperCase() : 'OPEN';
         out.set(row.id, { repo: parsed?.repo || null, number: row.pr_number ?? parsed?.number ?? null, url: row.pr_url, title: null, state, createdAt: null, mergedAt: null, closedAt: null, via: 'local' });
       }
@@ -336,7 +426,7 @@ function localPrs(ids) {
 // ---- resolve -------------------------------------------------------------------------------
 
 const RANK = { OPEN: 0, CLOSED: 1, MERGED: 2 };
-const VIA_RANK = { local: 1, gh: 2, azure: 2, bitbucket: 2, action: 3 };
+const VIA_RANK = { local: 1, gh: 2, azure: 2, bitbucket: 2, gitlab: 2, action: 3 };
 /** The better of two answers for one PR: a more final state, then a more trusted source. */
 function better(a, b) {
   if (!a) return b;
@@ -364,16 +454,19 @@ const sinkDir = (sink) => (typeof sink === 'string' ? worktreePath(sink) : reada
  * @param {boolean} [p.useGh]
  * @param {boolean} [p.useAzure]
  * @param {boolean} [p.useBitbucket]
+ * @param {boolean} [p.useGitlab]
+ * @param {object} [p.env]  environment for the GitLab allow-list, API base and credential (default process.env).
  * @param {(slug: string) => Promise<{org,project,repo}|null>} [p.coordsFor]  Azure coordinates of a metrics slug.
  * @returns {Promise<{ prs: Object<string, object[]|null>, status: object }>} status: gh/ghDetail/ghError;
  *   azure ('unused'|'missing'|'unauthenticated'|'ok'), azureError, azureTruncated (repos whose listing hit
  *   AZURE_MAX_PAGES and left a branch unknown); bitbucket ('unused'|'missing'|'unauthenticated'|'ok'),
- *   bitbucketError, bitbucketTruncated (the same for Bitbucket); actionRepos, unsupportedRepos, checked.
+ *   bitbucketError, bitbucketTruncated (the same for Bitbucket); gitlab ('unused'|'missing'|'unauthenticated'|'ok'),
+ *   gitlabError, gitlabTruncated (the same for GitLab); actionRepos, unsupportedRepos, checked.
  */
-export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAzure = true, useBitbucket = true, coordsFor = azureCoordsForSlug } = {}) {
+export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAzure = true, useBitbucket = true, useGitlab = true, env = process.env, coordsFor = azureCoordsForSlug } = {}) {
   const now = _now();
   const lookups = runs.map(sanitizeLookup).filter(Boolean).slice(0, MAX_LOOKUPS);
-  const status = { gh: 'unused', ghDetail: null, ghError: null, azure: 'unused', azureError: null, azureTruncated: [], bitbucket: 'unused', bitbucketError: null, bitbucketTruncated: [], actionRepos: [], unsupportedRepos: [], checked: 0 };
+  const status = { gh: 'unused', ghDetail: null, ghError: null, azure: 'unused', azureError: null, azureTruncated: [], bitbucket: 'unused', bitbucketError: null, bitbucketTruncated: [], gitlab: 'unused', gitlabError: null, gitlabTruncated: [], actionRepos: [], unsupportedRepos: [], checked: 0 };
 
   // 1. Action events, indexed by repo#branch and repo#number.
   const byBranch = new Map();
@@ -394,7 +487,7 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
   status.actionRepos = [...actionRepos];
 
   // 2. Local pipelines (this machine's own runs).
-  const local = localPrs(lookups.map((l) => l.id));
+  const local = localPrs(lookups.map((l) => l.id), env);
 
   // 3. gh / Azure DevOps / Bitbucket, for the repo#branch pairs the Action has not answered.
   const cache = await loadCache();
@@ -405,7 +498,7 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
     for (const repo of l.repos) {
       const key = `${lower(repo)}#${l.branch}`;
       if (byBranch.has(key)) continue;
-      const forge = forgeOfSlug(repo);
+      const forge = forgeOfSlug(repo, env);
       if (!forge) { if (!actionRepos.has(lower(repo))) unsupported.add(repo); continue; }
       if (cacheFresh(cache.entries[key], { now, runEndedMs: l.endedMs })) continue;
       const prev = need.get(key);
@@ -454,7 +547,21 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
     }
   }
 
-  // Join per run — keep the source the cache recorded (Azure, Bitbucket), default gh for older entries (m5).
+  const glNeed = [...need.values()].filter((n) => n.forge === 'gitlab');
+  if (useGitlab && glNeed.length) {
+    if (readGitlabCredentials(env).mode === 'none') status.gitlab = 'missing';
+    else {
+      const { results, error, auth, truncated } = await lookupBranchesViaGitlab(glNeed, { env });
+      status.gitlab = auth || 'ok';
+      status.gitlabError = auth ? null : error;
+      status.gitlabTruncated = truncated;
+      status.checked += results.size;
+      for (const [key, prs] of results) cache.entries[key] = { prs, checkedAt: now };
+      if (results.size) await saveCache(cache);
+    }
+  }
+
+  // Join per run — keep the source the cache recorded (Azure, Bitbucket, GitLab), default gh for older entries (m5).
   const prs = {};
   for (const l of lookups) {
     const found = new Map();   // repo#number → pr
@@ -467,7 +574,7 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
     // The record's own `pr` carries no state, so on its own it proves nothing about a merge:
     // it only helps to find the PR's event when the Action has written one.
     if (l.pr) {
-      const parsed = parsePrUrl(l.pr.url);
+      const parsed = parsePrUrl(l.pr.url, env);
       const repo = parsed?.repo || l.repos[0] || null;
       const number = l.pr.number ?? parsed?.number ?? null;
       const ev = repo && number != null ? byNumber.get(`${lower(repo)}#${number}`) : null;
@@ -484,7 +591,7 @@ export async function resolveRunPrs({ runs = [], sinks = [], useGh = true, useAz
       }
     }
     // A PR known only from this machine's table is still a real PR, but "no PR" is only claimed
-    // when the Action, GitHub, Azure DevOps or Bitbucket actually answered for the run's branch.
+    // when the Action, GitHub, Azure DevOps, Bitbucket or GitLab actually answered for the run's branch.
     prs[l.id] = found.size ? [...found.values()] : known ? [] : null;
   }
   return { prs, status };

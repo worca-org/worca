@@ -7,7 +7,7 @@ import { SCOPE_LINKS_MAX, autoScopeKeys, matchScopeFromLinks, messageLinkTargets
 
 const repo = (host, owner, r) => ({ kind: 'repo', host, owner, repo: r });
 
-test('linkTargetOf: GitHub issue / PR with /files and #comment tails, Azure PR, Azure work item (azure-project), Bitbucket PR / issue; GitLab, a repo home page, an owner with @ → null', () => {
+test('linkTargetOf: GitHub issue / PR with /files and #comment tails, Azure PR, Azure work item (azure-project), Bitbucket PR / issue, GitLab merge request; a GitLab issue, a repo home page, an owner with @ → null', () => {
   const gh = repo('github.com', 'Acme', 'Shop');
   assert.deepEqual(linkTargetOf('https://github.com/Acme/Shop/issues/12'), gh);
   assert.deepEqual(linkTargetOf('https://github.com/Acme/Shop/issues/12#issuecomment-99'), gh);
@@ -20,6 +20,11 @@ test('linkTargetOf: GitHub issue / PR with /files and #comment tails, Azure PR, 
     { kind: 'azure-project', host: 'dev.azure.com', org: 'acme', project: 'Shop' });
   assert.deepEqual(linkTargetOf('https://bitbucket.org/acme/api/pull-requests/4/diff'), repo('bitbucket.org', 'acme', 'api'));
   assert.deepEqual(linkTargetOf('https://bitbucket.org/acme/api/issues/5/some-title'), repo('bitbucket.org', 'acme', 'api'));
+  assert.deepEqual(linkTargetOf('https://gitlab.com/group/sub/project/-/merge_requests/7/files', {}), repo('gitlab.com', 'group/sub', 'project'));
+  assert.deepEqual(linkTargetOf('https://gitlab.com/acme/shop/-/merge_requests/1', {}), repo('gitlab.com', 'acme', 'shop'));
+  const allow = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
+  assert.deepEqual(linkTargetOf('https://gitlab.example.com/group/project/-/merge_requests/2', allow), repo('gitlab.example.com', 'group', 'project'));
+  assert.equal(linkTargetOf('https://gitlab.example.com/group/project/-/merge_requests/2', { WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined }), null, 'a self-managed host is not GitLab until allow-listed');
   for (const bad of [
     'https://gitlab.com/acme/shop/-/issues/1',
     'https://github.com/Acme/Shop',

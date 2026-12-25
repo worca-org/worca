@@ -130,6 +130,33 @@ test('a stack landed by its last run\'s PR: Merged, the PR and the branch it wen
   assert.equal(groupCard(plain, { now: NOW, at }).headline, 'Ready to ship');
 });
 
+test('a GitLab merge request in the group card reads MR #n (reach)', () => {
+  const done = { status: 'done', endReached: true };
+  const mr = (n, o = {}) => ({ url: `https://gitlab.com/group/sub/project/-/merge_requests/${n}`, number: n, state: 'OPEN', ...o });
+  const row = groupRow({ id: 'g', groupKind: 'user', title: 'T', members: [{ position: 1, title: 'A', pipelineId: 'p1', run: { ...done, pr: mr(12) } }] }, { now: NOW });
+  const c = groupCard(row, { now: NOW, at, facts: { pr: { base: 'dev' } } });
+  assert.equal(c.action.title, 'MR #12 into dev');
+  const stackRow = groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', source: 'feat/x',
+    members: [{ position: 1, title: 'A', pipelineId: 'p1', run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr: mr(12, { state: 'MERGED', base: 'feat/x' }) } }] }, { now: NOW });
+  assert.equal(groupCard(stackRow, { now: NOW, at }).action.title, 'MR #12 merged into feat/x');
+  assert.equal(groupCard(stackRow, { now: NOW, at }).action.help, 'It held the work of both runs.');
+});
+
+test('a PR whose number is not persisted yet keeps the checkpoint wording on the group card (regression)', () => {
+  const done = { status: 'done', endReached: true };
+  const stack = (pr) => groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', source: 'feat/x',
+    members: [{ position: 1, title: 'A', pipelineId: 'p1', run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }] }, { now: NOW });
+  // prState's placeholder ('Pull request') must never win over the checkpoint's "The pull request".
+  const gh = stack({ url: 'https://github.com/acme/app/pull/12', number: null, state: 'MERGED', base: 'feat/x' });
+  assert.equal(groupCard(gh, { now: NOW, at }).action.title, 'The pull request merged into feat/x');
+  // A GitLab MR with no persisted number still reads its iid from the URL.
+  const gl = stack({ url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: null, state: 'MERGED', base: 'feat/x' });
+  assert.equal(groupCard(gl, { now: NOW, at }).action.title, 'MR #12 merged into feat/x');
+  const user = groupRow({ id: 'g', groupKind: 'user', title: 'T', members: [{ position: 1, title: 'A', pipelineId: 'p1',
+    run: { ...done, pr: { url: 'https://github.com/acme/app/pull/12', number: null, state: 'OPEN' } } }] }, { now: NOW });
+  assert.equal(groupCard(user, { now: NOW, at }).action.title, 'The pull request');
+});
+
 test('board 1: one stopped run; 6 and 13 runs ready', () => {
   const c = card('one-stopped');
   assert.deepEqual([c.headline, c.sub, c.help], ['Run 1 was stopped', '', 'Stopped at 11:40. No run is queued after it.']);

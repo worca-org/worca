@@ -357,6 +357,23 @@ test('guardedGitEnv lists the config once more on Windows when the file was busy
   assert.equal(d.calls.length, 1, 'a broken config is not tried again');
 });
 
+test('guardedGitEnv drops the raw WORCA_GITLAB_API_BASE from the listing child and the returned env', async () => {
+  // Every guarded git child (the agent-side bundle, worktree add, fetch) gets guardedGitEnv's return value, and the
+  // config listing is a git child too. The key can carry a credential (userinfo/query/fragment) and no git child
+  // needs the REST base, so neither may carry it (major, cycle 6).
+  const API = 'https://user:pass@gitlab.example.com/gitlab/api/v4';
+  const okOut = 'global\0file:/home/a/.gitconfig\0user.name\nA\0';
+  let listingEnv = null;
+  const fn = (cmd, args, opts, cb) => { listingEnv = opts.env; setImmediate(() => cb(null, okOut, '')); };
+  const env = await guardedGitEnv('/repo', { env: { PATH: '/bin', WORCA_GITLAB_API_BASE: API }, execFile: fn, platform: 'linux' });
+  assert.equal(env.WORCA_GITLAB_API_BASE, undefined, 'the returned git env is clean');
+  assert.equal(listingEnv.WORCA_GITLAB_API_BASE, undefined, 'the config-listing git child is clean too');
+
+  // The sync twin: a cwd that does not exist lists nothing, as git itself would, and still returns the guarded env.
+  const syncEnv = guardedGitEnvSync(join(tmp('g2-strip-'), 'no-such-repo'), { env: { PATH: '/bin', WORCA_GITLAB_API_BASE: API } });
+  assert.equal(syncEnv.WORCA_GITLAB_API_BASE, undefined, 'guardedGitEnvSync strips it too');
+});
+
 test('parseConfigList with origin: scope, origin, then key and value', () => {
   assert.deepEqual(parseConfigList('local\0file:.git/config\0core.bare\nfalse\0command line:\0\0x.y\0', { origin: true }),
     [{ scope: 'local', origin: 'file:.git/config', key: 'core.bare', value: 'false' },

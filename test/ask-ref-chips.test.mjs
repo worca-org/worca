@@ -272,6 +272,22 @@ test('ask-ref-chips: a run link the server does not know is never polled; its to
   assert.equal(w.calls.length, 1, 'a miss is asked again on a later render, never on the 30 s tick');
 });
 
+test('ask-ref-chips: a GitLab merge-request link is a GitLab pull request chip with the pull-request glyph', async () => {
+  const key = 'glmr:gitlab.com/group/sub/project#12';
+  const url = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const w = await world({ results: { [key]: { ok: true, kind: 'pr', title: 'Ship the fix', state: 'open' } } });
+  const div = w.answer(`${url} and https://github.com/o/r/pull/7`);
+  await w.settle(); await w.settle();
+  assert.equal(w.calls.length, 1, 'GitLab and GitHub refs go in one forge batch');
+  const [gl, gh] = [...div.querySelectorAll('a.ask-ref-chip')];
+  assert.equal(gl.getAttribute('href'), url);
+  assert.equal(gl.querySelector('.ask-ref-label').textContent, 'group/sub/project#12');
+  assert.equal(gl.querySelector('.ask-ref-title').textContent, 'Ship the fix');
+  assert.equal(gl.querySelector('.ask-ref-pill').textContent, 'Open');
+  assert.equal(gl.querySelector('svg').innerHTML, gh.querySelector('svg').innerHTML, 'the pull-request glyph');
+  assert.equal(gl.title, 'GitLab pull request group/sub/project#12 · Ship the fix · Open');
+});
+
 test('workItemTone: process states map to tones; unknown states stay neutral', () => {
   assert.deepEqual(['New', 'Active', 'In Progress', 'Resolved', 'Closed', 'Done', 'Removed', 'Triage'].map(workItemTone),
     ['slate', 'blue', 'blue', 'amber', 'green', 'green', 'red', 'slate']);

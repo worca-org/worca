@@ -138,6 +138,33 @@ test('createRefResolver: shapes, grouping, caching and failures', async () => {
       const thrown = await resolver.resolve(['run:1a2b3c4d'], { run: () => { throw new Error('db gone'); } });
       assert.deepEqual(thrown['run:1a2b3c4d'], { ok: false });
     } },
+    { name: 'glmr refs resolve through gitlabPr, once per key, with the parsed ref and no GitHub/Azure call', run: async () => {
+      const seen = [];
+      const { resolver, calls } = rig({ gitlabPr: async (ref) => { calls.push(['gitlabPr', ref.key]); seen.push(ref); return { kind: 'pr', title: `MR ${ref.number}`, state: 'open', extra: 'x' }; } });
+      const out = await resolver.resolve(['glmr:gitlab.com/group/sub/project#5', 'glmr:gitlab.com/group/sub/project#6', 'glmr:gitlab.com/group/sub/project#5']);
+      assert.deepEqual(out, {
+        'glmr:gitlab.com/group/sub/project#5': { ok: true, kind: 'pr', title: 'MR 5', state: 'open' },
+        'glmr:gitlab.com/group/sub/project#6': { ok: true, kind: 'pr', title: 'MR 6', state: 'open' },
+      });
+      assert.deepEqual(calls, [['gitlabPr', 'glmr:gitlab.com/group/sub/project#5'], ['gitlabPr', 'glmr:gitlab.com/group/sub/project#6']],
+        'one call per distinct key, no GitHub or Azure provider');
+      assert.equal(seen[0].url, 'https://gitlab.com/group/sub/project/-/merge_requests/5', 'the provider receives the canonical MR URL');
+    } },
+    { name: 'a gitlabPr provider answering null, junk, an out-of-set state or throwing is a miss', run: async () => {
+      const bad = [null, { kind: 'pr', title: 'x', state: 'weird' }, { kind: 'issue', title: 'x', state: 'open' },
+        { kind: 'pr', state: 'open' }, { kind: 'pr', title: 'x', state: '' }];
+      let i = 0;
+      const { resolver, calls } = rig({ gitlabPr: async (ref) => {
+        calls.push(['gitlabPr', ref.key]);
+        if (ref.key.endsWith('#9')) throw new Error('gitlab exploded WORCA_GITLAB_TOKEN=secret');
+        return bad[i++];
+      } });
+      const keys = ['glmr:gitlab.com/g/p#1', 'glmr:gitlab.com/g/p#2', 'glmr:gitlab.com/g/p#3', 'glmr:gitlab.com/g/p#4', 'glmr:gitlab.com/g/p#5', 'glmr:gitlab.com/g/p#9'];
+      const out = await resolver.resolve(keys);
+      for (const k of keys) assert.deepEqual(out[k], { ok: false }, k);
+      assert.equal(calls.length, keys.length);
+      assert.ok(calls.every((c) => c[0] === 'gitlabPr'));
+    } },
     { name: 'the cache keeps at most CACHE_MAX keys, the oldest out first', run: async () => {
       const { resolver } = rig({ github: async (repo, numbers) => new Map(numbers.map((n) => [n, { kind: 'issue', title: `#${n}`, state: 'open' }])) });
       await resolver.resolve(Array.from({ length: CACHE_MAX + 5 }, (_, i) => `gh:o/r#${i + 1}`));

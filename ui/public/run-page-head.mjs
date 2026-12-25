@@ -14,11 +14,15 @@ export function groupKindWord(row) {
 
 export const groupHrefOf = (row) => `#group/${encodeURIComponent(row.groupId)}`;
 
-/** No second PR mention (D10): the PR bar carries "PR #N", so the page's status line drops " · PR #N". */
+/** No second PR mention (D10): the PR bar carries "PR #N" (or "MR #N" for a GitLab merge request), so the page's status
+ *  line drops " · PR #N" / " · MR #N". */
 export function pageModel(m) {
   const n = m && m.pr && m.pr.number;
-  if (n == null || !m.line || !m.line.includes(` · PR #${n}`)) return m;
-  return { ...m, line: m.line.split(` · PR #${n}`).join('') };
+  if (n == null || !m.line) return m;
+  const refs = [...new Set([m.pr.prRefText, `PR #${n}`].filter(Boolean))];
+  let line = m.line;
+  for (const ref of refs) line = line.split(` · ${ref}`).join('');
+  return line === m.line ? m : { ...m, line };
 }
 
 /** "Runs › Run tags › Run 2" for a grouped run, "… › Run 2 of 4" for a run sequence's member (plan 04 CC8); [] for a

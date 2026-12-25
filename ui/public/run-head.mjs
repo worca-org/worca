@@ -377,9 +377,10 @@ export function prRef(pr) {
   const url = String((pr && pr.url) || '');
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
   if (m) return `${m[1]}#${m[2]}`;
-  // A PR opened in this session has no number yet (number: null until a reload); Azure DevOps (/pullrequest/N) and
-  // Bitbucket (/pull-requests/N) URLs carry it.
-  const n = (pr && pr.number) || (/\/pull(?:request|-requests)\/(\d+)(?:[/?#]|$)/.exec(url) || [])[1];
+  // A PR opened in this session has no number yet (number: null until a reload); Azure DevOps (/pullrequest/N),
+  // Bitbucket (/pull-requests/N) and GitLab (/-/merge_requests/N) URLs carry it.
+  const n = (pr && pr.number) || (/\/pull(?:request|-requests)\/(\d+)(?:[/?#]|$)/.exec(url)
+    || /\/-\/merge_requests\/(\d+)(?:[/?#]|$)/.exec(url) || [])[1];
   return `#${n || ''}`;
 }
 
@@ -643,7 +644,8 @@ function memberRow(f, x, live) {
   const word = s === 'MERGED' ? txt('merged', 'merged') : s === 'CLOSED' ? txt('closed without merging')
     : conflicts ? txt(`conflicts with ${x.target || 'the base branch'}`, 'bad') : [];
   return row('pr', s === 'MERGED' ? 'merged' : s === 'CLOSED' ? 'closed' : needs ? 'problem' : 'review', place,
-    sep([{ kind: 'text', text: 'Pull request ' }, { kind: 'link', text: prRef(pr), href: pr.url }], word,
+    sep([{ kind: 'text', text: /\/-\/merge_requests\/\d+/.test(String(pr.url || '')) ? 'MR ' : 'Pull request ' },
+      { kind: 'link', text: prRef(pr), href: pr.url }], word,
       ...(s === 'OPEN' ? watchParts(st, ADV.has(f.level)).map((p) => [p]) : [])));
 }
 
@@ -955,22 +957,25 @@ export function prMenuItems(prs, { level, onWatch, onCopy, onOpen, onResolve, on
   const items = [];
   for (const p of prs) {
     if (items.length) items.push({ sep: true });
-    items.push({ header: many ? `${p.name} · Pull request #${p.number}` : `Pull request #${p.number}` });
-    if (many) items.push({ label: viewPrLabel(p.number), icon: 'external', onSelect: () => onOpen(p) });
+    const mr = /\/-\/merge_requests\/\d+/.test(String(p.url || ''));
+    const name = mr ? `MR #${p.number}` : `Pull request #${p.number}`;
+    items.push({ header: many ? `${p.name} · ${name}` : name });
+    if (many) items.push({ label: viewPrLabel(p.number, p.url), icon: 'external', onSelect: () => onOpen(p) });
     if (adv && p.open && p.watch) items.push({ switch: true, label: 'Watch', icon: 'eye', help: WATCH_HELP, checked: !!p.watch.watching, key: p.key, onToggle: (b) => onWatch(p, b) });
     // A read that failed outright (D9): say so instead of leaving Watch silently absent. Disabled items are skipped by
     // openMenu's arrow keys (its `enabled()` filter).
     else if (adv && p.open && p.watchFailed) items.push({ label: 'Watch unavailable', icon: 'eye', disabled: true, title: "Could not read this pull request's status" });
-    items.push({ label: 'Copy PR link', icon: 'link', onSelect: () => onCopy(p) });
+    items.push({ label: mr ? 'Copy MR link' : 'Copy PR link', icon: 'link', onSelect: () => onCopy(p) });
     if (p.conflicts) items.push({ label: 'Fix conflicts', icon: RUN_ICON, onSelect: () => onResolve(p) });
   }
   // A group's several PRs (D12): Watch every open one (Advanced and up) and copy every link. The workspace menu passes
-  // neither, so it is unchanged.
+  // neither, so it is unchanged. Every link a GitLab merge request → MR wording.
   if (many && (onWatchAll || onCopyAll)) {
     items.push({ sep: true });
     const open = prs.filter((p) => p.open);
-    if (adv && onWatchAll && open.length) items.push({ label: 'Watch PRs', icon: 'eye', onSelect: () => onWatchAll(open) });
-    if (onCopyAll) items.push({ label: 'Copy PR links', icon: 'link', onSelect: () => onCopyAll(prs) });
+    const allMr = prs.every((p) => /\/-\/merge_requests\/\d+/.test(String(p.url || '')));
+    if (adv && onWatchAll && open.length) items.push({ label: allMr ? 'Watch MRs' : 'Watch PRs', icon: 'eye', onSelect: () => onWatchAll(open) });
+    if (onCopyAll) items.push({ label: allMr ? 'Copy MR links' : 'Copy PR links', icon: 'link', onSelect: () => onCopyAll(prs) });
   }
   return items;
 }

@@ -252,6 +252,21 @@ function retryHelp(k, facts) {
 
 /** @typedef {{ icon:string, title:string, help:string, verbs:string[], labels:Record<string,string> }} ActionRow */
 
+const glMrNumberOf = (url) => {
+  const m = /\/-\/merge_requests\/(\d+)/.exec(String(url || ''));
+  return m ? Number(m[1]) : null;
+};
+/** A PR's reference text: the model's `prRefText` when it names a number, else `MR #n` / `PR #n` from its number
+ *  (a GitLab merge request's iid may be read from its URL). The 'Pull request' placeholder names no number. */
+function prRefOf(pr) {
+  if (!pr) return null;
+  if (typeof pr.prRefText === 'string' && /#\d+$/.test(pr.prRefText)) return pr.prRefText;
+  const gl = glMrNumberOf(pr.url);
+  const n = pr.number ?? gl;
+  if (n == null) return null;
+  return `${gl != null ? 'MR' : 'PR'} #${n}`;
+}
+
 /** The group card's words. `ctx`: { now, clock(ms)→string, at(iso)→'HH:MM', facts? }. */
 export function groupCard(row, ctx = {}) {
   const m = row.model;
@@ -299,15 +314,23 @@ export function groupCard(row, ctx = {}) {
       if (kind === 'sequence' && typeof why === 'string' && why) card.action.why = `Pull request not opened: ${why}`;
     } else if (m.landed) {
       // The last run's PR went into the branch the first run started from (groupModel `landed`): it held every run's work.
-      const num = m.landed.number != null ? `PR #${m.landed.number}` : 'The pull request';
+      const num = prRefOf({ url: m.landed.url, number: m.landed.number, prRefText: m.landed.prRefText }) || 'The pull request';
       act('merged', `${num} merged into ${m.landed.base}`, total > 1 ? `It held the work of ${allRunsWord(total)}.` : '', ['open-pr'], { 'open-pr': 'View PR' });
     } else {
       const prs = m.prCount || 1;
       // The number comes from the members' PRs (a /api/run-groups group carries none of its own): one distinct PR, one number.
       const urls = new Map();
-      for (const mb of row.members || []) { const p = mb.model && mb.model.pr; if (p && p.id !== 'closed') urls.set(p.url || `#${p.number}`, p.number); }
-      const number = urls.size === 1 ? [...urls.values()][0] : m.pr && m.pr.number;
-      const num = number != null ? `PR #${number}` : 'The pull request';
+      for (const mb of row.members || []) {
+        const p = mb.model && mb.model.pr;
+        if (p && p.id !== 'closed') {
+          const n = p.number ?? glMrNumberOf(p.url);
+          urls.set(p.url || `#${p.number}`, { number: n, ref: prRefOf(p) });
+        }
+      }
+      let number = m.pr ? (m.pr.number ?? glMrNumberOf(m.pr.url)) : null;
+      let ref = prRefOf(m.pr);
+      if (urls.size === 1) ({ number, ref } = [...urls.values()][0]);
+      const num = number != null ? (ref || `PR #${number}`) : 'The pull request';
       const base = facts.pr && facts.pr.base ? ` into ${facts.pr.base}` : '';
       const merged = state === 'merged';
       const title = prs >= 2 ? groupPrWords(prs, merged) : `${num}${merged ? ' merged' : ''}${base}`;

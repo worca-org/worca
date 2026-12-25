@@ -8,8 +8,11 @@ import { runChangesCard } from '../src/core/run-changes.mjs';
 
 const RUN = { pipelineId: 'aaaa0002', title: 'Add a chart', label: 'Run 2', projectDir: '/p', finished: true,
   branch: { source: 'dev', feature: 'worca/charts-2' }, pr: { number: 41, url: 'https://x/pull/41', state: 'OPEN' }, rounds: 1 };
+const GL_URL = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+const GL_RUN = { ...RUN, pr: { number: 12, url: GL_URL, state: 'OPEN' } };
 const ROWS = [
   ['round', RUN, 'Changes to Run 2 · same branch, same PR', 'Start round 2', 'Branch worca/charts-2 · PR #41'],
+  ['round', GL_RUN, 'Changes to Run 2 · same branch, same PR', 'Start round 2', 'Branch worca/charts-2 · MR #12'],
 ];
 
 for (const [kind, run, title, start, where] of ROWS) {
@@ -31,6 +34,9 @@ test('applied round names the PR to update; a 409 shows the error and unlocks', 
   const card = runChangesCard({ text: 'make it blue', run: RUN });
   const done = renderChangesCard(d, { state: 'applied', card: { ...card, result: { round: 2, pr: 41 } } }, { onStart: async () => {}, onNotNow: async () => {} });
   assert.equal(done.querySelector('.ask-changescard-done').textContent, 'Round 2 started · push it to update PR #41');
+  const glCard = runChangesCard({ text: 'make it blue', run: GL_RUN });
+  const glDone = renderChangesCard(d, { state: 'applied', card: { ...glCard, result: { round: 2, pr: 12, prRef: 'MR #12' } } }, { onStart: async () => {}, onNotNow: async () => {} });
+  assert.equal(glDone.querySelector('.ask-changescard-done').textContent, 'Round 2 started · push it to update MR #12');
   const el = renderChangesCard(d, { state: 'proposed', card }, { onStart: async () => { throw { body: { error: 'branch in use' } }; }, onNotNow: async () => {} });
   el.querySelector('.btn-primary').click(); await new Promise((r) => setTimeout(r, 0));
   assert.equal(el.querySelector('.ask-card-err').textContent, 'branch in use');

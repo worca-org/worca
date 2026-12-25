@@ -9,6 +9,7 @@
 import { stripGithubCredentials } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
 import { stripBitbucketCredentials } from './bitbucket-credentials.mjs';
+import { stripGitlabCredentials, stripGitlabApiBase } from './gitlab-credential-keys.mjs';
 
 /** Every variable worca reads (or sets for one git call) as its own Bitbucket Server credential. Never reaches an agent. */
 export const BITBUCKET_SERVER_CREDENTIAL_KEYS = Object.freeze([
@@ -19,7 +20,7 @@ export const BITBUCKET_SERVER_HOSTS_KEY = 'WORCA_BB_SERVER_HOSTS';
 const val = (v) => (typeof v === 'string' ? v.trim() : '');
 
 export function stripBitbucketServerCredentials(env) {
-  const out = { ...env };
+  const out = stripGitlabApiBase(stripGitlabCredentials(env));
   for (const k of BITBUCKET_SERVER_CREDENTIAL_KEYS) delete out[k];
   return out;
 }

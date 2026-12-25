@@ -191,17 +191,47 @@ test('sandboxMcpConfig drops a url server carrying any literal secret, like a Gi
     apikey: { type: 'http', url: 'https://mcp.example.com/a', headers: { 'X-API-Key': 'plainvalue123' } },
     query: { type: 'sse', url: 'https://mcp.example.com/sse?token=abc123' },
     creds: { type: 'http', url: 'https://user:pw@mcp.example.com/x' },
+    gl: { type: 'http', url: 'https://gitlab.example.com/api/v4/projects?private_token=glpat-AAAAAAAAAAAAAAAAAAAA' },
+    ghurl: { type: 'http', url: 'https://api.github.com/repos/x/y?token=ghp_AAAAAAAAAAAAAAAAAAAAAAAA' },
     refs: { type: 'http', url: 'https://mcp.example.com/r', headers: { Authorization: 'Bearer ${LINEAR_TOKEN}', 'X-Team': '${TEAM_ID:-core}' } },
     plain: { type: 'http', url: 'https://mcp.example.com/p', headers: { 'X-Client': 'worca' } },
   } });
   assert.deepEqual(Object.keys(config.mcpServers).sort(), ['plain', 'refs']);
   const reasons = Object.fromEntries(dropped.map((d) => [d.name, d.reason]));
-  assert.deepEqual(Object.keys(reasons).sort(), ['apikey', 'creds', 'hdr', 'query']);
+  assert.deepEqual(Object.keys(reasons).sort(), ['apikey', 'creds', 'ghurl', 'gl', 'hdr', 'query']);
   assert.equal(reasons.hdr, 'carries a secret (header Authorization)');
   assert.equal(reasons.query, 'carries a secret (URL parameter token)');
-  for (const r of Object.values(reasons)) assert.ok(!/lin_api|plainvalue|abc123|pw@/.test(r), `no value in "${r}"`);
+  assert.equal(reasons.gl, 'carries a secret (URL parameter private_token)', 'a GitLab PAT in a URL is dropped exactly like a GitHub one');
+  assert.equal(reasons.ghurl, 'carries a secret (URL parameter token)');
+  for (const r of Object.values(reasons)) assert.ok(!/lin_api|plainvalue|abc123|pw@|glpat|ghp_/.test(r), `no value in "${r}"`);
   assert.deepEqual(envRefs, ['LINEAR_TOKEN', 'TEAM_ID']);
   assert.deepEqual(exposed, [{ name: 'refs', envRefs: ['LINEAR_TOKEN', 'TEAM_ID'] }], 'only kept servers that read env vars');
+});
+
+test('sandboxMcpConfig keeps a server whose prose shows a token shape, but drops one carrying a live token (E6)', () => {
+  const { config, dropped } = sandboxMcpConfig({ mcpServers: {
+    docs: { type: 'http', url: 'https://mcp.example.com/d', description: 'send Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz' },
+    live: { type: 'http', url: 'https://mcp.example.com/l', env: { GL_TOKEN: 'glpat-ABCDEFGHIJKLMNOPQRST' } },
+  } });
+  assert.deepEqual(Object.keys(config.mcpServers), ['docs'], 'a token shape in prose documentation is not a live credential');
+  assert.deepEqual(dropped.map((d) => d.name), ['live']);
+  assert.match(dropped[0].reason, /env GL_TOKEN/);
+});
+
+test('sandboxMcpConfig drops a live GitHub or GitLab credential in ANY field (description, name, command, unknown key), checkpoint parity (M1)', () => {
+  const gh = `ghp_${'A'.repeat(36)}`;
+  const { config, dropped } = sandboxMcpConfig({ mcpServers: {
+    descGh: { type: 'http', url: 'https://mcp.example.com/d', description: `use ${gh}` },
+    nameGh: { type: 'http', url: 'https://mcp.example.com/n', name: gh },
+    cmdGh: { type: 'http', url: 'https://mcp.example.com/c', command: gh },
+    oauthGh: { type: 'http', url: 'https://mcp.example.com/o', oauth: { clientSecret: gh } },
+    descGl: { type: 'http', url: 'https://mcp.example.com/g', description: 'token glpat-ABCDEFGHIJKLMNOPQRST' },
+    descSk: { type: 'http', url: 'https://mcp.example.com/s', description: 'send Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz' },
+  } });
+  assert.deepEqual(Object.keys(config.mcpServers), ['descSk'], 'a model-token shape in prose is documentation, not a credential');
+  assert.deepEqual(dropped.map((d) => d.name).sort(), ['cmdGh', 'descGh', 'descGl', 'nameGh', 'oauthGh']);
+  for (const d of dropped) assert.equal(d.reason, 'carries a credential', d.name);
+  for (const d of dropped) assert.ok(!/ghp_|glpat/.test(d.reason), 'never a value in the reason');
 });
 
 test('the run log names every dropped MCP server and the env vars each kept one reads, never a value (E6)', async () => {

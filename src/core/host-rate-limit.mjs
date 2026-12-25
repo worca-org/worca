@@ -1,7 +1,8 @@
 // src/core/host-rate-limit.mjs
 // The limit windows every Worca process on this machine honours. When a host says its limit is used up, the reset
 // time is written to <worcaHome>/pr/host-limits.json, one window per `${host}:${resource}` (GitHub and GitHub
-// Enterprise: 'graphql' and 'core'; Bitbucket and Azure DevOps: 'api'). Read-only calls check it first and make no
+// Enterprise: 'graphql' and 'core'; Bitbucket, Bitbucket Server, Azure DevOps and GitLab: 'api' for the REST hosts and
+// 'graphql' for Bitbucket Server's shared read). Read-only calls check it first and make no
 // request until then; writes are never held. Nothing here throws. Without a Worca home (no WORCA_HOME under node
 // --test) or while suspended (a scripted test runner) every call is a no-op: limitBlocked is null and a noted window
 // is returned, never stored.
@@ -12,6 +13,8 @@ import { writeJsonAtomic } from './json-atomic.mjs';
 import { worcaHome } from './projects.mjs';
 import { isAzureHost, AZURE_HOST } from '../shared/azure-remote.mjs';
 import { BITBUCKET_HOST } from '../shared/bitbucket-remote.mjs';
+import { isGitlabHostAllowed } from './gitlab-credentials.mjs';
+import { isBitbucketServerHost } from './bitbucket-server-credentials.mjs';
 
 const MIN_WINDOW_MS = 5_000;
 const MAX_WINDOW_MS = 3_600_000;
@@ -43,6 +46,9 @@ export function readLimitKey(host) {
   const h = String(host || '').toLowerCase();
   if (h === BITBUCKET_HOST || h === BITBUCKET_API_HOST) return { host: BITBUCKET_API_HOST, resource: 'api' };
   if (isAzureHost(h)) return { host: AZURE_HOST, resource: 'api' };
+  // A GitLab host's REST client notes its window under { host, resource: 'api' } (pr/gitlab.mjs); a host that is also
+  // Bitbucket Server stays on its own 'graphql' window (the older, more specific product wins).
+  if (isGitlabHostAllowed(h) && !isBitbucketServerHost(h)) return { host: h, resource: 'api' };
   return { host: h || null, resource: 'graphql' };
 }
 

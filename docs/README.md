@@ -62,6 +62,7 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 - [Ticket updates](ticket-updates.md): what happens to a ticket when a run that writes back finishes (Labs)
 - [Azure DevOps](azure-devops.md): Ship-it, clone, sync, merge tracking and the Boards source on `dev.azure.com`
 - [Bitbucket](bitbucket.md): Ship-it, clone, sync, Watch PR and merge tracking on bitbucket.org
+- [GitLab](gitlab.md): Ship-it, clone, sync, Watch PR and merge tracking on gitlab.com and a self-managed GitLab
 
 ## Governance and costs
 

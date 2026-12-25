@@ -66,7 +66,7 @@ highlighting.
 ## Find the run behind a pull request
 
 Paste a pull request link into the chat and ask which run opened it, for example "Which run made
-this PR?" followed by the link. A GitHub, Azure DevOps or Bitbucket link works, and so does `owner/repo#N` or just the
+this PR?" followed by the link. A GitHub, Azure DevOps, Bitbucket or GitLab link works, and so does `owner/repo#N` or just the
 number. Chat looks in the recorded runs and answers with the run.
 
 A fix run that Watch PR started on that pull request is marked as a fix run. It never stands in for the run that

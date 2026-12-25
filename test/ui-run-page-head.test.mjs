@@ -21,6 +21,8 @@ test('pageModel strips the one PR reference from the line, and only that', () =>
   const m = { word: 'Needs you', line: 'Checks failing · PR #821', pr: { number: 821 } };
   assert.equal(pageModel(m).line, 'Checks failing');
   assert.equal(pageModel({ word: 'In review', line: 'In review · PR #759', pr: { number: 759 } }).line, 'In review');
+  assert.equal(pageModel({ word: 'In review', line: 'In review · MR #12', pr: { number: 12, prRefText: 'MR #12' } }).line, 'In review',
+    'a GitLab merge request is stripped by its own MR #n reference');
   const plain = { word: 'Working', line: 'Build', pr: null };
   assert.equal(pageModel(plain), plain);                     // untouched object when there is nothing to strip
 });

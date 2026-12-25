@@ -332,10 +332,11 @@ template's `Closes #` line with that issue. Otherwise the empty line is dropped,
 template are used; a comment or code block cut there is left out.
 
 Worca then pushes the branch and opens the PR. On GitHub it uses the GitHub CLI (`gh`). On
-[Azure DevOps](azure-devops.md) it uses a personal access token, and on [Bitbucket Cloud](bitbucket.md) an access
-or API token. A run started from a GitHub issue closes the issue on merge, and a workspace run opens one linked PR
-per changed repo. Afterwards the button becomes **View PR**. A workspace run's button reads **View PRs** and lists each
-repository's PR; in the dialog, each repository row shows its own **View PR** link once its PR is open.
+[Azure DevOps](azure-devops.md) it uses a personal access token, on [Bitbucket Cloud](bitbucket.md) an access
+or API token, and on [GitLab](gitlab.md) a personal access token. A run started from a GitHub issue closes the
+issue on merge, and a workspace run opens one linked PR per changed repo. Afterwards the button becomes **View PR**.
+A workspace run's button reads **View PRs** and lists each repository's PR; in the dialog, each repository row shows
+its own **View PR** link once its PR is open.
 
 To push the branch without a PR, use **Publish** on the branch's row in **Where the work is** (Advanced). Once the
 branch has commits the remote doesn't, the same button reads **Push changes** and sends them to the remote the branch is
@@ -410,8 +411,8 @@ each push, or turns a placeholder into findings) counts as a new comment and is 
 anyone not listed, and comments hidden on GitHub, never start a run. If the check can't run (the helper model is
 unreachable), Worca tries again ten minutes later.
 
-The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`). Azure DevOps already
-counts every reviewer.
+The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`); on GitLab, list the
+reviewer's GitLab user name. Azure DevOps already counts every reviewer.
 
 Some checks read only the PR's description and labels, not its code: on GitHub, a check from a
 `pull_request_target` workflow (a "Linked issue" check, say). No commit can fix one, so Worca never re-runs it or

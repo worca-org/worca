@@ -143,7 +143,15 @@ test('setup without prompts: every answer from flags or the environment; a missi
     assert.deepEqual(set.entries, [], 'nothing to write when everything is set');
     assert.ok(set.notes.some((x) => /add pypi\.org to it yourself/.test(x)));
 
-    assert.match((await planSetup({ body: '', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { gitHost: 'gitlab.com' } })).error, /--git-host must be/);
+    assert.match((await planSetup({ body: '', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { gitHost: 'gitlab.example.com' } })).error, /--git-host must be/);
+    // gitlab.com is a known host: its own token variable, and its name in the allow-list.
+    const gl = await planSetup({ body: '', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY },
+      flags: { gitHost: 'gitlab.com', gitTokenFile: tokFile, gitName: 'Jane Doe', gitEmail: 'jane@acme.example', allow: '', noProxy: true } });
+    assert.equal(gl.error, undefined);
+    const glEnv = Object.fromEntries(gl.entries.map((e) => [e.key, e.value]));
+    assert.equal(glEnv.WORCA_GITLAB_TOKEN, TOKEN, 'GitLab: its own token variable');
+    assert.ok(glEnv.WORCA_EGRESS_ALLOW.split(',').includes('gitlab.com'), 'the GitLab host is in the allow-list');
+    for (const k of Object.keys(glEnv)) assert.ok(SETUP_KEYS.includes(k), `${k} is a documented setup key`);
     assert.match((await planSetup({ body: '', env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, flags: { noProxy: true, allow: 'bad host' } })).error, /not a host name/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

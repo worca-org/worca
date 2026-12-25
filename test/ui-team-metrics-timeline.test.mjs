@@ -178,6 +178,10 @@ test('mergePrStatus keeps an earlier batch\'s Azure notice', async () => {
   assert.deepEqual(m({ ...base, bitbucketTruncated: ['bitbucket.org/a/b'] }, { ...base, bitbucketTruncated: [] }).bitbucketTruncated, ['bitbucket.org/a/b'], 'a cut-off Bitbucket repo stays named');
   assert.equal(m({ ...base, worcaError: 'HTTP 502' }, { ...base }).worcaError, 'HTTP 502', 'a failed request to Worca survives the next chunk');
   assert.equal(m({ ...base, bitbucketError: 'Bitbucket 500: boom' }, { ...base }).bitbucketError, 'Bitbucket 500: boom');
+  assert.equal(m({ ...base, gitlab: 'missing' }, { ...base, gitlab: 'unused' }).gitlab, 'missing', 'an earlier GitLab notice is kept');
+  assert.equal(m({ ...base, gitlab: 'ok', gitlabError: 'GitLab 500: boom' }, { ...base, gitlab: 'unused' }).gitlabError, 'GitLab 500: boom');
+  assert.deepEqual(m({ ...base, gitlabTruncated: ['gitlab.example.com/g/p/r'] }, { ...base, gitlabTruncated: [] }).gitlabTruncated,
+    ['gitlab.example.com/g/p/r'], 'a cut-off GitLab repo stays named');
 });
 
 // ── The PR lookup's guards, on the Timeline (its only surface) ─────────────────────────────────────

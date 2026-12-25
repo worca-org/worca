@@ -237,6 +237,20 @@ node tools/railway/worca-railway.mjs set mydeploy WORCA_BB_TOKEN --yes    # past
 Then seal it. A read/write pair (`WORCA_BB_READ_TOKEN`, `WORCA_BB_WRITE_TOKEN`) works as for GitHub. Token scopes, URL
 shapes and what does not work yet: [Bitbucket](bitbucket.md).
 
+## GitLab
+
+For repositories on `gitlab.com`, or on a self-managed GitLab instance named in `WORCA_GITLAB_HOSTS`, set a
+personal access token on the `worca` service. It works next to the GitHub, Azure DevOps and Bitbucket
+credentials; each call uses the one for its host.
+
+```bash
+node tools/railway/worca-railway.mjs set mydeploy WORCA_GITLAB_TOKEN --yes    # paste the token (stdin)
+```
+
+Then seal it. A read/write pair (`WORCA_GITLAB_READ_TOKEN`, `WORCA_GITLAB_WRITE_TOKEN`) works as for GitHub,
+`WORCA_GITLAB_HOSTS` names the self-managed hosts (comma-separated) and `WORCA_GITLAB_API_BASE` sets a
+sub-path install's API base. Token scopes, URL shapes and what does not work yet: [GitLab](gitlab.md).
+
 ## Operate your deployment
 
 A deployment is a fixed image plus service variables. Pushing to the repository never changes it:

@@ -22,6 +22,7 @@ import { runProgress, groupProgress, askWhat } from './run-progress.mjs';
 import { liveRoleRows } from './review/role-review.mjs';
 import { parseAzurePrUrl } from './azure-remote.mjs';
 import { parseBitbucketPrUrl } from './bitbucket-remote.mjs';
+import { parseGitlabMrUrl } from './gitlab-remote.mjs';
 
 export const RUN_STATES = Object.freeze({
   starting: Object.freeze({ word: 'Starting', dot: 'peach', pulse: true, symbol: null }),
@@ -113,15 +114,16 @@ export function prState(pr) {
     : pr.fixing ? 'fixing' : pr.draft || pr.isDraft ? 'draft' : 'ready';
   const number = pr.number ?? null;
   const url = pr.url || null;
-  const ref = number == null ? 'Pull request' : `PR #${number}`;
+  const gitlabMr = parseGitlabMrUrl(url);
+  const ref = number == null ? 'Pull request' : `${gitlabMr ? 'MR' : 'PR'} #${number}`;
   const title = id === 'failing' ? `${checks.failed} of ${checks.total} checks failed · ${ref}`
     : id === 'running' ? `${checks.pending} of ${checks.total} checks running · ${ref}`
     : id === 'conflicts' ? `Conflicts with the base branch · ${ref}`
-    : number == null ? 'Pull request' : /github\.com\//.test(url || '') ? `PR #${number} · open on GitHub` : `PR #${number}`;
-  // #784: Azure DevOps calls a closed-without-merging PR abandoned, Bitbucket declined; the id, icon and colour stay `closed`.
+    : number == null ? 'Pull request' : /github\.com\//.test(url || '') ? `PR #${number} · open on GitHub` : ref;
+  // #784: Azure DevOps calls a closed-without-merging PR abandoned, Bitbucket and GitLab declined; the id, icon and colour stay `closed`.
   const word = id === 'closed' && parseAzurePrUrl(url) ? 'Abandoned'
-    : id === 'closed' && parseBitbucketPrUrl(url) ? 'Declined' : PR_STATES[id].word;
-  return { id, ...PR_STATES[id], icon: gitIcon(s, pr), word, number, url, title, needsYou: id === 'conflicts' || id === 'failing',
+    : id === 'closed' && (parseBitbucketPrUrl(url) || gitlabMr) ? 'Declined' : PR_STATES[id].word;
+  return { id, ...PR_STATES[id], icon: gitIcon(s, pr), word, number, url, title, prRefText: ref, needsYou: id === 'conflicts' || id === 'failing',
     ...(pr.pending ? { pending: true } : {}),
     // The branch the PR merges into, when the host's answer named it (`pipelines.pr_base`): groupModel's `landed` reads it.
     ...(typeof pr.base === 'string' && pr.base ? { base: pr.base } : {}) };
@@ -137,11 +139,14 @@ export function memberPrState(prs) {
   if (!states.length) return null;
   const top = PR_URGENCY.map((id) => states.find((s) => s.id === id)).find(Boolean);
   if (states.length === 1) return top;
-  return { ...top, count: states.length, word: `${top.word} · ${plural(states.length, 'PR')}`, title: `${states.length} pull requests · ${top.title}` };
+  const allMr = states.every((s) => parseGitlabMrUrl(s.url || ''));
+  return { ...top, count: states.length, word: `${top.word} · ${plural(states.length, allMr ? 'MR' : 'PR')}`,
+    title: `${states.length} ${allMr ? 'merge requests' : 'pull requests'} · ${top.title}` };
 }
 
-// QA 3: a run in Needs you through its PR names the chip's reason: "Checks failing · PR #803"; several PRs "Conflicts · 3 PRs".
-const prReasonLine = (pr) => (pr.count > 1 || pr.number == null ? pr.word : `${pr.word} · PR #${pr.number}`);
+// QA 3: a run in Needs you through its PR names the chip's reason: "Checks failing · PR #803" ("MR #12" for a GitLab merge
+// request); several PRs "Conflicts · 3 PRs".
+const prReasonLine = (pr) => (pr.count > 1 || pr.number == null ? pr.word : `${pr.word} · ${pr.prRefText || `PR #${pr.number}`}`);
 
 function stateOf(run, pr) {
   const s = String(run.status || '');
@@ -208,7 +213,7 @@ function singleLine(state, run, prog, pr, opts) {
     case 'failed': return join(where, 'failed', failedStep(run, where));
     case 'stopped': return where ? `Stopped at ${where}` : 'Stopped';
     case 'ready': return 'Ready to ship';
-    case 'in-review': return pr && pr.number != null ? `In review · PR #${pr.number}` : 'In review';
+    case 'in-review': return pr && pr.number != null ? `In review · ${pr.prRefText || `PR #${pr.number}`}` : 'In review';
     default: return pr && pr.inBase ? pr.word : 'Merged';
   }
 }
@@ -439,7 +444,7 @@ export function groupModel(group, opts = {}) {
   // A stack whose last run's PR is merged into the branch the first run started from (see `source` above).
   const lastPr = typeof g.source === 'string' && g.source && builds.length ? builds[builds.length - 1].pr : null;
   const landing = lastPr && lastPr.id === 'merged' && lastPr.base && sameBranch(g.source, lastPr.base)
-    ? { base: lastPr.base, number: lastPr.number, url: lastPr.url } : null;
+    ? { base: lastPr.base, number: lastPr.number, url: lastPr.url, prRefText: lastPr.prRefText } : null;
   let noShip = false;  // a settled sequence none of whose runs kept a branch: nothing to ship
   let landed = null;   // set only when the landing is what makes the group Merged (not its own PR, not every run's)
   let state;

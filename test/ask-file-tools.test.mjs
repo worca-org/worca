@@ -119,6 +119,7 @@ test('grep: a catastrophically backtracking pattern is stopped at the time limit
 
 test('grep: each search worker loads only the reader and its small imports, not the Worca home\'s database or settings', () => {
   // Those modules (projects.mjs → db.mjs, store.mjs, settings.mjs) once made up about a third of a worker's start.
+  // mcp-secrets.mjs is allowed too: a pure leaf with zero imports, which supplies GITLAB_TOKEN_SOURCE to ask/redact.mjs.
   const seen = new Set();
   const visit = (file) => {
     if (seen.has(file)) return;
@@ -128,7 +129,7 @@ test('grep: each search worker loads only the reader and its small imports, not 
   const askDir = dirname(fileURLToPath(new URL('../src/core/ask/grep-worker.mjs', import.meta.url)));
   visit(join(askDir, 'grep-worker.mjs'));
   const rel = [...seen].map((f) => f.slice(dirname(askDir).length + 1).split('\\').join('/')).sort();
-  assert.deepEqual(rel, ['ask/deny-rules.mjs', 'ask/file-reader.mjs', 'ask/grep-worker.mjs', 'ask/redact.mjs', 'chat/redact.mjs', 'secrets/files.mjs']);
+  assert.deepEqual(rel, ['ask/deny-rules.mjs', 'ask/file-reader.mjs', 'ask/grep-worker.mjs', 'ask/redact.mjs', 'chat/redact.mjs', 'mcp-secrets.mjs', 'secrets/files.mjs']);
 });
 
 test('grep: the turn ending stops a running search', async () => {

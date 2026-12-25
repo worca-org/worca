@@ -59,6 +59,30 @@ test('paused for another reason, unknown PR, several PRs', () => {
   assert.equal(groupPrNumber(clone(inBase, { members: inBase.members.map((m) => ({ ...m, model: { ...m.model, pr: { id: 'ready', number: 5, url: 'https://x/pull/5', inBase: true } } })) })), 5);
 });
 
+test('a GitLab merge request in review reads MR #12 (reach)', () => {
+  const rv = state('in-review');
+  const url = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const gl = { id: 'ready', number: 12, prRefText: 'MR #12', url };
+  const row = clone(rv, { model: { ...rv.model, pr: gl }, members: rv.members.map((m) => ({ ...m, model: { ...m.model, pr: gl } })) });
+  assert.deepEqual(groupRowLine(row, opts).rest, ['MR #12 in review']);
+  // Without a number the iid is read out of the merge-request URL.
+  const bare = { id: 'ready', url };
+  const urlOnly = clone(rv, { model: { ...rv.model, pr: bare }, members: rv.members.map((m) => ({ ...m, model: { ...m.model, pr: bare } })) });
+  assert.equal(groupPrNumber(urlOnly), 12);
+});
+
+test('a PR whose number is not persisted yet reads the number its URL carries, not the Pull request placeholder (regression)', () => {
+  const rv = state('in-review');
+  const rowOf = (pr) => clone(rv, { model: { ...rv.model, pr, prCount: 1 }, members: rv.members.map((m) => ({ ...m, model: { ...m.model, pr } })) });
+  // prState emits prRefText 'Pull request' when number is null; a PR opened in this session has exactly this state.
+  const gh = { id: 'ready', number: null, prRefText: 'Pull request', url: 'https://github.com/o/r/pull/12' };
+  assert.deepEqual(groupRowLine(rowOf(gh), opts).rest, ['PR #12 in review']);
+  assert.equal(groupPrNumber(rowOf(gh)), 12);
+  const gl = { id: 'ready', number: null, prRefText: 'Pull request', url: 'https://gitlab.com/group/sub/project/-/merge_requests/12' };
+  assert.deepEqual(groupRowLine(rowOf(gl), opts).rest, ['MR #12 in review']);
+  assert.equal(groupPrNumber(rowOf(gl)), 12);
+});
+
 test('a group that needs you through another member says Run k needs you', () => {
   const w = state('later-works');
   const members = w.members.map((m, i) => (i === 0 ? { ...m, needs: true, model: { ...m.model, state: 'paused' }, run: { ...m.run, pauseReason: 'cost_total' } } : m));

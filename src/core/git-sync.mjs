@@ -20,7 +20,9 @@ import { githubEnv } from './github-credentials.mjs';
 import { azureEnv } from './azure-credentials.mjs';
 import { bitbucketEnv, stripBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { bitbucketServerEnv, stripBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
-import { stripHostCredentials } from './host-credentials.mjs';
+import { gitlabEnv, stripGitlabApiBase } from './gitlab-credentials.mjs';
+import { stripHostCredentials, stripTrackerTokens, stripBackendSecrets } from './host-credentials.mjs';
+import { GITLAB_TOKEN_SOURCE } from './mcp-secrets.mjs';
 import { worcaHome } from './projects.mjs';
 import { parseRemoteUrl, prBaseBranch, listRemotes, resolveRemoteUrl } from './git-info.mjs';
 import { forgeOf, linkTargetOf, sameRepo } from './forge.mjs';
@@ -151,11 +153,12 @@ export function isSafeBranchName(s) {
   if (s.includes('..') || s.includes('//')) return false;
   return s.split('/').every((c) => c && !c.startsWith('.') && !c.endsWith('.lock'));
 }
-/** Redact URL credentials and GitHub / Azure DevOps token shapes from git output / URLs; cap the length. */
+/** Redact URL credentials and GitHub / GitLab / Azure DevOps token shapes from git output / URLs; cap the length. */
+const SCRUB_TOKEN_RE = new RegExp(`\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|${GITLAB_TOKEN_SOURCE})\\b`, 'g');
 export function scrubGitText(s, max = 2000) {
   return String(s ?? '')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '<redacted>')
+    .replace(SCRUB_TOKEN_RE, '<redacted>')
     .replace(/\b(?:[A-Za-z0-9]{76}AZDO[A-Za-z0-9]{4}|[a-z2-7]{52})\b/g, '<redacted>')   // Azure DevOps PATs (84-char, legacy 52-char)
     .trim().slice(0, max);
 }
@@ -290,7 +293,7 @@ async function operationOn(dir, base) {
 }
 
 // ── remote + fetch ───────────────────────────────────────────────────────────
-/** The remote's display label (host/owner/repo, credential-free), its github "owner/name", and whether it is Azure DevOps, Bitbucket or a Bitbucket Server. */
+/** The remote's display label (host/owner/repo, credential-free), its github "owner/name", and whether it is Azure DevOps, Bitbucket, a Bitbucket Server or GitLab. */
 export async function remoteInfo(dir, remote = 'origin') {
   if (!isSafeRemoteName(remote)) return { ok: false, kind: 'bad-remote', error: 'invalid remote name' };
   const r = await _run(['remote', 'get-url', remote], { cwd: dir });
@@ -300,19 +303,26 @@ export async function remoteInfo(dir, remote = 'origin') {
   return { ok: true, name: remote, label: p ? `${p.host}/${p.owner}/${p.repo}` : scrubGitText(url, 200),
     githubRepo: p && p.host === 'github.com' ? `${p.owner}/${p.repo}` : null,
     azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', bitbucketServer: forgeOf(p) === 'bitbucket-server',
+    gitlab: forgeOf(p) === 'gitlab',
     host: p?.host || null, fetchUrls: fetchHeadUrls(url) };
 }
 
 /** worca's server-side READ credential for the remote's host (App mode mints per call); other hosts: this machine's git.
- *  A Bitbucket Server remote gets its Bearer token as a per-call http.extraHeader, like clone does. */
+ *  A Bitbucket Server remote gets its Bearer token as a per-call http.extraHeader, like clone does; a GitLab remote
+ *  gets its token as a host-scoped credential helper. */
 async function readCred(info) {
+  // The per-forge branches build their env without stripHostCredentials (it would strip the credential they just
+  // attached), so each drops the raw API base explicitly: no git fetch/merge child, for any host, carries it.
   if (info.githubRepo) {
     const r = await githubEnv('read', { repo: info.githubRepo, readAsPerson: true });
-    return { ...r, env: stripBitbucketServerCredentials(stripBitbucketCredentials(r.env)) };
+    return { ...r, env: stripGitlabApiBase(stripBitbucketServerCredentials(stripBitbucketCredentials(r.env))) };
   }
-  if (info.azure) return { env: stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv('read'))), error: null };
-  if (info.bitbucket) return { env: stripBitbucketServerCredentials(bitbucketEnv('read')), error: null };
-  if (info.bitbucketServer) return { env: bitbucketServerEnv('read', info.host), error: null };
+  if (info.azure) return { env: stripGitlabApiBase(stripTrackerTokens(stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv('read'))))), error: null };
+  if (info.bitbucket) return { env: stripGitlabApiBase(stripTrackerTokens(stripBitbucketServerCredentials(bitbucketEnv('read')))), error: null };
+  if (info.bitbucketServer) return { env: stripGitlabApiBase(stripTrackerTokens(bitbucketServerEnv('read', info.host))), error: null };
+  // The GitLab env strips every code-host credential and the API base but not the execution-backend keys; the
+  // checkpoint's `stripHostCredentials(process.env)` fallthrough did, so this branch strips them too.
+  if (info.gitlab) return { env: stripTrackerTokens(stripBackendSecrets(gitlabEnv('read', info.host))), error: null };
   return { env: stripHostCredentials(process.env), error: null };
 }
 
@@ -513,7 +523,7 @@ export async function fastForward(dir, { base, remote = 'origin' } = {}) {
     // read credential the fetch had (v8), or a private hosted repo fails every fast-forward.
     // Minting can take a network round trip, so HEAD is re-checked after it, right before the merge.
     const info = await remoteInfo(dir, remote);
-    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? await readCred(info) : null;
+    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer || info.gitlab) ? await readCred(info) : null;
     const headNow = await _run(['symbolic-ref', '-q', 'HEAD'], { cwd: dir });
     if (!(headNow.ok && headNow.stdout.trim() === `refs/heads/${base}`)) return { ok: false, kind: 'in-use', paths: [], status: s };
     r = await _run(['merge', '--ff-only', '--no-stat', '-q', s.remoteSha], { cwd: dir, timeoutMs: FF_TIMEOUT_MS, env: cred ? cred.env : null });
@@ -683,10 +693,10 @@ const MERGE_TREE_TIMEOUT_MS = 120_000;
 const CONFLICT_FILES_CAP = 200;
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
-/** The read credential env for `remote` (GitHub/Azure/Bitbucket); null = this machine's git (fastForward's rule). */
+/** The read credential env for `remote` (GitHub/Azure/Bitbucket/Bitbucket Server/GitLab); null = this machine's git (fastForward's rule). */
 async function readEnvFor(dir, remote) {
   const info = isSafeRemoteName(remote) ? await remoteInfo(dir, remote) : { ok: false };
-  return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? (await readCred(info)).env : null;
+  return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer || info.gitlab) ? (await readCred(info)).env : null;
 }
 
 /** The largest blob readBlob reads, in bytes. */

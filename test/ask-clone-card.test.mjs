@@ -13,6 +13,7 @@ import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createCloneValidator, githubLabel, hostCredentialLabel, cloneEventPrompt, cloneNoticeText } from '../src/core/ask/clone-proposal.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 
@@ -60,7 +61,19 @@ test('githubLabel names the mode, never a secret', () => {
   assert.match(githubLabel('split'), /WORCA_GH_READ_TOKEN/);
   assert.match(githubLabel('single'), /GH_TOKEN/);
   assert.match(githubLabel('none'), /public repositories only/);
-  assert.match(githubLabel('app', { host: 'gitlab.com' }), /gitlab\.com is not GitHub/);
+  assert.match(githubLabel('app', { host: 'gitlab.com' }), /none \(GitLab: set WORCA_GITLAB_TOKEN\): public repositories only/);
+});
+
+test('hostCredentialLabel names the GitLab credential, including an allow-listed self-managed host', async () => {
+  assert.equal(hostCredentialLabel('none', { host: 'gitlab.com', gitlabMode: 'single' }), 'the GitLab token (WORCA_GITLAB_TOKEN)');
+  assert.equal(hostCredentialLabel('none', { host: 'gitlab.com', gitlabMode: 'split' }), 'the GitLab read token (WORCA_GITLAB_READ_TOKEN)');
+  assert.equal(hostCredentialLabel('none', { host: 'gitlab.com', gitlabMode: 'none' }), 'none (GitLab: set WORCA_GITLAB_TOKEN): public repositories only');
+  await withEnv({ WORCA_GITLAB_HOSTS: 'gitlab.example.com' }, () => {
+    assert.equal(hostCredentialLabel('none', { host: 'gitlab.example.com', gitlabMode: 'single' }), 'the GitLab token (WORCA_GITLAB_TOKEN)');
+    assert.equal(hostCredentialLabel('none', { host: 'gitlab.example.com', gitlabMode: 'split' }), 'the GitLab read token (WORCA_GITLAB_READ_TOKEN)');
+  });
+  // a self-managed host that is not allow-listed keeps the generic line
+  assert.match(hostCredentialLabel('none', { host: 'gitlab.other.example' }), /is not GitHub/);
 });
 
 test('hostCredentialLabel names the Azure DevOps credential; githubLabel still exports', () => {

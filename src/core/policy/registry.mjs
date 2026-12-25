@@ -21,6 +21,8 @@ import { normaliseDimension, MAX_DIMENSIONS } from '../../shared/tag-dimensions.
 import { MODEL_ROLES, TEAM_ROLE_HARNESSES } from '../../shared/model-roles.mjs';
 import { ENGINES } from '../../shared/engine-switch.mjs';
 import { PR_OPEN } from '../../shared/pr-auto.mjs';
+// The GitLab token-family prefixes, the one shared source with detection and redaction (src/core/mcp-secrets.mjs).
+import { GITLAB_TOKEN_FAMILIES } from '../mcp-secrets.mjs';
 
 export const POLICY_SCHEMA = 1;
 export const KINDS = Object.freeze(['default', 'soft', 'hard']);
@@ -134,6 +136,9 @@ const clip = (v, max = TEXT_MAX) => {
 };
 const finiteNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
+/** A credential-shaped prefix (design §13): a known token family, matched at the start of the value. */
+const SECRET_PREFIX_RE = new RegExp(`^(sk-|xox[abp]-|ghp_|gho_|github_pat_|${GITLAB_TOKEN_FAMILIES}-|AKIA)`);
+
 /** A value that looks like a secret must never reach the branch (design §13). */
 export function looksLikeSecret(v) {
   const s = String(v ?? '');
@@ -141,7 +146,8 @@ export function looksLikeSecret(v) {
   // No `{n,}` run over the text: V8 keeps a backtrack entry per character and throws RangeError on a run of
   // about 5.5M characters (a policy doc, a manifest, an 8 MB body). `run` = the length of the leading run.
   const run = (outside) => { const i = s.search(outside); return i < 0 ? s.length : i; };
-  if (/^(sk-|xox[abp]-|ghp_|gho_|github_pat_|glpat-|AKIA)/.test(s)) return true;
+  // Every GitLab token family, from the one shared source (src/core/mcp-secrets.mjs).
+  if (SECRET_PREFIX_RE.test(s)) return true;
   if (s.startsWith('eyJ') && run(/[^A-Za-z0-9_-]/) >= 13 && s[run(/[^A-Za-z0-9_-]/)] === '.') return true;
   if (/^(\/|\.\/|~\/|[A-Za-z]:[\\/])/.test(s)) return false;                // a path, not a token
   return s.length >= 40 && run(/[^A-Za-z0-9+/_=-]/) === s.length;          // a long opaque token

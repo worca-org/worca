@@ -24,6 +24,8 @@ import { readBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { parseBitbucketPrUrl } from '../shared/bitbucket-remote.mjs';
 import * as bbServerPr from './pr/bitbucket-server.mjs';
 import { readBitbucketServerCredentials, bitbucketServerHosts } from './bitbucket-server-credentials.mjs';
+import * as gitlabPr from './pr/gitlab.mjs';
+import { readGitlabCredentials, gitlabWebBase } from './gitlab-credentials.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
 import { guardedGitEnv } from './git-guard.mjs';
 import { limitTracking, limitBlocked, noteLimited, isRateLimitText, probeGhReset, RateLimitedError, _testing as limitsTesting } from './host-rate-limit.mjs';
@@ -1296,8 +1298,9 @@ export async function ghItemSummaries({ repo, numbers, timeout = GH_CHIP_TIMEOUT
 
 // ── PR providers (dispatch by forge) ────────────────────────────────────────
 // The GitHub provider is the gh code above (so _testing.setRunner keeps intercepting it); Azure DevOps goes to
-// pr/azure.mjs, Bitbucket Cloud to pr/bitbucket.mjs and a self-hosted Bitbucket Server to pr/bitbucket-server.mjs,
-// which export the same names. Only those divert — GHE and unknown hosts keep gh (D4).
+// pr/azure.mjs, Bitbucket Cloud to pr/bitbucket.mjs, a self-hosted Bitbucket Server to pr/bitbucket-server.mjs and
+// GitLab (gitlab.com or a self-managed host in WORCA_GITLAB_HOSTS) to pr/gitlab.mjs, which export the same names.
+// Only those divert — GHE and unknown hosts keep gh (D4).
 const REST = {
   azure: { pr: azurePr, parse: parseAzurePrUrl, configured: () => readAzureCredentials().mode !== 'none' },
   bitbucket: { pr: bitbucketPr, parse: parseBitbucketPrUrl, configured: () => readBitbucketCredentials().mode !== 'none' },
@@ -1306,6 +1309,12 @@ const REST = {
   // remote to automate, and prHostsAvailable()/restCredential() must not light up the Create-PR button for one.
   'bitbucket-server': { pr: bbServerPr, parse: bbServerPr.parseBitbucketServerPrUrl,
     configured: () => readBitbucketServerCredentials().mode !== 'none' && bitbucketServerHosts(process.env).size > 0 },
+  // worca: gitlab.com is always allowed and a self-managed host is a property of the remote (forgeOf gates it), so
+  // configured() needs only a token.
+  // parse answers null for a malformed URL instead of throwing, like the sibling parsers.
+  gitlab: { pr: gitlabPr, parse: (url) => {
+    try { return gitlabPr.parseGitlabMrUrl(url, gitlabWebBase(new URL(url).hostname, process.env)); } catch { return null; }
+  }, configured: () => readGitlabCredentials().mode !== 'none' },
 };
 const restFor = (forge) => (typeof forge === 'string' && Object.hasOwn(REST, forge) ? REST[forge] : null);
 const restCredential = () => Object.values(REST).some((r) => r.configured());
@@ -1316,8 +1325,9 @@ const PROVIDERS = {
   azure: { forge: 'azure', label: FORGE_LABEL.azure, available: () => azurePr.available() },
   bitbucket: { forge: 'bitbucket', label: FORGE_LABEL.bitbucket, available: () => bitbucketPr.available() },
   'bitbucket-server': { forge: 'bitbucket-server', label: FORGE_LABEL['bitbucket-server'], available: () => bbServerPr.available() },
+  gitlab: { forge: 'gitlab', label: FORGE_LABEL.gitlab, available: () => gitlabPr.available() },
 };
-/** The PR provider for a base remote (a listRemotes entry). Azure DevOps, Bitbucket and a self-hosted Bitbucket Server divert; every other host keeps gh (D4). */
+/** The PR provider for a base remote (a listRemotes entry). Azure DevOps, Bitbucket, a self-hosted Bitbucket Server and GitLab divert; every other host keeps gh (D4). */
 export const prProviderFor = (remote) => PROVIDERS[restFor(forgeOf(remote)) ? forgeOf(remote) : 'github'];
 
 /** The REST PR host whose PRs cannot be opened between repositories (a fork), by forge: the refusal text when a
@@ -1326,13 +1336,14 @@ export const FORK_REFUSALS = Object.freeze({
   azure: azurePr.forkRefusal,
   bitbucket: bitbucketPr.forkRefusal,
   'bitbucket-server': bbServerPr.forkRefusal,
+  gitlab: gitlabPr.forkRefusal,
 });
 
 /** Which PR hosts worca can talk to right now (no network). */
 export async function prHostsAvailable() {
-  return { github: await hasGh(), azure: REST.azure.configured(), bitbucket: REST.bitbucket.configured(), 'bitbucket-server': REST['bitbucket-server'].configured() };
+  return { github: await hasGh(), azure: REST.azure.configured(), bitbucket: REST.bitbucket.configured(), 'bitbucket-server': REST['bitbucket-server'].configured(), gitlab: REST.gitlab.configured() };
 }
-export async function anyPrHost() { const h = await prHostsAvailable(); return h.github || h.azure || h.bitbucket || h['bitbucket-server']; }
+export async function anyPrHost() { const h = await prHostsAvailable(); return h.github || h.azure || h.bitbucket || h['bitbucket-server'] || h.gitlab; }
 
 /** The remote a project's PRs target with no stored PR URL: upstream, else origin, else the first (gh's own guess). */
 async function prBaseRemote(projectDir) {
@@ -1365,8 +1376,8 @@ export const ghHasLogin = async (host) => (await _run('gh', ['auth', 'token', '-
 
 /**
  * Can a PR host on this machine read this project's pull requests? Local only: no request. false for another forge
- * (GitLab, Gitea, ...), a local remote, or an Azure DevOps / Bitbucket remote without its credential. Remotes that
- * cannot be listed answer true: being unsure is not "no PR host".
+ * (Gitea and other unknown hosts), a local remote, or an Azure DevOps / Bitbucket / Bitbucket Server / GitLab remote
+ * without its credential. Remotes that cannot be listed answer true: being unsure is not "no PR host".
  */
 export async function projectHasPrHost(projectDir) {
   if (!(await anyPrHost())) return false;

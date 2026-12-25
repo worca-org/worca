@@ -41,10 +41,12 @@ export const GIT_HOSTS = Object.freeze({
   'github.com': { tokenVar: 'GH_TOKEN', allow: ['github.com', '.github.com', '.githubusercontent.com'] },
   'dev.azure.com': { tokenVar: 'WORCA_ADO_TOKEN', allow: ['dev.azure.com', '.visualstudio.com', 'vssps.dev.azure.com'] },
   'bitbucket.org': { tokenVar: 'WORCA_BB_TOKEN', allow: ['bitbucket.org', 'api.bitbucket.org'] },
+  'gitlab.com': { tokenVar: 'WORCA_GITLAB_TOKEN', allow: ['gitlab.com'] },
 });
-const GIT_ALIASES = { github: 'github.com', azure: 'dev.azure.com', ado: 'dev.azure.com', bitbucket: 'bitbucket.org' };
+const GIT_ALIASES = { github: 'github.com', azure: 'dev.azure.com', ado: 'dev.azure.com', bitbucket: 'bitbucket.org', gitlab: 'gitlab.com' };
 /** Git tokens compose.yml hands to Worca (never to agents): one of them set counts as "git token set". */
-const GIT_TOKEN_VARS = ['GH_TOKEN', 'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN'];
+const GIT_TOKEN_VARS = ['GH_TOKEN', 'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN',
+  'WORCA_GITLAB_TOKEN', 'WORCA_GITLAB_READ_TOKEN', 'WORCA_GITLAB_WRITE_TOKEN'];
 /** The example .env's placeholders: not a value the user set. */
 const PLACEHOLDERS = { GIT_AUTHOR_NAME: 'Your Name', GIT_AUTHOR_EMAIL: 'you@example.com' };
 /** Model credentials Worca's container must not hold (the broker holds the one key). */
@@ -61,7 +63,7 @@ The hardened box (docs/hardened-box.md): one developer, on their own machine, Do
 
 Setup flags (each also settable without a prompt; secrets never on the command line):
   --model-key-file <f>   The broker's model credential (API key or subscription token); or WORCA_BROKER_KEY_ANTHROPIC in the environment
-  --git-host <h>         github.com (default), dev.azure.com or bitbucket.org
+  --git-host <h>         github.com (default), dev.azure.com, bitbucket.org or gitlab.com
   --git-token-file <f>   The git token Worca holds (agents never get it); or WORCA_GIT_TOKEN (or GH_TOKEN, …) in the environment
   --git-name <n>, --git-email <e>   Commit identity (default: your git config)
   --allow <hosts>        Extra hosts for the allow-list, comma-separated (your package registry, …)
@@ -275,11 +277,11 @@ export async function planSetup({ body, flags = {}, env = {}, ask = null, gitCon
   // 3. Git over HTTPS: the host, then the token Worca holds.
   let host = String(flags.gitHost || '').trim().toLowerCase();
   host = GIT_ALIASES[host] || host;
-  if (host && !GIT_HOSTS[host]) return { entries, notes, error: `--git-host must be github.com, dev.azure.com or bitbucket.org (another host: set its token in .env and add it with --allow)` };
+  if (host && !GIT_HOSTS[host]) return { entries, notes, error: `--git-host must be github.com, dev.azure.com, bitbucket.org or gitlab.com (another host: set its token in .env and add it with --allow)` };
   const tokenSet = GIT_TOKEN_VARS.some(has);
   if (!tokenSet) {
-    if (!host) { host = (await askLine('Git host (github.com, dev.azure.com or bitbucket.org)', 'github.com')).toLowerCase(); host = GIT_ALIASES[host] || host; }
-    if (!GIT_HOSTS[host]) return { entries, notes, error: `git host ${host}: the setup knows github.com, dev.azure.com and bitbucket.org` };
+    if (!host) { host = (await askLine('Git host (github.com, dev.azure.com, bitbucket.org or gitlab.com)', 'github.com')).toLowerCase(); host = GIT_ALIASES[host] || host; }
+    if (!GIT_HOSTS[host]) return { entries, notes, error: `git host ${host}: the setup knows github.com, dev.azure.com, bitbucket.org and gitlab.com` };
     const tokenVar = GIT_HOSTS[host].tokenVar;
     let token = '';
     if (flags.gitTokenFile) { try { token = readTrimmed(flags.gitTokenFile); } catch { return { entries, notes, error: `--git-token-file: cannot read ${flags.gitTokenFile}` }; } }
@@ -607,4 +609,4 @@ export function hardenedStatus({ a, dir, exec, bin, composeEnv, files, out, c })
 
 /** The keys the setup may write into .env (docs/hardened-box.md, docker/.env.example). */
 export const SETUP_KEYS = Object.freeze(['WORCA_BROKER_KEY_ANTHROPIC', 'WORCA_BROKER_SECRET', 'WORCA_EGRESS_SECRET', 'GH_TOKEN', 'WORCA_ADO_TOKEN',
-  'WORCA_BB_TOKEN', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'WORCA_EGRESS_ALLOW', 'HTTPS_PROXY', 'WORCA_CA_CERT']);
+  'WORCA_BB_TOKEN', 'WORCA_GITLAB_TOKEN', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'WORCA_EGRESS_ALLOW', 'HTTPS_PROXY', 'WORCA_CA_CERT']);

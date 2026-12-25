@@ -362,5 +362,9 @@ test('review fixes: the disk need is worked out once per running test; the forge
   git(real, 'remote', 'add', 'origin', 'https://github.com/acme/tickets.git');
   const forge = await service.forgeNamer(key, ['origin', 'nope', '--upload-pack=touch x']);
   assert.deepEqual([forge('origin'), forge('nope'), forge('--upload-pack=touch x'), forge('other')], ['GitHub', null, null, null]);
+  git(real, 'remote', 'add', 'gl', 'https://gitlab.com/acme/tickets.git');
+  const forgeGl = await service.forgeNamer(key, ['gl']);
+  assert.equal(forgeGl('gl'), 'GitLab', 'a GitLab remote names its forge, so a guarded push says "on GitLab"');
+  git(real, 'remote', 'remove', 'gl');
   git(real, 'remote', 'remove', 'origin');
 });

@@ -11,10 +11,11 @@ import { withEnv } from './helpers/with-env.mjs';
 import { worktreePath, azureCoordsForSlug } from '../src/core/metrics/sync.mjs';
 import {
   resolveRunPrs, listPrEvents, parsePrEvent, readPrEventsFromDir, buildBranchQuery, cacheFresh, cachePath, isGithubSlug, parsePrUrl,
-  forgeOfSlug, GH_BATCH, OPEN_TTL_MS, AZURE_MAX_PAGES, _testing,
+  forgeOfSlug, isGitlabSlug, gitlabCoordsForSlug, fromGitlabPr, GH_BATCH, OPEN_TTL_MS, AZURE_MAX_PAGES, _testing,
 } from '../src/core/metrics/prs.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
+import * as gitlabPr from '../src/core/pr/gitlab.mjs';
 
 useTempHome(after);
 afterEach(() => _testing.reset());
@@ -51,7 +52,7 @@ test('helpers: github slugs, PR urls, event parsing', () => {
   assert.ok(isGithubSlug('acme/billing-api'));
   assert.ok(!isGithubSlug('gitlab.com/group/api'));
   assert.deepEqual(parsePrUrl('https://github.com/Acme/api/pull/12'), { repo: 'Acme/api', number: 12 });
-  assert.equal(parsePrUrl('https://gitlab.com/a/b/-/merge_requests/1'), null);
+  assert.deepEqual(parsePrUrl('https://gitlab.com/a/b/-/merge_requests/1'), { repo: 'gitlab.com/a/b', number: 1 });
   assert.equal(parsePrEvent('{"v":2,"kind":"pr"}'), null);
   assert.equal(parsePrEvent('nope'), null);
   const ev = parsePrEvent(JSON.stringify({ v: 1, kind: 'pr', repo: 'a/b', number: 3, head: 'x', state: 'merged', mergedAt: '2026-09-01T00:00:00Z', createdAt: 'bad' }));
@@ -135,7 +136,8 @@ test('degrades: no gh on PATH, gh signed out, non-GitHub repos, unreachable repo
   assert.equal(missing.status.gh, 'missing');
   assert.equal(missing.prs.m1, null, 'unknown, not "no PR"');
   assert.equal(missing.prs.gl, null);
-  assert.deepEqual(missing.status.unsupportedRepos, ['gitlab.com/grp/api']);
+  assert.deepEqual(missing.status.unsupportedRepos, [], 'a GitLab repo is looked up, not unsupported');
+  assert.equal(missing.status.gitlab, 'missing', 'no GitLab token: unknown until one is set');
 
   _testing.setRunner(fakeGh({ auth: 'signed-out' }));
   const out = await resolveRunPrs({ runs: [{ id: 'm2', repos: ['acme/signed-out'], branch: 'x' }], sinks: [] });
@@ -146,6 +148,17 @@ test('degrades: no gh on PATH, gh signed out, non-GitHub repos, unreachable repo
   _testing.setRunner(fakeGh({}));
   const noAccess = await resolveRunPrs({ runs: [{ id: 'na', repos: ['acme/private'], branch: 'no-access' }], sinks: [] });
   assert.equal(noAccess.prs.na, null, 'a repo gh could not read stays unknown and is asked again');
+});
+
+test('unsupportedRepos: a slug no forge claims is reported unsupported and left unknown', async () => {
+  _testing.setNow(() => NOW);
+  const calls = [];
+  _testing.setRunner(fakeGh({ auth: 'missing', calls }));
+  const out = await resolveRunPrs({ runs: [{ id: 'u1', repos: ['example.org/team/api'], branch: 'x' }], sinks: [],
+    env: { WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_TOKEN: undefined } });
+  assert.deepEqual(out.status.unsupportedRepos, ['example.org/team/api']);
+  assert.equal(out.prs.u1, null, 'unknown, not "no PR"');
+  assert.equal(calls.length, 0, 'no lookup was attempted for an unsupported repo');
 });
 
 test('the local pipelines table answers for this machine\'s own runs without gh', async () => {
@@ -345,9 +358,49 @@ test('parsePrUrl / forgeOfSlug know Azure', () => {
   assert.deepEqual(parsePrUrl('https://github.com/o/r/pull/3'), { repo: 'o/r', number: 3 });
   assert.equal(forgeOfSlug('acme/api'), 'github');
   assert.equal(forgeOfSlug('dev.azure.com/acme/shop/api'), 'azure');
-  assert.equal(forgeOfSlug('gitlab.com/g/api'), null);
+  assert.equal(forgeOfSlug('gitlab.com/g/api'), 'gitlab');
   assert.equal(forgeOfSlug('bitbucket.org/acme/api'), 'bitbucket');
   assert.deepEqual(parsePrUrl('https://bitbucket.org/Acme/API/pull-requests/12/overview'), { repo: 'bitbucket.org/acme/api', number: 12 });
+});
+
+test('GitLab slugs: gitlab.com and allow-listed self-managed hosts, nested namespaces; coords and MR records', async () => {
+  const SM = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
+  const NONE = { WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
+  assert.ok(isGitlabSlug('gitlab.com/group/api', NONE));
+  assert.ok(isGitlabSlug('gitlab.com/group/sub/api', NONE));
+  assert.ok(!isGitlabSlug('acme/api', NONE), 'two segments stay GitHub');
+  assert.ok(!isGitlabSlug('gitlab.example.com/group/api', NONE), 'self-managed needs the allow-list');
+  await withEnv(SM, async () => {
+    assert.ok(isGitlabSlug('gitlab.example.com/group/api', SM));
+    assert.equal(forgeOfSlug('gitlab.example.com/group/api', SM), 'gitlab');
+    assert.deepEqual(gitlabCoordsForSlug('gitlab.example.com/Group/Sub/Api'), { host: 'gitlab.example.com', owner: 'group/sub', repo: 'api' });
+    assert.equal(gitlabCoordsForSlug('acme/api'), null);
+    // The install prefix under WORCA_GITLAB_API_BASE is not part of the identity: both URL spellings and the slug agree.
+    assert.deepEqual(parsePrUrl('https://gitlab.example.com/Group/Sub/Api/-/merge_requests/4', SM), { repo: 'gitlab.example.com/group/sub/api', number: 4 });
+    assert.deepEqual(parsePrUrl('https://gitlab.example.com/gitlab/Group/Sub/Api/-/merge_requests/4', SM), { repo: 'gitlab.example.com/group/sub/api', number: 4 });
+    const coords = gitlabCoordsForSlug('gitlab.example.com/group/sub/api');
+    const mr = fromGitlabPr('gitlab.example.com/group/sub/api', coords, { iid: 4, title: 'T', source_branch: 'worca/x', target_branch: 'main',
+      state: 'merged', created_at: '2026-09-20T10:00:00Z', merged_at: '2026-09-21T10:00:00Z' }, SM);
+    assert.deepEqual((({ state, number, url, head, base, mergedAt, via }) => ({ state, number, url, head, base, mergedAt, via }))(mr),
+      { state: 'MERGED', number: 4, url: 'https://gitlab.example.com/gitlab/group/sub/api/-/merge_requests/4',
+        head: 'worca/x', base: 'main', mergedAt: '2026-09-21T10:00:00Z', via: 'gitlab' });
+    assert.equal(fromGitlabPr('gitlab.example.com/group/sub/api', coords, { iid: '4', state: 'opened' }, SM), null, 'non-integer iid');
+    assert.equal(fromGitlabPr('gitlab.example.com/group/sub/api', coords, { iid: 5, state: 'weird' }, SM), null, 'unknown state');
+    assert.equal(fromGitlabPr('gitlab.example.com/group/sub/api', coords, { iid: 6, state: 'locked', closed_at: '2026-09-22T10:00:00Z' }, SM).state, 'CLOSED');
+  });
+  assert.ok(!isGitlabSlug('gitlab.example.com/group/api', NONE), 'outside the allow-list again');
+});
+
+test('parsePrUrl: the GitLab branch honours the env allow-list (and a Bitbucket Server host stays Bitbucket Server)', () => {
+  const HOST_ONLY = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: undefined };
+  assert.deepEqual(parsePrUrl('https://gitlab.example.com/group/sub/project/-/merge_requests/4', HOST_ONLY),
+    { repo: 'gitlab.example.com/group/sub/project', number: 4 });
+  assert.equal(parsePrUrl('https://gitlab.example.com/group/sub/project/-/merge_requests/4', { WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined }),
+    null, 'a self-managed host is not GitLab until allow-listed');
+  assert.equal(parsePrUrl('https://evil.example.com/group/sub/project/-/merge_requests/4', {}), null, 'an unlisted host never mints a GitLab record');
+  assert.equal(parsePrUrl('https://both.example.com/group/project/-/merge_requests/3',
+    { WORCA_GITLAB_HOSTS: 'both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com', WORCA_GITLAB_API_BASE: undefined }), null,
+  'a host named in both allow-lists stays Bitbucket Server');
 });
 
 test('azureCoordsForSlug: without a local repo for the slug, the slug\'s own segments (D15)', async () => {
@@ -438,4 +491,118 @@ test('Bitbucket: a cut-off listing that still found every needed branch names no
     const whole = await withEnv({ ...NO_ADO, WORCA_BB_TOKEN: 'bbtok' }, () => resolveRunPrs({ runs }));
     assert.deepEqual(whole.status.bitbucketTruncated, []);
   } finally { bitbucketPr._testing.reset(); }
+});
+
+// ---- GitLab -----------------------------------------------------------------------------------
+
+const GL = 'gitlab.com/group/sub/api';
+const NO_GL = { WORCA_GITLAB_TOKEN: undefined, WORCA_GITLAB_READ_TOKEN: undefined, WORCA_GITLAB_WRITE_TOKEN: undefined };
+const GL_RUNS = [
+  { id: 'g1', repos: [GL], branch: 'worca/a', endedAt: '2026-09-20T09:00:00Z' },
+  { id: 'g2', repos: [GL], branch: 'worca/b', endedAt: '2026-09-22T09:00:00Z' },
+  { id: 'g3', repos: [GL], branch: 'worca/none', endedAt: '2026-09-22T09:00:00Z' },
+];
+const GL_MRS = [
+  { iid: 7, state: 'merged', title: 'A', source_branch: 'worca/a', target_branch: 'main',
+    created_at: '2026-09-20T10:00:00Z', merged_at: '2026-09-21T10:00:00Z', target_project_id: 1, source_project_id: 1 },
+  { iid: 8, state: 'closed', title: 'B', source_branch: 'worca/b', target_branch: 'main', closed_at: '2026-09-22T10:00:00Z' },
+];
+const okJson = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body });
+
+test('GitLab repos: one listing per repo, matched to branches, cached; status.gitlab ok; merge date costs no extra read', async () => {
+  freshCache();
+  _testing.setNow(() => NOW);
+  const ghCalls = [];
+  _testing.setRunner(fakeGh({ calls: ghCalls }));
+  const urls = [];
+  let mergedReads = 0;
+  try {
+    gitlabPr._testing.setFetch(async (url) => {
+      urls.push(String(url));
+      if (/\/merge_requests\/\d+$/.test(String(url))) { mergedReads++; return okJson(GL_MRS[0]); }
+      return okJson(GL_MRS);
+    });
+    await withEnv({ ...NO_ADO, ...NO_GL, WORCA_GITLAB_TOKEN: 'glpat-tok' }, async () => {
+      const first = await resolveRunPrs({ runs: GL_RUNS });
+      assert.equal(urls.length, 1, 'one listing per repo, not per branch');
+      assert.match(urls[0], /^https:\/\/gitlab\.com\/api\/v4\/projects\/group%2Fsub%2Fapi\/merge_requests\?/);
+      assert.match(urls[0], /state=all/);
+      assert.match(urls[0], /updated_after=2026-07-22T09%3A00%3A00\.000Z/, 'earliest run end − 60 days');
+      assert.equal(first.status.gitlab, 'ok');
+      assert.equal(first.status.gitlabError, null);
+      assert.deepEqual(first.status.gitlabTruncated, []);
+      assert.deepEqual(first.status.unsupportedRepos, [], 'a GitLab repo is looked up, not unsupported');
+      assert.equal(ghCalls.length, 0, 'gh is never asked about a GitLab repo');
+      assert.equal(mergedReads, 0, 'the merged date comes from the listing, no extra MR read');
+      assert.deepEqual((({ state, number, url, mergedAt, head, base, via }) => ({ state, number, url, mergedAt, head, base, via }))(first.prs.g1[0]),
+        { state: 'MERGED', number: 7, url: 'https://gitlab.com/group/sub/api/-/merge_requests/7', mergedAt: '2026-09-21T10:00:00Z',
+          head: 'worca/a', base: 'main', via: 'gitlab' });
+      assert.equal(first.prs.g2[0].state, 'CLOSED');
+      assert.equal(first.prs.g2[0].mergedAt, null);
+      assert.deepEqual(first.prs.g3, [], 'looked up, no MR');
+      assert.equal(first.status.checked, 3);
+
+      const second = await resolveRunPrs({ runs: GL_RUNS });
+      assert.equal(urls.length, 1, 'served from pr-cache.json (merged is final, open/none inside the TTL)');
+      assert.equal(second.prs.g1[0].via, 'gitlab');
+      assert.equal(second.prs.g1[0].number, 7);
+    });
+  } finally { gitlabPr._testing.reset(); }
+});
+
+test('GitLab: no token → missing; a refused token → unauthenticated, uncached; a cut-off listing → gitlabTruncated, branch unknown', async () => {
+  freshCache();
+  _testing.setNow(() => NOW);
+  _testing.setRunner(fakeGh({}));
+  const runs = [{ id: 'gm1', repos: [GL], branch: 'worca/c', endedAt: '2026-09-20T09:00:00Z' }];
+  const urls = [];
+  try {
+    gitlabPr._testing.setFetch(async (url) => { urls.push(String(url)); return { status: 401, ok: false, headers: { get: () => null }, json: async () => ({ message: '401 Unauthorized' }) }; });
+    const missing = await withEnv({ ...NO_ADO, ...NO_GL }, () => resolveRunPrs({ runs }));
+    assert.equal(missing.status.gitlab, 'missing');
+    assert.equal(missing.prs.gm1, null, 'unknown, not "no PR"');
+    assert.deepEqual(missing.status.unsupportedRepos, []);
+    assert.equal(urls.length, 0);
+
+    const refused = await withEnv({ ...NO_ADO, ...NO_GL, WORCA_GITLAB_TOKEN: 'expired' }, () => resolveRunPrs({ runs }));
+    assert.equal(refused.status.gitlab, 'unauthenticated');
+    assert.equal(refused.status.gitlabError, null);
+    assert.equal(refused.prs.gm1, null);
+    await withEnv({ ...NO_ADO, ...NO_GL, WORCA_GITLAB_TOKEN: 'expired' }, () => resolveRunPrs({ runs }));
+    assert.equal(urls.length, 2, 'a failed listing is not cached: asked again next time');
+
+    // Every page is full and inside the window, and the branch sits on none of them.
+    freshCache();
+    urls.length = 0;
+    gitlabPr._testing.setFetch(async (url) => {
+      urls.push(String(url));
+      const page = Number(/[?&]page=(\d+)/.exec(String(url))[1]);
+      return okJson(Array.from({ length: 100 }, (_, i) => ({ iid: 5000 - page * 100 - i, state: 'opened', source_branch: `other-${page}-${i}`, target_branch: 'main' })));
+    });
+    const cut = await withEnv({ ...NO_ADO, ...NO_GL, WORCA_GITLAB_TOKEN: 'glpat-tok' }, () => resolveRunPrs({ runs }));
+    assert.equal(urls.length, AZURE_MAX_PAGES, 'all pages up to the cap were read');
+    assert.equal(cut.status.gitlab, 'ok');
+    assert.equal(cut.prs.gm1, null, 'a cut-off listing proves nothing about the branch');
+    assert.equal(cut.status.checked, 0);
+    assert.deepEqual(cut.status.gitlabTruncated, [GL], 'the notice names the cut-off repo');
+  } finally { gitlabPr._testing.reset(); }
+});
+
+test('GitLab: a cross-project (fork) merge request targeting the project is counted for its branch', async () => {
+  freshCache();
+  _testing.setNow(() => NOW);
+  _testing.setRunner(fakeGh({}));
+  try {
+    // source_project_id 200 is a fork; the base project (1) is the listing's project and the MR's target.
+    gitlabPr._testing.setFetch(async () => okJson([
+      { iid: 9, state: 'merged', title: 'Fork', source_branch: 'worca/f', target_branch: 'main',
+        created_at: '2026-09-20T10:00:00Z', merged_at: '2026-09-21T12:00:00Z', source_project_id: 200, target_project_id: 1 },
+    ]));
+    const r = await withEnv({ ...NO_ADO, ...NO_GL, WORCA_GITLAB_TOKEN: 'glpat-tok' }, () => resolveRunPrs({
+      runs: [{ id: 'gf', repos: [GL], branch: 'worca/f', endedAt: '2026-09-22T09:00:00Z' }],
+    }));
+    assert.equal(r.status.gitlab, 'ok');
+    assert.deepEqual(r.prs.gf.map((p) => [p.number, p.state, p.mergedAt, p.via]),
+      [[9, 'MERGED', '2026-09-21T12:00:00Z', 'gitlab']]);
+  } finally { gitlabPr._testing.reset(); }
 });

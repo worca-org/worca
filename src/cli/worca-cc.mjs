@@ -1509,6 +1509,15 @@ async function cmdDoctor() {
   } catch {
     process.stderr.write('worca doctor: secrets check failed\n');
   }
+  // Which GitLab tokens are set and which self-managed hosts are allow-listed — presence only, never a value.
+  // BEFORE the legacy block for the same reason as the checks above: that block returns out of the whole
+  // function whenever the effective mode is not `detached`, and a failure never changes the exit code.
+  try {
+    const { gitlabDoctorLine } = await import('../core/gitlab-credentials.mjs');
+    out(gitlabDoctorLine());
+  } catch (err) {
+    process.stderr.write(`worca doctor: GitLab check failed: ${err?.message || err}\n`);
+  }
   try {
     // A TOTAL no-op while the effective mode is `legacy`: those paths hold every live
     // and every paused run, so sweeping them would make the documented §10 rollback

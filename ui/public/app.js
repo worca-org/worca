@@ -64,7 +64,7 @@ const state = {
   runGroups: [],     // GET /api/run-groups: Shaper features and user groups for the Runs list (D10)
   runGroupsLoaded: false, // set by loadRunGroups on every outcome: runGroups starts as [], so it cannot say "loaded"
   ghAvailable: false,// gh CLI availability, from the last /api/history load
-  adoAvailable: false,// a REST PR host has a credential: prHosts.azure, prHosts.bitbucket or prHosts["bitbucket-server"] (D10), same source
+  adoAvailable: false,// a REST PR host has a credential: prHosts.azure, prHosts.bitbucket, prHosts["bitbucket-server"] or prHosts.gitlab (D10), same source
 
   // --- Workspaces ---
   workspaces: [],            // GET /api/workspaces read-model
@@ -25176,6 +25176,9 @@ function mergePrStatus(a, b) {
     bitbucket: b.bitbucket && b.bitbucket !== 'unused' ? b.bitbucket : (a.bitbucket ?? b.bitbucket),
     bitbucketError: b.bitbucketError ?? a.bitbucketError ?? null,
     bitbucketTruncated: [...new Set([...(a.bitbucketTruncated || []), ...(b.bitbucketTruncated || [])])],
+    gitlab: b.gitlab && b.gitlab !== 'unused' ? b.gitlab : (a.gitlab ?? b.gitlab),
+    gitlabError: b.gitlabError ?? a.gitlabError ?? null,
+    gitlabTruncated: [...new Set([...(a.gitlabTruncated || []), ...(b.gitlabTruncated || [])])],
     worcaError: b.worcaError ?? a.worcaError ?? null,   // client-only: the request to Worca itself failed, no git host is to blame
     actionRepos: [...new Set([...(a.actionRepos || []), ...(b.actionRepos || [])])],
     unsupportedRepos: [...new Set([...(a.unsupportedRepos || []), ...(b.unsupportedRepos || [])])],
@@ -25644,7 +25647,7 @@ async function loadHistoryView({ force = false } = {}) {
   historyFresh = listed;                                 // #1566: only a run list may decide a remembered run is gone
   historySeen = true;       // History answered: an empty list now reads as no runs, never as loading
   state.ghAvailable = !!data.ghAvailable;
-  state.adoAvailable = !!(data.prHosts && (data.prHosts.azure || data.prHosts.bitbucket || data.prHosts['bitbucket-server']));
+  state.adoAvailable = !!(data.prHosts && (data.prHosts.azure || data.prHosts.bitbucket || data.prHosts['bitbucket-server'] || data.prHosts.gitlab));
   paintHistory();                                        // fresh skeleton repaint
   reconcileLastRun();                                    // #1566: a remembered run History no longer lists is gone
   rdRepaintOpenGlance();                                 // an open finished run reads its PR from these rows
@@ -27467,7 +27470,7 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
     if (!q('.shipit-remotes').hidden) {
       const baseRemote = (modal._remotes || []).find((r) => r.name === q('.shipit-base-remote').value);
       if (baseRemote) payload.baseRemote = baseRemote.name;   // with the branch: the target whose diff is described
-      if (baseRemote && (baseRemote.forge === 'azure' || baseRemote.forge === 'bitbucket' || baseRemote.forge === 'bitbucket-server')) payload.forge = baseRemote.forge;
+      if (baseRemote && (baseRemote.forge === 'azure' || baseRemote.forge === 'bitbucket' || baseRemote.forge === 'bitbucket-server' || baseRemote.forge === 'gitlab')) payload.forge = baseRemote.forge;
     }
     const target = shipTarget();
     genTarget = target;
@@ -27608,7 +27611,7 @@ function rdRepaintOpenGlance(pipelineId = null) {
   paintRdGlance(runDetailState.screen, r);
 }
 
-/** Some PR host is reachable (gh, or an Azure DevOps or Bitbucket token); the Ship-it modal and the server name the
+/** Some PR host is reachable (gh, or an Azure DevOps, Bitbucket or GitLab token); the Ship-it modal and the server name the
  *  missing one for the chosen remote (D8). */
 function prHostAvailable() { return gitOn() && !!(state.ghAvailable || state.adoAvailable); }
 
@@ -27733,11 +27736,15 @@ function setShipItRowStatus(row, text, kind) {
   row.statusEl.hidden = !text;
 }
 
+// A GitLab merge request URL reads MR, any other PR URL PR.
+function prIsMr(pr) { return /\/-\/merge_requests\/\d+/.test(String((pr && pr.url) || '')); }
+
 function setShipItRowOpened(row, pr) {
   row.statusEl.replaceChildren();
   row.statusEl.classList.remove('err');
   const merged = prStateOf(pr) === 'MERGED';
-  row.statusEl.append(merged ? 'PR merged: ' : 'PR open: ', prRepoLink(pr));
+  const tag = prIsMr(pr) ? 'MR' : 'PR';
+  row.statusEl.append(merged ? `${tag} merged: ` : `${tag} open: `, prRepoLink(pr));
   row.statusEl.hidden = false;
 }
 
@@ -27747,7 +27754,7 @@ function prRepoLink(pr) {
   const a = document.createElement('a');
   a.className = merged ? 'hd-pr-repo-link merged' : 'hd-pr-repo-link';
   a.href = pr.url; a.target = '_blank'; a.rel = 'noopener';
-  a.append(icon(document, merged ? 'merge' : 'pull-request', 14), VIEW_PR_LABEL);
+  a.append(icon(document, merged ? 'merge' : 'pull-request', 14), prIsMr(pr) ? 'View MR' : VIEW_PR_LABEL);
   return a;
 }
 
@@ -28798,7 +28805,7 @@ function paintHdPr(screen, record, data) {
   if (pr && (prState === 'OPEN' || prState === 'MERGED') && pr.url) {
     link.hidden = false;
     link.href = pr.url;
-    setCtaContent(link, prState === 'MERGED' ? 'merge' : 'pull-request', VIEW_PR_LABEL);
+    setCtaContent(link, prState === 'MERGED' ? 'merge' : 'pull-request', prIsMr(pr) ? 'View MR' : VIEW_PR_LABEL);
     link.classList.toggle('merged', prState === 'MERGED');
     return;
   }
@@ -37846,7 +37853,7 @@ function runsRowMenuItems(r, more) {
     ...(adv && adhoc ? [{ sep: true }, { label: 'Remove from group', key: 'leave-group', hint: k('shift', 'G'), onSelect: () => removeRunFromGroup(r) }] : []),
     // A workspace run with PRs in several repositories opens each one, as the run page's View PRs ▾ does.
     ...(prs.length ? [{ sep: true },
-      ...prs.map((p) => ({ label: p.repo ? `${viewPrLabel(p.number)} · ${p.repo}` : viewPrLabel(p.number), onSelect: () => window.open(p.url, '_blank', 'noopener') })),
+      ...prs.map((p) => ({ label: p.repo ? `${viewPrLabel(p.number, p.url)} · ${p.repo}` : viewPrLabel(p.number, p.url), onSelect: () => window.open(p.url, '_blank', 'noopener') })),
     ] : prUrl ? [{ label: VIEW_PR_LABEL, onSelect: () => window.open(prUrl, '_blank', 'noopener') }] : []),
   ];
 }

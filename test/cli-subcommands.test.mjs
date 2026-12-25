@@ -295,6 +295,31 @@ test('doctor reports node-pty spawn-helper state (or that node-pty is absent) an
   assert.doesNotMatch(r.stderr, /spawn-helper check failed/);
 });
 
+test('doctor prints a GitLab line with which tokens are set and the allow-listed hosts, never a token value', async () => {
+  // Both rows pin WORCA_RUN_ROOT: 'legacy' so the line must have printed before the legacy early return.
+  // The variables are set to '' explicitly: the test runner strips the ambient ones by exact spelling, and
+  // Windows environment names are case-insensitive, so only the empty value pins them on every platform.
+  await checkRows([
+    { name: 'a token and a host', run: async () => {
+      const home = await freshHome();
+      const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy',
+        WORCA_GITLAB_TOKEN: 'glpat-doctor-secret', WORCA_GITLAB_HOSTS: 'gitlab.iliyans.net' } });
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /^GitLab: token set \(WORCA_GITLAB_TOKEN\); self-managed hosts: gitlab\.iliyans\.net$/m);
+      assert.doesNotMatch(r.stdout, /glpat-|doctor-secret/);
+      assert.doesNotMatch(r.stderr, /GitLab check failed/);
+    } },
+    { name: 'nothing set', run: async () => {
+      const home = await freshHome();
+      const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy',
+        WORCA_GITLAB_TOKEN: '', WORCA_GITLAB_READ_TOKEN: '', WORCA_GITLAB_WRITE_TOKEN: '', WORCA_GITLAB_HOSTS: '' } });
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /^GitLab: no token set \(set WORCA_GITLAB_TOKEN, or WORCA_GITLAB_READ_TOKEN \/ WORCA_GITLAB_WRITE_TOKEN\); self-managed hosts: none \(gitlab\.com only\)$/m);
+      assert.doesNotMatch(r.stderr, /GitLab check failed/);
+    } },
+  ]);
+});
+
 test('doctor reclaims a terminal run root and KEEPS an interrupted one (the keep-set, end to end)', async () => {
   const home = await freshHome();
   // Two run roots with hand-written manifests (no worktrees: the sweep tolerates

@@ -866,6 +866,16 @@ test('a merge conflict goes alone, once per PR head and base pair', () => {
   assert.match(task, /Never rebase, reset, fetch or force-push/);
 });
 
+test('a GitLab merge request\'s fix run is titled MR #12 (reach)', async () => {
+  const GL = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const origin = seedOrigin();
+  setWatch({ prUrl: GL, pipelineId: origin, enabled: true });
+  const { io, deps, watcher } = harness({ pr: conflicted({ url: GL }) });
+  deps.originOf = (w) => ({ pipelineId: w.pipelineId, projectKey: 'k', projectDir: '/repo', branch: 'feat/x', sourceBranch: 'main', baseRemote: 'upstream' });
+  await watcher.tick();
+  assert.equal(io.calls.start[0].body.title, 'Resolve MR #12 merge conflicts');
+});
+
 test('the watcher merges the base on a conflict, checks the merge, then pushes', async () => {
   const origin = seedOrigin();
   setWatch({ prUrl: URL, pipelineId: origin, enabled: true });

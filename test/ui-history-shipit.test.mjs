@@ -316,6 +316,17 @@ test('confirm POSTs /api/pr and swaps the header control to a link + merge pill;
       assert.equal(link.textContent, 'View PR');
       assert.equal(link.href, 'https://x/pull/11');
     } },
+    { name: 'a GitLab merge request resolves to a View MR link', run: async () => {
+      const glUrl = 'https://gitlab.com/group/sub/project/-/merge_requests/7';
+      const ctx = await bootShip({ arms: prArm({ ...PR_OK, url: glUrl }) });
+      const modal = await openModal(ctx);
+      click(ctx.window, modal.querySelector('.shipit-ok'));
+      await settle(ctx.window, 6);
+      const link = hdPrLink(ctx.window);
+      assert.equal(link.hidden, false);
+      assert.equal(link.textContent, 'View MR');
+      assert.equal(link.href, glUrl);
+    } },
   ]);
 });
 
@@ -1493,6 +1504,12 @@ test('(e) Create PR eligibility reads any PR host: an Azure DevOps token alone o
       assert.equal(hdPr(ctx.window).hidden, false);
       assert.equal(ctx.window.__np.histPrEligible(ROW), true);
     } },
+    { name: 'gh missing, GitLab configured', run: async () => {
+      const ctx = await bootShip({ gh: false, prHosts: { github: false, azure: false, gitlab: true } });
+      await openDetail(ctx);
+      assert.equal(hdPr(ctx.window).hidden, false);
+      assert.equal(ctx.window.__np.histPrEligible(ROW), true);
+    } },
     { name: 'neither host', run: async () => {
       const ctx = await bootShip({ gh: false, prHosts: { github: false, azure: false } });
       await openDetail(ctx);
@@ -1529,6 +1546,15 @@ test('(a)(b)(c)(g) the Ship-it modal names the base remote\'s PR host and says w
       }));
       assert.equal(baseLabelOf(modal), 'Into');
     } },
+    { name: '(g) a GitLab base remote is labelled GitLab; a fork push gets the generic cross-repo hint', run: async () => {
+      const GL_BASE = { name: 'origin', slug: 'gitlab.com/g/api', owner: 'g', forge: 'gitlab', prHost: 'GitLab', prSupported: true };
+      const GL_FORK = { name: 'fork', slug: 'gitlab.com/me/api', owner: 'me', forge: 'gitlab', prHost: 'GitLab', prSupported: true };
+      const same = await openModal(await bootShip({ remotes: azRemotes([GL_BASE]) }));
+      assert.equal(baseLabelOf(same), 'Into (GitLab)');
+      assert.equal(hintOf(same), '');
+      const fork = await openModal(await bootShip({ remotes: azRemotes([GL_BASE, GL_FORK], { pushRemote: 'fork', baseRemote: 'origin' }) }));
+      assert.equal(hintOf(fork), 'Cross-repo: me:worca-cc/log-ux-fcec04e8 → gitlab.com/g/api feat/log-ux');
+    } },
   ]);
 });
 
@@ -1548,6 +1574,7 @@ test('(d) Generate with AI sends forge:azure for an Azure base remote, and no fo
   await checkRows([
     { name: 'Azure base remote', run: async () => assert.equal((await describeBody(azRemotes([AZ_BASE]))).forge, 'azure') },
     { name: 'Bitbucket base remote', run: async () => assert.equal((await describeBody(azRemotes([BB_BASE]))).forge, 'bitbucket') },
+    { name: 'GitLab base remote', run: async () => assert.equal((await describeBody(azRemotes([{ name: 'origin', slug: 'gitlab.com/g/api', owner: 'g', forge: 'gitlab', prHost: 'GitLab', prSupported: true }]))).forge, 'gitlab') },
     { name: 'GitHub base remote', run: async () => assert.equal('forge' in (await describeBody(REMOTES)), false) },
   ]);
 });

@@ -44,6 +44,14 @@ test('every GitHub token prefix is redacted (gh auth token prints gho_)', () => 
   assert.equal(redactAskText('github_pat_11ABCDEFG0123456789_abcdefghijklmnop'), 'github_pat_<redacted>');
 });
 
+test('every GitLab token family is redacted like a GitHub PAT', () => {
+  for (const p of ['glpat', 'gldt', 'glrt', 'glptt', 'glcbt', 'glimt', 'glft', 'glsoat', 'glffct', 'gloas', 'glagent']) {
+    assert.equal(redactAskText(`token ${p}-ABCDEFGHIJKLMNOPQRST end`), `token ${p}-<redacted> end`, p);
+    assert.equal(redactAskText(`https://oauth2:${p}-ABCDEFGHIJKLMNOPQRST@gitlab.com/g/r.git`),
+      `https://oauth2:${p}-<redacted>@gitlab.com/g/r.git`, p);
+  }
+});
+
 test('composes with chat/redact.mjs (messenger patterns still apply)', () => {
   assert.equal(redactAskText('Authorization: Bearer abc.def.ghi'), 'Authorization: Bearer <redacted>');
   assert.equal(redactAskText('xoxb-123-abc'), 'xox<redacted>');

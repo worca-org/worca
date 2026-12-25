@@ -14,11 +14,18 @@
 // never printed. Pure.
 
 export const SECRET_NAME_RE = /(^|[_-])(TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTH|COOKIE|SESSION)([_-]|$)|authorization|api[-_]?key|x-api-key|bearer/i;
-export const QUERY_SECRET_RE = /^(api[-_]?key|key|token|access[-_]?token|secret|password|auth|sig|signature)$/i;
+export const QUERY_SECRET_RE = /^(api[-_]?key|key|token|access[-_]?token|private[-_]?token|job[-_]?token|secret|password|auth|sig|signature)$/i;
 const REF_RE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}$/;
-export const TOKEN_SHAPE_RE = /\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.)/;
+// Every GitLab token family the repo already knows (src/shared/workspace-map/redact.mjs:19): personal/project/group
+// access (glpat), deploy (gldt), runner authentication (glrt), pipeline trigger (glptt), contributor (glcbt),
+// impersonation (glimt), feed (glft), service account (glsoat), feed token (glffct), OAuth application secret (gloas)
+// and agent (glagent). One source keeps detection, redaction and the policy screen in step.
+export const GITLAB_TOKEN_FAMILIES = 'gl(?:pat|dt|rt|ptt|cbt|imt|ft|soat|ffct|oas|agent)';
+export const GITLAB_TOKEN_SOURCE = `${GITLAB_TOKEN_FAMILIES}-[A-Za-z0-9_-]{16,}`;
+const GITLAB_TOKEN_SOURCE_EXACT = `${GITLAB_TOKEN_FAMILIES}-[A-Za-z0-9_-]{16}`;
+export const TOKEN_SHAPE_RE = new RegExp(`\\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|${GITLAB_TOKEN_SOURCE}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\\.)`);
 // Exact counts: for .test() `{16}` answers as `{16,}` does, and a `{16,}` run of about 5.5M characters throws RangeError.
-const TOKEN_SHAPE_NO_JWT_RE = /\b(sk-[A-Za-z0-9_-]{16}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|xox[abpr]-[A-Za-z0-9-]{10}|AKIA[0-9A-Z]{16})/;
+const TOKEN_SHAPE_NO_JWT_RE = new RegExp(`\\b(sk-[A-Za-z0-9_-]{16}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|${GITLAB_TOKEN_SOURCE_EXACT}|xox[abpr]-[A-Za-z0-9-]{10}|AKIA[0-9A-Z]{16})`);
 
 /**
  * TOKEN_SHAPE_RE.test(s) in linear time. The regex's JWT arm rescans a `-`-joined run from every `-eyJ`
@@ -59,11 +66,15 @@ export function mcpSecretFindings(def) {
     if (literal(v) && !refOnly(v) && (SECRET_NAME_RE.test(k) || hasTokenShape(v))) out.push(`header ${k}`);
   }
   if (typeof def.url === 'string') {
+    const before = out.length;
     try {
       const u = new URL(def.url);
       if (u.password || u.username) out.push('credentials in the URL');
       for (const [k, v] of u.searchParams) if (QUERY_SECRET_RE.test(k) && literal(v)) out.push(`URL parameter ${k}`);
-    } catch { /* not a URL: nothing to find */ }
+    } catch { /* not a URL: the shape scan below still reads the raw text */ }
+    // A token shape anywhere in the URL (a path, a parameter not named above, a fragment) is a finding too:
+    // the URL reaches the agent exactly as an env or header value does.
+    if (out.length === before && hasTokenShape(def.url)) out.push('a token in the URL');
   }
   for (const a of Array.isArray(def.args) ? def.args : []) {
     if (typeof a === 'string' && hasTokenShape(a)) { out.push('a token in args'); break; }

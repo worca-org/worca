@@ -55,6 +55,7 @@ import { devNull, homedir } from 'node:os';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { agentIdentity } from './agent-user.mjs';
+import { stripGitlabApiBase } from './gitlab-credential-keys.mjs';
 
 const LIST_ARGS = ['config', '--list', '--show-scope', '--show-origin', '-z'];
 const LIST_TIMEOUT_MS = 10_000;
@@ -337,6 +338,10 @@ const listed = (key, cwd, env, startedAt, stdout, err, stderr) => {
  * `execFile` and `platform` are seams for the tests.
  */
 export async function guardedGitEnv(cwd, { env = process.env, hooks = false, timeout = 0, execFile: exec = execFile, platform = process.platform } = {}) {
+  // A credential-bearing WORCA_GITLAB_API_BASE is configuration to a well-formed base but can carry a credential
+  // (userinfo/query/fragment), and no git child — this one, its config listing, or any git it runs — needs a code
+  // host's REST base. Drop it from the env git reads and from the env returned to the caller.
+  env = stripGitlabApiBase(env);
   const key = cwd && exec === execFile ? memoKey(cwd, env) : null;   // a test's execFile seam is never memoized
   const hit = key && memoGet(key);
   if (hit) return finish(cwd, env, { hooks }, { list: hit });
@@ -383,6 +388,7 @@ const LIST_RETRY_MS = 150;
 
 /** guardedGitEnv, synchronously (for the sync git callers). Throws instead of rejecting. */
 export function guardedGitEnvSync(cwd, { env = process.env, hooks = false, timeout = 0 } = {}) {
+  env = stripGitlabApiBase(env);   // as guardedGitEnv: no git child carries a credential-bearing API base
   const key = cwd ? memoKey(cwd, env) : null;
   const hit = key && memoGet(key);
   if (hit) return finish(cwd, env, { hooks }, { list: hit });

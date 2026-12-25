@@ -391,6 +391,8 @@ test('metricsSlugFromUrl is stable across protocols and never collides across or
   assert.equal(metricsSlugFromUrl('git@github.com:acme/billing-api.git'), 'acme/billing-api');
   assert.equal(metricsSlugFromUrl('https://gitlab.com/g1/sub/api.git'), 'gitlab.com/g1/sub/api');
   assert.notEqual(metricsSlugFromUrl('https://gitlab.com/g1/sub/api.git'), metricsSlugFromUrl('https://gitlab.com/g2/sub/api.git'));
+  // a '_'-leading namespace is a legal GitLab path and keeps its identity (never the folder-name fallback)
+  assert.equal(metricsSlugFromUrl('https://gitlab.com/_ops/sub/api.git'), 'gitlab.com/_ops/sub/api');
   assert.equal(metricsSlugFromUrl('https://dev.azure.com/orgA/projX/_git/api'), 'dev.azure.com/orga/projx/api');
   assert.equal(metricsSlugFromUrl('git@ssh.dev.azure.com:v3/orgA/projX/api'), 'dev.azure.com/orga/projx/api'); // same repo, ssh spelling
   assert.notEqual(metricsSlugFromUrl('https://dev.azure.com/orgA/projX/_git/api'), metricsSlugFromUrl('https://dev.azure.com/orgB/projY/_git/api'));
@@ -398,6 +400,35 @@ test('metricsSlugFromUrl is stable across protocols and never collides across or
   assert.equal(metricsSlugFromUrl('https://dev.azure.com/org/My%20Project/_git/My Repo'), 'dev.azure.com/org/my-project/my-repo');
   assert.doesNotThrow(() => slugDirName(metricsSlugFromUrl('https://dev.azure.com/org/My%20Project/_git/My Repo')));
   assert.equal(metricsSlugFromUrl('/tmp/remotes/billing-api.git'), null);   // local bare repo → basename fallback
+});
+
+test('metricsSlugFromUrl keeps a GitLab namespace and drops a self-managed install prefix (P3-T1)', () => withEnv({
+  WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4',
+}, () => {
+  assert.equal(metricsSlugFromUrl('https://gitlab.example.com/gitlab/group/sub/project.git'), 'gitlab.example.com/group/sub/project',
+    'the install path is not part of the identity; the whole namespace is');
+}));
+
+test('metricsSlugFromUrl: a refused (ported or token-shaped) API base keeps the same repository identity as an accepted one (P3-T1, M3)', () => {
+  const url = 'https://gitlab.example.com/gitlab/group/sub/project.git';
+  const accepted = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
+  const ported = { ...accepted, WORCA_GITLAB_API_BASE: 'https://gitlab.example.com:8443/gitlab/api/v4' };
+  const tokenRefused = { ...accepted, WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/glpat-ABCDEFGHIJKLMNOPQRST/gitlab/api/v4' };
+  assert.equal(metricsSlugFromUrl(url, ported), metricsSlugFromUrl(url, accepted),
+    'a refused ported base must not split the metrics sink');
+  assert.equal(metricsSlugFromUrl(url, ported), 'gitlab.example.com/group/sub/project');
+  assert.equal(metricsSlugFromUrl(url, tokenRefused), metricsSlugFromUrl(url, accepted),
+    'a token-refused base drops only the token segment and must not split the metrics sink');
+  assert.equal(metricsSlugFromUrl(url, tokenRefused), 'gitlab.example.com/group/sub/project');
+});
+
+test('metricsSlugFromUrl reads the GitLab allow-list from the injected env, not only process.env (P3-T1)', () => {
+  // The two answers differ by the injected env alone: the host is GitLab only when that env allow-lists it.
+  const env = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
+  assert.equal(metricsSlugFromUrl('https://gitlab.example.com/gitlab/group/sub/project.git', env),
+    'gitlab.example.com/group/sub/project');
+  assert.equal(metricsSlugFromUrl('https://gitlab.example.com/gitlab/group/sub/project.git', {}),
+    'gitlab.example.com/gitlab/group/sub/project', 'not allow-listed in the injected env: the generic last-two-segment slug');
 });
 
 test('Azure metrics slug: every spelling folds; the default-repo short form names project and repo; odd shapes keep the generic slug', () => {

@@ -61,6 +61,7 @@ import { createRedactor } from '../redact.mjs';
 import { strongestClass } from '../recoverable-error.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
 import { expandMcpRefs } from './codex.mjs';
+import { sanitisedGitlabApiBase } from '../gitlab-credentials.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { homedir } from 'node:os';
 import { makeChatDescriptor, providerEnvPrefixes, providerListRates } from './chat-descriptor.mjs';
@@ -487,6 +488,13 @@ export async function runGooseProcess({
   if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
   if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
   if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
+  // The sanitised GitLab install prefix an Ask chat's MCP config carries (ask/spawn.mjs gitlabBaseEnv) is configuration,
+  // not a secret, but its userinfo/query form can carry one: composeSpawnEnv strips WORCA_GITLAB_API_BASE from every
+  // spawn, so the rebuilt, credential-free value is put back. On Windows the extensions inherit goose's env and need it
+  // to derive the same namespace the server does; POSIX wrappers carry it under WORCAMCP<n>_ names, so mcpEnv has no
+  // plain key there and this is a no-op. A raw form never rides.
+  const gitlabBase = sanitisedGitlabApiBase(mcpEnv.WORCA_GITLAB_API_BASE);
+  if (gitlabBase) env.WORCA_GITLAB_API_BASE = gitlabBase;
 
   const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
   const turnCap = () => Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true });

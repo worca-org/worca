@@ -400,6 +400,20 @@ test('prMenuItems: Watch switch at Advanced and Expert only, Fix conflicts when 
   assert.deepEqual(two.filter((i) => i.header).map((i) => i.header), ['app · Pull request #866', 'api · Pull request #867']);
   assert.deepEqual(two.filter((i) => /^View PR #/.test(i.label || '')).map((i) => i.label), ['View PR #866', 'View PR #867']);
   assert.equal(two.some((i) => /^Open PR/.test(i.label || '')), false);
+  const glUrl = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const gl = prMenuItems([{ key: '', name: '', number: 12, url: glUrl, open: true, watch: null, conflicts: false }], { level: 'simple', ...h });
+  assert.equal(gl[0].header, 'MR #12');
+  assert.equal(gl.find((i) => /^Copy (PR|MR) link$/.test(i.label || '')).label, 'Copy MR link');
+  const glTwo = prMenuItems([
+    { key: 'a', name: 'app', number: 12, url: glUrl, open: true, watch: null, conflicts: false },
+    { key: 'b', name: 'api', number: 13, url: glUrl.replace(/\/12$/, '/13'), open: true, watch: null, conflicts: false }],
+    { level: 'expert', onWatchAll: noop, onCopyAll: noop });
+  assert.deepEqual(glTwo.filter((i) => /^(?:Watch|Copy) /.test(i.label || '')).map((i) => i.label),
+    ['Copy MR link', 'Copy MR link', 'Watch MRs', 'Copy MR links']);
+  assert.deepEqual(prMenuItems([{ key: 'a', name: 'app', number: 12, url: glUrl, open: true, watch: null, conflicts: false },
+    { key: 'b', name: 'api', number: 13, url: 'https://github.com/o/r/pull/13', open: true, watch: null, conflicts: false }], { level: 'expert', ...h })
+    .filter((i) => i.header || /^View (PR|MR) #/.test(i.label || '')).map((i) => i.header || i.label),
+  ['app · MR #12', 'View MR #12', 'api · Pull request #13', 'View PR #13']);
   const failed = one({ watch: null, watchFailed: true }, 'advanced').find((i) => i.label === 'Watch unavailable');
   assert.ok(failed && failed.disabled);
   assert.equal(failed.title, "Could not read this pull request's status");
@@ -603,6 +617,8 @@ const ROUTE_CASES = {
     ['pr', 'merged', 'web feat/checkout-v2 → main', 'Pull request acme/web#88 · merged'],
     ['branch', 'future', 'docs', 'No changes in this repository']],
     fold: ['merged', 'Merged in 2 repositories · acme/api#41 · acme/web#88'], current: 1 }],
+  '15 workspace GitLab merge request': [WS([WM('a', 'api', { pr: { state: 'OPEN', url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12 } })]), { rows: [
+    ['pr', 'review', 'api feat/checkout-v2 → main', 'MR #12']], fold: null, current: 0 }],
   'chain run': [F({ m: M('working'), branch: 'feat/c2', source: 'feat/c1', base: 'feat/c1', group: FEATURE({ kind: 'chain', total: 2 }) }), { rows: [
     ['branch', 'working', 'feat/c2', 'Builds on Run 1 · agents are working here'],
     PR_ROW(),
@@ -615,7 +631,7 @@ const ROUTE_CASES = {
 
 test('route: every mocked case returns its rows, states, status lines, fold and current row', () => {
   // 14 mocked cases + 7b, 7b2, 7c, 8b, the chain run and the group-still-loading case: a dropped case fails here.
-  assert.equal(Object.keys(ROUTE_CASES).length, 20);
+  assert.equal(Object.keys(ROUTE_CASES).length, 21);
   for (const [name, [f, want]] of Object.entries(ROUTE_CASES)) assert.deepEqual(shape(routeModel(f)), want, name);
 });
 
@@ -745,6 +761,10 @@ test('prRef: owner/repo#N for GitHub, #N elsewhere', () => {
   assert.equal(prRef({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7', number: null }), '#7', 'a PR opened in this session has no number yet');
   assert.equal(prRef({ url: 'https://bitbucket.org/acme/api/pull-requests/12', number: null }), '#12');
   assert.equal(prRef({ url: 'https://bitbucket.org/acme/api/pull-requests/12/overview', number: null }), '#12');
+  assert.equal(prRef({ url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: null }), '#12');
+  assert.equal(prRef({ url: 'https://gitlab.example.com/group/sub/project/-/merge_requests/12/diffs', number: null }), '#12',
+    'a self-managed GitLab host and a sub-page still read #12');
+  assert.equal(prRef({ url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12 }), '#12');
 });
 
 const routeWin = () => new JSDOM('<!doctype html><body><div class="rd-route" hidden></div><div class="rd-route b" hidden></div></body>',

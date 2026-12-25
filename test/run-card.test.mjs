@@ -690,6 +690,9 @@ test('lineEndFor: merged, conflicts, in-review, failed, stopped, done', () => {
   assert.deepEqual(end(merged), { key: 'merged', line: runModel(merged).line, base: 'main', prBase: 'main',
     pr: { ref: 'PR #1852', href: URL_PR }, pushed: '' });
   assert.equal(end(DONE({ pr: { url: 'javascript:alert(1)', state: 'MERGED' } })).pr, null, 'only a web address is a link');
+  const glUrl = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  assert.deepEqual(end(DONE({ pr: { url: glUrl, number: 12, state: 'MERGED' } })).pr, { ref: 'MR #12', href: glUrl },
+    'a GitLab merge request\'s end names MR #12');
   assert.equal(end(DONE({ pr: PR({ mergeable: 'CONFLICTING' }) })).key, 'conflicts');
   assert.equal(end(DONE({ pr: PR() })).key, 'in-review');
   assert.equal(end(DONE({ pr: PR({ checks: { state: 'pending', total: 2, failed: 0, pending: 1 } }) })).key, 'in-review');

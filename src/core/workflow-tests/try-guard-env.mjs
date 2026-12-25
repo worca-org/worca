@@ -232,7 +232,8 @@ export function withTryGuardEnv(env, tryGuard, { home = worcaHome(), platform = 
  *  env already drops the GitHub / Azure ones for agents (host-credentials.mjs); this covers every try path (shell and
  *  script steps too) and the others. */
 export const TRY_FORGE_TOKEN_KEYS = Object.freeze(['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_PAT', 'GITHUB_PAT',
-  'GITLAB_TOKEN', 'GLAB_TOKEN', 'GL_TOKEN', 'CI_JOB_TOKEN', 'GITEA_TOKEN', 'BITBUCKET_TOKEN', 'BITBUCKET_APP_PASSWORD', 'AZURE_DEVOPS_EXT_PAT', 'SYSTEM_ACCESSTOKEN',
+  'GITLAB_TOKEN', 'GLAB_TOKEN', 'GL_TOKEN', 'WORCA_GITLAB_TOKEN', 'WORCA_GITLAB_READ_TOKEN', 'WORCA_GITLAB_WRITE_TOKEN', 'WORCA_GITLAB_GIT_TOKEN',
+  'CI_JOB_TOKEN', 'GITEA_TOKEN', 'BITBUCKET_TOKEN', 'BITBUCKET_APP_PASSWORD', 'AZURE_DEVOPS_EXT_PAT', 'SYSTEM_ACCESSTOKEN',
   'ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_RUNTIME_TOKEN']);
 /** Publish / deploy credentials: never in a try, the setup step included (installing needs none of them). */
 export const TRY_PUBLISH_TOKEN_KEYS = Object.freeze(['CARGO_REGISTRY_TOKEN', 'TWINE_PASSWORD', 'TWINE_USERNAME', 'UV_PUBLISH_TOKEN', 'UV_PUBLISH_PASSWORD',

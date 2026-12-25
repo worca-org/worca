@@ -11,12 +11,15 @@ import {
   resolveSourceRef, incomingCommits, commitsBetween, isSafeBranchName, isSafeRemoteName,
   classifyFetchError, scrubGitText, syncState, runSyncOptions, lastFetchedAt, fetchHeadUrls, syncRepo, readBlob, _testing,
 } from '../src/core/git-sync.mjs';
+import '../src/core/exec-env/index.mjs';   // loads the registry, which registers each backend's secretEnv
 import { checkRows } from './helpers/rows.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
+// A credential-bearing form of the GitLab REST base: no git child, for any host, may carry it (major, cycle 6).
+const API_BASE = 'https://user:pass@gitlab.example.com/gitlab/api/v4';
 
 let root; const saved = {};
 before(async () => {
@@ -559,11 +562,12 @@ test('fetch of an Azure DevOps remote carries the ADO read helper, never a GitHu
     return _testing.defaultRun(args, opts);
   });
   try {
-    await withEnv({ ...NO_ADO, WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x' }, () => fetchRemote(a));
+    await withEnv({ ...NO_ADO, WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x', WORCA_GITLAB_API_BASE: API_BASE }, () => fetchRemote(a));
   } finally { _testing.setRunner(null); }
   assert.equal(fetchEnv.WORCA_ADO_GIT_TOKEN, 'pat');
   assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
   assert.equal(fetchEnv.GH_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_GITLAB_API_BASE, undefined, 'the raw GitLab REST base never reaches the git fetch child');
 });
 
 test('a fast-forward on an Azure DevOps remote merges with the ADO read helper', { skip: process.platform === 'win32' }, async () => {
@@ -600,7 +604,7 @@ test('fetch of a Bitbucket remote carries the Bitbucket read helper, never a Git
     return _testing.defaultRun(args, opts);
   });
   try {
-    await withEnv({ ...NO_ADO, ...NO_BB, WORCA_BB_READ_TOKEN: 'bbread', WORCA_BB_WRITE_TOKEN: 'bbwrite', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x' },
+    await withEnv({ ...NO_ADO, ...NO_BB, WORCA_BB_READ_TOKEN: 'bbread', WORCA_BB_WRITE_TOKEN: 'bbwrite', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x', WORCA_GITLAB_API_BASE: API_BASE },
       () => fetchRemote(a));
   } finally { _testing.setRunner(null); }
   assert.equal(fetchEnv.WORCA_BB_GIT_TOKEN, 'bbread', 'the read token, never the write one');
@@ -608,6 +612,7 @@ test('fetch of a Bitbucket remote carries the Bitbucket read helper, never a Git
   assert.equal(fetchEnv.WORCA_BB_WRITE_TOKEN, undefined);
   assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
   assert.equal(fetchEnv.GH_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_GITLAB_API_BASE, undefined, 'the raw GitLab REST base never reaches the git fetch child');
 });
 
 const NO_BB_SERVER = { WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined };
@@ -625,7 +630,7 @@ test('fetch of a Bitbucket Server remote carries the Bearer extraHeader, never a
     return _testing.defaultRun(args, opts);
   });
   try {
-    await withEnv({ ...NO_ADO, ...NO_BB, ...NO_BB_SERVER, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 'srvtok', WORCA_BB_TOKEN: 'bbtok2', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x' },
+    await withEnv({ ...NO_ADO, ...NO_BB, ...NO_BB_SERVER, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 'srvtok', WORCA_BB_TOKEN: 'bbtok2', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x', WORCA_GITLAB_API_BASE: API_BASE },
       () => fetchRemote(a));
   } finally { _testing.setRunner(null); }
   assert.equal(fetchEnv.GIT_CONFIG_COUNT, '2');
@@ -635,6 +640,7 @@ test('fetch of a Bitbucket Server remote carries the Bearer extraHeader, never a
   assert.equal(fetchEnv.WORCA_BB_TOKEN, undefined);
   assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
   assert.equal(fetchEnv.GH_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_GITLAB_API_BASE, undefined, 'the raw GitLab REST base never reaches the git fetch child');
 });
 
 test('a fast-forward on a Bitbucket remote merges with the Bitbucket read helper', { skip: process.platform === 'win32' }, async () => {
@@ -656,12 +662,88 @@ test('a fast-forward on a Bitbucket remote merges with the Bitbucket read helper
   assert.equal(mergeOpts.env.GH_TOKEN, undefined);
 });
 
+const NO_GITLAB = { WORCA_GITLAB_TOKEN: undefined, WORCA_GITLAB_READ_TOKEN: undefined, WORCA_GITLAB_WRITE_TOKEN: undefined, WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
+const GL_URL = 'https://gitlab.com/group/sub/api.git';
+const answerGitlabUrl = (args) => args[0] === 'remote' && args[1] === 'get-url'
+  ? Promise.resolve({ ok: true, stdout: `${GL_URL}\n`, stderr: '', code: 0, timedOut: false }) : null;
+
+test('fetch of a GitLab remote carries the GitLab read helper, never a GitHub, Azure or Bitbucket token', async () => {
+  const { a } = await world();
+  let fetchEnv;
+  _testing.setRunner((args, opts) => {
+    const gl = answerGitlabUrl(args);
+    if (gl) return gl;
+    if (args[0] === 'fetch') { fetchEnv = opts.env; return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0, timedOut: false }); }
+    return _testing.defaultRun(args, opts);
+  });
+  try {
+    await withEnv({ ...NO_ADO, ...NO_BB, ...NO_GITLAB, WORCA_GITLAB_READ_TOKEN: 'glread', WORCA_GITLAB_WRITE_TOKEN: 'glwrite', WORCA_BB_TOKEN: 'bbtok', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x', WORCA_JIRA_TOKEN: 'jira', E2B_API_KEY: 'e2b_k', WORCA_DOCKER_TOKEN: 'dtok', WORCA_GITLAB_API_BASE: API_BASE },
+      () => fetchRemote(a));
+  } finally { _testing.setRunner(null); }
+  assert.equal(fetchEnv.WORCA_GITLAB_GIT_TOKEN, 'glread', 'the read token, never the write one');
+  assert.equal(fetchEnv.WORCA_JIRA_TOKEN, undefined, 'the tracker token never reaches the git fetch child');
+  assert.equal(fetchEnv.E2B_API_KEY, undefined, 'the execution-backend key never reaches the git fetch child');
+  assert.equal(fetchEnv.WORCA_DOCKER_TOKEN, undefined, 'nor the Docker backend token');
+  assert.equal(fetchEnv.WORCA_GITLAB_READ_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_GITLAB_WRITE_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_BB_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
+  assert.equal(fetchEnv.GH_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_GITLAB_API_BASE, undefined, 'the raw GitLab REST base never reaches the git fetch child');
+  assert.equal(fetchEnv.GIT_CONFIG_COUNT, '2');
+  assert.equal(fetchEnv.GIT_CONFIG_KEY_0, 'credential.https://gitlab.com.helper');
+  assert.equal(fetchEnv.GIT_CONFIG_VALUE_0, '', 'the empty reset entry comes first');
+});
+
+test('fetch of a GitHub remote never carries the raw WORCA_GITLAB_API_BASE', async () => {
+  // readCred's GitHub branch builds from process.env without stripHostCredentials, so it must drop the base explicitly.
+  const { a } = await world();
+  let fetchEnv;
+  _testing.setRunner((args, opts) => {
+    if (args[0] === 'remote' && args[1] === 'get-url') return Promise.resolve({ ok: true, stdout: 'https://github.com/acme/api.git\n', stderr: '', code: 0, timedOut: false });
+    if (args[0] === 'fetch') { fetchEnv = opts.env; return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0, timedOut: false }); }
+    return _testing.defaultRun(args, opts);
+  });
+  try {
+    await withEnv({ ...NO_ADO, ...NO_BB, ...NO_GITLAB, GH_TOKEN: 'ghp_x', WORCA_GITLAB_API_BASE: API_BASE }, () => fetchRemote(a));
+  } finally { _testing.setRunner(null); }
+  assert.equal(fetchEnv.WORCA_GITLAB_API_BASE, undefined, 'a GitHub fetch child never carries the GitLab REST base');
+});
+
+test('a fast-forward on a GitLab remote merges with the GitLab read helper', { skip: process.platform === 'win32' }, async () => {
+  const { a, push } = await world();
+  await push('m.txt', 'two'); await fetchRemote(a);
+  let mergeOpts = null;
+  _testing.setRunner((args, opts) => {
+    const gl = answerGitlabUrl(args);
+    if (gl) return gl;
+    if (args[0] === 'merge') mergeOpts = opts;
+    return _testing.defaultRun(args, opts);
+  });
+  let r;
+  try {
+    r = await withEnv({ ...NO_ADO, ...NO_BB, ...NO_GITLAB, WORCA_GITLAB_TOKEN: 'glpat_x' }, () => fastForward(a, { base: 'dev' }));
+  } finally { _testing.setRunner(null); }
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(mergeOpts.env.WORCA_GITLAB_GIT_TOKEN, 'glpat_x');
+  assert.equal(mergeOpts.env.GH_TOKEN, undefined);
+});
+
 test('scrubGitText redacts Azure DevOps PAT shapes', () => {
   const pat84 = `${'A1'.repeat(38)}AZDOab12`;
   const pat52 = 'abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst';
   assert.equal(scrubGitText(`fatal: token ${pat84} refused`), 'fatal: token <redacted> refused');
   assert.equal(scrubGitText(`fatal: token ${pat52} refused`), 'fatal: token <redacted> refused');
   assert.equal(scrubGitText('fatal: repository not found'), 'fatal: repository not found');
+});
+
+test('scrubGitText redacts every GitLab token family from git output', () => {
+  for (const p of ['glpat', 'gldt', 'glrt', 'glptt', 'glcbt', 'glimt', 'glft', 'glsoat', 'glffct', 'gloas', 'glagent']) {
+    assert.equal(scrubGitText(`remote: rejected token ${p}-ABCDEFGHIJKLMNOPQRST for project`),
+      'remote: rejected token <redacted> for project', p);
+  }
+  assert.equal(scrubGitText('https://u:secret@gitlab.com/g/r glpat-ABCDEFGHIJKLMNOPQRST'),
+    'https://***@gitlab.com/g/r <redacted>');
 });
 
 // test/git-sync.test.mjs  (append)

@@ -7,7 +7,7 @@ import { hostname } from 'node:os';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripHostCredentials, isBackendSecret } from '../host-credentials.mjs';
-import { mcpSecretFindings } from '../mcp-secrets.mjs';
+import { mcpSecretFindings, GITLAB_TOKEN_SOURCE } from '../mcp-secrets.mjs';
 import { VAULT_REF_PREFIX } from '../secrets/refs.mjs';
 
 /** A secret vault reference (src/core/secrets/refs.mjs) anywhere in a string. The vault and its key live on the host
@@ -139,12 +139,16 @@ const LOOPBACK = /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1
 export const isLoopbackHost = (h) => LOOPBACK.test(String(h || ''));
 /** True when `url` parses and its host is loopback. */
 export const isLoopbackUrl = (url) => { try { return isLoopbackHost(new URL(String(url)).hostname); } catch { return false; } };
-const GITHUB_TOKEN_RE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/;
 const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g;   // the registry writes `${NAME}` (mcp/registry.mjs:92)
+// A live GitHub or GitLab credential ANYWHERE in a server definition — a description, a name, a command, an
+// unknown key — drops the server, as the checkpoint did for GitHub. This is narrower than `hasTokenShape`: a
+// model-only token shape in prose (`sk-ant-…`, `xox…`) is documentation and stays, while the fields that carry
+// live values (env, headers, url, args) are screened by mcpSecretFindings for every shape.
+const MCP_CREDENTIAL_RE = new RegExp(`\\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|${GITLAB_TOKEN_SOURCE})\\b`);
 
 /** The --mcp-config a sandbox gets: remote url servers only (stdio commands and loopback
- *  urls point at the host), and none with a literal secret (a GitHub token, or any value the
- *  WORCA_MCP_SECRETS screen finds: the sandbox can read the config). `envRefs` are the env vars
+ *  urls point at the host), and none with a literal secret (any token shape — GitHub, GitLab,
+ *  Slack, AWS, JWT — or any value the WORCA_MCP_SECRETS screen finds: the sandbox can read the config). `envRefs` are the env vars
  *  the KEPT servers interpolate — the only MCP secrets the sandbox gets; `exposed` names them
  *  per server, for the run log. */
 export function sandboxMcpConfig(config) {
@@ -154,10 +158,15 @@ export function sandboxMcpConfig(config) {
     if (typeof s?.url !== 'string') { dropped.push({ name, reason: 'runs a command on the worca host' }); continue; }
     let host; try { host = new URL(s.url).hostname; } catch { dropped.push({ name, reason: 'has an invalid url' }); continue; }
     if (isLoopbackHost(host)) { dropped.push({ name, reason: `points at ${host}, which inside the sandbox is the sandbox itself` }); continue; }
-    if (GITHUB_TOKEN_RE.test(JSON.stringify(s))) { dropped.push({ name, reason: 'carries a GitHub token' }); continue; }
     if (hasVaultRef(JSON.stringify(s))) { dropped.push({ name, reason: 'carries a secret vault reference, which only this machine can read' }); continue; }
+    // Only the fields that carry live values are screened (env, headers, url, args). A token-shaped string in
+    // prose (`description`, `name`, instructions) is documentation, not a credential, and must not drop the
+    // server — the checkpoint kept it, and a model only reads those values through the fields screened above.
     const found = mcpSecretFindings(s);
     if (found.length) { dropped.push({ name, reason: `carries a secret (${found.join(', ')})` }); continue; }
+    // A live GitHub or GitLab credential in any field (prose included) still drops the server: the sandbox can
+    // read the whole config. Narrower than a generic token shape, so `sk-ant-…` documentation stays kept.
+    if (MCP_CREDENTIAL_RE.test(JSON.stringify(s))) { dropped.push({ name, reason: 'carries a credential' }); continue; }
     kept[name] = s;
   }
   const refsOf = (v) => [...new Set([...JSON.stringify(v).matchAll(ENV_REF_RE)].map((m) => m[1]))].sort();

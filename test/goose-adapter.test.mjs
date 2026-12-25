@@ -14,6 +14,7 @@ import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { planClone } from '../src/core/clone-project.mjs';
 
 const FIX = new URL('./fixtures/goose/', import.meta.url);
 const frames = (name) => readFileSync(new URL(name, FIX), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -215,6 +216,23 @@ test('spawn on Windows: no wrapper folder; the server\'s command goes to --with-
   assert.equal(rec.env.DB_TOKEN, 's3cret');
   assert.ok(!rec.args.join(' ').includes('s3cret'), 'no secret value on the command line');
   assert.deepEqual(readdirSync(base), [], 'no wrapper folder');
+});
+
+test('spawn on Windows: the sanitised GitLab install prefix reaches goose, so a nested-namespace clone is not refused (M2 on goose)', POSIX, async () => {
+  const fake = fakeGoose(tmp(), 'done');
+  const mcp = join(tmp(), 'mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { worca: { command: 'worca-mcp', env: {
+    WORCA_GITLAB_HOSTS: 'gitlab.example.com',
+    WORCA_CLONE_ALLOW: 'gitlab.example.com/group/sub/project',
+    WORCA_GITLAB_API_BASE: 'https://user:glpat-RAWTOKEN@gitlab.example.com/gitlab/api/v4?private_token=glpat-RAWTOKEN',
+  } } } }));
+  await runGooseProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', mcpConfigPath: mcp, scratchBase: tmp(), platform: 'win32' });
+  const env = fake.record().env;
+  assert.equal(env.WORCA_GITLAB_API_BASE, 'https://gitlab.example.com/gitlab/api/v4', 'the sanitised prefix reaches goose, which on Windows its extensions inherit');
+  assert.equal(JSON.stringify(env).includes('RAWTOKEN'), false, 'the credential-bearing form never rides');
+  const planned = planClone({ url: 'https://gitlab.example.com/gitlab/group/sub/project.git' }, { projectsRoot: tmp(), env, exists: () => false });
+  assert.equal(planned.owner, 'group/sub');
+  assert.equal(planned.url, 'https://gitlab.example.com/gitlab/group/sub/project.git', 'the canonical URL keeps the /gitlab install path');
 });
 
 test('spawn: resume passes --resume --name; a gone session retries fresh once, said out loud', POSIX, async () => {

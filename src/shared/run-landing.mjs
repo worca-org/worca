@@ -4,7 +4,15 @@
 export const isMerged = (pr) => !!pr && String(pr.state || '').toUpperCase() === 'MERGED';
 /** The branch a round commits onto: the run's feature branch, or its source when it ran on the source branch. */
 export const roundHead = (b) => (b ? (b.sameAsSource ? b.source : b.feature) || null : null);
-const prRef = (pr) => (pr && pr.url ? { number: pr.number ?? null, url: pr.url } : null);
+const MR_URL = /\/-\/merge_requests\/(\d+)(?:[/?#]|$)/;
+/** One PR on a round: { number, url, ref } — `ref` names it "MR #12" on a GitLab merge request, "PR #12" elsewhere. */
+const prRef = (pr) => {
+  if (!pr || !pr.url) return null;
+  const mr = MR_URL.exec(String(pr.url));
+  const number = pr.number ?? null;
+  const n = number ?? (mr ? Number(mr[1]) : null);
+  return { number, url: pr.url, ...(n == null ? {} : { ref: `${mr ? 'MR' : 'PR'} #${n}` }) };
+};
 
 /** A round on `origin`'s branch: round `rounds + 1`. `before`: a feature not shipped yet (its round lands before Ship). */
 export function round({ origin, label, rounds = 1, pr, before = false }) {

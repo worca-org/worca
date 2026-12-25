@@ -20,11 +20,15 @@ import { gitEnvFor } from './host-credentials.mjs';
 import { isAzureHost, parseAzurePath } from '../shared/azure-remote.mjs';
 import { isBitbucketHost } from '../shared/bitbucket-remote.mjs';
 import { isBitbucketServerHost } from './bitbucket-server-credentials.mjs';
+import { isGitlabHostAllowed, gitlabWebPrefix, gitlabWebBase } from './gitlab-credentials.mjs';
 import { gitAvailable, GIT_MISSING } from './git-available.mjs';
 
 export const CLONE_TIMEOUT_MS = 10 * 60_000;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const SEG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// A GitLab namespace path segment may start with '_' (GitLab allows it and forbids a leading '-'), so the clone
+// charset matches src/shared/gitlab-remote.mjs; the generic SEG_RE above stays as it was for other hosts.
+const GITLAB_SEG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._\/-]{1,200}(?<![./])$/;
 const AZ_ORG_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/;
 // Azure project/repo names: up to 64 chars, no control chars or \ / : * ? " < > | ; # $ { } , + = [ ], no leading . or _.
@@ -61,11 +65,14 @@ export function planClone({ url, branch = null, name = null } = {}, { projectsRo
   const azure = isAzureHost(u.hostname);
   const bitbucket = isBitbucketHost(u.hostname);
   const server = isBitbucketServerHost(u.hostname, env);
-  // Azure's, Bitbucket's and a Bitbucket Server's "Clone" buttons put a user in the URL ("https://acme@dev.azure.com/…",
-  // "https://jdoe@bitbucket.org/…", "https://jdoe@bitbucket.example.com/scm/…"): a user alone is dropped
+  // A self-managed host named in both allow-lists is Bitbucket Server (the older, more specific product), exactly
+  // as forge.mjs#parseRemoteUrl / forgeOf decide it — the clone identity must agree with the parse identity.
+  const gitlab = isGitlabHostAllowed(u.hostname, env) && !server;
+  // Azure's, Bitbucket's, a Bitbucket Server's and GitLab's "Clone" buttons put a user in the URL ("https://acme@dev.azure.com/…",
+  // "https://jdoe@bitbucket.org/…", "https://jdoe@bitbucket.example.com/scm/…", "https://oauth2@gitlab.com/…"): a user alone is dropped
   // (the canonical URL below carries none).
-  if (u.password || (u.username && !azure && !bitbucket && !server)) {
-    const vars = azure ? 'WORCA_ADO_TOKEN' : bitbucket ? 'WORCA_BB_TOKEN' : server ? 'WORCA_BB_SERVER_TOKEN' : 'the GitHub token or App variables';
+  if (u.password || (u.username && !azure && !bitbucket && !server && !gitlab)) {
+    const vars = azure ? 'WORCA_ADO_TOKEN' : bitbucket ? 'WORCA_BB_TOKEN' : server ? 'WORCA_BB_SERVER_TOKEN' : gitlab ? 'WORCA_GITLAB_TOKEN' : 'the GitHub token or App variables';
     throw new CloneError('invalid', `the URL contains credentials; remove them and set ${vars} where worca is deployed`);
   }
   if (u.search || u.hash) throw new CloneError('invalid', 'the URL must not have a query or fragment');
@@ -81,6 +88,19 @@ export function planClone({ url, branch = null, name = null } = {}, { projectsRo
     extra = { org: az.org, project: az.project };
     const e = encodeURIComponent;
     canonical = `https://dev.azure.com/${e(az.org)}/${e(az.project)}/_git/${e(az.repo)}`;
+  } else if (gitlab) {
+    host = u.hostname.toLowerCase();
+    // A GitLab project is <host>/<namespace…>/<project>: owner keeps every group/subgroup segment, and a
+    // self-managed install served under a sub-path (WORCA_GITLAB_API_BASE) keeps that path in the canonical
+    // URL while owner holds only the project's own namespace.
+    const prefix = gitlabWebPrefix(host, env);
+    const rest = prefix.length > 0 && prefix.every((seg, i) => segs[i] === seg) ? segs.slice(prefix.length) : segs;
+    if (rest.length < 2 || !rest.every((x) => GITLAB_SEG_RE.test(x))) {
+      throw new CloneError('invalid', 'the URL must name one GitLab project, like https://gitlab.com/group/project');
+    }
+    owner = rest.slice(0, -1).join('/');
+    repo = rest[rest.length - 1];
+    canonical = `${gitlabWebBase(host, env)}/${owner}/${repo}.git`;
   } else {
     host = bitbucket ? 'bitbucket.org' : u.hostname.toLowerCase();
     // Bitbucket Server clone URLs (https://<host>/scm/<project>/<repo>.git) put the project in a leading "scm"
@@ -101,7 +121,7 @@ export function planClone({ url, branch = null, name = null } = {}, { projectsRo
   if (branch != null && branch !== '' && (typeof branch !== 'string' || !BRANCH_RE.test(branch.trim()))) {
     throw new CloneError('invalid', 'not a valid branch name');
   }
-  const folder = name == null || name === '' ? (azure ? folderFrom(repo) : repo) : String(name).trim();
+  const folder = name == null || name === '' ? (azure || gitlab ? folderFrom(repo) : repo) : String(name).trim();
   if (!NAME_RE.test(folder) || folder === '.' || folder === '..') {
     throw new CloneError('invalid', 'the folder name may use letters, digits, ".", "_" and "-" (up to 100)');
   }
@@ -125,7 +145,9 @@ function classify(stderr, host = 'github.com') {
         ? 'Bitbucket refused the credential: check WORCA_BB_TOKEN (Repositories: Read) and that it can see this repository'
         : isBitbucketServerHost(host)
           ? 'Bitbucket Server refused the credential: check WORCA_BB_SERVER_TOKEN (HTTP access token, Repository: Read) and that it can see this repository'
-          : 'GitHub refused the credential: check the token or that the App is installed on this repository');
+          : isGitlabHostAllowed(host)
+            ? 'GitLab refused the credential: check WORCA_GITLAB_TOKEN (a personal access token with the api scope) and that it can see this repository'
+            : 'GitHub refused the credential: check the token or that the App is installed on this repository');
   }
   if (/Remote branch .* not found/i.test(s)) return new CloneError('not-found', 'that branch does not exist');
   if (/Repository not found|not found|404/i.test(s)) {

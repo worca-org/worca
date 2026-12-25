@@ -20,7 +20,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const NO_REST = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined,
-  WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined };
+  WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined,
+  WORCA_GITLAB_TOKEN: undefined, WORCA_GITLAB_READ_TOKEN: undefined, WORCA_GITLAB_WRITE_TOKEN: undefined, WORCA_GITLAB_HOSTS: undefined, WORCA_GITLAB_API_BASE: undefined };
 const URL_ = 'https://github.com/o/r/pull/3';
 const OPEN = { number: 3, state: 'OPEN', url: URL_, isDraft: false, mergeable: 'MERGEABLE' };
 const MERGED = { number: 2, state: 'MERGED', url: 'https://github.com/o/r/pull/2', isDraft: false, mergeable: 'UNKNOWN' };
@@ -214,7 +215,7 @@ test('a project no PR host here reads (another forge, a local remote) is "no PR"
     assert.deepEqual(await read(recent), { ok: false, reason: 'gh-failed', last: null, unknown: true });
   } });
   await checkRows([
-    noPr('GitLab with gh installed', { remote: 'git@gitlab.com:o/r.git' }, ['pr list', 'auth token']),
+    noPr('GitLab with gh installed', { remote: 'git@gitlab.com:o/r.git' }, ['pr list']),
     noPr('a local bare remote', { remote: '/srv/git/r.git' }, ['pr list']),
     noPr('Bitbucket without its credential, on a machine with an Azure DevOps one', { remote: 'git@bitbucket.org:o/r.git' }, [],
       { WORCA_ADO_TOKEN: 'pat' }),

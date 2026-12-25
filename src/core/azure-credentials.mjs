@@ -2,6 +2,7 @@
 // Azure DevOps credentials for worca's OWN calls (git push/fetch/clone, PR REST), the twin of
 // github-credentials.mjs. A PAT from the deployment's env, scoped per call; never reaches an agent.
 import { stripGithubCredentials } from './github-credentials.mjs';
+import { stripGitlabCredentials, stripGitlabApiBase } from './gitlab-credential-keys.mjs';
 
 /** Every variable worca reads as its own Azure DevOps credential. Never reaches an agent. */
 export const AZURE_DEVOPS_CREDENTIAL_KEYS = Object.freeze([
@@ -19,7 +20,7 @@ export const AZURE_DEVOPS_STRIP_ONLY_KEYS = Object.freeze(['WORCA_ADO_BOARDS_TOK
 const val = (v) => (typeof v === 'string' ? v.trim() : '');
 
 export function stripAzureCredentials(env) {
-  const out = { ...env };
+  const out = stripGitlabApiBase(stripGitlabCredentials(env));
   for (const k of [...AZURE_DEVOPS_CREDENTIAL_KEYS, ...AZURE_DEVOPS_STRIP_ONLY_KEYS]) delete out[k];
   return out;
 }

@@ -199,6 +199,18 @@ own token (`WORCA_ADO_BOARDS_TOKEN`), which `compose.yml` does not pass: add it 
 open pull requests on `bitbucket.org`. `compose.yml` passes these four through. With the egress overlay, add
 `bitbucket.org,api.bitbucket.org` to `WORCA_EGRESS_ALLOW`. Scopes and limits: [Bitbucket](bitbucket.md).
 
+### GitLab
+
+`WORCA_GITLAB_TOKEN=<token>` in `.env` (or a read/write pair, `WORCA_GITLAB_READ_TOKEN` and
+`WORCA_GITLAB_WRITE_TOKEN`) lets Worca clone, fetch, push and open merge requests on `gitlab.com` and a
+self-managed GitLab instance. `compose.yml` passes these three through, with `WORCA_GITLAB_HOSTS` (the
+comma-separated self-managed host allowlist; `gitlab.com` needs no entry) and `WORCA_GITLAB_API_BASE` (the
+API base of an instance served under a sub-path, e.g. `https://gitlab.example.com/gitlab/api/v4`; it refines
+the base for an allow-listed host and never allow-lists a host by itself). Like the other tokens, Worca hands
+it to its own git calls and REST requests one call at a time, and agents never get it. With the egress overlay,
+add `gitlab.com` (and your self-managed host, if you use one) to `WORCA_EGRESS_ALLOW`. Scopes, URL shapes and
+limits: [GitLab](gitlab.md).
+
 ## Projects, paths and worktrees
 
 Worca isolates every run in a `git worktree`, and git records **absolute paths**
@@ -403,7 +415,7 @@ Tools that honour `HTTPS_PROXY` reach allowed hosts; a raw socket from
 set for an untrusted task. Known needs: add your package registry; Playwright's
 browser download needs its CDN or a pre-fetched browser; plugin task sources and
 chat channels go through the proxy too, so add their hosts: `dev.azure.com` for
-Azure Boards, `api.telegram.org`, `slack.com,.slack.com` (Socket Mode dials a
+Azure Boards, `gitlab.com` for a GitLab merge request or Watch PR, `api.telegram.org`, `slack.com,.slack.com` (Socket Mode dials a
 `wss-*.slack.com` host), `discord.com,.discord.gg`, and for Teams
 `login.microsoftonline.com,login.botframework.com` plus your bot's service URL host.
 A Jira source drives its own command-line tool: allow `<your-org>.atlassian.net`,
@@ -459,6 +471,7 @@ URL from `docker compose logs teams-tunnel`.
 | `GH_TOKEN` | | GitHub over HTTPS |
 | `WORCA_ADO_TOKEN`, `WORCA_ADO_READ_TOKEN`, `WORCA_ADO_WRITE_TOKEN` | | Azure DevOps over HTTPS ([Azure DevOps](#azure-devops)) |
 | `WORCA_BB_TOKEN`, `WORCA_BB_READ_TOKEN`, `WORCA_BB_WRITE_TOKEN`, `WORCA_BB_EMAIL` | | Bitbucket over HTTPS ([Bitbucket](#bitbucket)) |
+| `WORCA_GITLAB_TOKEN`, `WORCA_GITLAB_READ_TOKEN`, `WORCA_GITLAB_WRITE_TOKEN` | | GitLab over HTTPS; `WORCA_GITLAB_HOSTS` names self-managed hosts, and `WORCA_GITLAB_API_BASE` sets a sub-path install's base |
 | `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` | | see *Logging in* |
 | `WORCA_UID`, `WORCA_GID` | `1000` | Linux Engine: your ids (`id -u`, `id -g`) when not 1000, so the box can write your bind-mounted repos; the volumes work for any uid |
 | `WORCA_MEM`, `WORCA_CPUS` | `6g`, `4` | resource caps (`pids_limit` 2048 is fixed) |

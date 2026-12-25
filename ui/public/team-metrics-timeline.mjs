@@ -165,7 +165,12 @@ export function prNotice(doc, { status = null, loading = false, prKnown = false 
     if (status.bitbucketError) parts.push(`Bitbucket did not answer for some pull requests: ${status.bitbucketError}`);
     const cutBb = Array.isArray(status.bitbucketTruncated) ? status.bitbucketTruncated : [];
     if (cutBb.length) parts.push(`${cutBb.join(', ')} ${cutBb.length === 1 ? 'has' : 'have'} more pull requests than one listing covers; older runs there may show without merge data.`);
-    if ((status.unsupportedRepos || []).length) parts.push(`Merge tracking covers GitHub, Azure DevOps and Bitbucket repositories; ${status.unsupportedRepos.join(', ')} show${status.unsupportedRepos.length === 1 ? 's' : ''} without merge data.`);
+    if (status.gitlab === 'missing') parts.push('Merge dates for GitLab repositories need a token: set `WORCA_GITLAB_TOKEN` (api scope) where worca runs.');
+    if (status.gitlab === 'unauthenticated') parts.push('GitLab refused the token in `WORCA_GITLAB_TOKEN`: check that it has not expired and has the api scope.');
+    if (status.gitlabError) parts.push(`GitLab did not answer for some pull requests: ${status.gitlabError}`);
+    const cutGl = Array.isArray(status.gitlabTruncated) ? status.gitlabTruncated : [];
+    if (cutGl.length) parts.push(`${cutGl.join(', ')} ${cutGl.length === 1 ? 'has' : 'have'} more pull requests than one listing covers; older runs there may show without merge data.`);
+    if ((status.unsupportedRepos || []).length) parts.push(`Merge tracking covers GitHub, Azure DevOps, Bitbucket and GitLab repositories; ${status.unsupportedRepos.join(', ')} show${status.unsupportedRepos.length === 1 ? 's' : ''} without merge data.`);
   }
   if (!parts.length) return null;
   const n = h(doc, 'div', 'hint tl-note');

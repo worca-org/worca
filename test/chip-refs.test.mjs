@@ -52,6 +52,30 @@ test('chip refs: links, text and keys (src/shared/chip-refs.mjs)', async () => {
       assert.equal(refFromHref('#history/proj-a/5c40dcc6').kind, 'run');
       assert.equal(refFromHref(`#running/${UUID}`).kind, 'run');
     } },
+    { name: 'GitLab merge-request links mint glmr with the full path; malformed links and bare text are no ref', run: () => {
+      assert.deepEqual(refFromHref('https://gitlab.com/group/sub/project/-/merge_requests/12'),
+        { kind: 'glmr', key: 'glmr:gitlab.com/group/sub/project#12', host: 'gitlab.com', owner: 'group/sub', repo: 'project',
+          number: 12, label: 'group/sub/project#12', url: 'https://gitlab.com/group/sub/project/-/merge_requests/12' });
+      const sub = refFromHref('https://gitlab.iliyans.net/gitlab/group/project/-/merge_requests/7');
+      assert.deepEqual([sub.key, sub.label, sub.host, sub.owner, sub.repo, sub.number],
+        ['glmr:gitlab.iliyans.net/gitlab/group/project#7', 'gitlab/group/project#7', 'gitlab.iliyans.net', 'gitlab/group', 'project', 7]);
+      assert.equal(refFromHref('https://gitlab.com/group/sub/project/-/merge_requests/12/diffs').key, 'glmr:gitlab.com/group/sub/project#12');
+      for (const h of ['https://gitlab.com/group/project/-/merge_requests/0', 'https://gitlab.com/project/-/merge_requests/1',
+        'https://gitlab.com/group/project/-/merge_requests/1234567890123', 'https://gitlab.com/group/-bad/project/-/merge_requests/1',
+        'https://gitlab.com/group/project/-/issues/3', 'http://gitlab.com/group/project/-/merge_requests/1']) assert.equal(refFromHref(h), null, h);
+      assert.deepEqual(refsInText('group/sub/project#12 and gitlab.com/group/project#12'), [], 'GitLab links only, never bare text');
+    } },
+    { name: 'parseRefKey: GitLab glmr keys round-trip and rebuild the canonical URL; malformed keys are null', run: () => {
+      assert.deepEqual(parseRefKey('glmr:gitlab.com/group/sub/project#12'),
+        { kind: 'glmr', key: 'glmr:gitlab.com/group/sub/project#12', host: 'gitlab.com', owner: 'group/sub', repo: 'project',
+          number: 12, url: 'https://gitlab.com/group/sub/project/-/merge_requests/12' });
+      assert.deepEqual(parseRefKey('glmr:gitlab.iliyans.net/gitlab/group/project#7'),
+        { kind: 'glmr', key: 'glmr:gitlab.iliyans.net/gitlab/group/project#7', host: 'gitlab.iliyans.net', owner: 'gitlab/group', repo: 'project',
+          number: 7, url: 'https://gitlab.iliyans.net/gitlab/group/project/-/merge_requests/7' });
+      for (const k of ['glmr:', 'glmr:gitlab.com/group/project#0', 'glmr:/group/project#12', 'glmr:gitlab.com/group#12',
+        'glmr:gitlab.com/group/-bad#1', 'glmr:gitlab.com/group/project#1234567890123', 'glmr:gitlab.com/group/project',
+        'glmr:gitlab.com/a//b#1', 'glmr:gitlab.com/group/project#1x']) assert.equal(parseRefKey(k), null, k);
+    } },
     { name: 'parseRefKey: only what the browser mints; encoded org/project decoded and checked', run: () => {
       assert.deepEqual(parseRefKey('adopr:acme/My%20Shop#7'), { kind: 'adopr', key: 'adopr:acme/My%20Shop#7', org: 'acme', project: 'My Shop', number: 7 });
       for (const k of ['gh:o/r#0', 'adopr:acme/a%2Fb#1', 'adopr:acme/a%0Ab#1', 'adopr:acme/a%7Fb#1', 'adowi:ac%20me#1', 'run:XYZ', 'chat:askm_1a2b3c4d', 'x:1', 'constructor:x', '__proto__:x', 'toString:x', 42,`gh:o/${'r'.repeat(400)}#1`]) assert.equal(parseRefKey(k), null, String(k).slice(0, 40));

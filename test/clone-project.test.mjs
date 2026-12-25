@@ -181,6 +181,92 @@ test('planClone: an allow-listed Bitbucket Server /scm/<project>/<repo> URL is a
   assert.throws(() => plan({ url: 'https://bbs.example.com/scm/api.git' }, env), /must name one repository/);
 });
 
+test('planClone: a nested GitLab URL keeps the whole namespace; the folder is the project name', () => {
+  const p = plan({ url: 'https://gitlab.com/group/sub/project.git' });
+  assert.deepEqual([p.url, p.host, p.owner, p.repo, p.name, p.dir],
+    ['https://gitlab.com/group/sub/project.git', 'gitlab.com', 'group/sub', 'project', 'project', join(ROOT, 'project')]);
+  // a project lives under at least one group: two segments plan too
+  const two = plan({ url: 'https://gitlab.com/group/project' });
+  assert.deepEqual([two.owner, two.repo, two.name], ['group', 'project', 'project']);
+  // one segment is not a GitLab project
+  assert.throws(() => plan({ url: 'https://gitlab.com/project' }), /must name one GitLab project/);
+});
+
+test('WORCA_CLONE_ALLOW: a GitLab namespace pattern matches at any depth; a prefix-only pattern does not', () => {
+  assert.equal(code(() => plan({ url: 'https://gitlab.com/group/sub/project' }, { WORCA_CLONE_ALLOW: 'gitlab.com/group/*' })), 'ok');
+  assert.equal(code(() => plan({ url: 'https://gitlab.com/group/sub/project' }, { WORCA_CLONE_ALLOW: 'gitlab.com/group/sub/project' })), 'ok');
+  assert.equal(code(() => plan({ url: 'https://gitlab.com/group/sub/project' }, { WORCA_CLONE_ALLOW: 'gitlab.com/group' })), 'not-allowed', 'a prefix is not a match');
+  assert.equal(code(() => plan({ url: 'https://gitlab.com/group/sub/project' }, { WORCA_CLONE_ALLOW: 'gitlab.com/other/*' })), 'not-allowed');
+});
+
+test('planClone: a self-managed GitLab under a sub-path keeps it in the URL and drops it from owner', () => {
+  const env = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
+  const p = plan({ url: 'https://gitlab.example.com/gitlab/group/sub/project.git' }, env);
+  assert.deepEqual([p.url, p.host, p.owner, p.repo, p.name],
+    ['https://gitlab.example.com/gitlab/group/sub/project.git', 'gitlab.example.com', 'group/sub', 'project', 'project']);
+  // the allow-list key is prefix-free: the install path is not part of host/owner/repo
+  assert.equal(code(() => plan({ url: 'https://gitlab.example.com/gitlab/group/sub/project' }, { ...env, WORCA_CLONE_ALLOW: 'gitlab.example.com/group/*' })), 'ok');
+  assert.equal(code(() => plan({ url: 'https://gitlab.example.com/gitlab/group/sub/project' }, { ...env, WORCA_CLONE_ALLOW: 'gitlab.example.com/gitlab/*' })), 'not-allowed');
+});
+
+test('planClone: a GitLab URL carrying credentials is refused naming WORCA_GITLAB_TOKEN', () => {
+  assert.throws(() => plan({ url: 'https://u:p@gitlab.com/group/project' }), /WORCA_GITLAB_TOKEN/);
+  // the Clone button's user alone is dropped, like Azure and Bitbucket
+  assert.equal(plan({ url: 'https://oauth2@gitlab.com/group/project' }).url, 'https://gitlab.com/group/project.git');
+});
+
+test('planClone: a host in both allow-lists is Bitbucket Server; a GitLab API base never leaks a credential or query', () => {
+  // Bitbucket Server wins over GitLab, exactly as forge.mjs#parseRemoteUrl / forgeOf decide it: /scm/ is dropped
+  // from owner and kept in the canonical URL, so the clone identity agrees with the parse/metrics identity.
+  const both = { WORCA_GITLAB_HOSTS: 'both.example.com', WORCA_BB_SERVER_HOSTS: 'both.example.com' };
+  const srv = plan({ url: 'https://both.example.com/scm/proj/r.git' }, both);
+  assert.deepEqual([srv.host, srv.owner, srv.repo, srv.url],
+    ['both.example.com', 'proj', 'r', 'https://both.example.com/scm/proj/r.git']);
+  // a self-managed base carrying ?private_token= (or user:pass@) is not a plain base: it falls back to the host
+  // root, so the URL the card shows, the model reads and git writes to .git/config carries no credential.
+  const credEnv = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/api/v4?private_token=glpat-SECRET' };
+  const q = plan({ url: 'https://gitlab.example.com/group/sub/project.git' }, credEnv);
+  assert.equal(q.url, 'https://gitlab.example.com/group/sub/project.git');
+  assert.doesNotMatch(q.url, /private_token|glpat|@/);
+  const userEnv = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://user:pass@gitlab.example.com/gitlab/api/v4' };
+  const userUrl = plan({ url: 'https://gitlab.example.com/gitlab/group/sub/project.git' }, userEnv).url;
+  assert.equal(userUrl, 'https://gitlab.example.com/gitlab/group/sub/project.git');
+  assert.doesNotMatch(userUrl, /@/, 'the userinfo from the base never reaches the clone URL');
+  // A refused base keeps the install path (only its offending component is dropped), so the repository identity
+  // (owner and the prefix-free allow-list key) is the same whether the base was accepted, port-refused or
+  // token-refused, and the clone URL keeps the install path it needs. Neither the port nor a credential ever
+  // reaches the URL the clone card shows.
+  const acceptedEnv = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/gitlab/api/v4' };
+  const portedEnv = { ...acceptedEnv, WORCA_GITLAB_API_BASE: 'https://gitlab.example.com:8443/gitlab/api/v4' };
+  const tokenRefusedEnv = { ...acceptedEnv, WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/glpat-ABCDEFGHIJKLMNOPQRST/gitlab/api/v4' };
+  const project = 'https://gitlab.example.com/gitlab/group/sub/project.git';
+  const accepted = plan({ url: project }, acceptedEnv);
+  const ported = plan({ url: project }, portedEnv);
+  const tokenRefused = plan({ url: project }, tokenRefusedEnv);
+  assert.deepEqual([ported.owner, ported.url], [accepted.owner, accepted.url], 'identity is stable across an accepted and a refused ported base');
+  assert.equal(ported.url, 'https://gitlab.example.com/gitlab/group/sub/project.git');
+  assert.doesNotMatch(ported.url, /:8443/);
+  assert.equal(code(() => plan({ url: project }, { ...portedEnv, WORCA_CLONE_ALLOW: 'gitlab.example.com/group/*' })), 'ok');
+  assert.deepEqual([tokenRefused.owner, tokenRefused.url], [accepted.owner, accepted.url], 'identity is stable across an accepted and a token-refused base (M3)');
+  assert.equal(code(() => plan({ url: project }, { ...tokenRefusedEnv, WORCA_CLONE_ALLOW: 'gitlab.example.com/group/*' })), 'ok', 'the prefix-free allow-list key still matches');
+  assert.doesNotMatch(tokenRefused.url, /glpat|:8443/);
+  // with no install path to recover, a token-only base still lands at the root, and the credential never leaks
+  const tokenOnly = plan({ url: 'https://gitlab.example.com/group/sub/project.git' },
+    { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://gitlab.example.com/glpat-ABCDEFGHIJKLMNOPQRST/api/v4' });
+  assert.equal(tokenOnly.url, 'https://gitlab.example.com/group/sub/project.git');
+  assert.doesNotMatch(tokenOnly.url, /glpat|:8443/);
+  // a namespace segment starting with '_' is a legal GitLab path and plans like any other
+  const ops = plan({ url: 'https://gitlab.com/_ops/sub/proj.git' });
+  assert.deepEqual([ops.owner, ops.repo, ops.url], ['_ops/sub', 'proj', 'https://gitlab.com/_ops/sub/proj.git']);
+});
+
+test('planClone: a non-https API base never produces an http:// clone URL', () => {
+  const env = { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'http://gitlab.example.com/api/v4' };
+  const p = plan({ url: 'https://gitlab.example.com/group/sub/project.git' }, env);
+  assert.equal(p.url, 'https://gitlab.example.com/group/sub/project.git');
+  assert.doesNotMatch(p.url, /^http:/, 'the canonical URL never downgrades the scheme');
+});
+
 
 test('runClone: a Bitbucket plan gets the Bitbucket read helper, never a GitHub credential', async () => {
   const seen = [];
@@ -201,6 +287,14 @@ test('a refused Bitbucket clone names Bitbucket and WORCA_BB_TOKEN, and removes 
   const git = fakeGit({ exit: 128, stderr: 'fatal: Authentication failed for \'https://bitbucket.org/acme/bb-clone2.git/\'' });
   const p = plan({ url: 'https://bitbucket.org/acme/bb-clone2' });
   await assert.rejects(runClone(p, { spawnImpl: git, credential: cred() }), (e) => e.code === 'auth-failed' && /Bitbucket refused the credential: check WORCA_BB_TOKEN/.test(e.message));
+  assert.equal(existsSync(p.dir), false);
+});
+
+test('a refused GitLab clone names GitLab and WORCA_GITLAB_TOKEN, and removes the folder', async () => {
+  const git = fakeGit({ exit: 128, stderr: 'fatal: Authentication failed for \'https://gitlab.com/group/sub/gitlab-auth/\'' });
+  const p = plan({ url: 'https://gitlab.com/group/sub/gitlab-auth' });
+  await assert.rejects(runClone(p, { spawnImpl: git, credential: cred() }),
+    (e) => e instanceof CloneError && e.code === 'auth-failed' && /GitLab refused the credential/.test(e.message) && /WORCA_GITLAB_TOKEN/.test(e.message));
   assert.equal(existsSync(p.dir), false);
 });
 

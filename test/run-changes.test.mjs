@@ -26,11 +26,19 @@ test('the round card carries the same branch and the same PR; Start starts the r
   assert.equal(card.landing.target.pr.number, 41);
   const started = [];
   const r = await applyRunChanges(card, { startRun: async (body, extra) => { started.push({ body, extra }); return { status: 202, body: { runId: 'run-9' } }; } });
-  assert.deepEqual(r, { ok: true, result: { runId: 'run-9', round: 2, pr: 41 } });
+  assert.deepEqual(r, { ok: true, result: { runId: 'run-9', round: 2, pr: 41, prRef: 'PR #41' } });
   assert.equal(started[0].body.sourceBranch, 'worca/charts-2');
   assert.equal(started[0].body.syncBeforeStart, false);
   assert.equal('shape' in started[0].body, false);
   assert.deepEqual(started[0].extra, { _roundOf: { pipelineId: 'aaaa0002', round: 2, request: 'make it blue' } });
+});
+
+test('a round on a GitLab merge request starts with MR #n in its result (reach)', async () => {
+  const url = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const card = runChangesCard({ text: 'make it blue', run: { ...RUN, pr: { number: 12, url, state: 'OPEN' } } });
+  assert.equal(card.landing.target.pr.ref, 'MR #12');
+  const r = await applyRunChanges(card, { startRun: async () => ({ status: 202, body: { runId: 'run-9' } }) });
+  assert.deepEqual(r, { ok: true, result: { runId: 'run-9', round: 2, pr: 12, prRef: 'MR #12' } });
 });
 
 test('the changes card of a dropped branch: sourceBranch is the source, no sameAsSource', () => {
@@ -114,7 +122,7 @@ test('runChangesFit refuses word for word', () => {
 
 const CARD = { type: 'changes', text: 'make it blue',
   landing: { kind: 'round', title: 'Changes to Add a chart · same branch, same PR', start: 'Start round 2',
-    target: { roundOf: 'aaaa0002', round: 2, sourceBranch: 'worca/charts-2', pr: { number: 41, url: 'https://x/pull/41' } } },
+    target: { roundOf: 'aaaa0002', round: 2, sourceBranch: 'worca/charts-2', pr: { number: 41, url: 'https://x/pull/41', ref: 'PR #41' } } },
   run: { prompt: 'make it blue', projectDir: '/p', sourceBranch: 'worca/charts-2', sameAsSource: true, syncBeforeStart: false },
   featureId: null, pipelineId: 'aaaa0002' };
 
@@ -169,6 +177,8 @@ test('runChangesCheck matches a link to a round of the asked run', () => {
 test('runThreadFacts: the followed run\'s status, PR and rounds; none → null', () => {
   assert.deepEqual(runThreadFacts({ ...RUN, status: 'done' }),
     { run: { id: 'aaaa0002', title: 'Add a chart', status: 'done', finished: true, pr: { number: 41, state: 'open' }, rounds: 1 } });
+  assert.deepEqual(runThreadFacts({ ...RUN, status: 'done', pr: { number: 12, url: 'https://gitlab.com/g/p/-/merge_requests/12', state: 'OPEN' } }),
+    { run: { id: 'aaaa0002', title: 'Add a chart', status: 'done', finished: true, pr: { number: 12, state: 'open', mr: true }, rounds: 1 } });
   assert.equal(runThreadFacts(null), null);
 });
 

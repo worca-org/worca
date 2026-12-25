@@ -445,6 +445,7 @@ import {
 import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
+import { mrSummary } from '../src/core/pr/gitlab.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
 import { runSummary } from '../src/core/run-sequence-pr.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher, commitFailedReason, noWorkReason, uncommittedMember, NO_WORK } from '../src/core/pr-auto-finish.mjs';
@@ -5104,7 +5105,7 @@ function liveAskOf(id) {
 
 // ── One ship flow (slice 2): a Run-after chain ships through Create PR ───────────────────────────────────────────
 const CHAIN_SHIPPING = new Set();   // chain ids with a ship in flight
-const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), set WORCA_ADO_TOKEN for Azure DevOps, WORCA_BB_TOKEN for Bitbucket, or WORCA_BB_SERVER_HOSTS + WORCA_BB_SERVER_TOKEN for a Bitbucket Server';
+const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), set WORCA_ADO_TOKEN for Azure DevOps, WORCA_BB_TOKEN for Bitbucket, WORCA_BB_SERVER_HOSTS + WORCA_BB_SERVER_TOKEN for a Bitbucket Server, or WORCA_GITLAB_TOKEN for GitLab (and WORCA_GITLAB_HOSTS for a self-managed GitLab)';
 const livePr = (pid) => { const pr = readPrState(pid); return !!(pr && pr.url && pr.state !== 'CLOSED'); };
 /** After a chain or group ship, done or stopped part-way: Watch PR on each PR it made (when asked), then repaint. */
 function settleShipped(opened, watch, actor) {
@@ -7096,12 +7097,13 @@ async function pickPrRemotes(body, repoDir) {
   return { remotes, pushRemote, baseRemote, pushR: byName.get(pushRemote) || null, baseR: byName.get(baseRemote) || null };
 }
 
-// Azure DevOps, Bitbucket and a self-hosted Bitbucket Server (for now) cannot open a PR between forks: git-info's
-// FORK_REFUSALS is the refusal text when the branch would be pushed to another repo than such a base remote
-// (checked BEFORE anything is pushed).
+// Azure DevOps, Bitbucket, a self-hosted Bitbucket Server and GitLab cannot open a PR between forks (for GitLab, only
+// across instances): git-info's FORK_REFUSALS is the refusal text when the branch would be pushed to another repo
+// than such a base remote (checked BEFORE anything is pushed). The GitLab refusal also takes the push remote, so a
+// same-instance fork is allowed; the older entries ignore the second argument.
 function forkPrRefusal(pushR, baseR) {
   const refuse = FORK_REFUSALS[prProviderFor(baseR).forge];
-  return refuse && pushR && !sameRepo(pushR, baseR) ? refuse(baseR) : null;
+  return refuse && pushR && !sameRepo(pushR, baseR) ? refuse(baseR, pushR) : null;
 }
 
 // A PR route's store key: a project key (PROJECT_KEY_RE, already imported from
@@ -8956,11 +8958,12 @@ function askIdParam(res, value, kind) {
 
 // Chat answer chips (src/core/ask/refs.mjs): one batch of ref keys -> a title and a status per ref. Read-only. Someone
 // else's chat answers exactly like an unknown one (askThreadVisible), a Workflows composer thread is no chat, and the
-// GitHub / Azure DevOps lookups run on worca's own credentials, so a caller that may be an agent gets none of them.
+// GitHub / Azure DevOps / GitLab lookups run on worca's own credentials, so a caller that may be an agent gets none of them.
 const askRefResolver = createRefResolver({
   github: (repo, numbers) => ghItemSummaries({ repo, numbers }),
   azurePr: (ref) => prSummary(ref),
   workItems: (org, ids) => workItemSummaries({ org, ids }),
+  gitlabPr: (ref) => mrSummary({ prUrl: ref.url }),
 });
 
 // §7.5 order: abort the in-flight turn -> detach followers -> remove the chat's

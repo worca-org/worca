@@ -15,25 +15,43 @@ const compact = (xs) => xs.filter((x) => typeof x === 'string' && x !== '');
 const waitsWord = (n) => `${n} run${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
 const members = (row) => (row && Array.isArray(row.members) ? row.members : []);
 
-/** The PR number of a model's `pr`: its `number`, else the digits of its url (`/pull/12`, `!12`). */
+/** The PR number of a model's `pr`: its `number`, else the digits of its url (`/pull/12`, `!12`, `/-/merge_requests/12`). */
 function prNumberOf(pr) {
   if (!pr) return null;
   if (Number.isInteger(pr.number)) return pr.number;
-  const m = /\/pull\/(\d+)|!(\d+)/.exec(String(pr.url || ''));
-  return m ? Number(m[1] || m[2]) : null;
+  const m = /\/pull\/(\d+)|\/pull-requests\/(\d+)|\/pullrequest\/(\d+)|\/merge_requests\/(\d+)|!(\d+)/.exec(String(pr.url || ''));
+  return m ? Number(m[1] || m[2] || m[3] || m[4] || m[5]) : null;
+}
+
+/** The PR's reference text: `MR #12` for a GitLab merge request, `PR #12` otherwise (the model's `prRefText` when it
+ *  names a number, else derived from the url). The model's 'Pull request' placeholder names no number, so the
+ *  number the URL carries still wins over it. */
+function prRefTextOf(pr, n) {
+  if (n == null) return null;
+  if (pr && typeof pr.prRefText === 'string' && /#\d+$/.test(pr.prRefText)) return pr.prRefText;
+  return `${/\/-\/merge_requests\/\d+/.test(String((pr && pr.url) || '')) ? 'MR' : 'PR'} #${n}`;
+}
+
+/** The group's one PR: its number and reference text (own PR first, else the one member PR). */
+function groupPrOf(row) {
+  if (!row || !row.model) return null;
+  const own = prNumberOf(row.model.pr);
+  if (own != null) return { number: own, ref: prRefTextOf(row.model.pr, own) };
+  const urls = new Map();
+  for (const mb of members(row)) {
+    const p = mb.model && mb.model.pr;
+    if (p && p.id !== 'closed' && !p.inBase && (row.model.state === 'merged' || p.id !== 'merged')) {
+      const n = prNumberOf(p);
+      urls.set(p.url || `#${p.number}`, { number: n, ref: prRefTextOf(p, n) });
+    }
+  }
+  return urls.size === 1 ? [...urls.values()][0] : null;
 }
 
 /** The group PR's number; else the one member PR's number when exactly one member has a PR; else null. */
 export function groupPrNumber(row) {
-  if (!row || !row.model) return null;
-  const own = prNumberOf(row.model.pr);
-  if (own != null) return own;
-  const urls = new Map();
-  for (const mb of members(row)) {
-    const p = mb.model && mb.model.pr;
-    if (p && p.id !== 'closed' && !p.inBase && (row.model.state === 'merged' || p.id !== 'merged')) urls.set(p.url || `#${p.number}`, prNumberOf(p));
-  }
-  return urls.size === 1 ? [...urls.values()][0] : null;
+  const g = groupPrOf(row);
+  return g ? g.number : null;
 }
 
 /** Open and merged PR counts over the group's own PR and its members' (as groupModel counts them, merged ones apart). */
@@ -97,9 +115,9 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
     const counts = prCounts(row);
     const prs = m.state === 'merged' ? counts.merged || (counts.open ? 0 : m.prCount || 0) : counts.open || (counts.merged ? 0 : m.prCount || 0);
     if (m.state === 'ready') return { lead, rest: compact(['Ready to ship', time]) };
-    const n = groupPrNumber(row);
+    const g = groupPrOf(row);
     const word = m.state === 'merged' ? 'merged' : 'in review';
-    const pr = prs >= 2 ? `${prs} PRs ${word}` : m.state === 'merged' ? 'Merged' : n != null ? `PR #${n} in review` : 'PR in review';
+    const pr = prs >= 2 ? `${prs} PRs ${word}` : m.state === 'merged' ? 'Merged' : g && g.ref ? `${g.ref} in review` : 'PR in review';
     return { lead, rest: compact([pr, m.state === 'merged' ? time : '']) };
   }
   const stop = row.stop;

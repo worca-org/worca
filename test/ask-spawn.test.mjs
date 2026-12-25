@@ -10,6 +10,7 @@ import {
   ASK_DENY_RULES, ASK_SPAWN_ENV, SANDBOX_NOTE, ASK_PERMISSION_MODE, ASK_MCP_SERVER_PATH,
   askWorktreeAllowRules, webMcpEnv, webKeyVar, SANDBOX_NOTE_WEB,
 } from '../src/core/ask/spawn.mjs';
+import { parseRemoteUrl } from '../src/core/forge.mjs';
 import { buildClaudeArgs, runClaude, buildSpawnEnv } from '../src/core/claude-runner.mjs';
 import { agentHome } from '../src/core/engines/spawn.mjs';
 
@@ -241,11 +242,41 @@ test('buildMcpConfig: resolved base, argv twins of the env, execPath default', (
   // v7: the chat's claude is env-scrubbed (envScrub:true above), so the nested classifier's knobs must ride mcpServers.env — only when set.
   const fwd = buildMcpConfig({ homeBase: '/b', threadId: 't', serverPath: '/s.mjs', env: { WORCA_CLAUDE_BIN: '/x/claude.exe', WORCA_AUTO_MODEL: 'claude-sonnet-5', HOME: '/h', WORCA_MOCK: '1' } });
   assert.deepEqual(fwd.mcpServers.worca.env, { WORCA_HOME: resolve('/b'), WORCA_ASK_THREAD_ID: 't', WORCA_CLAUDE_BIN: '/x/claude.exe', WORCA_AUTO_MODEL: 'claude-sonnet-5' }, 'HOME / WORCA_MOCK are not forwarded');
-  assert.deepEqual(MCP_FORWARD_ENV, ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW', 'WORCA_SETTINGS_FILE', 'WORCA_FLAGS', 'WORCA_BOX',
+  assert.deepEqual(MCP_FORWARD_ENV, ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW',
+    'WORCA_SETTINGS_FILE', 'WORCA_GITLAB_HOSTS', 'WORCA_BB_SERVER_HOSTS', 'WORCA_FLAGS', 'WORCA_BOX',
     'WORCA_CODEX_BIN', 'WORCA_COPILOT_BIN', 'WORCA_GEMINI_BIN', 'WORCA_AGY_BIN', 'WORCA_GOOSE_BIN', 'WORCA_OPENCODE_BIN', 'WORCA_QWEN_BIN']);
   assert.ok(!MCP_FORWARD_ENV.some((k) => /TOKEN|KEY|SECRET|GH_/.test(k)), 'no credential is ever forwarded to the MCP child');
   assert.throws(() => buildAskSpawnOptions({ ...base(), scratchDir: '' }), /scratchDir/);
   assert.throws(() => buildAskSpawnOptions({ ...base(), mcpConfigPath: undefined }), /mcpConfigPath/);
+});
+
+test('buildMcpConfig: the child knows the GitLab host allow-list and the sanitised install prefix (M2)', () => {
+  const env = {
+    WORCA_GITLAB_HOSTS: 'gitlab.example.com',
+    WORCA_GITLAB_API_BASE: 'https://user:glpat-RAWTOKEN@gitlab.example.com/gitlab/api/v4?private_token=glpat-RAWTOKEN',
+    WORCA_BB_SERVER_HOSTS: 'bbs.example.com',
+  };
+  const cfg = buildMcpConfig({ homeBase: '/h', threadId: 't', serverPath: '/s.mjs', env });
+  const e = cfg.mcpServers.worca.env;
+  assert.equal(e.WORCA_GITLAB_HOSTS, 'gitlab.example.com', 'the host allow-list is plain names and must reach the child');
+  assert.equal(e.WORCA_BB_SERVER_HOSTS, 'bbs.example.com', 'its Bitbucket Server sibling rides the same channel');
+  assert.equal(e.WORCA_GITLAB_API_BASE, 'https://gitlab.example.com/gitlab/api/v4',
+    'only the install prefix rides: rebuilt, without userinfo, token or query');
+  assert.ok(!JSON.stringify(cfg).includes('RAWTOKEN'), 'the credential-bearing form never reaches the model-readable json');
+  // Both halves travel: the child parses the same self-managed nested URL the server does.
+  assert.deepEqual(parseRemoteUrl('https://gitlab.example.com/gitlab/group/sub/project.git', e),
+    { host: 'gitlab.example.com', owner: 'group/sub', repo: 'project' });
+  // A base naming no allow-listed GitLab host is not GitLab configuration the child uses: not forwarded.
+  const foreign = buildMcpConfig({ homeBase: '/h', threadId: 't', serverPath: '/s.mjs',
+    env: { WORCA_GITLAB_HOSTS: 'gitlab.example.com', WORCA_GITLAB_API_BASE: 'https://other.example.com/gitlab/api/v4' } }).mcpServers.worca.env;
+  assert.equal('WORCA_GITLAB_API_BASE' in foreign, false);
+  // A host in both allow-lists is Bitbucket Server, so it is not GitLab configuration the child uses: not forwarded.
+  const dual = buildMcpConfig({ homeBase: '/h', threadId: 't', serverPath: '/s.mjs',
+    env: { WORCA_GITLAB_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_GITLAB_API_BASE: 'https://bbs.example.com/gitlab/api/v4' } }).mcpServers.worca.env;
+  assert.equal('WORCA_GITLAB_API_BASE' in dual, false);
+  // Unset stays byte-identical to the baseline.
+  assert.deepEqual(buildMcpConfig({ homeBase: '/h', threadId: 't', serverPath: '/s.mjs', env: {} }).mcpServers.worca.env,
+    { WORCA_HOME: resolve('/h'), WORCA_ASK_THREAD_ID: 't' });
 });
 
 test('web on: native WebFetch/WebSearch stay denied and never allowed, and the web sub-agent note replaces the default', async () => {

@@ -233,7 +233,7 @@ test('prState: five states, icon + word + colour, the number in the title only',
     [{ ...PR, state: 'MERGED' }, 'merged', 'Merged', 'merge', 'violet-ink'],
     [{ ...PR, state: 'CLOSED' }, 'closed', 'Closed', 'pull-request-closed', 'red-ink'],
   ].map(([pr, id, word, icon, tone]) => ({ name: id, run: () => {
-    assert.deepEqual(prState(pr), { id, word, icon, tone, number: 759, url: PR.url, title: 'PR #759 · open on GitHub', needsYou: false });
+    assert.deepEqual(prState(pr), { id, word, icon, tone, number: 759, url: PR.url, title: 'PR #759 · open on GitHub', prRefText: 'PR #759', needsYou: false });
     assert.ok(Object.hasOwn(ICONS, icon), `${icon} is in the icon set`);
   } })));
   assert.equal(prState(null), null);
@@ -450,7 +450,7 @@ test('prState: dev’s isDraft reads Draft; a draft that conflicts or fails chec
 test('prState: a closed Azure DevOps PR reads Abandoned, colour and id stay closed (#784)', () => {
   const az = { state: 'CLOSED', url: 'https://dev.azure.com/acme/My%20Project/_git/api/pullrequest/5', number: 5, isDraft: false, mergeable: 'UNKNOWN' };
   assert.deepEqual(prState(az), { id: 'closed', word: 'Abandoned', icon: 'pull-request-closed', tone: 'red-ink',
-    number: 5, url: az.url, title: 'PR #5', needsYou: false });
+    number: 5, url: az.url, title: 'PR #5', prRefText: 'PR #5', needsYou: false });
   assert.equal(prState({ ...az, url: 'https://acme.visualstudio.com/My%20Project/_git/api/pullrequest/5' }).word, 'Abandoned');
   assert.equal(prState({ ...az, state: 'MERGED' }).word, 'Merged', 'only a closed Azure PR is abandoned');
   assert.equal(prState({ ...PR, state: 'CLOSED' }).word, 'Closed', 'GitHub keeps Closed');
@@ -459,6 +459,30 @@ test('prState: a closed Azure DevOps PR reads Abandoned, colour and id stay clos
 test('prState: a closed Bitbucket PR reads Declined, colour and id stay closed', () => {
   const s = prState({ url: 'https://bitbucket.org/acme/api/pull-requests/5', number: 5, state: 'CLOSED' });
   assert.deepEqual([s.id, s.word], ['closed', 'Declined']);
+});
+
+test('prState: a closed GitLab merge request reads Declined, and the chip names it MR #n (T5)', () => {
+  const gl = { url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12, state: 'CLOSED' };
+  const closed = prState(gl);
+  assert.deepEqual(closed, { id: 'closed', word: 'Declined', icon: 'pull-request-closed', tone: 'red-ink',
+    number: 12, url: gl.url, title: 'MR #12', prRefText: 'MR #12', needsYou: false });
+  assert.equal(prState({ ...gl, state: 'MERGED' }).word, 'Merged', 'only a closed GitLab MR is Declined');
+  assert.equal(prState({ ...gl, state: 'OPEN', checks: FAIL }).title, '3 of 12 checks failed · MR #12');
+  assert.equal(prState({ url: 'https://gitlab.example.com/group/project/-/merge_requests/7', number: 7, state: 'OPEN' }).prRefText, 'MR #7',
+    'a self-managed GitLab host reads MR #n too');
+  assert.equal(prState(ghPr()).prRefText, 'PR #781', 'other forges keep PR #n');
+  assert.equal(prState({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7' }).prRefText, 'Pull request', 'no number');
+  assert.equal(prState({ url: gl.url }).prRefText, 'Pull request', 'no number');
+});
+
+test('runModel: a GitLab merge request is named MR #n in the status line, the Needs you line and a landed group (reach)', () => {
+  const gl = (o = {}) => ({ url: 'https://gitlab.com/group/sub/project/-/merge_requests/12', number: 12, state: 'OPEN', ...o });
+  assert.equal(runModel({ status: 'done', pr: gl() }).line, 'In review · MR #12');
+  const failing = runModel({ status: 'done', pr: gl({ checks: FAIL }) });
+  assert.deepEqual([failing.state, failing.line], ['needs-you', 'Checks failing · MR #12']);
+  const conflicted = runModel({ status: 'done', pr: gl({ mergeable: 'CONFLICTING' }) });
+  assert.equal(conflicted.line, 'Conflicts · MR #12');
+  assert.equal(runModel({ status: 'done', pr: ghPr() }).line, 'In review · PR #781', 'GitHub keeps PR #n');
 });
 
 test('memberPrState: a workspace run’s most urgent member PR and their count (#784’s workspace glyph, as words)', () => {
@@ -487,6 +511,11 @@ test('memberPrState: a workspace run’s most urgent member PR and their count (
   assert.deepEqual([runModel({ status: 'done', endReached: true, pr: pr(1), memberPrs: marked }, OPTS).state, memberPrState(marked).word],
     ['in-review', 'Fixing · 3 PRs']);
   assert.equal(finishedNeedsYou({ pr: pr(1), memberPrs: marked }), false, 'a fix round on it: not Needs you');
+  // GitLab merge request members read MR (all of them; a mix with GitHub stays PR).
+  const mr = (n, more = {}) => ({ number: n, url: `https://gitlab.com/group/sub/project/-/merge_requests/${n}`, state: 'OPEN', mergeable: 'UNKNOWN', ...more });
+  const mrs = memberPrState([mr(1), mr(2, { mergeable: 'CONFLICTING' }), mr(3, { isDraft: true })]);
+  assert.deepEqual([mrs.id, mrs.word, mrs.title], ['conflicts', 'Conflicts · 3 MRs', '3 merge requests · Conflicts with the base branch · MR #2']);
+  assert.equal(memberPrState([mr(1), pr(2)]).word, 'Ready · 2 PRs', 'a mixed workspace keeps PR');
 });
 
 test('D4: a pending PR (open, no verdict yet) keeps the run In review, never needs you, and says pending', () => {
@@ -574,7 +603,10 @@ test('a stack whose last run\'s PR is merged into the branch run 1 started from 
   const stack = (members, more = {}) => groupModel({ kind: 'sequence', source: 'feat/chat-flow', members, ...more });
   const g = stack([done, { ...done, pr: pr(1899, { base: 'feat/chat-flow' }) }]);
   assert.deepEqual([g.state, g.line, g.word], ['merged', 'Merged', 'Merged']);
-  assert.deepEqual(g.landed, { base: 'feat/chat-flow', number: 1899, url: pr(1899).url });
+  assert.deepEqual(g.landed, { base: 'feat/chat-flow', number: 1899, url: pr(1899).url, prRefText: 'PR #1899' });
+  const glUrl = 'https://gitlab.com/group/sub/project/-/merge_requests/12';
+  const glLanded = stack([done, { ...done, pr: { url: glUrl, number: 12, state: 'MERGED', base: 'feat/chat-flow' } }]);
+  assert.deepEqual(glLanded.landed, { base: 'feat/chat-flow', number: 12, url: glUrl, prRefText: 'MR #12' });
   assert.equal(g.count.text, '2/2');
   // The base decides: a PR merged into the branch of the run before it carried nothing into the start branch.
   const stacked = stack([done, { ...done, pr: pr(2, { base: 'worca-cc/run-1' }) }]);

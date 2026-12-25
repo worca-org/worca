@@ -3,7 +3,7 @@
 // buildChangesChatCard with it.
 const errorOf = (e) => String((e && e.body && e.body.error) || (e && e.message) || e || 'Something went wrong');
 const APPLIED = {
-  round: (r) => `Round ${r.round} started · ${r.pr ? `push it to update PR #${r.pr}` : "it reports into the run's card"}`,
+  round: (r) => `Round ${r.round} started · ${r.pr ? `push it to update ${r.prRef || `PR #${r.pr}`}` : "it reports into the run's card"}`,
   'next-plan': (r) => `Added to Run ${r.index}'s plan`,
   'extra-run': (r) => `Run ${r.index} added`,
   'follow-up': (r) => (r.index ? `Run ${r.index} added` : 'Follow-up started'),
@@ -24,7 +24,7 @@ export function renderChangesCard(doc, { state, card }, { onStart, onNotNow }) {
   // Shaper requirements s3 (3.C): a shipped feature with agreed requirements updates them before it plans.
   const first = card.requirementsFirst && Number.isInteger(card.requirementsFirst.count) ? card.requirementsFirst.count : 0;
   if (first) body.appendChild(h('div', 'ask-changescard-first', firstLine(first, false)));
-  if (l.kind === 'round') body.appendChild(h('div', 'ask-changescard-where', [`Branch ${l.target.sourceBranch}`, l.target.pr && l.target.pr.number ? `PR #${l.target.pr.number}` : ''].filter(Boolean).join(' · ')));
+  if (l.kind === 'round') body.appendChild(h('div', 'ask-changescard-where', [`Branch ${l.target.sourceBranch}`, l.target.pr && l.target.pr.number ? (l.target.pr.ref || `PR #${l.target.pr.number}`) : ''].filter(Boolean).join(' · ')));
   const err = h('div', 'ask-card-err'); err.setAttribute('aria-live', 'polite');
   const actions = h('div', 'ask-mcard-actions');
   actions.appendChild(h('span', 'ask-card-actions-spacer'));

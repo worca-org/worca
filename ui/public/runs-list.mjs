@@ -985,7 +985,7 @@ export function prChip(doc, pr, { link = false, number = false, word = true, gly
   s.title = pr.title;
   if (asLink) { s.setAttribute('href', pr.url); s.setAttribute('target', '_blank'); s.setAttribute('rel', 'noopener'); }
   if (glyph) s.append(icon(doc, pr.icon, 14));
-  if (number && pr.number != null) s.append(textEl(doc, 'span', 'runs-pr-num', `PR #${pr.number}`));
+  if (number && pr.number != null) s.append(textEl(doc, 'span', 'runs-pr-num', pr.prRefText || `PR #${pr.number}`));
   if (word) s.append(textEl(doc, 'span', 'runs-pr-word', pr.word));
   else s.setAttribute('aria-label', pr.word);   // an icon-only chip still names its state
   return s;

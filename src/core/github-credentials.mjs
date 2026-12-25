@@ -15,6 +15,7 @@
 import { appConfigured, loadAppConfig, mintInstallationToken } from './github-app.mjs';
 import { currentBillTo } from './billing.mjs';
 import { personGithubToken } from './broker-client.mjs';
+import { stripGitlabCredentials, stripGitlabApiBase } from './gitlab-credential-keys.mjs';
 
 /** Every variable that carries a GitHub credential. Never reaches an agent. */
 export const GITHUB_CREDENTIAL_KEYS = Object.freeze([
@@ -25,9 +26,9 @@ export const GITHUB_CREDENTIAL_KEYS = Object.freeze([
 
 const val = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** A copy of `env` without any GitHub credential. */
+/** A copy of `env` without any GitHub (or GitLab) credential, or the GitLab API base. */
 export function stripGithubCredentials(env) {
-  const out = { ...env };
+  const out = stripGitlabApiBase(stripGitlabCredentials(env));
   for (const k of GITHUB_CREDENTIAL_KEYS) delete out[k];
   return out;
 }
