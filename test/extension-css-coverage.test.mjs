@@ -5,15 +5,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sidebarCss, shadowCss, hasRuleFor } from '../tools/extension-css.mjs';
 import { SIDEBAR_CLASSES } from '../extension/src/sidebar/sidebar-view.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { readStyleParts } from '../src/core/read-style-css.mjs';
 
-const style = readStyleCss();
+const parts = readStyleParts();
 test('every class the sidebar markup uses has at least one rule in the generated sidebar CSS', () => {
-  const css = sidebarCss(style, readFileSync('extension/src/sidebar/sidebar.css', 'utf8'));
+  const css = sidebarCss(parts, readFileSync('extension/src/sidebar/sidebar.css', 'utf8'));
   for (const c of SIDEBAR_CLASSES) assert.ok(hasRuleFor(css, c), c);
 });
 test('the shadow variant: own layer first, tokens on :host with color-scheme, ask-chip + Pinpoint, renamed fonts, no :root', () => {
-  const css = shadowCss(style, readFileSync('extension/src/content/shadow.css', 'utf8'));
+  const css = shadowCss(parts, readFileSync('extension/src/content/shadow.css', 'utf8'));
   const code = css.replace(/\/\*[\s\S]*?\*\//g, '');                      // comments name both strings (review m7)
   const reset = code.indexOf('all:initial');
   const tokens = code.indexOf(':host{', reset + 1);                          // the generated token block (was :root{)
@@ -57,7 +57,7 @@ test('the sidebar keeps the composer\'s meter and cost wherever the app drops th
   const answers = blocks(own);
   const answered = (cond, rule) => answers.some((b) => b.cond === cond && b.body.includes(rule));
   let meter = 0; let cost = 0;
-  for (const b of blocks(sidebarCss(style, ''))) {
+  for (const b of blocks(sidebarCss(parts, ''))) {
     if (b.body.includes('.chat-page.ask-composer-row>.ask-meter{display:none;}')) {
       meter += 1;
       assert.ok(answered(b.cond, '.wx-app.chat-page.ask-composer-row>.ask-meter{display:flex;}'), `the meter shows under ${b.cond}`);
