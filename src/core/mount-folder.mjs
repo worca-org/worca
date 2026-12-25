@@ -158,8 +158,9 @@ export function gitPathOf(root, rel) {
   return rel;
 }
 
-/** Which file or folder stands at `p` (a link: the link itself), whatever its name; null when nothing does. */
-export const entryId = (p) => { try { const st = lstatSync(p); return `${st.dev}:${st.ino}`; } catch { return null; } };
+/** Which file or folder stands at `p` (a link: the link itself), whatever its name; null when nothing does. With the time it was
+ *  made: a Linux disk (ext4) gives the number of a folder that was removed to the next one made, which would pass for it. */
+export const entryId = (p) => { try { const st = lstatSync(p, { bigint: true }); return `${st.dev}:${st.ino}:${st.birthtimeNs}`; } catch { return null; } };
 
 /** A path in a checkout in the `/` form its record has on every platform, the form git names it in too: `join` gives `\` on
  *  Windows, and so do the records an older Worca wrote there. */

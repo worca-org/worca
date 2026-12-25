@@ -79,9 +79,9 @@ const usable = (row) => !!row && !row.deleted_at;
 const costOf = (row, runEngine, runEngines = null) => (runCostKnown(runEngine, runEngines) !== 'none' && Number.isFinite(row.total_cost_usd) ? row.total_cost_usd : null);
 
 const CODE_RE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
-// A markdown link, its target captured. The other two arms take a "[…" that is no link (no target), so its text is read
-// once and not again from every "[" in it; a target has an end for the same reason.
-const LINK_RE = /\[[^\]\n]*(?:\]\(\s*<?([^)\s>]{1,2000})>?(?:\s+"[^"]*")?\s*\)|\]|(?![^\n]))/g;
+// A markdown link, its target captured. The other arms take a "[…" that is no link, so its text is read once and not again
+// from every "[" in it. The first of them: a target that never ends, up to the last "](" in it, as none of those ends either.
+const LINK_RE = /\[[^\]\n]*(?:\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|\]\(\s*<?[^)\s>]*\]\((?=[^)\s>])|\]|(?![^\n]))/g;
 const HISTORY_TEXT_RE = /#history\/[^\s)\]>"'`]+/g;
 /**
  * The runs the chat's replies NAMED, in reply order: a run link (`[x](#history/…)`), a bare `#history/…` and an 8-hex

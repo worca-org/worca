@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import {
   workspaceKey, listWorkspaces, readWorkspace, createWorkspace, saveWorkspaceScanResult, setWorkspaceScanPick, recordScanConsent,
 } from '../src/core/workspaces.mjs';
+import { samePath } from '../src/core/project-kind.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
@@ -410,12 +411,14 @@ test('adding or removing a member asks the disk nothing while it holds the datab
   const ws = await createWorkspace({ name: 'Locked', projectPaths: [a, b] });
   const asked = []; const native = realpathSync.native;
   t.mock.method(realpathSync, 'native', (p) => { asked.push({ p, locked: getDb().isTransaction }); return native(p); });
-  const underLock = () => { const all = asked.splice(0); assert.notEqual(all.length, 0); return all.filter((x) => x.locked).map((x) => x.p); };
+  const underLock = (asks = true) => { const all = asked.splice(0); assert.equal(all.length > 0, asks); return all.filter((x) => x.locked).map((x) => x.p); };
   await addWorkspaceMembers(ws.id, [c]);
   assert.deepEqual(underLock(), [], 'adding');
-  await rm(c, { recursive: true, force: true });   // not there: every disk takes the other letter case for it
-  await removeWorkspaceMember(ws.id, join(dirname(c), basename(c).toUpperCase()));
-  assert.deepEqual(underLock(), [], 'removing');
+  await rm(c, { recursive: true, force: true });   // not there: a Mac and Windows take the other letter case for it, Linux never does
+  const typed = join(dirname(c), basename(c).toUpperCase());
+  const taken = samePath(typed, c);
+  await removeWorkspaceMember(ws.id, taken ? typed : c);   // the path as it is stored needs no question
+  assert.deepEqual(underLock(taken), [], 'removing');
   assert.deepEqual([...(await readWorkspace(ws.id)).projectPaths].sort(), [a, b].sort());
 });
 

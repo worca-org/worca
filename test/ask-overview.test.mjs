@@ -402,6 +402,10 @@ test('namedRunIds: run links, bare #history, 8-hex ids in assistant text, outsid
     { role: 'user', text: 'aaaa0007' },
     { role: 'assistant', text: 'aaaa0003 [b](https://x.test/aaaa0008) [aaaa0009](https://x.test/p)' },
   ]), ['aaaa0001', 'aaaa0002', 'aaaa0003'], 'a link\'s label is not a run (the browser chips none)');
+  // A link whose target never ends hides none that comes after it, also one that starts in that target.
+  assert.deepEqual(namedRunIds([
+    { role: 'assistant', text: '[x](a[y](b[b c](#history/p/aaaa0011) [x](a[y]( #history/p/aaaa0012) [x](a [d](#history/p/aaaa0013 "t") [x](<#history/p/aaaa0014>)' },
+  ]), ['aaaa0011', 'aaaa0012', 'aaaa0013', 'aaaa0014']);
 });
 
 test('Artifacts › designs: the design chat\'s own, then the ones its side named (a reply outside code, a hand-off\'s result); never a person\'s text, never an unknown id', async () => {

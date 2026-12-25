@@ -111,10 +111,10 @@ test('an upload the upstream refuses early holds no later request of that connec
   const half = 'x'.repeat(500_000);
   try {
     client.write(head('POST', 2 * half.length) + half);
-    await waitFor(() => got.includes('busy'));
+    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got));   // it closes with bytes unread: its reset may overtake the 503
     client.write(half + head('GET', 0));
     await waitFor(() => got.includes('next'), { timeout: 3_000 });
-    assert.deepEqual(got.match(/HTTP\/1\.1 \d+/g), ['HTTP/1.1 503', 'HTTP/1.1 200']);
+    assert.match(got.match(/HTTP\/1\.1 \d+/g).join(), /^HTTP\/1\.1 50[32],HTTP\/1\.1 200$/);
   } finally {
     client.destroy();
     await closeAll(proxy.server, broker);

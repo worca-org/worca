@@ -904,7 +904,7 @@ function addingPatch(files, base = {}) {
   git(r, 'init', '-q'); git(r, 'config', 'core.precomposeunicode', 'false');      // names as they are, as on Linux
   put(r, '.git/info/attributes', '* -working-tree-encoding -filter -text\n');     // the patch says what the files say
   for (const [rel, what] of Object.entries(base)) put(r, rel, what);
-  git(r, 'add', '-A', '-f'); git(r, 'commit', '-q', '--allow-empty', '-m', 'base');
+  git(r, 'add', '-A', '-f'); git(r, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
   for (const [rel, what] of Object.entries(files)) put(r, rel, what);
   git(r, 'add', '-A', '-f');
   return git(r, 'diff', '--cached', '--binary', '--full-index', '--no-renames');
