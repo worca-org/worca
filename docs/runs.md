@@ -37,7 +37,8 @@ The built-in **Default** workflow hands your task to five agents:
 3. **Refine Plan** checks the plan against the real code in one read-only pass (no replay, no test runs) and writes
    `-v2`, at most 1.3× the size of the input.
 4. **Implementation** follows the plan's contracts using TDD (red-green-refactor) and writes the code itself. It
-   doesn't deviate from the plan, and records any deviation it is forced into.
+   doesn't deviate from the plan, and records any deviation it is forced into. It adds no comments to your code
+   unless your task or your project's rules ask for them, and leaves the ones you have.
 5. **Review Implementation** reviews the git diff against the plan's contracts and invariants, and runs an
    adversarial pass (races, refusal paths, partial writes, trust boundaries) with severity floors. Blocking findings
    go back to the implementer, and the two loop until the review is clean.
