@@ -205,13 +205,15 @@ export async function diffNumstat(projectDir, base, head, pathspecs = [], { env 
   return m;
 }
 
+// Why: A person's diff settings can drop a file's header, and then a secret file passes
+// as part of the one before it.
+const PINNED_DIFF_SHAPE = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+
 export async function diffPatch(projectDir, base, head, pathspecs = [], { env = null } = {}) {
   if (!projectDir || !base) return '';
   // Why: Past git's rename limit, a rename out of a credential file turns into a delete
   // and an add, and its content shows under the new harmless name.
-  const args = ['-c', 'core.quotePath=false', 'diff', '-M', '-l0', '--no-color', '--no-ext-diff', '--submodule=short',
-    '--src-prefix=a/', '--dst-prefix=b/',
-    base, ...(head ? [head] : []), '--', ...pathspecs];
+  const args = ['-c', 'core.quotePath=false', 'diff', '-M', '-l0', '--submodule=short', ...PINNED_DIFF_SHAPE, base, ...(head ? [head] : []), '--', ...pathspecs];
   const r = await _run('git', args, { cwd: projectDir, timeout: DIFF_TIMEOUT_MS, ...(env ? { env } : {}) });
   return r.ok ? r.stdout : '';
 }
@@ -225,10 +227,7 @@ export async function untrackedFiles(projectDir, pathspecs = [], { env = null } 
 }
 
 export async function untrackedPatch(projectDir, relPath, { env = null } = {}) {
-  // Why: Without these options a person's diff settings drop the file's header,
-  // and a secret file passes as part of the one before it.
-  const args = ['-c', 'core.quotePath=false', 'diff', '--no-index', '--no-color', '--no-ext-diff',
-    '--src-prefix=a/', '--dst-prefix=b/', '--', '/dev/null', relPath];
+  const args = ['-c', 'core.quotePath=false', 'diff', '--no-index', ...PINNED_DIFF_SHAPE, '--', '/dev/null', relPath];
   const r = await _run('git', args, { cwd: projectDir, timeout: DIFF_TIMEOUT_MS, ...(env ? { env } : {}) });
   const patch = r.code === 0 || r.code === 1 ? r.stdout : '';
   const binary = /^Binary files /m.test(patch);
@@ -283,8 +282,8 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
     if (!add.ok) return fail('add', add);
     const part = `${outFile}.part`;
     // Why: A person's textconv driver would put converted text in the patch, and `git apply` would fail on it.
-    const diff = await run(['-c', 'core.quotePath=false', 'diff', '--cached', '--binary', '--no-color', '--no-ext-diff',
-      '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/', `--output=${part}`, base, '--']);
+    const diff = await run(['-c', 'core.quotePath=false', 'diff', '--cached', '--binary', '--no-textconv', '--submodule=short',
+      ...PINNED_DIFF_SHAPE, `--output=${part}`, base, '--']);
     if (!diff.ok) {
       await rm(part, { force: true }).catch(() => {});
       return fail('diff', diff);

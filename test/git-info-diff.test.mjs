@@ -1,9 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile, mkdir, chmod } from 'node:fs/promises';
+import { rm, readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { diffNameStatus, diffNumstat, diffPatch } from '../src/core/git-info.mjs';
+import { diffNameStatus, diffNumstat, diffPatch, uncommittedPatch, untrackedPatch, _testing } from '../src/core/git-info.mjs';
 import { splitUnifiedDiff } from '../src/core/ask/tools.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -76,7 +76,28 @@ test('ALL THREE helpers keep non-ASCII paths literal (core.quotePath=false)', as
   }
 });
 
-test('diffPatch pins a/ … b/ against every prefix-changing git setting', async () => {
+test('every patch pins the diff flags a person\'s git config could change: tracked, untracked and uncommitted', async () => {
+  const pinned = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+  const outFile = join(repo, '.git', 'every-flag.patch');
+  const flagsOf = async (patch) => {
+    const calls = [];
+    _testing.setRunner((cmd, args, o) => { calls.push(args); return _testing.defaultRun(cmd, args, o); });
+    try { await patch(); } finally { _testing.setRunner(null); }
+    const [args] = calls.filter((a) => a[2] === 'diff');
+    assert.deepEqual(args.slice(0, 2), ['-c', 'core.quotePath=false']);
+    return args.slice(3, args.indexOf('--')).filter((a) => a.startsWith('-')).sort();
+  };
+  try {
+    assert.deepEqual(await flagsOf(() => diffPatch(repo, 'HEAD')), ['-M', '-l0', '--submodule=short', ...pinned].sort());
+    assert.deepEqual(await flagsOf(() => untrackedPatch(repo, 'new.txt')), ['--no-index', ...pinned].sort());
+    assert.deepEqual(await flagsOf(() => uncommittedPatch(repo, { outFile })),
+      ['--cached', '--binary', '--no-textconv', '--submodule=short', `--output=${outFile}.part`, ...pinned].sort());
+  } finally {
+    await rm(outFile, { force: true });
+  }
+});
+
+test('every patch pins a/ … b/ against every prefix-changing git setting', async () => {
   const dir = tmpDir('worca-cc-prefix-');
   try {
     const g = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
@@ -88,6 +109,8 @@ test('diffPatch pins a/ … b/ against every prefix-changing git setting', async
     await writeFile(join(dir, 'secrets/db.json'), 'DB_PASSWORD=hunter2\n');
     await writeFile(join(dir, 'server.pem'), 'PRIVATE KEY\n');
     g(['add', '-A', '-N']);
+    await writeFile(join(dir, 'loose.txt'), 'loose\n');
+    const outFile = join(dir, '.git', 'worca-uncommitted.patch');
     for (const [key, value] of [
       ['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true'],
       ['diff.srcPrefix', 'x/'], ['diff.dstPrefix', 'y/'], ['diff.external', 'echo'],
@@ -100,6 +123,14 @@ test('diffPatch pins a/ … b/ against every prefix-changing git setting', async
       for (const h of headers) assert.match(h, /^diff --git a\/\S+ b\/\S+$/, `${key}=${value}: ${h}`);
       assert.match(p, /^diff --git a\/secrets\/db\.json b\/secrets\/db\.json$/m, `${key}=${value}`);
       assert.doesNotMatch(p, /\x1b\[/, `${key}=${value}: no SGR escapes anywhere in the patch`);
+      const { patch: loose } = await untrackedPatch(dir, 'loose.txt');
+      assert.match(loose, /^diff --git a\/loose\.txt b\/loose\.txt$/m, `${key}=${value}: an untracked file`);
+      assert.doesNotMatch(loose, /\x1b\[/, `${key}=${value}: an untracked file`);
+      assert.equal((await uncommittedPatch(dir, { outFile })).ok, true, `${key}=${value}`);
+      const uncommitted = await readFile(outFile, 'utf8');
+      assert.deepEqual(uncommitted.split('\n').filter((l) => l.startsWith('diff --git ')),
+        ['loose.txt', 'secrets/db.json', 'server.pem'].map((f) => `diff --git a/${f} b/${f}`), `${key}=${value}: uncommitted work`);
+      assert.doesNotMatch(uncommitted, /\x1b\[/, `${key}=${value}: uncommitted work`);
       g(['config', '--unset', key]);
     }
   } finally {
