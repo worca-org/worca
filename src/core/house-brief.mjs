@@ -95,13 +95,14 @@ export function tokenLines(css) {
 // ── Components: path + the first sentence of the file's leading // comment ──
 export const COMPONENT_RE = /(^|\/)(components|ui\/public)\/.+\.(mjs|js|jsx|tsx|vue|svelte)$/;
 export const VENDOR_RE = /(^|\/)(vendor|vendored|third[-_]party)\//;
+const TOOL_DIRECTIVE_RE = /^\s*(?:@ts-|@jsx|@flow|\/\s*<reference|(?:eslint|oxlint|prettier|biome)-|#\s*source)/;
 export function componentLine(rel, text) {
   const head = /^(?:[ \t]*\/\/[^\n]*\n)+/.exec(String(text || ''));
   if (!head) return rel;
-  const joined = head[0].split('\n').map((l) => l.replace(/^\s*\/\/\s?/, '')).filter(Boolean).join(' ')
+  const joined = head[0].split('\n').map((l) => l.replace(/^\s*\/\/\s?/, '')).filter((l) => l.trim() && !TOOL_DIRECTIVE_RE.test(l)).join(' ')
     .replace(/^[\w./-]+\.(mjs|jsx?|tsx|vue|svelte)\s*([—–-]\s*)?/, '');
   const desc = firstSentence(joined);
-  return desc ? flat(`${rel} — ${desc}`) : rel;
+  return /\p{L}/u.test(desc) ? flat(`${rel} — ${desc}`) : rel;
 }
 
 // ── Card types: registerXCard('t'), card.type === 't', X_CARD_TYPE(S) = 't' | ['t', …] | new Set(['t', …]),
@@ -127,7 +128,7 @@ export function cardTypeNames(text) {
 // ── Endpoints: Express-style literal routes; the `// METHOD /path — text` line above is the one-liner ──
 export const ENDPOINT_FILE_RE = /(^|\/)((server|app|index|api|router|routes)\.(mjs|cjs|js|ts)|routes?\/[^/]+\.(mjs|cjs|js|ts))$/;
 const ROUTE_RE = /^[ \t]*(?:app|router|server)\.(get|post|put|patch|delete)\(\s*(['"`])(\/[^'"`$]*)\2\s*,\s*([\w.]+)?/gm;
-const ROUTE_NOTE_RE = /^\s*\/\/\s*(?:GET|POST|PUT|PATCH|DELETE)\s+\S+\s*(?:—|->|-)\s*(.+)$/;
+const ROUTE_NOTE_RE = /^\s*\/\/\s*(?:GET|POST|PUT|PATCH|DELETE)\s+\S+(?:\s*—|\s+->|\s+-(?!>))\s*(\S.*)$/;
 export function endpointLines(text) {
   const src = String(text || '');
   const lines = src.split('\n');
