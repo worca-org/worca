@@ -1,19 +1,4 @@
-# scripts/deck-audio.py — the `deckAudio` card: an OPTIONAL voiceover for a built deck.
-#
-# Headless twin of OpenDeck's in-browser Audio Studio (deck-narration.js). It reads
-# the deck's speaker notes, asks ElevenLabs for one clip per slide, and writes the
-# two files the Studio would have produced — narration-script.js (the text) and
-# narration-audio.js (the baked clips, `window.__NARRATION_AUDIO`) — then wires the
-# narration scripts into deck/deck.html so the bundler inlines them like any other
-# script. The request shape mirrors deck-narration.js so a clip generated here and
-# one generated in the Studio are interchangeable.
-#
-# Runs ONLY when the Clarify answers ask for it AND a key and a voice id are
-# available; otherwise it passes with a "skipped" report, which is the default and
-# the unattended-without-a-key case. It never fails a run for lack of audio, and the
-# API key is read from the environment and NEVER written to a file, a report or a log.
-#
-# Standard library only (must parse on python 3.8). stdout is protocol-reserved.
+# Why: runs on whatever Python the probe finds, from 3.8: no newer syntax and no packages.
 import base64
 import json
 import os
@@ -24,9 +9,7 @@ import urllib.request
 
 API_BASE = 'https://api.elevenlabs.io'
 DEFAULT_MODEL = 'eleven_multilingual_v2'
-# The env vars the key may arrive in, most specific first. The first is what the
-# engine sets when a user TYPES a key into the Ask card (held in memory, never
-# stored); the second is the ordinary place a key already lives.
+# Why: the API key comes from the environment only: it must never reach a file, a report or a log.
 KEY_ENV = ('WORCA_DECK_ELEVENLABS_API_KEY', 'ELEVENLABS_API_KEY')
 VOICE_ENV = ('WORCA_DECK_ELEVENLABS_VOICE_ID', 'ELEVENLABS_VOICE_ID')
 
@@ -56,18 +39,11 @@ def read_json(path):
 
 
 def answers_path(api):
-    """deck-outputs.json in the pipeline dir: the deckOutputs answers. Read by path rather than
-    through a wire (see presentation-workflow.mjs w37) — and the barrier on the builder guarantees
-    it is final by the time any optional card runs."""
     return os.path.join(api.ctx.pipelineDir, 'deck-outputs.json')
 
 
 def wants_audio(answers):
-    """True only when the Clarify answers explicitly select narration audio.
-
-    The answers file is the clarifier's: a list of question records whose answer is
-    folded in, or a flat `values` map from a form. Anything unreadable is "no" — the
-    default is a silent deck, never an accidental spend."""
+    # Why: anything unreadable means no: every clip costs the user money.
     if not answers:
         return False
     values = answers.get('values') if isinstance(answers, dict) else None
@@ -90,7 +66,6 @@ def answer_voice(answers):
 
 
 def read_notes(deck_html):
-    """The deck's own speaker notes — one string per slide, '' for none."""
     m = NOTES_RE.search(deck_html)
     if not m:
         return []
@@ -122,10 +97,8 @@ def tts(base, key, voice_id, model_id, text):
 
 
 def wire_deck(html):
-    """Add the narration scripts to deck.html once, after the last kit script."""
     if 'narration-audio.js' in html and 'deck-narration.js' in html:
         return html, False
-    # Drop a commented-out placeholder for the audio tag if the template carried one.
     html = html.replace('<!-- <script src="narration-audio.js"></script> -->', '')
     idx = html.lower().rfind('</body>')
     if idx < 0:
@@ -135,7 +108,6 @@ def wire_deck(html):
 
 def write_report(api, lines, issues, summary):
     body = '\n'.join(['# Deck audio', ''] + lines + ['']) + '\n'
-    # `report` and `findings` share one filename, so one write satisfies whichever way the verdict goes.
     for port in ('report', 'findings'):
         p = api.outputs.get(port) if hasattr(api.outputs, 'get') else None
         path = p.get('path') if p else None
@@ -195,7 +167,7 @@ def main(api):
             audio = tts(base, key, voice, model, text)
             clips['%d:0' % si] = 'data:audio/mpeg;base64,' + base64.b64encode(audio).decode('ascii')
         except urllib.error.HTTPError as e:
-            # The body of an auth failure can echo request details; report the status only.
+            # Why: the body of an auth error can echo the request, so only the status is reported.
             failed.append((si + 1, 'HTTP %d' % e.code))
         except (urllib.error.URLError, OSError) as e:
             failed.append((si + 1, type(e).__name__))

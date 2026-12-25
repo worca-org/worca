@@ -1,27 +1,4 @@
-# src/core/graph/worca_script.py
-# The `python` runtime harness (scripts-workbench spec §7) — the twin of
-# script-child.mjs, one language over. Spawned as
-#   <python> -u worca_script.py <program.py>
-# with the envelope on stdin.
-#
-# Imports NOTHING from worca and nothing outside the standard library: it runs
-# with WORCA_HOME stripped, on whatever interpreter the probe found, and must
-# parse and run on python 3.8 (no match, no X | Y unions, no removeprefix).
-#
-# Protocol: read ONE JSON envelope from stdin, load the program, call its
-# main(api), write ONE JSON frame to the REAL stdout, exit 0. stdout is
-# protocol-reserved (base spec §5.1 rule 2) at TWO levels:
-#   - the file descriptor: a private duplicate of fd 1 is kept for the frame and
-#     fd 1 itself is pointed at stderr, so a child process the program starts
-#     (subprocess.run([...]) with no capture, os.system) writes into the run log.
-#     Rebinding sys.stdout alone does not cover that: a child inherits the OS
-#     descriptor, and one stray line before the frame is "stdout is not JSON".
-#   - the python object: sys.stdout points at sys.stderr from the moment user code
-#     can run and is NEVER pointed back, so every print() goes through the utf-8
-#     stream configured below — including one made after main() returned (an atexit
-#     hook, a worker thread that outlives main): the frame handle is private.
-# A non-zero exit means "crashed before the frame" and the parent reports
-# "no result frame (exit N)".
+# Why: runs on whatever Python the probe finds, from 3.8: no newer syntax and no packages.
 import asyncio
 import importlib.machinery
 import importlib.util
@@ -31,21 +8,11 @@ import os
 import sys
 import traceback
 
-# Never leave a __pycache__ beside a user's program — or inside the installed
-# package, which is where the built-in `py` card's program lives. Process-local on
-# purpose: PYTHONDONTWRITEBYTECODE in the environment would leak into every python
-# tool the program starts (pytest, a build script) and change how THEY behave.
+# Why: set here, not in the environment, where it would change every Python tool the program starts.
 sys.dont_write_bytecode = True
 
 
 def _reserve_stdout():
-    """Keep a private handle on the REAL stdout for the frame, then point fd 1 at stderr.
-
-    os.dup() returns a NON-inheritable descriptor (PEP 446), so no child process can
-    ever write into the frame; os.dup2(2, 1) makes fd 1 the run log for this process
-    and for everything it starts. Falls back to the plain object when the descriptors
-    are not there to duplicate (an embedded interpreter) — print() is still covered.
-    """
     try:
         sys.stdout.flush()
         keep = os.dup(1)
@@ -55,21 +22,13 @@ def _reserve_stdout():
         return sys.stdout
 
 
-# The REAL stdout, reserved before anything can rebind or inherit it: the frame goes here.
+# Why: child processes inherit fd 1: rebinding sys.stdout alone would let them write into the frame.
 _FRAME_OUT = _reserve_stdout()
-# Stays empty: api.log() writes to the real stderr so its lines stream into the run
-# log as they happen (and are already out when main() raises). Kept on the frame
-# for protocol compatibility. Live output is capped at STREAM_MAX (script-runner.mjs),
-# not the 8 MiB frame cap: past it the rest of a very chatty log is cut from the
-# live view, though the head and tail are still in the capture.
 _LOGS = []
-# The real stderr, saved before the user's program can rebind sys.stderr.
 _ERR = sys.stderr
 
 for _stream in (sys.stdin, sys.stderr):
-    # Windows consoles default to cp1252; the parent also exports PYTHONIOENCODING
-    # and PYTHONUTF8, this is the belt to that pair of braces. errors='replace' so
-    # an unprintable byte in a log line can never kill the execution.
+    # Why: an unprintable byte in a log line must not end the run, and Windows consoles default to cp1252.
     if hasattr(_stream, 'reconfigure'):
         try:
             _stream.reconfigure(encoding='utf-8', errors='replace')
@@ -78,14 +37,10 @@ for _stream in (sys.stdin, sys.stderr):
 
 
 class Api(dict):
-    """The api bag: api.params and api['params'] are the same thing (spec §7)."""
-
     def __getattr__(self, name):
         try:
             return self[name]
         except KeyError:
-            # Only the MESSAGE reaches the run (`script "k": <message>`), so a bare name
-            # would read as `script "k": plan`. Say what is missing and what is there.
             raise AttributeError('no "%s" here (has: %s)' % (name, ', '.join(sorted(str(k) for k in self)) or 'nothing')) from None
 
     def __setattr__(self, name, value):
@@ -99,7 +54,6 @@ class Api(dict):
 
 
 def _wrap(value):
-    """Envelope JSON -> Api all the way down, so api.outputs.out.path reads naturally."""
     if isinstance(value, dict):
         return Api((key, _wrap(item)) for key, item in value.items())
     if isinstance(value, list):
@@ -113,14 +67,10 @@ def _log(level, msg):
 
 
 def _load(path):
-    """Load the program as its own module, with its directory first on sys.path so
-    a script's sibling imports work (the node runtime gets that for free)."""
     directory = os.path.dirname(os.path.abspath(path))
     if directory not in sys.path:
         sys.path.insert(0, directory)
-    # An EXPLICIT source loader: left to itself spec_from_file_location() picks the
-    # loader by suffix and answers None for anything that is not .py, and the sidecar
-    # only asks `file` to be a plain basename.
+    # Why: spec_from_file_location() picks the loader by suffix and gives None for a file not named .py.
     loader = importlib.machinery.SourceFileLoader('worca_user_script', path)
     spec = importlib.util.spec_from_file_location('worca_user_script', path, loader=loader)
     if spec is None or spec.loader is None:
@@ -165,22 +115,15 @@ def _run(envelope, path):
 
 
 def _message(err):
-    """str(err), except where python's own str() says nothing useful on its own."""
     text = str(err)
     if not text:
         return err.__class__.__name__
-    if isinstance(err, KeyError):        # str(KeyError('plan')) is just "'plan'"
+    if isinstance(err, KeyError):
         return 'KeyError: ' + text
     return text
 
 
 def _encode(frame):
-    """ONE line of pure-ASCII JSON. ensure_ascii (the default) keeps the frame ASCII
-    whatever the console encoding is; the parent's JSON.parse restores every escape.
-    A returned set / bytes / datetime / Path, a NaN (which json would happily print
-    as the non-JSON token NaN) or a nesting json gives up on (RecursionError — not a
-    ValueError) is reported the way script-child.mjs reports it — as a frame —
-    instead of dying with no frame at all."""
     try:
         return json.dumps(frame, allow_nan=False)
     except Exception as err:
@@ -195,16 +138,12 @@ def main():
         path = sys.argv[1] if len(sys.argv) > 1 else None
         if not path:
             raise ValueError('worca_script.py: no program file argument')
-        sys.stdout = sys.stderr          # stdout is protocol-reserved: prints go to the run log
+        sys.stdout = sys.stderr
         frame = _run(envelope, path)
-    except Exception as err:             # a user's sys.exit() is SystemExit and is left to propagate:
-        frame = {'ok': False, 'logs': _LOGS,   # no frame, non-zero exit, "no result frame (exit N)" upstream
+    except Exception as err:
+        frame = {'ok': False, 'logs': _LOGS,
                  'error': {'message': _message(err), 'stack': traceback.format_exc()}}
-    # sys.stdout is NOT pointed back at the frame handle — not here, not ever. User
-    # code is not over when main() returns: an atexit hook, a finalizer or a worker
-    # thread that outlives main (the exit below waits for a non-daemon one) can still
-    # print, and one byte after the frame is "stdout is not JSON" for a card that
-    # succeeded. Only this function ever writes to _FRAME_OUT.
+    # Why: sys.stdout stays on stderr: an atexit hook or a thread may still print after the frame.
     _FRAME_OUT.write(_encode(frame))
     _FRAME_OUT.flush()
     sys.exit(0)
