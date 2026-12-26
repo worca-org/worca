@@ -99,10 +99,10 @@ Set `cycle = 1`.
 
 1. Spawn **worca-cc-implementer** in `implement` mode. Task prompt: `MODE: implement`,
    the latest plan path (`PLAN`), the graph instruction, the user's task. It writes
-   real code with strict TDD and does NOT commit.
-2. Stage intent-to-add so new files appear in the reviewer's diff:
+   real code and does NOT commit. Files with `worcatmp` in their name are its working tests.
+2. Stage intent-to-add so new files, but no working tests, appear in the reviewer's diff:
    ```bash
-   git add -A -N
+   git add -A -N -- . ':(exclude,icase)*worcatmp*'
    ```
 
 ## Step 5 — Review loop (cap 3)
@@ -121,14 +121,16 @@ Set `cycle = 1`.
    - Blocking and `cycle < 3`:
      a. Spawn **worca-cc-implementer** in `fix` mode. Task prompt: `MODE: fix`, the
         plan path, the review markdown + JSON paths, the graph instruction. It fixes
-        the flagged critical/major issues and every site with the same shape, with TDD.
-     b. `git add -A -N`
+        the flagged critical/major issues and every site with the same shape.
+     b. The `git add` of Step 4
      c. `cycle += 1`, go to 1.
    - Blocking and `cycle == 3` -> **AskUserQuestion gate** ("Continue (accept open
      issues)" / "Run another review cycle"). On "Continue" -> exit. On another ->
      run the fix sub-steps (a, b), `cycle += 1`, go to 1.
 
 ## Step 6 — Done
+
+Delete the working tests: `git clean -f -d -q -- ':(icase)*worcatmp*'`.
 
 Print: the final plan path, the review path, the pipeline dir, and a one-paragraph
 summary of what was built and any open (accepted) issues. Append a closing line to
@@ -138,6 +140,6 @@ summary of what was built and any open (accepted) issues. Append a closing line 
 
 - Reproduce the loop caps (3/3), the single clarify round, and the critical|major
   blocking rule exactly — they are the contract that makes the pipeline terminate.
-- The implementer never commits; you stage with `git add -A -N` so the reviewer's
+- The implementer never commits; you stage with the `git add` of Step 4 so the reviewer's
   `git diff` against `CHECKPOINT` sees new files.
 - Everything runs in the user's `$PWD`. Artifacts under `ai-artifacts/` are the audit.

@@ -369,7 +369,8 @@ function makeSkillMd(set, nameFor) {
     '6. Never exceed a loop\'s max cycles. At the cap with blocking issues open, STOP and ask the user.',
     '7. Pass each subagent the EXACT absolute paths given here; artifacts flow only through those files.',
     '8. Do all work on the run branch created in Setup; never switch back to or edit the user\'s original branch.',
-    '9. Never `git add`, `git commit`, or `git push`. The run leaves working-tree edits and `$RUN_DIR` artifacts on disk, uncommitted, for the user to review.', '');
+    '9. Never `git add`, `git commit`, or `git push`. The run leaves working-tree edits and `$RUN_DIR` artifacts on disk, uncommitted, for the user to review.',
+    '10. Files with `worcatmp` in their name are working files of this run: leave them out of every diff, and delete them when the last step is done.', '');
 
   L.push('## Setup', '',
     'Isolate this run on its own git branch and keep every change **uncommitted** — this',

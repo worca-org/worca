@@ -206,7 +206,7 @@ test('legacy (pinned): mount in the legacy worktree, the ONE legacy exclusion pa
     await assertStoredByRun(orch, projectScope(orch.members[0].projectKey), 'lesson');
     await assertStoredByRun(orch, GLOBAL_SCOPE, 'style');
     await assertNoProposals(orch, 'the agent writes reached the store, none waits');
-    assert.deepEqual(orch._excludePathspecs(orch.members[0].projectKey), [`:(exclude)${MEMORY_RULES_REL}`]);
+    assert.deepEqual(orch._excludePathspecs(orch.members[0].projectKey), [`:(exclude)${MEMORY_RULES_REL}`, ':(exclude,icase)*worcatmp*']);
     const tree = spawnSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', st.branch.feature]).stdout.toString().split(/\r?\n/).filter(Boolean);
     assert.ok(!tree.some((q) => q.startsWith('.claude/')), `legacy commit carries no mount: ${tree.join(',')}`);
     assert.ok(tree.includes('src/feature.mjs'), 'the mock edit was committed (the status recheck did not swallow a real change)');
@@ -222,7 +222,7 @@ test('a checkout that TRACKS .claude/rules/worca is never mounted over: the run 
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_default', prompt: 'demo task', claude: { mock: true }, auto: true, runners: { producer: recordingProducer(seen) } });
   const calls = [];
   const realGit = orch._git.bind(orch);
-  orch._git = (args, o) => { if (args[0] === 'ls-files') calls.push(args); return realGit(args, o); };
+  orch._git = (args, o) => { if (args[0] === 'ls-files' && args[1] === '--') calls.push(args); return realGit(args, o); };
   assert.equal((await orch.run()).status, 'done');
   assert.deepEqual(calls, [['ls-files', '--', ':(icase).claude/rules/worca']]);
   assert.equal(orch.memory, null); assert.equal(orch.getState().memoryMount, null); assert.equal(orch.getState().memoryRules, null);

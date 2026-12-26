@@ -102,6 +102,11 @@ npm test
 This runs the full `node:test` suite (`test/*.mjs`) against an isolated
 `WORCA_HOME`. No network, no Claude, no API keys needed.
 
+A change leaves at most three new tests behind, and often none. Each one stands for a way a person loses data, access or a
+secret, money, the main flow or a contract with something outside, and nobody would notice. Every table row counts. Write no
+lasting test for wording, looks, layout or source text. Tests you need while you work carry `worcatmp` in their file name and
+stay out of the commit.
+
 One full suite runs at a time on a machine: a second `npm test` (another
 worktree, a Worca run) waits for the first and says so. The lock is
 `/tmp/worca-cc-full-suite-<uid>.lock` (on Windows, the temp folder), so runs with their own

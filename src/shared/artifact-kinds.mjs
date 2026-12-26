@@ -42,7 +42,7 @@ export const RAW_KINDS = Object.freeze(new Set(['image', 'pdf', 'html', 'binary'
 
 const NON_BROWSABLE_KINDS = Object.freeze(new Set(['pipeline', 'clarify', 'live-log', 'questions', 'deck-asset']));
 
-export const RUN_RECORD_KINDS = Object.freeze(new Set(['results', 'diff-patch', 'directions', 'retained-work-patch', 'changes',
+export const RUN_RECORD_KINDS = Object.freeze(new Set(['results', 'diff-patch', 'directions', 'retained-work-patch', 'run-only-patch', 'changes',
   'changes-patch', 'folder-skipped']));
 
 export const BULK_ARTIFACT_THRESHOLD = 5;

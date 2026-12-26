@@ -4,6 +4,7 @@ import { readdir, lstat, stat, mkdir, readlink, realpath, symlink, open } from '
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { worcaHome } from './projects.mjs';
+import { isRunOnly } from './run-only-files.mjs';
 import { pathInside, realOnDisk as real, realOrNullSync, spelledAlike } from './fs-scope.mjs';
 import { samePath } from './project-kind.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
@@ -100,6 +101,7 @@ function excluded(rel, ctx) {
   if (segs.some((s) => s === '.git')) return true;
   if (segs[0] === '.worca-cc') return true;
   if (ctx.homeRel && (r === ctx.homeRel || r.startsWith(ctx.homeRel + '/'))) return true;
+  if (isRunOnly(r)) return true;
   for (const e of ctx.exclude) if (r === e || r.startsWith(e + '/')) return true;
   return false;
 }

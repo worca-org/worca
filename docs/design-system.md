@@ -266,7 +266,7 @@ click). It wears the house's pressed look, as a pressed filter chip does: `--fie
 ink stays the primary's. The Needs you cards' buttons are plain
 pills (`.btn.btn-pill`, one `.btn-primary`): there is no tone for a button on an amber card.
 Add a variant, size, shape or tone to the library itself, never to a feature's CSS: the CSS in `design-system/`, the
-component's entry in `tools/kit/registry.mjs`, this section and a test, in one change (the `worca-ui` skill lists them).
+component's entry in `tools/kit/registry.mjs`, and this section, in one change (the `worca-ui` skill lists them).
 ### Copy button (checked)
 Every button that puts text on the clipboard is the one copy button, built by `copyButton(doc, { name, label?, title?,
 cls? })` in `ui/public/copy-button.mjs` (static markup: `.btn.btn-sm.btn-quiet.copy-btn` with `copyIconsHtml()`'s three
@@ -1527,7 +1527,7 @@ name or a `PATTERNS` entry. The builders in `ui/public` (`button.mjs`, `badge.mj
 cannot import the registry, so each exports its own frozen vocabulary and `test/ui-builders.test.mjs` requires it to
 equal the registry's.
 
-To add a variant, size, shape or tone: the CSS in the owner file, the registry entry, this guide and a test, in one change.
+To add a variant, size, shape or tone: the CSS in the owner file, the registry entry and this guide, in one change.
 
 ## The kit (`/kit`)
 

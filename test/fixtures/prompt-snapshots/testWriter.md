@@ -13,11 +13,11 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Work inside the project directory (your cwd). Write the failing tests only, never production code. Commit nothing.
+Work inside the project directory (your cwd). Write working tests only, never production code. Commit nothing.
 
 Mode: plan
 
-Write the failing tests first: one test per behaviour the plan below names, in the project's own test runner and style. Run them and record that they fail for the right reason. Write no production code.
+Write the run's working tests first, one per behaviour of the plan below that can plausibly break, in the project's own test runner and style, each file with `worcatmp` in its name. Run them and record that they fail for the right reason. Write no production code.
 
 plan: /abs/plan.md
 

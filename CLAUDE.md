@@ -7,7 +7,7 @@ Guidance for coding agents working in this repository. The human-facing rules ar
 - Before you touch anything under `ui/public` (markup, a stylesheet, a component), use the `worca-ui` skill
   (`.claude/skills/worca-ui/SKILL.md`). The rule: feature CSS may place a library component, never change how it looks.
 - `docs/design-system.md` is the reference for how Worca looks. When it and the code disagree, fix one in the same commit.
-- A new look goes into the library (`ui/public/design-system/`, `tools/kit/registry.mjs`, the guide, a test), not into a feature's CSS.
+- A new look goes into the library (`ui/public/design-system/`, `tools/kit/registry.mjs`, the guide), not into a feature's CSS.
 
 ## Comments
 
@@ -22,5 +22,9 @@ Guidance for coding agents working in this repository. The human-facing rules ar
 
 ## Tests
 
+- A change leaves no new test behind, or at most three. Each stands for one way a person loses data, access or a secret,
+  money, the main flow or a contract with something outside, and nobody would notice. Every table row counts as a test.
+- No lasting test for wording, looks, layout or source text: check those once and delete the check.
+- Tests you need while you work carry `worcatmp` in their file name (`test/x.worcatmp.test.mjs`) and are never committed.
 - Run the related test files, each named, not the whole suite: `node --test test/<file>.test.mjs`, or `npm run test:related`.
   CI runs the full suite on the pull request.

@@ -330,7 +330,7 @@ reviewer — copy its shape:
     "summary": "Two findings I would waive if the deviation was intended.",
     "findings": [
       { "id": "f1", "severity": "major", "title": "Plan deviation: the retry lives in the caller", "detail": "The plan put it in the client. Was that intentional?" },
-      { "id": "f2", "severity": "minor", "title": "No unit test for the empty-list branch", "detail": "It is covered by the integration test only." }
+      { "id": "f2", "severity": "minor", "title": "An empty list shows no message", "detail": "The page stays blank. Was that wanted?" }
     ]
   }
 }

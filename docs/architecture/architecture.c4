@@ -452,7 +452,7 @@ model {
           description 'Turns hidden decisions into up to 8 multiple-choice questions; asks none when the task is clear.'
         }
         planner = agent 'Plan' {
-          description 'Explores the codebase and writes a design-level implementation plan: contracts, invariants and a test list.'
+          description 'Explores the codebase and writes a design-level implementation plan: contracts and invariants.'
         }
         refiner = agent 'Refine Plan' {
           #gate
@@ -463,7 +463,7 @@ model {
           description 'Splits a plan into tasks, one implementer each.'
         }
         implementer = agent 'Implementation' {
-          description 'Follows the approved plan with no deviation, using TDD (red-green-refactor).'
+          description 'Follows the approved plan with no deviation and leaves at most three new tests behind.'
         }
         reviewer = agent 'Review Implementation' {
           #gate

@@ -20,6 +20,7 @@ import { branchHolder, branchTip, copyEnvOr, dropBranchSettings, forgetGoneWorkt
 import { guardedWorktreeAdd } from './git-guard.mjs';
 import { asGitWrites, realOnDisk } from './fs-scope.mjs';
 import { mustAnswer, runGit } from './git-run.mjs';
+import { RUN_ONLY, RUN_ONLY_EXCLUDE } from './run-only-files.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
 import { abortError } from './async-util.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
@@ -497,10 +498,10 @@ export async function commitStagedWork(worktreeDir, { message, exclude = [], byp
     ? indexWrite(['rm', '-r', '-f', '--cached', '-q', '--ignore-unmatch', '--', ...paths]) : { ok: true });
   const notStaged = (r) => ({ ok: false, step: 'add', message: msgOf(r) });
   // Why: add -A with an exclude keeps what an agent staged before, so that is taken out first.
-  let out = await unstage(exclude);
+  let out = await unstage([...exclude, RUN_ONLY]);
   if (!out.ok) return notStaged(out);
   const present = await withoutIgnored(exclude.filter((p) => mayBeThere(join(worktreeDir, p))), run);
-  const add = await indexWrite(['add', '-A', '--', '.', ...present.map((p) => `:(exclude)${p}`)]);
+  const add = await indexWrite(['add', '-A', '--', '.', ...present.map((p) => `:(exclude)${p}`), RUN_ONLY_EXCLUDE]);
   const missed = add.ok ? engine.unsure ?? await forceStage(indexWrite, engine.forced) : add;
   // Why: Not as an exclude: git refuses one for a path behind a link, and the commit would fail.
   out = missed ?? await unstage(engine.owned);
@@ -532,6 +533,24 @@ export async function headHas(dir, rel) {
   return r.ok ? !!r.stdout.trim() : null;
 }
 
+export async function savePatch(run, range, outFile) {
+  // Why: Written aside, then renamed: a kill halfway would leave a cut patch as the only copy of the
+  // work. The name is random: an agent could plant a link at one it can guess.
+  const part = `${outFile}.${randomBytes(4).toString('hex')}.part`;
+  const diff = await run(['diff', '--binary', '--no-ext-diff', `--output=${part}`, ...range]);
+  const fail = async (message, fromStderr) => {
+    await rm(part, { force: true }).catch(() => {});
+    return { ok: false, step: 'diff', message, fromStderr };
+  };
+  if (!diff.ok) return fail(diff.stderr.trim() || `exit ${diff.code}`, !!diff.stderr.trim());
+  try {
+    const bytes = (await stat(part)).size;
+    if (bytes) await rename(part, outFile);
+    else await rm(part, { force: true }).catch(() => {});
+    return { ok: true, file: bytes ? outFile : null, bytes };
+  } catch (err) { return fail(err.message, false); }
+}
+
 export async function snapshotWorktreePatch(worktreeDir, outFile, { gitEnv = null } = {}) {
   if (!worktreeDir || !outFile) {
     return { ok: false, step: 'path', message: 'worktreeDir and outFile are required' };
@@ -546,24 +565,9 @@ export async function snapshotWorktreePatch(worktreeDir, outFile, { gitEnv = nul
   if (!add.ok) return done({ ok: false, step: 'add', message: unreadableFile(add.stderr, worktreeDir)?.text || add.stderr.trim() || `exit ${add.code}`, fromStderr: !!add.stderr.trim() });
   const missed = notSeenBy(add);
   const leftOut = missed ? { leftOut: leftOutText(missed, worktreeDir) } : {};
-  // Why: Written aside, then renamed: a kill halfway would leave a cut patch as the only copy of the
-  // work. The name is random: an agent could plant a link at one it can guess.
-  const part = `${outFile}.${randomBytes(4).toString('hex')}.part`;
   // Why: Without --cached a file that git could not look at reads as deleted in the patch.
-  const diff = await run(['diff', ...(missed ? ['--cached'] : []), '--binary', '--no-ext-diff', `--output=${part}`, 'HEAD', '--']);
-
-  if (!diff.ok) {
-    await rm(part, { force: true }).catch(() => {});
-    return done({ ok: false, step: 'diff', message: diff.stderr.trim() || `exit ${diff.code}`, fromStderr: !!diff.stderr.trim() });
-  }
-  let bytes = 0;
-  try { bytes = (await stat(part)).size; } catch (err) { return done({ ok: false, step: 'diff', message: err.message, fromStderr: false }); }
-  if (!bytes) {
-    await rm(part, { force: true }).catch(() => {});
-    return done({ ok: true, file: null, bytes: 0, ...leftOut });
-  }
-  await rename(part, outFile);
-  return done({ ok: true, file: outFile, bytes, ...leftOut });
+  const saved = await savePatch(run, [...(missed ? ['--cached'] : []), 'HEAD', '--'], outFile);
+  return done(saved.ok ? { ...saved, ...leftOut } : saved);
 }
 
 function firstLine(text) {

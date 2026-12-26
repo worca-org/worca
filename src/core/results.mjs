@@ -13,10 +13,11 @@ export const RESULTS_FILE = 'results.json';
 export const DIFF_PATCH_FILE = 'diff-patch.patch';
 export const OVERVIEW_FILE = 'overview.json';
 
-export function retainedWorkPatchName(projectKey = null) {
-  const suffix = projectKey ? `-${String(projectKey).replace(/[^a-zA-Z0-9._-]+/g, '-')}` : '';
-  return `retained-work${suffix}.patch`;
-}
+const patchName = (base, projectKey) =>
+  `${base}${projectKey ? `-${String(projectKey).replace(/[^a-zA-Z0-9._-]+/g, '-')}` : ''}.patch`;
+
+export const retainedWorkPatchName = (projectKey = null) => patchName('retained-work', projectKey);
+export const runOnlyPatchName = (projectKey = null) => patchName('working-tests', projectKey);
 
 export function bucketFiles(nameStatus, numstat) {
   const newFiles = [];

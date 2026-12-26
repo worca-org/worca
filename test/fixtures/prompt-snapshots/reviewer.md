@@ -13,7 +13,7 @@ BUILD THE THING
 
 You are a verifier. Inspect the inputs below exactly as your role instructions describe, then write a human-readable review markdown AND a machine-readable review JSON.
 
-Review the git diff of what was implemented against the request's goal and the plan's contracts and invariants, with a reach check, an adversarial pass and the severity floors.
+Review the git diff of what was implemented against the request's goal and the plan's contracts and invariants, with a reach check, an adversarial pass and the severity floors. Count the new tests first (see the agent's Tests rule).
 
 ## Fan-out ENABLED — parallelize your research
 

@@ -5,10 +5,10 @@ const w = (id, from, fromPort, to, toPort, config) => ({ id, from: { node: from,
 const task = { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} };
 const end = (x) => ({ id: 'n_end', kind: 'end', x, y: 200, config: {} });
 
-const ROOT_CAUSE_HINTS = 'This is a bug report. Reproduce it first where you can (a failing test is best), then find the root cause '
-  + 'and say how you confirmed it. The plan starts with "## Root cause" and ends with the fix and the test that proves it.';
+const ROOT_CAUSE_HINTS = 'This is a bug report. Reproduce it first where you can, then find the root cause '
+  + 'and say how you confirmed it. The plan starts with "## Root cause" and ends with the fix and how to see that it works.';
 const PLAN_ONLY_HINTS = 'Write the plan for a person to approve before any code changes: what is wrong or missing, the change, '
-  + 'the files it touches and the tests. Keep it short enough to read in an issue comment.';
+  + 'the files it touches and how to see that it works. Keep it short enough to read in an issue comment.';
 const TRIAGE_HINTS = 'Triage the issue for the people who will work on it. Change no code. Your plan is the issue comment itself: '
   + 'short, friendly, what is clear and what is missing, then the fenced value block the task asks for, as its last lines.';
 const REVIEW_HINTS = 'You review a pull request someone else wrote. Nothing was implemented in this run: review the diff the task '

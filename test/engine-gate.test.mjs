@@ -1007,7 +1007,7 @@ test('_injectedFor drops a .cursor entry whose file is not worca\'s; _excludePat
   rmSync(join(wt, '.cursor', 'mcp.json'));
   writeCursorProjectFiles(wt, { '.cursor/mcp.json': MCP });
   assert.deepEqual(o._injectedFor('pk').map((e) => e.path), ['.claude/rules/worca', '.cursor/cli.json', '.cursor/mcp.json']);
-  assert.deepEqual(o._excludePathspecs('pk'), [':(exclude).claude/rules/worca']);
+  assert.deepEqual(o._excludePathspecs('pk'), [':(exclude).claude/rules/worca', ':(exclude,icase)*worcatmp*']);
   assert.equal(o._excludePathspecs('pk').some((x) => x.startsWith(':(exclude).cursor')), false);
 });
 

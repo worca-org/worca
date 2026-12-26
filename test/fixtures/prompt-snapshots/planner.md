@@ -13,7 +13,7 @@ BUILD THE THING
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Write a complete, design-level implementation plan. It MUST name the contracts (files, signatures, data and error shapes), the invariants, the acceptance mapping and the tests, without full code bodies, and MUST end with a "## Clarifications (Q&A)" section reproducing the questions and the user answers below so the reviewer can see them.
+Write a complete, design-level implementation plan. It MUST name the contracts (files, signatures, data and error shapes), the invariants and the acceptance mapping, without full code bodies, name tests only under "## Tests that stay" (usually "None."), and MUST end with a "## Clarifications (Q&A)" section reproducing the questions and the user answers below so the reviewer can see them.
 
 ## Fan-out ENABLED — parallelize your research
 

@@ -197,15 +197,16 @@ test('_excludePathspecs: unchanged without a setup, the setup\'s paths added aft
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const o = createOrchestrator({ projectDir: join(tmpdir(), 'wftptry-unit'), claude: { mock: true } });
   o.injectedPaths = {};
-  assert.deepEqual(o._excludePathspecs('pk'), []);
+  const listed = () => o._excludePathspecs('pk').filter((s) => s !== ':(exclude,icase)*worcatmp*');
+  assert.deepEqual(listed(), []);
   o.injectedPaths = { pk: [{ path: '.claude/rules/worca', kind: 'memory' }, { path: 'CLAUDE.md', kind: 'claudeMdSection' }] };
-  assert.deepEqual(o._excludePathspecs('pk'), [':(exclude).claude/rules/worca']);
+  assert.deepEqual(listed(), [':(exclude).claude/rules/worca']);
   o._trySetupPaths = ['setup-out', 'dist'];
-  assert.deepEqual(o._excludePathspecs('pk'), [':(exclude).claude/rules/worca', ':(exclude,literal)setup-out', ':(exclude,literal)dist']);
+  assert.deepEqual(listed(), [':(exclude).claude/rules/worca', ':(exclude,literal)setup-out', ':(exclude,literal)dist']);
   o.injectedPaths = {};
-  assert.deepEqual(o._excludePathspecs('pk'), [':(exclude,literal)setup-out', ':(exclude,literal)dist']);
+  assert.deepEqual(listed(), [':(exclude,literal)setup-out', ':(exclude,literal)dist']);
   o._trySetupPaths = ['a*b', 'c?[d]'];
-  assert.deepEqual(o._excludePathspecs('pk'), [':(exclude,literal)a*b', ':(exclude,literal)c?[d]'], 'never a pattern');
+  assert.deepEqual(listed(), [':(exclude,literal)a*b', ':(exclude,literal)c?[d]'], 'never a pattern');
 });
 
 test('final review: the setup runs only in the try\'s checkout; an unknown checkout is an error, never the copy\'s folder', async () => {

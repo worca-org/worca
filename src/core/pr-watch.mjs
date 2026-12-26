@@ -208,7 +208,7 @@ const branchTests = (ref) => `the tests that cover every file this branch change
 export function conflictBrief({ subject, base, ref }) {
   return [`${subject} has merge conflicts with its base branch \`${base}\`. Merge the base in and resolve them.`,
     `Worca already has it: run \`git merge --no-ff ${ref}\`, resolve every conflict so both sides' changes keep working,`,
-    `run ${branchTests(ref)}, and commit the merge. ${NEVER}`].join('\n');
+    `run ${branchTests(ref)}, and commit the merge. Add no test. ${NEVER}`].join('\n');
 }
 
 export const PR_WATCH_BATCH_LOG_BYTES = 40 * 1024;
@@ -244,7 +244,7 @@ export function buildFixTask({ pr, triggers, logs = [] }) {
   if (triggers.conflict) {
     return conflictBrief({ subject: `Pull request ${pr.url}`, base: triggers.conflict.base, ref: conflictRef(triggers.conflict) });
   }
-  const out = [`Fix the newly reported problems on pull request ${pr.url}.`, UNTRUSTED];
+  const out = [`Fix the newly reported problems on pull request ${pr.url}. Leave no new test behind, unless a review comment below asks for one.`, UNTRUSTED];
   if (triggers.skipped?.length) out.push(`Also failing on the base branch \`${pr.base || 'base'}\`, not this PR's to fix; leave them alone: ${triggers.skipped.join(', ')}.`);
   out.push(...failedCheckBlocks(triggers.failures, logs).blocks);
   for (const t of triggers.threads || []) for (const c of t.comments || []) out.push(`\nReview comment:\n${quote(c.body)}`);

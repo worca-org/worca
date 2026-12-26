@@ -13,11 +13,11 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Work inside the project directory (your cwd). Commit nothing; just edit files and tests.
+Work inside the project directory (your cwd). Commit nothing; just edit files.
 
 Mode: plan
 
-Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan missed, and list each one under Reach (see the agent's Recording section).
+Implement the plan. Follow its contracts; deviate only if a contract does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan missed, and list each one under Reach (see the agent's Recording section). The tests it lists are working tests; at most three new tests stay (see the agent's Tests section).
 
 plan: /abs/plan.md
 

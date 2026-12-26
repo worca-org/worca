@@ -67,7 +67,7 @@ The built-in **Default** workflow runs five agents:
 1. **Clarify** asks up to 8 multiple-choice questions, or none when the task is clear.
 2. **Plan** explores the codebase and writes an implementation plan.
 3. **Refine Plan** checks the plan against the real code in one read-only pass and tightens it.
-4. **Implementation** follows the approved plan with test-driven development.
+4. **Implementation** follows the approved plan and leaves at most three new tests behind.
 5. **Review Implementation** reviews the diff against the plan and sends blocking
    findings back to the implementer.
 

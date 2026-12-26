@@ -24,7 +24,8 @@ test('renderPromptArtifact and renderAttachmentsBlock: request + attachments onl
       const extras = [{ name: 'spec.md', path: '/pipe/extras/spec.md' }];
       const head = '# Task (the plan of record)\n\n'
         + 'This is the task and its plan. Build it as written. Do not plan again. If the code makes a step impossible, '
-        + 'do the nearest thing that works and say so in your summary.\n\n';
+        + 'do the nearest thing that works and say so in your summary. A test list in it is a list of working tests, not of tests '
+        + 'to leave behind.\n\n';
       const files = '\n## Attached files\n\nThe user attached these files; read any that are relevant:\n\n- `/pipe/extras/spec.md` (spec.md)\n';
       assert.equal(
         renderPromptArtifact('  skip the migration \n', extras, { text: '\n# Billing page\n\n1. Add the route.\n  ' }),

@@ -182,7 +182,7 @@ function steplessCalls() {
 
 test('RUN_RECORD_KINDS: every kind Worca records with no step is a run record, a start kind or one of the rest', () => {
   assert.deepEqual([...RUN_RECORD_KINDS].sort(),
-    ['changes', 'changes-patch', 'diff-patch', 'directions', 'folder-skipped', 'results', 'retained-work-patch']);
+    ['changes', 'changes-patch', 'diff-patch', 'directions', 'folder-skipped', 'results', 'retained-work-patch', 'run-only-patch']);
   assert.ok(Object.isFrozen(RUN_RECORD_KINDS));
   const calls = steplessCalls();
   const found = new Set();

@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -134,6 +134,26 @@ test('a resumed run that errors once its checkouts are back is torn down: the wo
   assert.equal(existsSync(join(worcaHome(), 'runs', id)), false, 'the run root is removed');
   assert.ok(treeOf(dir, feature).includes('wip.txt'), 'the uncommitted work was committed first');
   assert.equal(getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get(id).status, 'error');
+});
+
+test('a temporary file never reaches the branch, and a copy of it stays with the run', async () => {
+  const { dir, wt, feature, saved } = await paused();
+  writeFileSync(join(wt, 'cart.worcatmp.test.js'), 'a check\n');
+  const orch = make(dir, 'done', { resume: saved });
+  assert.equal((await orch.stopPaused('local')).status, 'stopped');
+  assert.deepEqual(treeOf(dir, feature), ['seed.txt', 'wip.txt']);
+  assert.match(readFileSync(join(orch.pipeline.dir, 'working-tests.patch'), 'utf8'), /cart\.worcatmp\.test\.js/);
+});
+
+test('leaving temporary files out loses no work beside them, also when the project ignores a folder Worca put files in', async () => {
+  const { dir, wt, feature, saved } = await paused(templateRepo('endings', { branch: 'main', user: true, files: { '.gitignore': '.claude/\n' } }));
+  mkdirSync(join(wt, 'cart'));
+  writeFileSync(join(wt, 'cart', 'total.js'), 'the work\n');
+  writeFileSync(join(wt, 'cart', 'total.worcatmp.test.js'), 'a check\n');
+  const orch = make(dir, 'done', { resume: saved });
+  assert.equal((await orch.resume()).status, 'done');
+  assert.ok(Object.values(orch.injectedPaths)[0].some((e) => e.path.startsWith('.claude/')), 'Worca put files under .claude/');
+  assert.deepEqual(treeOf(dir, feature), ['.gitignore', 'cart/total.js', 'wip.txt']);
 });
 
 test('a run that ends before its row exists: an error tells its clash, a stop says stopped, and neither names a pipeline', async () => {

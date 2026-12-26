@@ -52,8 +52,8 @@ One change, in this order:
 2. **Registry**: add the class to the component's `variants`, `sizes`, `shapes` or `tones` in `tools/kit/registry.mjs`.
    The look checks read it; a class missing there counts as local.
 3. **Guide**: say what it is and when to use it in the component's section of `docs/design-system.md`.
-4. **Test**: a case in the component's test (for a button, `test/button-audit.test.mjs`), plus the guide check that pins
-   the numbers (`test/ui-design-language.test.mjs`).
+4. **Check**: run the component's test (for a button, `test/button-audit.test.mjs`) and the guide check
+   (`test/ui-design-language.test.mjs`). Change one only when your variant turns it red.
 Then use the class in the markup and delete the feature CSS that painted it by hand.
 
 ## Run the checks

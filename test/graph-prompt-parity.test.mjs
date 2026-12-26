@@ -40,31 +40,33 @@ const V1_FIX_DIRECTIVE =
   'Address EVERY critical and major issue in the review below, then run the tests that cover what you changed. ' +
   'Follow the plan; deviate only if something does not work at all.';
 const V1_SLICE_DIRECTIVE =
-  'Implement the task below using TDD (red-green-refactor). The TASK file is a ' +
+  'Implement the task below. The TASK file is a ' +
   'self-contained task and is AUTHORITATIVE — do exactly what it says and ' +
   'nothing outside its scope. The plan is reference/context only; you do NOT need to ' +
-  'read the whole plan. When the task\'s goal reaches a file outside its list, do not edit that file, siblings ' +
+  'read the whole plan. Every test you write is a working test (see the agent\'s Tests section), unless the TASK file ' +
+  'has a section `Tests that stay`. When the task\'s goal reaches a file outside its list, do not edit that file, siblings ' +
   'or not: name it, with the reason, in your final note and in a file beside the TASK file named like it with ' +
   '`.reach.md` in place of `.md`, then finish the rest of the step (the integration task covers it). Only a TASK ' +
   'file that asks for the reach check (the integration task) covers what the goal reaches itself.';
 const V1_IMPLEMENT_DIRECTIVE =
-  'Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract ' +
+  'Implement the plan. Follow its contracts; deviate only if a contract ' +
   'does not work at all. The plan\'s goal sets the reach: cover every place the goal governs that the plan missed, ' +
-  'and list each one under Reach (see the agent\'s Recording section).';
+  'and list each one under Reach (see the agent\'s Recording section). The tests it lists are working tests; at most three ' +
+  'new tests stay (see the agent\'s Tests section).';
 const V1_REVISE_DIRECTIVE =
   '## Revise to address the review\n\n' +
   'A reviewer found issues with the previous plan. Re-plan from scratch (cold start) and ' +
   'address EVERY critical and major finding in the review below. Preserve the ' +
   '"## Clarifications (Q&A)" section.';
-const V1_IMPL_CWD = 'Work inside the project directory (your cwd). Commit nothing; just edit files and tests.';
+const V1_IMPL_CWD = 'Work inside the project directory (your cwd). Commit nothing; just edit files.';
 const V1_REVIEWER_DIFF_REF =
   'Inspect the diff with `git diff abc1234` (the orchestrator\'s pre-implementation ' +
   'checkpoint) and `git status` in your cwd. New/untracked files are intent-to-added, ' +
   'so they DO appear in that diff; use `git status` to cross-check.';
 const V1_PLANNER_INSTRUCTION =
   'Write a complete, design-level implementation plan. It MUST name the contracts (files, signatures, ' +
-  'data and error shapes), the invariants, the acceptance mapping and the tests, without full code bodies, ' +
-  'and MUST end with a "## Clarifications (Q&A)" section';
+  'data and error shapes), the invariants and the acceptance mapping, without full code bodies, name tests only under ' +
+  '"## Tests that stay" (usually "None."), and MUST end with a "## Clarifications (Q&A)" section';
 const V1_NO_ANSWERS = '_No clarifying questions were asked._';
 const V1_REFINER_INSTRUCTION =
   'Read the current plan, critically review it INCLUDING its contracts, invariants and acceptance mapping ' +

@@ -32,9 +32,10 @@ Break the plan into tasks. Each task cuts through ALL integration layers end-to-
 NOT one layer on its own.
 
 <task-rules>
-- Each task delivers a narrow but COMPLETE path through every layer (schema, API, UI, tests).
+- Each task delivers a narrow but COMPLETE path through every layer (schema, API, UI).
 - A completed task is demoable or verifiable on its own.
 - Without a task list in the plan, prefer several small tasks over one thick one.
+- No task whose only work is tests, unless the request itself is about tests.
 </task-rules>
 
 ## Phases and parallelism
@@ -57,22 +58,27 @@ on them at the same time without depending on each other's output.
 
 For every task, write a **self-contained** markdown file. It MUST carry enough
 context (the relevant plan excerpt, the EXACT files it may touch, the acceptance
-check, and the TDD steps) for an implementer to do the task WITHOUT reading the full
+check) for an implementer to do the task WITHOUT reading the full
 plan and WITHOUT touching any file outside its listed set. It also carries the plan's goal in one or two
 sentences, so its implementer can tell when the goal reaches a file outside the set; the
 implementer names such a file in its final note and in a `<task file name>.reach.md` file
 beside its task file (`p1-t2-foo.md` -> `p1-t2-foo.reach.md`) instead of editing it.
 
 Every task file MUST also carry a **scoped verify command** — a single command that
-exercises ONLY this task's tests (e.g. `npx vitest run test/foo.test.mjs`,
-`node --test test/foo.test.mjs`). Never "run the full suite": implementers run in
+exercises ONLY this task's work (e.g. `node --test test/foo.p1t2.worcatmp.test.mjs`, or the command
+whose output shows it). Unless the request itself is about tests, every task file but the last says:
+"Tests you write are working tests: a file of their own with `worcatmp` and this task's id in the name.
+Leave no other test." It names no test of the plan. Never "run the full suite": implementers run in
 parallel in one working tree, and siblings' in-progress red tests make a full-suite
 run meaningless mid-phase.
 
 Make the FINAL phase a single **integration-verify** task: alone in its phase (no
 siblings), it runs the project's full test suite, fixes trivial integration breakage
-(a missed import, a stale snapshot), and covers what the reach check finds (below);
-it adds no other features. It also reads every `*.reach.md` file the tasks left in the
+(a missed import, a stale snapshot, a working test that a later task made wrong), and covers
+what the reach check finds (below); it adds no other features. Its task file alone has a section
+`Tests that stay`: the plan's lines from there (at most three, or "None."), or, when the plan has a test
+list of its own instead, that list with the words "at most three of these may stay". It writes those that
+stay and the `Tests left` record for the whole run. It also reads every `*.reach.md` file the tasks left in the
 tasks directory, and every file those name. This is the one place the full suite runs.
 Its task file asks for the reach check: when the goal sets no rule over a state or value,
 it writes one line saying so and moves on;
@@ -80,7 +86,7 @@ otherwise, from the plan's goal, search for every reader of the state or value t
 change governs (screens, lists, dialogs, summaries, routes, jobs, and code that reads
 the state and then acts on it: a check, a write, a route, a job). Cover each one the
 goal clearly covers that no task touched, and each one a task's `.reach.md` file names,
-test-first, each recorded as a Reach entry. Its file set is whatever the reach check finds
+each recorded as a Reach entry. Its file set is whatever the reach check finds
 (say so in its task file, with the tasks directory's path), and covering a reader is not
 a new feature.
 

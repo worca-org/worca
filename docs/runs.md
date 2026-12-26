@@ -33,10 +33,12 @@ The built-in **Default** workflow hands your task to five agents:
    2–4 options, free text and sometimes a recommended pick. When the task is clear, it asks nothing. The planner
    records your answers in the plan's `## Clarifications (Q&A)` section, so every later step sees them.
 2. **Plan** explores the codebase and writes a design-level implementation plan: contracts (files, signatures, data
-   and error shapes), invariants, the acceptance mapping and the test list, without full code bodies.
+   and error shapes), invariants and the acceptance mapping, without full code bodies. It names a test only when the
+   test is to stay.
 3. **Refine Plan** checks the plan against the real code in one read-only pass (no replay, no test runs) and writes
    `-v2`, at most 1.3× the size of the input.
-4. **Implementation** follows the plan's contracts using TDD (red-green-refactor) and writes the code itself. It
+4. **Implementation** follows the plan's contracts and writes the code itself. It may work test-first, and leaves
+   at most three new tests behind: see [Working tests](#working-tests). It
    doesn't deviate from the plan, and records any deviation it is forced into. It adds no comments to your code
    unless your task or your project's rules ask for them, and leaves the ones you have.
 5. **Review Implementation** reviews the git diff against the plan's contracts and invariants, and runs an
@@ -237,6 +239,22 @@ branch; Apply to branch commits them onto it.
 If agents read or wrote files outside the run's checkout, the row that needs you says so when nothing more urgent does, such as
 "3 steps touched 4 files outside the checkout". It is information, not an error. Click **Details** to see the paths
 grouped by step. Its icon turns amber when a path belongs to another run or session.
+
+### Working tests
+
+Agents may write as many tests as they like while they work, but a run leaves at most three new ones per repository,
+and none is the normal result. The rest are working files. They carry `worcatmp` in their name, for example
+`cart.worcatmp.test.ts`, and sit where the project's test runner finds them.
+
+Worca leaves such files out of every diff. Just before it commits, however the run ends, it saves them as one patch,
+`working-tests.patch`, with the run's files, and deletes them from the checkout. To get them back, run
+`git apply working-tests.patch` in a checkout. If the copy can't be saved, the files are still kept out of the commit and
+the run shows a warning. Without git, Worca saves no patch. In a folder, the files are not listed under **Changes** and
+go with the run's copy. In a run without a project, they stay in its `work` folder and are not listed. Don't use
+`worcatmp` in the name of a file you want to keep.
+
+For more tests, make them the task ("write tests for the parser"), ask for one in a review comment, or write the rule
+down in the project, for example in its contributor guide.
 
 ### Run on the source branch
 
