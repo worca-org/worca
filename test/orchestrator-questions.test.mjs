@@ -8,7 +8,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readStepQuestions, writeStepQuestions } from '../src/core/artifacts.mjs';
-import { runAnswersPromptBlock } from '../src/core/phases.mjs';
+import { runAnswersPromptBlock } from '../src/core/run-answers.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { outsOf } from './helpers/orchestrator-runners.mjs';

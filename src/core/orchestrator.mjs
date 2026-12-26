@@ -41,7 +41,8 @@ import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } f
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
 import { humanEstimateOverrides } from './settings.mjs';
-import { renderPromptArtifact, collectRunAnswers } from './phases.mjs';
+import { renderPromptArtifact } from './phases.mjs';
+import { runAnswersFor } from './run-answers.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
 import { noModelLines } from './role-defaults.mjs';
@@ -1733,25 +1734,12 @@ export class GraphOrchestrator extends RunHarness {
     const autoBlocks = this.auto && !this._nightOwnsAuto('questions');
     const enabled = !!nc.askQuestions && nc.runnerType !== 'clarifier' && !autoBlocks && !ctx.slice;
     ctx.questionsEnabled = enabled;
-    const rows = this._primeRunAnswers(ctx);
+    ctx.runAnswers = runAnswersFor(this.pipeline.id, ctx.nodeId, this.resolved?.agentsByKey);
     if (!enabled) return;
-    ctx.questionsAnswered = rows
-      .filter((r) => r.nodeId === ctx.nodeId)
-      .flatMap((r) => r.answers);
+    ctx.questionsAnswered = readStepQuestions(this.pipeline.id).filter((r) => r.nodeId === ctx.nodeId).flatMap((r) => r.answers);
     ctx.askForms = nc.meta?.ask?.forms || null;
-    ctx.formAnswers = rows
-      .filter((r) => r.nodeId === ctx.nodeId && r.formAnswer)
-      .map((r) => r.formAnswer);
+    ctx.formAnswers = readStepQuestions(this.pipeline.id).filter((r) => r.nodeId === ctx.nodeId && r.formAnswer).map((r) => r.formAnswer);
     ctx.questionsFile = this._questionsPath(ctx.nodeId, ctx.ordinal, 1);
-  }
-
-  _primeRunAnswers(ctx) {
-    const rows = readStepQuestions(this.pipeline.id);
-    ctx.runAnswers = collectRunAnswers(rows, {
-      nodeId: ctx.nodeId,
-      labelOf: (r) => this.resolved?.agentsByKey?.[r.agentKey]?.displayName,
-    });
-    return rows;
   }
 
   _questionsPath(nodeId, ordinal, round) {
@@ -1860,7 +1848,7 @@ export class GraphOrchestrator extends RunHarness {
         ctx.questionsFile = round < MAX_QUESTION_ROUNDS
           ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)
           : null;
-        this._primeRunAnswers(ctx);
+        ctx.runAnswers = runAnswersFor(this.pipeline.id, ctx.nodeId, this.resolved?.agentsByKey);
         this._log(agentLabel, 'debug', `resuming with form "${formAsk.form}" answers (round ${round})`, attr);
         result = await this._runNodeAttempts(nc, ctx);
         continue;
@@ -1895,7 +1883,7 @@ export class GraphOrchestrator extends RunHarness {
       ctx.questionsFile = round < MAX_QUESTION_ROUNDS
         ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)
         : null;
-      this._primeRunAnswers(ctx);
+      ctx.runAnswers = runAnswersFor(this.pipeline.id, ctx.nodeId, this.resolved?.agentsByKey);
       this._log(agentLabel, 'debug', `resuming with ${enriched.length} answer(s) (round ${round})`, attr);
       result = await this._runNodeAttempts(nc, ctx);
     }
