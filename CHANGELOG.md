@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Per-model prompt add-ons and effort intents
+
+- Per-model-family prompt add-ons: Role reviews: no blocking findings.
+- Per-step effort intents mapped per model family: Role reviews: no blocking findings.
+- Refusal stop reason surfaces as a clear step error: Role reviews: no blocking findings.
+- Prompt add-ons for every engine: a harness layer (`agents/addons/harness/<engine>.md`, the tool names of Codex, Copilot, Antigravity CLI, Goose and Qwen Code, and Codex's earlier-steps worktree note) before the model notes, and new model files for Opus 4.6, Sonnet 4.6, Haiku 4.5, GPT-6, GPT-5.3 Codex, Gemini 3 and Kimi K3, each from its vendor's prompting guide ([Model add-ons](docs/models.md#model-add-ons)). Every unattended file now says that a refused tool call, a permission denial or a host-guard block is reported, never worked around. Shared agent prompts name the sub-agent tool generically. Effort intents are unchanged.
+- A Claude model newer than every add-on family in its line (same name and major version, such as `claude-opus-5-6`) takes that line's newest model notes (`opus-5-5`); the execution manifest marks the add-on `inherited`. Gaps, new major versions and other vendors' ids still get none.
+- A resumed step whose model was changed to another family sends no saved model notes, and a refusal whose result text is empty keeps the decline text from the model's reply. Copilot `-fast` models get no intent effort (documented).
+
 ### The chat can read a run's log, a step's transcript and a timeline, and see whether a direction arrived
 
 - Ask three new read-only tools: `get_run_logs` (the Logs tab, by step, paged, `tail` for a live run), `get_step_transcript` (one step's messages, reasoning and tool calls) and `get_run_timeline` (every step with its times and the time of its last activity, so a quiet step with an open `Bash` call reads as waiting). Tool output and prompts are not in these records, and secrets are redacted by pattern.

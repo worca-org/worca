@@ -245,7 +245,7 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
     for (const st of Array.isArray(obj.steps) ? obj.steps : []) {
       const hasMeta = st.taskId != null || st.parentExecutionId != null || st.title != null || st.phaseOrdinal != null
         || st.nodeKey != null || st.runtime != null || st.exitCode != null || st.bridgeCalls != null || st.auxCosts != null || st.stoppedTurns != null || st.sessionCosts != null || st.memory != null
-        || st.session != null || st.modelUsed != null;
+        || st.session != null || st.addon != null || st.modelUsed != null;
       const meta = hasMeta
         ? s({ taskId: st.taskId ?? null, parentExecutionId: st.parentExecutionId ?? null,
               title: st.title ?? null, phaseOrdinal: st.phaseOrdinal ?? null,
@@ -258,6 +258,7 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
               ...(st.sessionCosts ? { sessionCosts: st.sessionCosts } : {}),
               ...(st.memory ? { memory: st.memory } : {}),
               ...(st.session ? { session: st.session } : {}),
+              ...(st.addon ? { addon: st.addon } : {}),
               ...(st.modelUsed != null ? { modelUsed: st.modelUsed } : {}) })
         : null;
       ins.run(

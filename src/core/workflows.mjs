@@ -35,6 +35,7 @@ export { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, AUTO_WOR
 import { registryPortsFn } from './graph/registry-ports.mjs';
 import { roleOf, stepRolePick } from './model-roles.mjs';
 import { roleDefaultFor } from './role-defaults.mjs';
+import { intentEffortFor } from './effort-intents.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 
 const DEFAULT_MAX_CYCLES = 3;
@@ -495,10 +496,10 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   const factorySource = isReservedWorkflowId(stored.id) ? 'template' : 'default';
   const secondOpinionSlot = ignore ? null : cleanPick(utilityModelFor(engine, 'secondOpinion', { projectDir: projectDir || null }));
   let catalogRows = null;
-  const effortsOf = async (model) => {
+  const effortsOf = async (model, harness = engine) => {
     catalogRows ||= await listModels(projectDir || '');
     const row = model ? catalogRows.find((m) => m.id === model) : null;
-    return Array.isArray(row?.efforts) && row.efforts.length ? row.efforts : effortsForEngine(engine);
+    return Array.isArray(row?.efforts) && row.efforts.length ? row.efforts : effortsForEngine(harness);
   };
   const named = (v) => typeof v === 'string' && v.trim() !== '';
   const factoryNotes = [];
@@ -543,6 +544,9 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     const np = await resolveNodePick({
       nodeId: node.id, authored, name: meta?.displayName || '', sel, over: over.nodes?.[node.id], legacy, slot: slotDefaults[authored], cfg, roleReview: rr,
       pair, runModel, auto: ignore, engine, factorySource, owned, signedOutFor, roleFor: (o) => roleFor(authored, meta, o),
+      intentEffort: opts.fillIntents !== true ? null : ({ model, engine: harness }) => intentEffortFor({
+        agentKey: authored, name: meta?.displayName || '', model, engine: harness, efforts: () => effortsOf(model, harness),
+      }),
     });
     const { model: nodeModel, effort: nodeEffort, engine: nodeEngine, config: cfgEff } = np;
     if (np.factoryNote) factoryNotes.push(np.factoryNote);

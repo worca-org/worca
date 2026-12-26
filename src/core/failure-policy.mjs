@@ -34,6 +34,7 @@ export const FAILURE_POLICY = Object.freeze({
     usage_limit: both(pause(REASON.USAGE_LIMIT)),
     auth:        cell(pause(REASON.RECOVERABLE), prompt(pause(REASON.ERROR))),
     model:       both(pause(REASON.ERROR)),
+    refusal:     both(pause(REASON.ERROR)),
     time_limit:  both(pause(REASON.TIME_LIMIT)),
     model_confirm: both(pause(REASON.MODEL_CONFIRM)),
     quota:       cell(pause(REASON.RECOVERABLE), prompt(pause(REASON.ERROR))),
