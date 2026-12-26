@@ -44,6 +44,23 @@
    }
   },
   {
+   "name": "subagent",
+   "payload": {
+    "transition": "update",
+    "id": "toolu_0001",
+    "label": "Test agent ping",
+    "nodeId": "n1",
+    "uiPhase": null,
+    "stepKey": "0:n1",
+    "stepIndex": 0,
+    "cycle": 1,
+    "status": "running",
+    "subagentType": "general-purpose",
+    "runModel": "claude-haiku-4-5-20251001",
+    "ts": "<T>"
+   }
+  },
+  {
    "name": "log",
    "payload": {
     "source": "planner",
@@ -85,7 +102,7 @@
     "durationMs": "<T>",
     "tokens": 39233,
     "subagentType": "general-purpose",
-    "runModel": "haiku",
+    "runModel": "claude-haiku-4-5-20251001",
     "ts": "<T>"
    }
   },
@@ -143,7 +160,7 @@
    "finishedAt": "<T>",
    "subagentType": "general-purpose",
    "model": "sonnet",
-   "runModel": "haiku",
+   "runModel": "claude-haiku-4-5-20251001",
    "durationMs": "<T>",
    "tokens": 39233
   }
