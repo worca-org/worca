@@ -214,7 +214,7 @@ export function outsideWarning(ctx, paths) {
 }
 
 export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, sessionId = null, initModel = null,
-  startedAt, outcome = 'ok', error = null, outside = [], outsideExpected = [] } = {}) {
+  startedAt, outcome = 'ok', error = null, outside = [], outsideExpected = [], addon = null } = {}) {
   const dir = ctx?.runCtx?.pipelineDir || ctx?.pipelineDir;
   if (!dir) return;
   const cwd = opts.cwd || ctx?.runRoot || ctx?.projectDir || null;
@@ -233,6 +233,8 @@ export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, 
         extraSettings: opts.extraSettings ?? null, disallowedTools: opts.disallowedTools ?? null, settingSources: opts.settingSources ?? null })),
     },
     memory: memoryRecord(ctx),
+    addon: addon ? { engine: addon.engine ?? null, harness: addon.harness ?? null, family: addon.family, mode: addon.mode,
+      files: addon.files, sha256: addon.sha256, ...(addon.inherited ? { inherited: true } : {}) } : null,
     outside, outsideExpected,
     outcome, ...(error ? { error: redactHead(error?.code || error?.message || error, 300) } : {}),
   };

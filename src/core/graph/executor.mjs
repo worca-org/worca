@@ -284,6 +284,7 @@ export function resolveMockRole({ meta, expandsPort = null }) {
 
 import { readVerdict, checkVerdict, clearAllocated, assertOutputsWritten, publishable } from './exec-io.mjs';
 import { createScopeWatch, outsideWarning, scopeRecord, writeExecManifest } from './exec-manifest.mjs';
+import { addonMode, appendAddon, pinFitsSpawn, resolveAddon } from '../model-addons.mjs';
 export { readVerdict, publishable };
 
 function baseInstruction(runnerType, meta = null) {
@@ -463,7 +464,14 @@ async function prepare(ctx) {
   if (!String(body || '').trim()) {
     console.warn(`[executor] node "${node?.id}": no agent .md body resolved, running with an empty system prompt`);
   }
-  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, ctx.memoryBlock);
+  const mode = addonMode({ runnerType: meta?.runnerType, questionsEnabled: ctx.questionsEnabled });
+  let addon = null;
+  let addonWarnings = [];
+  if (ctx.resumeSessionId) {
+    addon = pinFitsSpawn(ctx.pinnedAddon, { engine: ctx.claudeOpts?.engine, model: ctx.claudeOpts?.model }) ? ctx.pinnedAddon : null;
+  }
+  else ({ addon, warnings: addonWarnings } = resolveAddon({ model: ctx.claudeOpts?.model, engine: ctx.claudeOpts?.engine, agentKey: node?.key, mode, dir: ctx.addonsDir }));
+  const systemPrompt = appendAddon(buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, ctx.memoryBlock), addon);
   const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers };
   const prompt = buildAgentPrompt(full);
   const allowedTools = toolsForMeta(meta);
@@ -472,7 +480,7 @@ async function prepare(ctx) {
     ? `sub-agent model pin "${storedPin}" ignored: ${node?.key || node?.id || 'agent'} runs on an ` +
       `endpoint-routed model (${JSON.stringify(ctx.claudeOpts?.model ?? '')}), children run without an explicit model`
     : null;
-  return { full, ports, meta, outputs, verdict, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning };
+  return { full, ports, meta, outputs, verdict, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning, addon, addonWarnings };
 }
 
 export const _testing = { runClaude: null, treeBusy: null };
@@ -485,7 +493,7 @@ export function memberInfo(full) {
     model: f.claudeOpts?.model || null, effort: f.claudeOpts?.effort || null, fanOut: ctxFanOut(f) };
 }
 
-async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
+async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools, addon = null }) {
   const opts = runOpts(full, { role, prompt, systemPrompt, allowedTools });
   let sessionId = null;
   let sawInit = false;
@@ -514,7 +522,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
     if (e?.type === 'session' && e.sessionId) sessionId = String(e.sessionId);
     if (e?.type === 'session' || (e?.type === 'system' && e.raw?.subtype === 'init')) sawInit = true;
     if (e?.type === 'log' && typeof e.text === 'string' && said.length < 20) said.push(e.text.slice(0, 500));
-    if (typeof inner === 'function') inner(e);
+    if (typeof inner === 'function') inner(addon && e?.type === 'session' ? { ...e, addon } : e);
   };
   const run = full.sessionHost ? (o) => full.sessionHost.run(o, memberInfo(full)) : (_testing.runClaude || runClaude);
   try {
@@ -538,7 +546,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
     limit.stop();
     const { notable: outside, expected: outsideExpected } = scope.result({ sessionId });
     if (outside.length && typeof inner === 'function') { try { inner({ type: 'scope', paths: outside }); } catch {} }
-    await writeExecManifest(full, { opts, prompt, systemPrompt, sessionId, initModel, startedAt, outcome, error: failure, outside, outsideExpected });
+    await writeExecManifest(full, { opts, prompt, systemPrompt, sessionId, initModel, startedAt, outcome, error: failure, outside, outsideExpected, addon });
   }
 }
 
@@ -618,11 +626,11 @@ function timeLimitGuard({ wallMs, idleMs }, outer, nodeId) {
 }
 
 export async function runAgentExecution(ctx) {
-  const { full, ports, meta, outputs, verdict, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning } = await prepare(ctx);
+  const { full, ports, meta, outputs, verdict, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning, addon, addonWarnings } = await prepare(ctx);
   if (!ctx.resumeSessionId) await clearAllocated({ outputs, verdict, bindings: ctx.bindings });
-  const { text, sessionId, scope = { notable: [], expected: [] } } = await spawnAgent(full, { role, prompt, systemPrompt, allowedTools });
+  const { text, sessionId, scope = { notable: [], expected: [] } } = await spawnAgent(full, { role, prompt, systemPrompt, allowedTools, addon });
   const review = verdict?.path ? withRecheck(await readVerdict(verdict.path), ctx.ordinal ?? 1) : null;
-  const warnings = [];
+  const warnings = [...addonWarnings];
   const scopeNotice = scopeRecord(ctx, scope);
   const asked = ctx.questionsFile ? (await readAskFile(ctx.questionsFile)).kind !== 'none' : false;
   if (!asked) {
@@ -674,18 +682,18 @@ async function prepareClarifierForm({ full, meta, node, ordinal, answersPath, pa
 
 export async function runClarifierExecution(ctx) {
   const { node, ordinal = 1 } = ctx;
-  const { full, ports, meta, outputs, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning } = await prepare(ctx);
+  const { full, ports, meta, outputs, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning, addon, addonWarnings } = await prepare(ctx);
   const answersPort = answersPortOf(ports);
   const answersPath = outputs[answersPort?.id]?.path;
   if (!answersPath) throw new Error(`clarifier node "${node?.id}": no json output port to write the questions to`);
 
   let sessionId;
   if (!ctx.resumeSessionId) await clearAllocated({ outputs, bindings: ctx.bindings });
-  ({ sessionId } = await spawnAgent(full, { role, prompt, systemPrompt, allowedTools }));
+  ({ sessionId } = await spawnAgent(full, { role, prompt, systemPrompt, allowedTools, addon }));
 
   const payload = await readAskFile(answersPath);
   const ask = typeof ctx.ask === 'function' ? ctx.ask : null;
-  const warnings = pinIgnoredWarning ? [pinIgnoredWarning] : [];
+  const warnings = [...addonWarnings, ...(pinIgnoredWarning ? [pinIgnoredWarning] : [])];
   if (payload.malformed || (payload.kind === 'none' && existsSync(answersPath))) {
     warnings.push(`${node.id}: the clarifier wrote ${basename(answersPath)}, but no questions could be read from it, continuing without asking`);
   }
@@ -694,7 +702,7 @@ export async function runClarifierExecution(ctx) {
   if (payload.kind === 'form') {
     const gate = await prepareClarifierForm({
       full, meta, node, ordinal, answersPath, payload, warnings,
-      spawn: { role, systemPrompt, allowedTools, prompt },
+      spawn: { role, systemPrompt, allowedTools, prompt, addon },
       sessionId,
     });
     if (gate.ask) {

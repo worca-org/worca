@@ -147,6 +147,7 @@ import { readyEnginesCached } from './engines/ready-cache.mjs';
 import { ENGLISH_GIT, gitAvailable, gitMissingResult, wholeAnswer } from './git-available.mjs';
 import { abortedGit, guardedGitEnv } from './git-guard.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
+import { recordStepSession, stateFrame } from './step-session.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const hhmm = (ms) => new Date(ms).toTimeString().slice(0, 5);
@@ -769,7 +770,7 @@ export class RunHarness extends EventEmitter {
   }
 
   getState() {
-    return JSON.parse(JSON.stringify(this.state));
+    return stateFrame(this.state);
   }
 
   answer(id, payload, by = null) {
@@ -3654,10 +3655,7 @@ export class RunHarness extends EventEmitter {
     const key = attr?.stepKey;
     const step = key ? this.state.steps.find((s) => s.key === key) : null;
     const initPaused = this.modelConfirm?.at === 'init' && this.modelConfirm.stepKey === key;
-    if (!e.init && !initPaused && typeof e.sessionId === 'string' && step && step.sessionId !== e.sessionId) {
-      step.sessionId = e.sessionId;
-      this._persist();
-    }
+    if (!e.init && !initPaused && step && recordStepSession(step, e)) this._persist();
     if (!e.init) return;
     this._log(role, 'debug', `[init] model=${e.model || '?'}`, attr);
     if (typeof e.modelNote === 'string' && e.modelNote) {

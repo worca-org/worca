@@ -400,6 +400,7 @@ function stepRowToStep(r) {
     if (em.sessionCosts && typeof em.sessionCosts === 'object') step.sessionCosts = em.sessionCosts;
     if (em.memory && typeof em.memory === 'object') step.memory = em.memory;
     if (em.session && typeof em.session === 'object') step.session = em.session;
+    if (em.addon && typeof em.addon === 'object') step.addon = em.addon;
     if (em.modelUsed != null) step.modelUsed = em.modelUsed;
   }
   return step;

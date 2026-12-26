@@ -4,6 +4,7 @@ import { mkdir, writeFile, unlink, rm, readdir, lstat } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 
 import { runClaude } from '../claude-runner.mjs';
+import { humanErrorText } from './turn-error-text.mjs';
 import { CLAUDE_SIGNED_OUT_CODE } from '../preflight.mjs';
 import { failedBecauseSignedOut } from '../claude-auth.mjs';
 import { resolveModelEnv, resolveModelCost, estimateCost, isPriceableUsage, liveCostRates as defaultLiveCostRates } from '../config.mjs';
@@ -133,18 +134,6 @@ const MCP_UNAVAILABLE = Object.freeze({
 const SKILLS_REFUSED_NOTICE = 'skills from sets not loaded (Claude Code refuses --plugin-dir here)';
 const SKILLS_MOUNT_FAILED_NOTICE = 'skills from sets not loaded (they could not be copied for this turn)';
 const MESSAGE_FOLDER_RE = /^askm_[0-9a-f]{8}$/;
-
-export function humanErrorText(errorClass) {
-  switch (errorClass) {
-    case 'model': return "This model isn't available in your environment. Claude Code couldn't use it. Try another model, or add your custom model under Models › Catalogue (Expert mode).";
-    case 'auth': return 'Authentication failed; check the credentials behind this model.';
-    case 'usage_limit': return 'A usage limit was reached; wait for it to reset.';
-    case 'rate_limit': return 'The endpoint is rate-limiting; try again shortly.';
-    case 'quota': return 'A quota/billing problem was reported; check the account behind this model.';
-    case 'network': return 'The endpoint was unreachable; check your connection and retry.';
-    default: return null;
-  }
-}
 
 class AskTurn extends EventEmitter {
   constructor({

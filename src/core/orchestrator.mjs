@@ -2,6 +2,7 @@ import { join, isAbsolute, extname, basename } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { worktreeTree, treeChanges, idsAt, workLost, earlierContents } from './slice-worktree.mjs';
+import { forgetStepSession, resumeStepSession } from './step-session.mjs';
 import { runScratchDir } from './run-manifest.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
 import { readRegularBytes, readRegularText } from './regular-file.mjs';
@@ -206,7 +207,7 @@ export class GraphOrchestrator extends RunHarness {
   _graphResolveOptions({ overlay = null, defrag = null, scan = null } = {}) {
     return {
       use: this.opts && this.opts.workflowUse !== undefined ? this.opts.workflowUse : 'live',
-      engine: this.claude.engine || 'claude', runModel: this.claude.model || null, isWorkspace: this.isWorkspace, scripts: this.scriptRegistry, ...(overlay ? { overlay } : {}), ...(defrag && defrag.pair ? { agentPair: defrag.pair } : {}),
+      engine: this.claude.engine || 'claude', runModel: this.claude.model || null, fillIntents: true, isWorkspace: this.isWorkspace, scripts: this.scriptRegistry, ...(overlay ? { overlay } : {}), ...(defrag && defrag.pair ? { agentPair: defrag.pair } : {}),
       ...(scan ? { agentPair: scan.agentPair, subagentPin: scan.subagentPin } : {}), claudeAuth: this._resolveClaudeAuth(),
     };
   }
@@ -497,7 +498,7 @@ export class GraphOrchestrator extends RunHarness {
     for (const [nodeId, sel] of Object.entries(answer.nodes || {})) overlayNodes[nodeId] = { ...(overlayNodes[nodeId] || {}), ...sel };
     const use = match && Number.isInteger(match.candidate.versionNo) ? match.candidate.versionNo : 'live';
     const resolved = await resolveGraph(this.projectDir, workflowId, registry, this.agentsDir, {
-      use, engine: this.claude.engine || 'claude', runModel: this.claude.model || null, isWorkspace: this.isWorkspace, overlay: { nodes: overlayNodes }, ignoreProjectOverrides: true, scripts: this.scriptRegistry,
+      use, engine: this.claude.engine || 'claude', runModel: this.claude.model || null, fillIntents: true, isWorkspace: this.isWorkspace, overlay: { nodes: overlayNodes }, ignoreProjectOverrides: true, scripts: this.scriptRegistry,
       claudeAuth: this._autoAuthState && this._resolveClaudeAuth() ? async () => ({ state: this._autoAuthState }) : this._resolveClaudeAuth(),
     });
     if (!this.humanInLoop) {
@@ -1209,7 +1210,7 @@ export class GraphOrchestrator extends RunHarness {
     };
     const engineOpts = this._engineNodeOpts(nc, slice?.role ?? null);
     if (this.workMode === 'folder' && !this.runCwd) throw new Error('a Folder run has no copy to work on');
-    const { resumeSessionId, coldRedispatch } = this._reattachFor(executionId, node.id);
+    const { resumeSessionId, coldRedispatch, pinnedAddon } = this._reattachFor(executionId, node.id);
     const scratch = runScratchDir(this.runRoot);
     if (scratch) mkdirSync(scratch, { recursive: true });
     return {
@@ -1288,7 +1289,7 @@ export class GraphOrchestrator extends RunHarness {
         ? { meta: nc.meta, runtime: nc.runtime, file: nc.file, command: nc.command, params: nc.params, paramsPort: nc.paramsPort === true, timeoutMs: nc.timeoutMs, mock: nc.mock }
         : undefined,
       runners: this._runners,
-      resumeSessionId,
+      resumeSessionId, pinnedAddon,
       ...(coldRedispatch ? { coldRedispatch: true } : {}),
       ...this._sessionCtx(node.id, slice),
       ask: (q) => this._enqueueAsk(() => this._ask(q)),
@@ -1349,16 +1350,17 @@ export class GraphOrchestrator extends RunHarness {
 
   _reattachFor(executionId, nodeId) {
     const resumeSessionId = this._takeResumeSession(executionId);
-    if (!resumeSessionId) return { resumeSessionId, coldRedispatch: false };
+    if (!resumeSessionId) return { resumeSessionId, coldRedispatch: false, pinnedAddon: null };
     const row = (this.resumeOpts?.steps || []).find((s) => s.key === executionId) || null;
+    const pinnedAddon = row?.addon ?? null;
     const hostIds = new Set(Object.values(this._sessionRestore || {}).map((h) => h?.hostSessionId).filter(Boolean));
     const host = this._sessions?.hostFor(nodeId) ?? null;
     if (row?.session?.hostSessionId !== resumeSessionId && !hostIds.has(resumeSessionId)) {
       if (host?.mode === 'separate') host.keepPlainSession(resumeSessionId);
-      return { resumeSessionId, coldRedispatch: false };
+      return { resumeSessionId, coldRedispatch: false, pinnedAddon };
     }
-    if (host && (host.mode === 'subagents' || host.mode === 'shared')) return { resumeSessionId, coldRedispatch: false };
-    return { resumeSessionId: undefined, coldRedispatch: true };
+    if (host && (host.mode === 'subagents' || host.mode === 'shared')) return { resumeSessionId, coldRedispatch: false, pinnedAddon };
+    return { resumeSessionId: undefined, coldRedispatch: true, pinnedAddon: null };
   }
 
   async _sliceTrees() {
@@ -1591,7 +1593,7 @@ export class GraphOrchestrator extends RunHarness {
           `session resume failed (${err?.message || err}); re-running the execution fresh`,
           { nodeId: ctx.nodeId, executionId: ctx.executionId, cycle: ctx.ordinal, ...(err?.stream ? { stream: err.stream } : {}) });
         await appendAudit(this.pipeline.dir, `Resume fallback: ${ctx.executionId} re-ran fresh (session resume failed).`);
-        ctx.resumeSessionId = undefined;
+        forgetStepSession(ctx);
         return await runExecution(ctx, { runners: this._runners });
       }
       throw err;
@@ -1757,8 +1759,7 @@ export class GraphOrchestrator extends RunHarness {
       askId: `questions-${ctx.executionId}-r${round}`, file: qPath,
       respawn: async (repair) => {
         ctx.formRepair = repair;
-        const step = this.state.steps.find((s) => s.key === ctx.executionId);
-        if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
+        resumeStepSession(ctx, this.state.steps.find((s) => s.key === ctx.executionId));
         try {
           result = await this._runNodeAttempts(nc, ctx);
         } finally {
@@ -1844,8 +1845,7 @@ export class GraphOrchestrator extends RunHarness {
         });
         await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy });
         await rm(qPath, { force: true }).catch(() => {});
-        const step = this.state.steps.find((s) => s.key === stepKey);
-        if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
+        resumeStepSession(ctx, this.state.steps.find((s) => s.key === stepKey));
         ctx.formAnswers = [...(ctx.formAnswers || []), { form: formAsk.form, version: formAsk.version, values }];
         ctx.questionsFile = round < MAX_QUESTION_ROUNDS
           ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)
@@ -1878,8 +1878,7 @@ export class GraphOrchestrator extends RunHarness {
       });
       await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy });
       await rm(qPath, { force: true }).catch(() => {});
-      const step = this.state.steps.find((s) => s.key === stepKey);
-      if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
+      resumeStepSession(ctx, this.state.steps.find((s) => s.key === stepKey));
       ctx.questionsAnswered = [...(ctx.questionsAnswered || []), ...enriched];
       ctx.questionsFile = round < MAX_QUESTION_ROUNDS
         ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)

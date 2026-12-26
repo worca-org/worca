@@ -22,6 +22,7 @@ import { modelSlot } from '../broker-routing.mjs';
 import { pluginModelRoute, syncPluginSlots } from '../plugin-broker-slots.mjs';
 import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
+import { claudeStopReason, REFUSAL_STOP, REFUSAL_TEXT } from './claude-events.mjs';
 import { ARGV_INLINE_LIMIT, SUBAGENT_PROMPT_INLINE_LIMIT, argvLength, assertArgvWithinLimit, configuredEffortFlag, redactArgvForLog } from './claude-argv.mjs';
 import { openTryLog } from './try-log-redaction.mjs';
 import { pretendTryCarry, carryRedactValues, carryLines, carryStageOpts, carryEnv } from '../workflow-tests/try-carry.mjs';
@@ -408,6 +409,8 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
 
       let resultText = '';
       let assistantText = '';
+      let refused = false;
+      let refusalRaised = false;
       let errorDetail = '';
       let apiErrorText = '';
       let bridgeFailureText = '';
@@ -463,6 +466,9 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
             return;
           }
           const text = extractText(evt);
+          const sr = claudeStopReason(evt);
+          if (evt?.type === 'result') { if (sr !== null) refused = sr === REFUSAL_STOP; }
+          else if (sr === REFUSAL_STOP) refused = true;
           canary.saw(evt);
           if (evt?.type === 'system' && evt?.subtype === 'init' && typeof evt.session_id === 'string') {
             safeEmit(onEvent, { type: 'session', sessionId: evt.session_id });
@@ -493,6 +499,10 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
             ...(cost != null ? { costUsd: cost } : {}),
             ...(relay ? { relay } : {}),
           });
+          if (evt?.type === 'result' && refused) {
+            refusalRaised = true;
+            return refusalError(evt.result || assistantText, redactor ? redactor.text : null);
+          }
           if (evt?.type === 'assistant' && evt?.message?.model === '<synthetic>' && text
               && classifyError(text) === 'usage_limit') {
             const err = new Error(`${bin} reported: ${text.trim()}`);
@@ -500,9 +510,25 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
             return err;
           }
         },
-      }).then(resolveP, rejectP);
+      }).then(
+        (r) => (refused && !refusalRaised ? rejectP(refusalError(resultText || assistantText, redactor ? redactor.text : null, null)) : resolveP(r)),
+        (err) => (refused && !refusalRaised && err?.name !== 'AbortError' && err?.errorClass !== 'usage_limit'
+          ? rejectP(refusalError(resultText || assistantText, redactor ? redactor.text : null, err))
+          : rejectP(err)),
+      );
     } catch (err) { detachBridge(); cleanupStaged(); redactLog(); rejectP(err); }
   });
+}
+
+function refusalError(text, redact, cause = null) {
+  let detail = typeof text === 'string' ? text : '';
+  if (redact) detail = redact(detail);
+  detail = (detail.trim().split('\n')[0] || '').trim().slice(0, 200);
+  const err = new Error(`Model refusal (MODEL_REFUSAL): ${REFUSAL_TEXT}${detail ? ` — ${detail}` : ''}`, cause ? { cause } : undefined);
+  err.code = 'MODEL_REFUSAL';
+  err.errorClass = 'refusal';
+  err.stopReason = REFUSAL_STOP;
+  return err;
 }
 
 export function extractText(evt) {
