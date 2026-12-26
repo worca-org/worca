@@ -1,7 +1,7 @@
 ---
 name: node-preload-traps
 description: Read before a tool or test preloads code into node processes (registerHooks, --import, --require, NODE_OPTIONS), or when WORCA_DOM_SEARCH=compare prints DIFF li
-updated: 2026-12-26T10:38:24.370Z
+updated: 2026-12-26T14:46:45.684Z
 author: Denislav Prinov
 ---
 
@@ -22,6 +22,12 @@ With a load hook, an ES module import of a CommonJS package takes another path t
 
 **4. A `DIFF` line of `WORCA_DOM_SEARCH=compare` is not proof against the fast lookup.** `@asamuzakjp/dom-selector` (10.0.5 and 10.0.10) misses matches when a chain starts at
 or above the asked element (`list.querySelector('#list .item')` is null), for class case without a doctype, and for `[TYPE=…]`. Chrome agreed with the fast lookup in 676
-of 676 differing fuzz answers. A test row that compares with the library asks such chains of `document`. The fast parser does accept a few names CSS forbids (`.-5`).
+of 676 differing fuzz answers. A test row that compares with the library asks such chains of `document`. The library also returns
+`:first-child ~ :not(.a) > :not(.a)` out of document order.
 
-**5. Compare mode does nothing for an untested jsdom version** (the lookup is off, exit 0): set `DOM_SEARCH_JSDOM` first, then compare.
+**5. Compare mode fails (exit 1) when it compared nothing**, so also for an untested jsdom version: set `DOM_SEARCH_JSDOM` first, then compare.
+
+**6. Green page tests and 0 DIFF lines do not prove that the parser refuses bad CSS**, because no page test holds a bad selector. The first version answered
+`[tabindex=-1]`, which browsers refuse. After a change of `tools/dom-search/parser.cjs`, fuzz it against the library in a plain node process (no `NODE_OPTIONS`;
+`implForWrapper`, `_ownerDocument._getDOMSelector()`): mutate one or two characters of real selectors, with `- " \r \f \0 U+00A0 U+FEFF` and an emoji in the alphabet, over the
+page AND `template.content`, and look for "answers while the library throws". The parser must refuse what it is not sure of.
