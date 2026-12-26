@@ -19,11 +19,11 @@ import {
 } from './memory-usage.mjs';
 import {
   memoryRoot, listMemory, renderMemoryBlock, SANDBOX_SOURCE_PREFIX, isHeldSource, readScopeState, bumpScopeState,
-  memoryScopeReport, renderDefragBrief,
+  memoryScopeReport, renderDefragBrief, alwaysOnTotals, GLOBAL_SCOPE, projectScope, parseMemoryFile, rolesOf,
 } from './memory-store.mjs';
 import {
   memoryLoadPlans, loadFilteredDirs, isTeamMemoryOn, refreshTeamLayerWithin, mountTeamLayer, teamChangesFromSync,
-  queueTeamChanges, teamClientText,
+  queueTeamChanges, teamClientText, teamMountNotes,
 } from './memory-team.mjs';
 import { updateRunManifest } from './run-manifest.mjs';
 import { realDirsBelow } from './run-context.mjs';
@@ -32,6 +32,7 @@ import {
 } from './engines/project-files.mjs';
 import { clip } from './run-text.mjs';
 import { isObj } from '../shared/is.mjs';
+import { NO_PROJECT_KEY } from '../shared/no-project.mjs';
 
 const MEMORY_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
@@ -411,7 +412,7 @@ export async function syncMemoryWith(host, o) {
     await appendAudit(host.pipeline.dir, `${head}: ${details.join('; ')}${held}`);
     await host._recordFailedWrites([...failed, ...refused], now, dirs);
   }
-  if (res.total && !host.memoryScope) await host._queueTeamMemory(res, dirs);
+  if (res.total) await host._queueTeamMemory(res, dirs);
   if (res.total && host.memoryScope && host.memory && host.memory.mount === mount && host.memory.rules) {
     try {
       // Why: An agent can swap the run's folder for a link: the notes would then be written outside the run.
@@ -561,11 +562,24 @@ export async function defragBrief(host) {
   try {
     const caps = memoryCaps(host._settingsScope());
     const { health } = await memoryScopeReport(memoryRoot(), host.memory.dirs[0].scope, caps, { onError: (p, err) => host._memoryReadWarn(p, err) });
-    return renderDefragBrief(health, caps);
+    return renderDefragBrief(health, caps, await alwaysOnLoaded(host));
   } catch (err) {
     host._log('memory', 'warn', `memory: the defragment brief could not be built: ${err?.message || err}`);
     return '';
   }
+}
+
+async function alwaysOnLoaded(host) {
+  const root = memoryRoot();
+  const onError = (p, err) => host._memoryReadWarn(p, err);
+  const key = host.opts.projectKey ?? host.members?.[0]?.projectKey;
+  const keyed = key && key !== NO_PROJECT_KEY;
+  const team = keyed && isTeamMemoryOn(key) ? await teamMountNotes(key).catch(() => []) : [];
+  return alwaysOnTotals({
+    global: await listMemory(root, GLOBAL_SCOPE, { onError }).catch(() => []),
+    project: keyed ? await listMemory(root, projectScope(key), { onError }).catch(() => []) : [],
+    team: team.map((n) => { const { meta } = parseMemoryFile(n.text); return { bytes: Buffer.byteLength(n.text, 'utf8'), paths: meta.paths, roles: rolesOf(meta) }; }),
+  });
 }
 
 export async function stampDefrag(host) {

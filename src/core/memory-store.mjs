@@ -394,6 +394,19 @@ export function renderMemoryBlock(sections, { engine = 'claude', teamDir = null,
 }
 
 const DEFAULT_DEFRAG = Object.freeze({ writes: 10, files: 30, bytesPct: 60, alwaysOnBytes: 16384 });
+const isAlwaysOn = (e) => !(Array.isArray(e?.paths) && e.paths.length) && !(Array.isArray(e?.roles) && e.roles.length);
+
+export function alwaysOnTotals(groups) {
+  const byScope = {};
+  let total = 0, files = 0;
+  for (const label of ['global', 'project', 'team']) {
+    const on = (Array.isArray(groups?.[label]) ? groups[label] : []).filter(isAlwaysOn);
+    const bytes = on.reduce((n, e) => n + (Number(e.bytes) || 0), 0);
+    byScope[label] = { bytes, files: on.length };
+    total += bytes; files += on.length;
+  }
+  return { total, files, byScope };
+}
 const names = (list) => `${list.slice(0, 3).map((e) => `${e.name}.md`).join(', ')}${list.length > 3 ? ', …' : ''}`;
 
 export function memoryHealth(entries, state, caps) {
@@ -409,7 +422,7 @@ export function memoryHealth(entries, state, caps) {
   const oversized = list.filter((e) => size(e) > soft);
   const overHard = list.filter((e) => size(e) > hard);
   const invalid = list.filter((e) => e.hasFrontmatter === false);
-  const alwaysOn = list.filter((e) => !(Array.isArray(e.paths) && e.paths.length) && !(Array.isArray(e.roles) && e.roles.length));
+  const alwaysOn = list.filter(isAlwaysOn);
   const alwaysOnBytes = alwaysOn.reduce((n, e) => n + size(e), 0);
   const budget = maxFiles * soft;
   const overBudget = budget > 0 && bytes * 100 >= T.bytesPct * budget;
@@ -449,13 +462,14 @@ export function memoryHealth(entries, state, caps) {
 
 export const DEFRAG_BRIEF_HEADING = '## Memory health';
 
-export function renderDefragBrief(health, caps) {
+export function renderDefragBrief(health, caps, loaded) {
   const h = health && typeof health === 'object' ? health : memoryHealth([], null, caps);
   const T = { ...DEFAULT_DEFRAG, ...(caps?.defrag && typeof caps.defrag === 'object' ? caps.defrag : {}) };
   const soft = caps?.softBytesPerFile ?? 8192;
   const hard = caps?.hardBytesPerFile ?? 32768;
   const maxFiles = caps?.maxFilesPerScope ?? 50;
   const reasons = Array.isArray(h.reasons) ? h.reasons : [];
+  const share = (k) => `${loaded?.byScope?.[k]?.bytes ?? 0} ${k}`;
   const lines = ['', DEFRAG_BRIEF_HEADING, ''];
   if (reasons.length) {
     lines.push(`Level: ${h.level}. worca flags this scope for the reasons below — the defragment is finished only when none of them still holds ` +
@@ -464,9 +478,21 @@ export function renderDefragBrief(health, caps) {
   } else {
     lines.push(`Level: ${h.level}. No threshold is crossed — keep it that way.`);
   }
+  const alwaysOnLine = loaded
+    ? `Budgets: always-on memory across ALL scopes — global, project and team notes WITHOUT \`paths\` or \`roles\`, loaded into every agent's context — ` +
+      `under ${T.alwaysOnBytes} bytes in total — now ${loaded.total} in ${plural(loaded.files, 'file')} (${share('global')}, ${share('project')}, ${share('team')}). ` +
+      `This scope holds ${h.alwaysOnBytes} of it in ${plural(h.alwaysOnFiles, 'file')}; shrinking only this scope is not enough while the total stays over. ` +
+      `You can edit only this scope, so cut it as far as the rules allow. A note of a team-shared project is shared again when you change it, and removed from the team when you empty it; ` +
+      `the team copy keeps \`paths\` but not \`roles\`. ` +
+      `Per scope: fewer`
+    : `Budgets for this scope: always-on memory (files WITHOUT \`paths\` or \`roles\` — loaded into every agent's context) under ${T.alwaysOnBytes} bytes — ` +
+      `now ${h.alwaysOnBytes} in ${plural(h.alwaysOnFiles, 'file')}; fewer`;
+  if (loaded && loaded.total >= T.alwaysOnBytes) {
+    lines.push('', `Context (not a condition for finishing): ${loaded.total} bytes load into every agent across all scopes (${share('global')}, ${share('project')}, ${share('team')}), ` +
+      `over the ${T.alwaysOnBytes} limit. Cut this scope's share as far as the rules allow; the other scopes are not yours to edit.`);
+  }
   lines.push('',
-    `Budgets for this scope: always-on memory (files WITHOUT \`paths\` — loaded into every agent's context) under ${T.alwaysOnBytes} bytes — ` +
-    `now ${h.alwaysOnBytes} in ${plural(h.alwaysOnFiles, 'file')}; fewer than ${T.files} files — now ${h.files}; ` +
+    `${alwaysOnLine} than ${T.files} files — now ${h.files}; ` +
     `each file under ${soft} bytes (hard cap ${hard}); all files together under ${T.bytesPct}% of ${maxFiles} × ${soft} bytes — now ${h.bytes}.`);
   return `${lines.join('\n')}\n`;
 }
