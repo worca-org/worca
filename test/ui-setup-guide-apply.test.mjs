@@ -339,6 +339,21 @@ test('Applying rows: one per step, a spinner on the first unfinished one, frames
   ]);
 });
 
+test('a Retry on Applying that the server refuses shows its line with Close and Retry again', async () => {
+  const h = await open({ entry: 'rerun', routes: { '/api/setup/apply': (_o, n) => (n === 1 ? reply({ id: 'stp_1', steps: STEPS3 }, 202) : reply({ error: 'Not now.' }, 503)) } });
+  try {
+    await applyLimit(h);
+    frame(h, { done: true, ok: false, retry: 'copilot-signin' });
+    await h.settle();
+    await h.click('.sg-retry');
+    assert.equal(h.applies().length, 2);
+    assert.equal(h.status().textContent, 'Not now.');
+    assert.deepEqual(h.footButtons(), ['Close', 'Retry']);
+    await h.click('.sg-retry');
+    assert.equal(h.applies()[2].body.fromStep, 'copilot-signin', 'from the same step');
+  } finally { h.close(); }
+});
+
 test('a 400 field error returns to its step, marks the input and shows the server line', async () => {
   const h = await open({ entry: 'rerun', routes: { '/api/setup/apply': reply({ field: 'work.pipelineCostLimitUsd', error: 'x' }, 400) } });
   try {
@@ -647,15 +662,17 @@ test('the ready screen: a missing provider: Setup saved, the sign-in line, Share
   } finally { h.close(); }
 });
 
-test('finishSetup null → plain ready screen', async () => {
-  const h = await open({ entry: 'rerun', deps: readyDeps(null) });
-  try {
-    await h.nav('review'); await h.click('.sg-primary');
-    assert.equal(h.step(), 'ready');
-    assert.equal(h.title(), 'Worca is ready');
-    assert.equal(h.$('.sg-ready-missing'), null);
-    assert.deepEqual(h.footButtons(), ['Back', 'Finish']);
-  } finally { h.close(); }
+test('finishSetup null or failed → plain ready screen', async () => {
+  for (const deps of [readyDeps(null), { finishSetup: async () => { throw new Error('down'); } }]) {
+    const h = await open({ entry: 'rerun', deps });
+    try {
+      await h.nav('review'); await h.click('.sg-primary');
+      assert.equal(h.step(), 'ready');
+      assert.equal(h.title(), 'Worca is ready');
+      assert.equal(h.$('.sg-ready-missing'), null);
+      assert.deepEqual(h.footButtons(), ['Back', 'Finish']);
+    } finally { h.close(); }
+  }
 });
 
 test('Finish with nothing to apply also shows the ready screen', async () => {

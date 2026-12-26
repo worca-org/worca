@@ -141,7 +141,6 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
     heldTimer: null, speechEndAt: null, holdTimer: null,
     endedIds: new Set(),
     unsafeIds: new Set(),
-    // Why: Never reset: a late answer from an earlier session would tie a new message to the wrong turn.
     sendSeq: 0,
   };
   const ENDED_IDS_MAX = 32;
@@ -174,7 +173,6 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
   async function start(mode) {
     const sup = voiceSupport(win);
     if (!sup.ok) { fail(sup.reason); return; }
-    // Why: Safari plays replies only if audio is unlocked inside the click: keep this above every await.
     if (mode === 'handsfree' && play.unlock) { try { play.unlock(); } catch {} }
     if (s.mode) await stop();
     win.clearTimeout(idleTimer);
@@ -601,7 +599,6 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
       p.turnId = real;
       if (s.unsafeIds.has(real)) p.unsafe = true;
       s.doneIds.add(real);
-      // Why: That turn is already over, so no later frame would send these words: they would be lost.
       if (s.endedIds.has(real)) {
         if (s.carry && s.carry.held) p.ready = true; else sendPending(p);
       } else p.ready = false;
@@ -699,7 +696,6 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
         const flushed = s.spokenMode ? s.spokenChunker.push(s.spokenSoFar, true) : s.fallback.push(frame.text ?? liveText ?? '', true);
         for (const t of flushed) enqueue(t);
       }
-      // Why: A turn can end with no ask-start: without this the voice waits for its reply forever.
       if (!s.doneIds.has(frame.messageId) && !foreignFrame(frame)) { s.awaitingTurn = false; disarmAck(); }
       if (mine) s.doneIds.add(s.turnId);
       if (mine || !s.turnId) { s.turnEnded = true; s.turnId = null; }

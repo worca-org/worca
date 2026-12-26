@@ -111,6 +111,17 @@ test('P4-M6: after Agree, "You agreed." with a check; a failed answer gives the 
   assert.equal(why.querySelector('.wft-said button').disabled, false);
 });
 
+test('an answer that brings the first words about trust shows them, and the answer with its Undo', async () => {
+  const doc = dom();
+  mount(doc, criteriaGroup(doc, { n: 2, a: v(true), b: v(false, { trust: null }) }, { a: 'v4', b: 'v5 draft' }, {
+    actions: { answer: async (_id, agree) => ({ answer: agree, trust: R }) } }));
+  const why = doc.querySelector('.wft-crit-why');
+  why.querySelector('button.wft-agree').click();
+  await tick();
+  assert.equal(why.querySelector('.wft-crit-trust')?.textContent, "Worca's checking of this criterion is reliable: it agrees with people 19 of 20 times.");
+  assert.equal(why.querySelector('.wft-said')?.textContent, 'You agreed.Undo');
+});
+
 test('P4-M6: after a reload the earlier answer shows, not the buttons', () => {
   const doc = dom();
   mount(doc, criteriaGroup(doc, { n: 1, a: v(true), b: v(false, { answer: false }) }, { a: 'v4', b: 'v5 draft' }, { actions: { answer: async () => ({}) } }));

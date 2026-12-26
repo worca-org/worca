@@ -31,3 +31,11 @@ test('folder browser stacks above the export modal (Browse… picker is usable)'
   assert.ok(folderZ > exportZ,
     `folder browser (z-index ${folderZ}) must stack above the export modal (z-index ${exportZ})`);
 });
+
+test('the scan model window stacks above the plugin dialog it opens over', () => {
+  assert.ok(html.indexOf('id="scan-model-modal"') > 0);
+  assert.ok(html.indexOf('id="plugin-modal"') > html.indexOf('id="scan-model-modal"'), 'the plugin dialog comes later in the page: on one level it would cover the window');
+  const scanZ = maxZIndex((sel) => sel.includes('#scan-model-modal'));
+  const pluginZ = maxZIndex((sel) => sel === '.viewer-modal' || sel.includes('#plugin-modal'));
+  assert.ok(Number.isFinite(pluginZ) && scanZ > pluginZ, `the scan model window (z-index ${scanZ}) over the plugin dialog (z-index ${pluginZ})`);
+});

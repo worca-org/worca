@@ -53,7 +53,6 @@ export function createModelMenu(ctx) {
       : (pickerFromStore ? st.picker.model : null);
     if (storeOtherEngine && !pickerFromStore) return;
     const rec = { model, effort: st.picker.effort };
-    // Why: Storage can be full or blocked: without the catch a pick counts, but the button keeps the old model.
     try { storage.setItem('worca-cc.ask.model', JSON.stringify(rec)); } catch {}
   }
 

@@ -241,6 +241,39 @@ test('picks are applied in order while a check is pending, and a Start pressed m
   assert.deepEqual(posts[0].extras, [{ name: 'notes.md', dataBase64: b64('new') }, { name: 'other.md', dataBase64: b64('other') }]);
 });
 
+test('a file removed while a check is pending: the new pick replaces the unreadable file, not the one that moved into its place', async () => {
+  const { window, posts } = await boot({ project: true });
+  startForm(window);
+  pickOne(window, 'first', 'first.md', 1);
+  const old = pickOne(window, 'old', 'notes.md', 1000);
+  pickOne(window, 'last', 'last.md', 2);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  Object.defineProperty(old, 'slice', { value: () => ({ arrayBuffer: () => gate.then(() => Promise.reject(new Error('NotReadableError'))) }), configurable: true });
+  pickOne(window, 'new', 'notes.md', 2000);
+  window.document.querySelector('#extrasPills .extra-pill-x').click();
+  release();
+  await settle();
+  submit(window);
+  await settle();
+  assert.deepEqual(posts[0].extras, [{ name: 'notes.md', dataBase64: b64('new') }, { name: 'last.md', dataBase64: b64('last') }]);
+});
+
+test('a pick whose pills could not be painted holds up neither the next pick nor Start', async () => {
+  const { window, posts } = await boot({ project: true });
+  startForm(window);
+  const pills = window.document.querySelector('#extrasPills');
+  pills.appendChild = () => { delete pills.appendChild; throw new Error('no paint'); };
+  pickOne(window, 'a', 'a.md', 1);
+  await settle();
+  pickOne(window, 'b', 'b.md', 2);
+  await settle();
+  assert.deepEqual(pillNames(window), ['a.md', 'b.md']);
+  submit(window);
+  await settle();
+  assert.deepEqual(posts[0].extras.map((e) => e.name), ['a.md', 'b.md']);
+});
+
 test('text typed while Start waits for a pending check is kept, not cleared unsent', async () => {
   const { window, posts } = await boot({ project: true });
   startForm(window);

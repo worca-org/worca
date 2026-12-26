@@ -1,11 +1,11 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { usePage, LOST } from './helpers/fake-host.mjs';
+import { held, usePage, LOST } from './helpers/fake-host.mjs';
 import { UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { CREATE_PR_FAILED } from '../src/shared/ship-words.mjs';
-import { createHistoryCache } from '../ui/public/history/history-cache.mjs';
+import { createHistoryCache, HISTORY_PR_TIMEOUT_MS } from '../ui/public/history/history-cache.mjs';
 import { createDiffTab, gitOnlyResults } from '../ui/public/history/diff-tab.mjs';
 import { createPrEligible } from '../ui/public/history/pr-eligible.mjs';
 import { createShipIt, crossRepoHint } from '../ui/public/history/ship-it.mjs';
@@ -16,9 +16,10 @@ import { createDetailPr, setMergePill } from '../ui/public/history/detail-pr.mjs
 import { baseCheckStale, createBaseCheckItem } from '../ui/public/history/base-check-item.mjs';
 import { createCostPopover } from '../ui/public/history/cost-popover.mjs';
 import { createDetailHead } from '../ui/public/history/detail-head.mjs';
-import { createSavedActions } from '../ui/public/history/saved-actions.mjs';
+import { createSavedActions, hdPauseOf } from '../ui/public/history/saved-actions.mjs';
 import { createSavedTabs, hdAwayOthers, hdChecks } from '../ui/public/history/saved-tabs.mjs';
-import { createHistoryDetail, hdHash, parseHistDetailParam } from '../ui/public/history/history-detail.mjs';
+import { createHistoryDetail, hdHash, historyRunUrl, parseHistDetailParam } from '../ui/public/history/history-detail.mjs';
+import { createDetailTabs } from '../ui/public/run-page/detail-tabs.mjs';
 
 const page = usePage({ beforeEach, afterEach });
 const REC = { id: 'p1', projectKey: 'k1', projectDir: '/w/site', title: 'Fix it', status: 'done' };
@@ -78,6 +79,62 @@ test('the saved runs: a row changed in place gives the lists new arrays before a
   assert.equal(cache.historyAll, before, 'nothing was left to settle');
 });
 
+const runsOf = (host = {}) => createHistoryCache({ host, deps: page.deps({ state: {}, localStorage: page.window.localStorage, inRunsView: () => true }).deps });
+
+test('the saved runs: a stored list that is no JSON does not stop History, the list of the server is shown', async () => {
+  page.window.localStorage.setItem('worca-cc.history.cache.v1', '{"v":2,"pipelines":[{"id"');
+  page.answers['GET /api/history'] = { pipelines: [REC] };
+  const cache = runsOf();
+  await cache.loadHistoryView();
+  assert.deepEqual(cache.historyAll.map((r) => r.id), ['p1']);
+});
+
+test('the saved runs: while a new list is out, a run the old list leaves out is not called gone', async () => {
+  page.answers['GET /api/history'] = { pipelines: [REC] };
+  page.answers['GET /api/history?archived=1'] = { pipelines: [] };
+  const cache = runsOf();
+  await cache.loadHistoryView(); await cache.loadHistoryArchived();
+  assert.equal(cache.savedRunStanding('p2', 'k1'), 'gone');
+  const [answer, release] = held({ pipelines: [REC, { ...REC, id: 'p2' }] });
+  page.answers['GET /api/history'] = answer;
+  const load = cache.loadHistoryView({ force: true });
+  assert.equal(cache.savedRunStanding('p2', 'k1'), 'unknown');
+  release(); await load;
+  assert.equal(cache.savedRunStanding('p2', 'k1'), 'listed');
+});
+
+test('the saved runs: when the last pull request answer never comes, the runs settle after a while and the list is no longer busy', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const runsList = page.document.createElement('div');
+  page.answers['GET /api/history'] = { pipelines: [REC] };
+  page.answers['POST /api/history/pr'] = { ok: true };
+  const cache = runsOf({ runsList });
+  const shown = () => [cache.historyAll[0].pr, runsList.getAttribute('aria-busy')];
+  await cache.loadHistoryView();
+  t.mock.timers.tick(HISTORY_PR_TIMEOUT_MS - 1);
+  assert.deepEqual(shown(), [undefined, 'true']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(shown(), [null, 'false']);
+});
+
+const API = { memberKey: 'api', affected: true, survived: true, branch: 'fix', sourceBranch: 'main' };
+test('a workspace run offers Create PR once the pull request lookup is over, also when no answer named its repository', async () => {
+  const { histCanShip } = createPrEligible(page.deps({ state: { ghAvailable: true } }));
+  page.answers['GET /api/history'] = { pipelines: [{ ...REC, target: 'workspace', members: [API] }] };
+  page.answers['POST /api/history/pr'] = {};
+  const cache = runsOf();
+  const over = (...items) => cache.onHistoryPr({ token: cache.historyLoadToken, done: true, items });
+  const offered = () => histCanShip(cache.historyAll[0]);
+  await cache.loadHistoryView();
+  assert.equal(offered(), false, 'the lookup is out');
+  over({ projectKey: 'k1', id: 'p1', pr: null });
+  assert.equal(offered(), true, 'the answer named the run only');
+  await cache.loadHistoryView({ force: true });
+  assert.deepEqual([cache.historyAll[0].pr, offered()], [null, false], 'read again: the run keeps what is known, its repository does not');
+  over();
+  assert.equal(offered(), true);
+});
+
 test('the Diff tab: folder repositories leave the counts of a mixed run; each page has its own comment layer', () => {
   const res = { summary: { filesNew: 3, linesAdded: 9 }, perProject: { git: { summary: { filesNew: 1, linesAdded: 4 } }, dir: { summary: { filesNew: 2, linesAdded: 5 } } } };
   const out = gitOnlyResults(res, ['dir']);
@@ -101,6 +158,7 @@ test('who can get a pull request, and the Push of a run on its source branch', a
     ['a PR is open', { ...run, pr: { url: 'u', state: 'open' } }, true, false], ['a closed PR', { ...run, pr: { url: 'u', state: 'CLOSED' } }, true, true],
     ['merged back into its source', { ...run, sameAsSource: true, mergeBack: { merged: true } }, false, false],
     ['not merged back', { ...run, sameAsSource: true, mergeBack: { merged: false } }, true, true],
+    ['nobody looked yet for the pull request of a repository', { ...REC, target: 'workspace', pr: null, members: [{ ...API, pr: null }, { ...API, memberKey: 'web' }] }, true, false],
   ].map(([name, p, eligible, ship]) => ({ name, run: () => assert.deepEqual([a.histPrEligible(p), a.histCanShip(p)], [eligible, ship]) })));
   assert.equal(none.histPrEligible(run), false, 'no host is reachable');
   assert.equal(a.recHasNoRemote(REC), true);
@@ -115,6 +173,16 @@ test('who can get a pull request, and the Push of a run on its source branch', a
   page.answers['POST /api/push'] = { remote: 'origin' };
   await a.pushSourceFlow(btn, own);
   assert.equal(btn.disabled, true, 'nothing left to push');
+});
+
+test('Push on a page that was drawn twice sends one push for one click', async () => {
+  page.body('<div id="toasts"></div><div id="hist-detail"><button class="hd-push"></button></div>');
+  const { paintHdPush } = createPrEligible(page.deps({ state: {} }));
+  const own = { ...REC, branch: 'fix', sourceBranch: 'main', sameAsSource: true, mergeBack: { merged: true } };
+  paintHdPush(page.document, own); paintHdPush(page.document, own);
+  page.answers['POST /api/push'] = { remote: 'origin' };
+  page.click(page.$('.hd-push')); await page.settle();
+  assert.equal(page.sent('POST').length, 1);
 });
 
 test('Create PR: a run with no project opens nothing, a pull request across repositories says so', async () => {
@@ -149,6 +217,88 @@ test('Create PR of a group: a target that could not be read says why, and the bu
   assert.equal(page.$('#b').disabled, false);
 });
 
+const SINGLE = { ...REC, branch: 'fix', sourceBranch: 'main', survived: true };
+const GROUP = { groupKind: 'user', groupId: 'g1', title: 'Two runs', members: [{ position: 1, projectKey: 'k1' }, { position: 2, projectKey: 'k1' }] };
+function shipDialogs(known = {}) {
+  page.body(readIndexHtml());
+  const { deps } = page.deps({
+    state: {}, historyCache: { historyAll: [] }, histDetailState: null, ...known, get shipIt() { return one; },
+    setShipItLabel: (...a) => one.setShipItLabel(...a), resetShipItDesc: (...a) => one.resetShipItDesc(...a),
+    shipItBaseRecheck: (...a) => group.shipItBaseRecheck(...a), openShipItWsModal: (...a) => group.openShipItWsModal(...a),
+  });
+  const one = createShipIt({ deps });
+  const group = createShipItGroup({ deps });
+  const q = (sel) => page.$('#shipit-modal').querySelector(sel);
+  return { one, group, q, shown: () => !page.$('#shipit-modal').classList.contains('hidden') };
+}
+
+test('Create PR of a group, opened after a run got its pull request: Cancel works', async () => {
+  const { one, group, q, shown } = shipDialogs();
+  page.answers['POST /api/pr'] = { url: 'https://x/pull/1', mergeable: 'MERGEABLE' };
+  one.openShipItModal({ ...SINGLE }, {});
+  page.click(q('.shipit-ok')); await page.settle();
+  assert.equal(shown(), false, 'the pull request of the run was created');
+  await group.groupShip(GROUP, null);
+  assert.equal(shown(), true);
+  q('.shipit-cancel').click();
+  assert.equal(shown(), false);
+  await page.settle();
+});
+
+test('Create PR of a group, opened after a run: no Try it first of that run', async () => {
+  const { one, group, q } = shipDialogs({ paintShipItTry: (modal) => {
+    const btn = modal.querySelector('.shipit-try-btn'); btn.hidden = false; btn.onclick = () => assert.fail('the run was checked out');
+  } });
+  one.openShipItModal({ ...SINGLE }, {});
+  assert.equal(q('.shipit-try-btn').hidden, false);
+  page.click(q('.shipit-cancel'));
+  await group.groupShip(GROUP, null);
+  assert.equal(q('.shipit-try-btn').hidden, true);
+  page.click(q('.shipit-try-btn'));
+  await page.settle();
+});
+
+test('Create PR of a group: a check of the run opened before that lands late says nothing in it', async () => {
+  let landed;
+  const { one, group, q } = shipDialogs({ baseCheckStale: () => true, baseCheckReady: () => true, baseAutoCheck: () => new Promise((r) => { landed = r; }) });
+  const data = {};
+  one.openShipItModal({ ...SINGLE }, data);
+  page.click(q('.shipit-cancel'));
+  await group.groupShip(GROUP, null);
+  data.state = { branch: { baseCheck: { base: 'main', status: 'conflicts', at: '2026-01-01T00:00:00Z' } } };
+  landed(true); await page.settle();
+  assert.equal(q('.shipit-basecheck').hidden, true, q('.shipit-basecheck').textContent);
+});
+
+const twoRepos = () => ({ ...REC, target: 'workspace', members: [{ ...API, name: 'api', pr: null }, { ...API, memberKey: 'web', name: 'web', pr: null }] });
+test('Create PR of a workspace, closed while a pull request is created: that one is still linked and shown on its run', async () => {
+  const seen = [];
+  const { group, q, shown } = shipDialogs({ patchHistoryPr: (x) => seen.push([x.id, x.pr.url]) });
+  const [answer, release] = held({ url: 'https://x/pull/1' });
+  page.answers['POST /api/pr'] = answer;
+  page.answers['POST /api/pr/crosslink'] = {};
+  group.openShipItWsModal(twoRepos(), {});
+  page.click(q('.shipit-ok'));
+  page.click(q('.shipit-cancel'));
+  assert.equal(shown(), false);
+  release(); await page.settle();
+  assert.deepEqual(page.sent('POST').map(([url]) => url), ['/api/pr', '/api/pr/crosslink']);
+  assert.deepEqual(seen, [['p1', 'https://x/pull/1']]);
+});
+
+test('Create PR of a workspace, closed before a refusal comes: the dialog of the run opened next stays as it is', async () => {
+  const { one, group, q, shown } = shipDialogs();
+  const [answer, release] = held({ status: 422, body: { error: 'nothing to merge' } });
+  page.answers['POST /api/pr'] = answer;
+  group.openShipItWsModal(twoRepos(), {});
+  page.click(q('.shipit-ok'));
+  page.click(q('.shipit-cancel'));
+  one.openShipItModal({ ...SINGLE, id: 'p2' }, {});
+  const before = q('.shipit-card').textContent;
+  release(); await page.settle();
+  assert.deepEqual([shown(), q('.shipit-card').textContent], [true, before]);
+});
+
 const PUBLISH = '<div id="toasts"></div><div id="s"><button class="hd-publish" hidden></button><span class="hd-published" hidden></span></div>'
   + '<div id="publish-modal" class="hidden"><div class="publish-card"><div class="publish-repos"></div><button class="publish-cancel"></button><button class="publish-ok"></button></div></div>';
 test('Publish branch: offered for local commits only; a lost push never says it failed for sure', async () => {
@@ -171,6 +321,19 @@ test('Publish branch: offered for local commits only; a lost push never says it 
   assert.equal(page.$('#publish-modal').classList.contains('hidden'), true);
 });
 
+test('Publish branch: an older answer that comes last offers no push that is done', async () => {
+  page.body(PUBLISH);
+  const { paintHdPublish } = createPublishDialog(page.deps({ hdCurrentRecord: (r) => r, hdRunOf: (r) => r }));
+  const s = page.$('#s');
+  const [answer, release] = held({ members: [{ branch: 'fix', state: 'unpublished' }] });
+  page.answers['GET /api/runs/p1/publish'] = answer;
+  const older = paintHdPublish(s, REC, {});
+  page.answers['GET /api/runs/p1/publish'] = { members: [{ branch: 'fix', state: 'published', remote: 'origin' }] };
+  await paintHdPublish(s, REC, {});
+  release(); await older;
+  assert.deepEqual([page.$('.hd-publish').hidden, page.$('.hd-published').textContent], [true, 'Published to origin/fix']);
+});
+
 test('kept work: what was not merged back names the branch and the way by hand; a discard asks and forgets', async () => {
   page.body('<div id="toasts"></div><button id="b">Discard</button>');
   const of = (yes) => { const d = page.deps({ state: {}, historyCache: { historyAll: [] }, confirmModal: async () => yes, histDetailState: null }); return { m: createRetainedWork(d), asked: d.names }; };
@@ -187,6 +350,16 @@ test('kept work: what was not merged back names the branch and the way by hand; 
   let gone = 0;
   await a.m.discardRetainedWorktree(page.$('#b'), p, () => { gone += 1; });
   assert.deepEqual([p.retainedWork, gone, a.asked().filter((n) => ['historyRowsEdited', 'writeHistoryCache', 'paintHistory'].includes(n))], [null, 1, ['historyRowsEdited', 'writeHistoryCache', 'paintHistory']]);
+});
+
+test('a local copy that was discarded: the run is asked again what it offers', async () => {
+  page.body('<div id="toasts"></div><button id="b">Discard</button>');
+  const asked = [];
+  const { releaseCheckoutFlow } = createRetainedWork(page.deps({ historyCache: { historyAll: [] }, histDetailState: null, confirmModal: async () => true,
+    actionsRunUrl: (id, what) => `/api/runs/${id}${what}`, refreshActionsModel: (id) => asked.push(id) }));
+  page.answers['DELETE /api/runs/p1/checkout'] = { patches: [] };
+  await releaseCheckoutFlow(page.$('#b'), REC, { projectKey: 'k1' });
+  assert.deepEqual(asked, ['p1']);
 });
 
 test('the pull request block paints the open run only', () => {
@@ -243,6 +416,22 @@ test('the head of a saved run reads the live run of this tab, unless History alr
   assert.deepEqual(bare.hdShownStatus({ status: 'paused' }, 'stopped'), { status: 'stopped' });
   assert.deepEqual(bare.hdShownStatus({ status: 'interrupted' }, 'done'), { status: 'done' });
   assert.deepEqual(bare.hdShownStatus({ status: 'pausing' }, 'stopped'), { status: 'pausing' }, 'live on the server: its own frames come');
+});
+
+test('the head of a saved run: when the harnesses are read after the run was stopped, it stays a stopped run', () => {
+  page.body(readIndexHtml());
+  const screen = page.$('#hist-detail-tpl').content.firstElementChild;
+  const open = { screen, data: { state: { status: 'paused', pauseReason: 'usage_limit', limitEngine: 'claude' } }, record: { ...REC, status: 'paused' } };
+  let read;
+  const { paintHdLive } = createDetailHead(page.deps({ histDetailState: open, HD_RESUMABLE: new Set(['paused']), SCHEDULE_REFUSED_PAUSE: new Set(), hdPauseOf,
+    hdPipelineRun: () => null, hdLiveRun: () => null, hdResumeReason: () => ({}), readyFor: (_pause, onLoad) => { read = onLoad; return null; } }));
+  const says = () => [screen.querySelector('.hd-sic').title, screen.querySelector('.hd-stop').disabled];
+  paintHdLive(screen, open.record, open.data);
+  assert.deepEqual(says(), ['Paused', false]);
+  open.record = { ...REC, status: 'stopped' };
+  paintHdLive(screen, open.record, open.data);
+  read();
+  assert.deepEqual(says(), ['Stopped', true]);
 });
 
 test('Archive asks once and only a run the server archived leaves the page', async () => {
@@ -385,17 +574,77 @@ test('the address of a saved run; leaving one page closes its run and not the ru
   assert.equal(titles().length, 0);
 });
 
-test('a run opened to ship: the pull request facts of the click are said to have changed the row before its header is drawn', async () => {
+const SAVED = { state: { status: 'done', steps: [], subAgents: [] }, results: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [] };
+function savedPage(rows, known = {}) {
   page.body(`${readIndexHtml()}<div id="shell"><div id="detail"></div></div>`);
+  for (const r of rows) page.answers[`GET ${historyRunUrl(r.id, r)}`] ??= SAVED;
+  return createHistoryDetail({ host: { histShell: page.$('#shell'), histDetail: page.$('#detail') },
+    deps: page.deps({ historyCache: { historyAll: rows }, localStorage: page.window.localStorage, diffTab: {}, shipIt: {},
+      runsSlide: { slider: () => null, list: () => null, hold() {} }, hdFolderMembers: () => [], ...known }).deps });
+}
+
+test('a run opened to ship: the pull request facts of the click are said to have changed the row before its header is drawn', async () => {
   const row = { ...REC };
-  page.answers['GET /api/history/k1/p1'] = { state: { status: 'done', steps: [], subAgents: [] }, results: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [] };
   const seen = [];
-  const d = page.deps({ historyCache: { historyAll: [row] }, localStorage: page.window.localStorage, diffTab: {}, shipIt: { pendingShipIt: { id: 'p1', projectKey: 'k1' } },
-    runsSlide: { slider: () => null, list: () => null, hold() {} }, hdFolderMembers: () => [], historyRowsEdited: () => seen.push(['edited', row.pr]), histPrEligible: () => { seen.push(['drawn', row.pr]); return true; } });
-  const detail = createHistoryDetail({ host: { histShell: page.$('#shell'), histDetail: page.$('#detail') }, deps: d.deps });
+  const detail = savedPage([row], { shipIt: { pendingShipIt: { id: 'p1', projectKey: 'k1' } },
+    historyRowsEdited: () => seen.push(['edited', row.pr]), histPrEligible: () => { seen.push(['drawn', row.pr]); return true; } });
   detail.routeHistoryDetail('k1/p1');
   await page.settle();
   assert.deepEqual(seen, [['drawn', undefined], ['edited', null], ['drawn', null]]);
+});
+
+test('a run opened to ship opens no dialog when it has a pull request by now, or when one of its repositories may have one', async () => {
+  const { histCanShip } = createPrEligible(page.deps({ state: { ghAvailable: true } }));
+  const space = () => ({ ...REC, target: 'workspace', members: [{ ...API }, { ...API, memberKey: 'web' }] });
+  await checkRows([
+    ['nothing speaks against it', { ...SINGLE }, {}, true],
+    ['merged since the click', { ...SINGLE, pr: { url: 'u', state: 'MERGED' } }, {}, false],
+    ['the click knew every repository', space(), { memberPrs: { api: null, web: null } }, true],
+    ['the click did not know one repository', space(), { memberPrs: { api: null } }, false],
+  ].map(([name, row, clicked, opens]) => ({ name, run: async () => {
+    const opened = [];
+    savedPage([row], { histCanShip, openShipItModal: (r) => opened.push(r.id), shipIt: { pendingShipIt: { id: 'p1', projectKey: 'k1', ...clicked } } }).routeHistoryDetail('k1/p1');
+    await page.settle();
+    assert.deepEqual(opened, opens ? ['p1'] : []);
+  } })));
+});
+
+test('the page of a saved run: the late answer of the run opened before does not take its place', async () => {
+  const rows = [REC, { ...REC, id: 'p2', title: 'Other' }];
+  const [answer, release] = held(SAVED);
+  page.answers['GET /api/history/k1/p1'] = answer;
+  const detail = savedPage(rows);
+  detail.routeHistoryDetail('k1/p1');
+  detail.routeHistoryDetail('k1/p2');
+  await page.settle();
+  release(); await page.settle();
+  assert.equal(detail.hdCurrentRecord().id, 'p2', 'what Archive would take');
+});
+
+test('the page of a saved run opened by its address: Archive names the run as the row that came later does, in the words of its kind', async () => {
+  const rows = []; const asked = [];
+  page.answers['GET /api/history/k1/p1'] = SAVED;
+  const detail = savedPage(rows, { confirmModal: async (x) => { asked.push(x.message); return false; } });
+  detail.routeHistoryDetail('k1/p1');
+  await page.settle();
+  rows.push({ ...REC, workMode: 'none' });
+  detail.refreshHdFromRow();
+  page.click(page.$('#detail .hd-archive')); await page.settle();
+  assert.match(asked[0], /^Fix it\n\n.* The files it made /);
+});
+
+test('the page of a saved run: a tab opened after a newer row came shows that row', async () => {
+  const { initDetailTabs, detailTabsOf } = createDetailTabs();
+  const row = (state) => ({ ...REC, workMode: 'folder', changes: { state } });
+  const rows = [row('pending')];
+  page.answers['GET /api/history/k1/p1'] = { ...SAVED, state: { ...SAVED.state, workMode: 'folder' } };
+  const detail = savedPage(rows, { initDetailTabs, detailTabsOf, buildChangesTab: (sec, { changes }) => { sec.textContent = changes.state; } });
+  detail.routeHistoryDetail('k1/p1');
+  await page.settle();
+  rows[0] = row('applied');
+  detail.refreshHdFromRow();
+  page.click(page.$('#detail .hd-tab[data-sec="changes"]'));
+  assert.equal(page.$('#detail .hd-sec[data-sec="changes"]').textContent, 'applied');
 });
 
 test('Archive of an interrupted run that could still resume opens on Cancel; one that cannot resume does not', async () => {

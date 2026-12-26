@@ -55,7 +55,6 @@ export function createBranchOutcomes({ host: el, deps, form }) {
     const words = document.createElement('span');
     words.className = 'bt-words';
     const text = document.createElement('span');
-    // Why: A branch name can hold markup: set as HTML it would run a script in this page.
     text.className = 'bt-text'; text.textContent = m.text;
     words.appendChild(text);
     if (m.note) {

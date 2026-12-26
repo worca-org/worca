@@ -318,7 +318,7 @@ test('destroy() removes the stage and leaves no listener that can mutate anythin
   assert.deepEqual(view.getTransform(), { x: 0, y: 0, z: 1 }, 'no listener survived destroy()');
 });
 
-test('C-2: every non-builtin agent icon is allowlist-sanitized before innerHTML', async () => {
+test('C-2: every non-builtin agent or script icon is allowlist-sanitized before innerHTML', async () => {
   const { createGraphView, safeAgentIcon, agentIconOf, USER_AGENT_ICON } = await import(viewPath);
   const XSS = '<image href=x onerror="globalThis.__pwned=1">';
   const LEGAL = '<path d="M4 4h8"></path>';
@@ -344,6 +344,10 @@ test('C-2: every non-builtin agent icon is allowlist-sanitized before innerHTML'
   assert.equal(svg.querySelector('image'), null, `no <image> reached the DOM: ${svg.innerHTML}`);
   assert.equal(svg.innerHTML.includes('onerror'), false, `no onerror attribute: ${svg.innerHTML}`);
   assert.ok(svg.querySelector('circle'), 'the neutral glyph took its place');
+  const script = boot();
+  const sv = createGraphView(script.host, { doc: script.doc, portsFn: () => ({ inputs: [], outputs: [] }), agents: { evil: { ...evil, key: 'evil' } } });
+  sv.render({ ...fixture(), nodes: [{ id: 'n_s', kind: 'script', key: 'evil', x: 0, y: 0, config: {} }], wires: [] }, {});
+  assert.equal(sv.nodeEl('n_s').querySelector('.nlabel svg').innerHTML.includes('onerror'), false, 'nor from a script\'s icon');
 
   const good = boot();
   const nice = { key: 'planner', displayName: 'Nice', color: 'green', origin: 'plugin:nice', icon: LEGAL };

@@ -22,7 +22,6 @@
 .run-flow.gv-host .gv-world .xrow:hover,.run-flow.gv-host .gv-world .xtoggle:hover{background:var(--hover);}
 .run-flow.gv-host .gv-world .xresult a{color:var(--blue-ink);text-decoration:none;}
 .run-flow.gv-host .gv-world .xresult a:hover{text-decoration:underline;}
-/* Why: An animated property on :root restyles the whole page every frame and can freeze it. */
 @keyframes wireDash{to{stroke-dashoffset:-12px;}}
 .run-flow.gv-host .gv-wires path.wire-live{stroke-dasharray:6 6;stroke-width:2.4;animation:wireDash .6s linear infinite;}
 .rd-graph.settled .run-flow.gv-host .gv-wires path.wire-live{animation:none;stroke-dashoffset:0;}

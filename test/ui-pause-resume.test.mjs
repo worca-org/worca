@@ -335,6 +335,21 @@ const toasts = (ctx) => [...ctx.window.document.querySelectorAll('#toasts .toast
   action: t.querySelector('.toast-act')?.textContent ?? null,
 }));
 
+test('a taken Pause that the run did not follow leaves the Pause button of its page usable again', async (t) => {
+  const ctx = await bootLive({ fetchHandler: (url) => (url.includes('/api/pause') ? Promise.resolve(answer({ ok: true })) : null) });
+  const { btn } = await liveSix(ctx, 'running');
+  const held = [];
+  const later = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...a) => (ms === 30000 ? held.push(fn) : later(fn, ms, ...a)));
+  btn.click();
+  await ctx.settle();
+  assert.equal(btn.disabled, true);
+  held[0]();
+  ctx.dispatch({ type: 'state', runId: 'r6', id: 'p6', status: 'running' });
+  await ctx.settle();
+  assert.equal(btn.disabled, false);
+});
+
 test('a press refused on cost keeps today\'s toast, with Retry, on the saved and the live page', async () => {
   for (const [page, open] of SIX_PAGES) {
     const ctx = await bootSix();

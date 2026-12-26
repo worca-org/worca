@@ -12,7 +12,6 @@ export function parseLogRecs(text) {
   for (const raw of text.split('\n')) {
     const t = raw.trim();
     if (!t) continue;
-    // Why: A crash can cut a line in the middle of the file: one bad line must not hide the whole log.
     try { recs.push(projectLogRecord(JSON.parse(t))); } catch {}
   }
   return recs;

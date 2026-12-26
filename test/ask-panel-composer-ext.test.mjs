@@ -106,6 +106,26 @@ test('a chat with a design is a chat: its transcript stays, its pins ride the ch
   assert.deepEqual([doc.querySelector('[data-chat-composer-lead] > .pins'), doc.querySelector('[data-ask-composer-ext]').hidden], [null, true], 'a plain chat gets its composer back');
 });
 
+test('a message is in once the server took it, also when the design throws on hearing so: the composer clears and the reply is followed', async () => {
+  const ctx = rig(() => ({ payload: () => ({}), sent: () => { throw new Error('boom'); } }));
+  await openChat(ctx, THREAD.id);
+  type(ctx, 'Make the hero darker');
+  ctx.wsSends.length = 0;
+  ctx.doc.querySelector('[data-ask-send]').click();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  assert.deepEqual([ctx.doc.querySelector('.ask-input').value, ctx.wsSends], ['', [{ type: 'subscribe', threadId: THREAD.id }]]);
+});
+
+test('another chat opens also when the design of the chat being left throws on closing', async () => {
+  const other = { ...snapshot, thread: { ...THREAD, id: 'ask_0000000b', title: 'Plain chat', designId: null } };
+  const ctx = makePanel({ deps: { designChat: { enabled: () => true, mount() {}, unmount() { throw new Error('boom'); } } },
+    fetchHandler: (url) => ({ ok: true, status: 200, json: async () => (url === `/api/ask/threads/${other.thread.id}` ? other : url === `/api/ask/threads/${THREAD.id}` ? snapshot : {}) }) });
+  opened.push(ctx);
+  await openChat(ctx, THREAD.id);
+  await openChat(ctx, other.thread.id);
+  assert.deepEqual([ctx.doc.querySelector('.ask-title').textContent, ctx.doc.querySelector('[data-chat-design]').hidden], ['Plain chat', true]);
+});
+
 test('the end slot: the gear sits after the model; lent titles become tips and come back when the composer is cleared', async () => {
   let gear, gearBtn, point;
   const ctx = rig(({ doc }) => {

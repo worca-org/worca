@@ -167,7 +167,7 @@ test('buildChatReceipt: a closed question is one plain line, never the question'
 });
 
 test('keepFocus (#958): a control moved inside the root gets the focus back when it fell to <body>; destroy() ends it', async () => {
-  const { doc } = rig();
+  const { doc, win } = rig();
   const root = doc.createElement('div');
   const a = doc.createElement('div'); const b = doc.createElement('div');
   root.append(a, b); doc.body.appendChild(root);
@@ -182,6 +182,10 @@ test('keepFocus (#958): a control moved inside the root gets the focus back when
   a.appendChild(el); a.removeChild(el); a.appendChild(el);
   await tick();
   assert.equal(doc.activeElement, opt, 'back in the same row: refocused');
+  opt.dispatchEvent(new win.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+  b.appendChild(el);
+  await tick();
+  assert.equal(doc.activeElement, opt, 'moved by a browser that reports the move as a focusout to nowhere: refocused');
   keeper.destroy();
   opt.focus();
   b.appendChild(el);

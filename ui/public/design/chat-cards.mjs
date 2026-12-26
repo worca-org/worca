@@ -33,7 +33,6 @@ export function registerDesignChatCards({ doc, studio, enabled = () => true }) {
       el,
       handle: { blockChanged(b) { entry.block = b; paint(entry); } },
       dispose() {
-        // Why: The chat builds the new card before it disposes the old one: a late dispose would drop the new one.
         if (hosts.get(block.id) !== entry) return;
         hosts.delete(block.id);
         try { studio()?.dropCard?.(block.id); } catch {}

@@ -72,14 +72,12 @@
 .hd-spacer{flex:1 1 24px;}
 .hd-report[hidden]{display:none;}
 
-/* Why: At equal layers the tabs, later in the document, paint over the open menu and take its clicks. */
 .rd-bar:has(.btn-split-menu:not([hidden])),.hd-bar:has(.btn-split-menu:not([hidden])){z-index:7;}
 :is(.rd-header,.hd-header):has(.btn-split-menu:not([hidden]),.menu:not([hidden])){position:relative;z-index:6;}
 .hd-restore[hidden]{display:none;}
 .cost-bd-btn{all:unset;cursor:pointer;font:inherit;border-bottom:1px dotted var(--ink-3);}
 .cost-bd-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm);}
 .rd-header:has(> .cost-pop:not([hidden])),.hd-header:has(> .cost-pop:not([hidden])){position:relative;z-index:6;}
-/* Why: The bar must stay over the lifted header, or its open panel covers Back, Pause and Stop. */
 .rd:has(> .rd-details > .rd-header > .cost-pop:not([hidden])) > .rd-bar,.hd:has(> .hd-details > .hd-header > .cost-pop:not([hidden])) > .hd-bar{z-index:7;}
 .cost-pop{position:absolute;z-index:1;box-sizing:border-box;min-width:220px;max-width:calc(100% - 16px);padding:10px 12px;
   background:var(--menu);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-card);

@@ -265,3 +265,24 @@ test('a sheet\'s way back leaves a dialog that may not close alone', async () =>
   page.click(ui('import-back'));
   assert.deepEqual([state.dialog, state.closed.at(-1)], [null, true]);
 });
+
+test('what other people wrote in a ticket is shown as text everywhere, never run as HTML', async () => {
+  const { part, state, form, ui, tick } = rig();
+  const evil = (what) => `${what} <img src=x onerror="alert(1)">`;
+  answers({ [`POST ${IMP}/search`]: { tickets: [ticket('SHOP-1', { title: evil('listed'), status: evil('status') })] },
+    [`POST ${IMP}/preview`]: { ...PREVIEW, title: evil('title'), description: evil('description'), meta: { status: evil('state') },
+      criteria: { from: 'section', name: evil('section'), items: [evil('criterion')] },
+      comments: [{ ...PREVIEW.comments[0], author: evil('author'), body: evil('comment') }], attachments: [{ ...PREVIEW.attachments[0], name: evil('file') }] } });
+  const shows = (...parts) => {
+    const { card } = state.dialog;
+    assert.equal(card.querySelector('img'), null);
+    for (const what of parts) assert.ok(card.textContent.includes(evil(what)), what);
+  };
+  part.openPick(form);
+  await page.settle();
+  shows('listed', 'status');
+  tick('pick-SHOP-1', true);
+  page.click(ui('pick-continue'));
+  await page.settle();
+  shows('title', 'description', 'state', 'section', 'criterion', 'author', 'comment', 'file');
+});

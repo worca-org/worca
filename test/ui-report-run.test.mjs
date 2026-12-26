@@ -429,6 +429,44 @@ test('typing rebuilds the preview once after 1 s of quiet, and a control change 
   ]);
 });
 
+async function openHeldReport() {
+  const held = [];
+  const base = arms();
+  const ctx = await boot({ fetchHandler: (url, opts) => (url.endsWith('/report')
+    ? new Promise((land) => { held.push({ include: JSON.parse(opts.body).include, land }); }) : base(url)) });
+  await openHistoryReport(ctx);
+  const land = async ({ include, land: answer }) => {
+    answer(await jsonRes(200, { payload: { ...REPORT.payload, included: include }, issue: { ...REPORT.issue, url: `${REPORT.issue.url}&prompt=${include.prompt}` } }));
+    for (let i = 0; i < 4; i += 1) await new Promise(setImmediate);
+  };
+  return { ctx, held, land, link: ctx.window.document.getElementById('report-issue') };
+}
+
+test('an opt-in that was unticked again stays out of the preview and the link, even when the build that holds it lands last', async () => {
+  const { ctx, held, land, link } = await openHeldReport();
+  const box = ctx.window.document.querySelector('#report-optins input[data-optin="prompt"]');
+  for (const on of [true, false]) {
+    box.checked = on;
+    box.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+  }
+  const [, ticked, unticked] = held;
+  assert.deepEqual([ticked.include.prompt, unticked.include.prompt], [true, false]);
+  await land(unticked);
+  await land(ticked);
+  assert.equal(JSON.parse(ctx.window.document.getElementById('report-preview').textContent).included.prompt, false);
+  assert.match(link.getAttribute('href'), /&prompt=false$/);
+});
+
+test('a report build that lands after more was typed leaves the link without an address: it lacks the new text', async (t) => {
+  const { ctx, held, land, link } = await openHeldReport();
+  useAppTimers(t);
+  const box = ctx.window.document.getElementById('report-expectation');
+  box.value = 'the reviewer looped forever';
+  box.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  await land(held[0]);
+  assert.equal(link.hasAttribute('href'), false);
+});
+
 test('Copy JSON, and opening the issue link, put the exact preview text on the clipboard first', async (t) => {
   const copied = [];
   const ctx = await boot({ t, fetchHandler: arms(),

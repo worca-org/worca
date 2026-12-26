@@ -1,5 +1,3 @@
-// Why: Notes come from sandboxed runs and teammates: as HTML, their text could run script in this page.
-
 import { button, h, svg } from './dom.mjs';
 import { setRunButton, icon } from './icons.mjs';
 import { gitReasonLine } from '../../src/shared/error-text.mjs';

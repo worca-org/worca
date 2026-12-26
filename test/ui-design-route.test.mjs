@@ -284,6 +284,18 @@ test('in the real app: a home tile opens the design\'s chat, a chat like any: it
   assert.equal(doc.querySelector('.tool-panel .tool-new').hidden, false, 'and another chat keeps its tab row');
   assert.deepEqual(errors, [], 'no listener threw');
 });
+test('in the real app: an opened #design/<id> address leaves one history entry, and Back leaves the chat', async () => {
+  const { window } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
+  window.location.hash = 'runs';
+  await settle();
+  const depth = window.history.length;
+  window.location.hash = `design/${APP_DID}`;
+  await settle(); await settle();
+  assert.deepEqual([window.location.hash, window.history.length], [`#chat/${APP_TID}`, depth + 1]);
+  window.history.back();
+  await settle(); await settle();
+  assert.equal(window.location.hash, '#runs');
+});
 test('in the real app: a home tile whose design cannot be read stays on #chat, adds no history entry and reloads the list', async () => {
   const chat = designChatAnswer();
   const gone = { ok: false, status: 404, json: async () => ({}), text: async () => '' };

@@ -221,6 +221,9 @@ test('keyboard: nudge, delete, undo/redo, Escape — all skipped while typing', 
   s.el.name.focus();
   s.el.name.dispatchEvent(new s.win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
   assert.equal(s.c.template().nodes.length, 3, 'typing in the name field never deletes a node');
+  const space = new s.win.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+  s.el.name.dispatchEvent(space);
+  assert.equal(space.defaultPrevented, false, 'and the field takes a space');
   s.c.select({ kind: 'node', id: 'n_agent' });
   key(s, 'Backspace');
   assert.equal(s.c.template().nodes.length, 2, 'node deleted');
@@ -1238,6 +1241,18 @@ test('loadDraft opens a NEW unsaved workflow: no id, dirty, fresh undo ring, new
   assert.equal(s.c.undoDepth(), 0);
   assert.notEqual(s.c.docToken(), tok);
   assert.equal(s.el.name.value, 'Bug fix');
+});
+
+test('an undone edit does not mark a renamed workflow or a chat draft as saved', async () => {
+  for (const unsaved of [(c) => c.setName('Renamed'), (c) => c.loadDraft({ name: 'Bug fix', domain: 'coding', nodes: fixture().nodes, wires: fixture().wires })]) {
+    const s = await open();
+    unsaved(s.c);
+    s.c.select({ kind: 'node', id: 'n_agent' });
+    key(s, 'ArrowRight');
+    s.c.undo();
+    assert.deepEqual([s.c.undoDepth(), s.c.isDirty()], [0, true]);
+    s.c.destroy();
+  }
 });
 
 test('allLevels: the inspector and the save dialog carry no data-min-level / data-max-level', async () => {

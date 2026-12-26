@@ -161,7 +161,6 @@ test('a pipe in place of a file of git\'s, of an engine\'s config, of the projec
   mkfifo(join(config, '.cursor', 'cli.json'));
   const mcp = tmpDir('worca-pipe-mcp-');
   mkfifo(join(mcp, '.mcp.json'));
-  // Why: Four reads stuck on a pipe hold every file thread: no other file work goes on.
   const fetched = projectRepo();
   mkfifo(join(fetched, '.git', 'FETCH_HEAD'));
   mkfifo(join(fetched, '.git', 'gc.pid'));
@@ -195,11 +194,16 @@ test('a pipe in place of a file of git\'s, of an engine\'s config, of the projec
     await say('package.json', () => releaseVersionHint(${JSON.stringify(checkout)}));
     await say('lockfile', () => seedRefusal(${JSON.stringify(installed)}, ${JSON.stringify(checkout)}));
     await say('house brief', () => readHouseBrief('piped-00000000'));
+    const { pushBranch, _testing: gitInfo } = await import(${src('git-info.mjs')});
+    let pushes = 0;
+    gitInfo.setRunner(async (cmd, args) => (args[0] === 'push' && !pushes++ ? { ok: false, stdout: '', stderr: 'error: remote unpack failed: index-pack failed' }
+      : { ok: true, stdout: args[0] === 'rev-parse' ? '.git' : '', stderr: '' }));
+    await say('gc.pid', async () => { if (!(await pushBranch(${JSON.stringify(fetched)}, 'main')).retried) console.log('gc.pid was not read 0'); });
     await say('a file', () => readFile(${JSON.stringify(join(installed, 'package-lock.json'))}));
     process.exit(0);`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, WORCA_HOME: home, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null' } });
   const took = r.stdout.trim().split('\n').map((l) => /^(.*) (\d+)$/.exec(l).slice(1));
-  assert.deepEqual(took.map(([name]) => name), ['exclude', 'approval', 'config', 'mcp.json', 'copilot', 'FETCH_HEAD', 'package.json', 'lockfile', 'house brief', 'a file'], `waited after the last line; ${r.stderr}`);
+  assert.deepEqual(took.map(([name]) => name), ['exclude', 'approval', 'config', 'mcp.json', 'copilot', 'FETCH_HEAD', 'package.json', 'lockfile', 'house brief', 'gc.pid', 'a file'], `waited after the last line; ${r.stderr}`);
   assert.deepEqual(took.filter(([, ms]) => ms > 3000), [], 'held for seconds');
 });
 

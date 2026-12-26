@@ -26,3 +26,19 @@ test('appendToComposer appends on its own line, focuses, never opens the page or
     } },
   ]);
 });
+
+test('text added while Chat is hidden is given its height each time Chat is shown again', async () => {
+  const { panel, doc } = makePanel();
+  const input = doc.querySelector('.ask-input');
+  let textHeight = 0;
+  Object.defineProperty(input, 'scrollHeight', { get: () => textHeight });
+  for (const height of [40, 60]) {
+    panel.appendToComposer('one more line');
+    assert.equal(input.style.height, '0px', 'hidden: no height to measure');
+    textHeight = height;
+    panel.open();
+    assert.equal(input.style.height, `${height}px`);
+    panel.close();
+    textHeight = 0;
+  }
+});

@@ -1390,7 +1390,7 @@ test('the Sessions tab: a step\'s log button follows the page\'s Logs tab, and a
   } finally { globalThis.fetch = before; }
 });
 
-test('the live log: a new line the filter hides stays out of the pane, and a rebuilt tab flips the switch once', () => {
+function liveLogRig(logLines, source) {
   const doc = emptyDoc('<section></section>');
   const sec = doc.querySelector('section');
   const make = (html) => { const n = doc.createElement('div'); n.innerHTML = html; return n.firstElementChild; };
@@ -1400,17 +1400,32 @@ test('the live log: a new line the filter hides stays out of the pane, and a reb
     appendLogRec: (host, rec) => { const line = doc.createElement('p'); line.textContent = rec.text; host.appendChild(line); return null; },
     trimLogDom: () => {}, copyLog: () => {}, pinToBottom: () => {}, openSection: () => sec,
   });
-  const line = (source, text) => ({ source, level: 'info', text, stepIndex: 0, cycle: 1, ts: 1 });
-  const r = { runId: 'r1', logLines: [line('planner', 'plan'), line('reviewer', 'review')], autoscroll: true,
-    logFilter: { source: 'planner', level: '', step: '', node: '', execution: '', cycle: '', search: '', session: '', sessionMembers: [] } };
+  const r = { runId: 'r1', logLines, autoscroll: true,
+    logFilter: { source, level: '', step: '', node: '', execution: '', cycle: '', search: '', session: '', sessionMembers: [] } };
   const shown = () => [...sec.querySelectorAll('.log p')].map((n) => n.textContent);
+  return { log, sec, r, shown };
+}
+const logLine = (source, text) => ({ source, level: 'info', text, stepIndex: 0, cycle: 1, ts: 1 });
+
+test('the live log: a new line the filter hides stays out of the pane, and a rebuilt tab flips the switch once', () => {
+  const { log, sec, r, shown } = liveLogRig([logLine('planner', 'plan'), logLine('reviewer', 'review')], 'planner');
   log.build(sec, { run: r });
   log.build(sec, { run: r });
   assert.deepEqual(shown(), ['plan']);
-  for (const rec of [line('reviewer', 'hidden'), line('planner', 'shown')]) { r.logLines.push(rec); log.append(sec, r); }
+  for (const rec of [logLine('reviewer', 'hidden'), logLine('planner', 'shown')]) { r.logLines.push(rec); log.append(sec, r); }
   assert.deepEqual(shown(), ['plan', 'shown']);
   sec.querySelector('.switch.autoscroll').click();
   assert.equal(r.autoscroll, false, 'one click, one flip');
+});
+
+test('the live log: a picked source that is gone from the log no longer hides the lines that are left', () => {
+  const { log, sec, r, shown } = liveLogRig([logLine('planner', 'plan'), logLine('reviewer', 'review')], 'planner');
+  log.build(sec, { run: r });
+  r.logLines.shift();
+  r.logLines.push(logLine('coder', 'code'));
+  log.append(sec, r);
+  assert.equal(sec.querySelector('.log-f-source').value, '');
+  assert.deepEqual(shown(), ['review', 'code']);
 });
 
 test('the page adapters: nothing opens below the Logs tab\'s level, a log that arrives late fills no other step\'s drawer, and the same tab is not opened twice', async () => {

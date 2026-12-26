@@ -5,6 +5,7 @@ import {
   renderBench, renderBenchResult, collectBenchRequest, collectCase, createBenchController,
   caseListFor, caseIdFrom, MAX_CASES, MAX_CASE_NAME,
 } from '../ui/public/script-bench-view.mjs';
+import { createCaseRename } from '../ui/public/scripts/case-rename.mjs';
 import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -529,6 +530,20 @@ test('Rename is inline (Enter commits, Escape cancels, only the name moves) and 
   ]);
 });
 
+test('a name half typed when the case list is painted again is not saved, though the box loses the focus: it goes on in the new list', () => {
+  const list = () => { const el = doc.createElement('div'); el.innerHTML = '<div class="bench-case-row" data-case-id="one"><span class="bench-case-name">one</span></div>'; return el; };
+  const saved = [];
+  const rename = createCaseRename({ doc, commit: (...said) => saved.push(said) });
+  const [old, fresh] = [list(), list()];
+  doc.body.append(old);
+  rename.begin(old.firstChild);
+  const box = old.querySelector('input');
+  box.value = 'half a na';
+  rename.moveTo(fresh, () => { box.dispatchEvent(new win.Event('blur')); old.replaceWith(fresh); });
+  assert.deepEqual([saved, fresh.querySelector('input').value], [[], 'half a na']);
+  fresh.remove();
+});
+
 test('Delete asks first then writes the list without it and clears the setup; a cancelled Delete writes nothing', async () => {
   await checkRows([
     { name: 'Delete asks first, then writes the list without it and clears the setup', run: async () => {
@@ -981,6 +996,21 @@ test('selecting another case resets every declared param, not only the ones the 
   b.cleanup();
 });
 
+test('picking another case draws its command in the code editor, not the command of the case before', async (t) => {
+  const due = [];
+  t.mock.method(win, 'setTimeout', (fn) => due.push(fn));
+  const command = (id) => ({ ...CASE, id, name: id, params: { command: `npm run ${id}` } });
+  const b = mountBench({ ...DATA, cases: [command('lint'), command('build')] });
+  const drawn = async (id) => {
+    b.root.querySelector(`.bench-case-row[data-case-id="${id}"] .bench-case`).click();
+    for (const fn of due.splice(0)) fn();
+    await flush();
+    return b.root.querySelector('.bench-params .code-editor-hl').textContent.trim();
+  };
+  assert.deepEqual([await drawn('lint'), await drawn('build')], ['npm run lint', 'npm run build']);
+  b.cleanup();
+});
+
 const CFG_META = { ...META, ports: 'config', inputs: undefined, outputs: undefined,
   defaultPorts: { inputs: [{ id: 'in', type: 'md', required: false }],
     outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'o.md' }] } };
@@ -1003,6 +1033,19 @@ test('a config-ported script: editing a port id moves the Inputs row with it, so
   const req = collectBenchRequest(b.root, b.data);
   assert.deepEqual(req.ports.inputs.map((p) => p.id), ['data']);
   assert.deepEqual(req.inputs, { data: { text: 'hello' } }, 'the text typed for that port is not silently dropped');
+  b.cleanup();
+});
+
+test('removing an input port takes its text with it: the port after it keeps its own', async () => {
+  const b = mountBench(CFG);
+  b.root.querySelector('.bench-setup [data-port-add="inputs"]').click();
+  await flush();
+  const text = (port) => b.root.querySelector(`[data-field="in:${port}:text"]`);
+  text('in').value = 'first';
+  text('in2').value = 'second';
+  b.root.querySelector('.bench-setup .ins-prow[data-dir="inputs"][data-index="0"] .ins-prm').click();
+  await flush();
+  assert.deepEqual([text('in'), text('in2').value], [null, 'second']);
   b.cleanup();
 });
 
@@ -1113,7 +1156,8 @@ test('an output port named verdict or envelope gets its own pane, not the fixed 
 });
 
 test('the module`s DEFAULT highlighter ESCAPES: nothing reaches innerHTML raw (C11)', async () => {
-  const root = renderBench(DATA, { doc, projects: [] });
+  const nasty = '<img src=x onerror="window.__pwned=1">';
+  const root = renderBench({ ...DATA, meta: { ...META, params: [{ ...META.params[0], default: nasty }] } }, { doc, projects: [] });
   doc.body.appendChild(root);
   const ctl = createBenchController({
     root, data: DATA, doc,
@@ -1122,9 +1166,10 @@ test('the module`s DEFAULT highlighter ESCAPES: nothing reaches innerHTML raw (C
     ws: { send: () => {} }, onCaseState: () => {}, getDraft: () => null,
     renderMarkdown: async (textValue, host) => { host.textContent = textValue; return host; },
   });
+  await flush();
+  assert.equal(root.querySelector('.bench-params .code-editor-hl').textContent.trim(), nasty, 'a command of the script is text too');
   root.querySelector('.bench-run').click();
   await flush();
-  const nasty = '<img src=x onerror="window.__pwned=1">';
   ctl.onFrame({ type: 'scriptbench-done', benchId: 'b1', result: { ...RESULT, expect: null, fired: [],
     outputs: { report: { type: 'json', path: '/b/r.json', bytes: 9, text: nasty, truncated: false } } } });
   await flush(6);

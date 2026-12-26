@@ -35,7 +35,6 @@ export function renderAskForm(ask, {
   const base = `af${(mountSeq += 1)}-`;
   const ro = Boolean(readonly);
 
-  // Why: A plain object would show an inherited function in a field an agent names `constructor`.
   const state = Object.assign(Object.create(null),
     values && typeof values === 'object' ? clone(values) : seedDefaults(props));
   const conds = [];

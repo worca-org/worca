@@ -125,8 +125,10 @@ test('Save POSTs projectsRoot; a blank field clears the key; Reset clears both',
   assert.deepEqual(posted, { root: '', projectsRoot: '' }, 'Reset clears both roots');
 });
 
-test('the picker fills the field from the native dialog, falling back to /api/fs/dirs', async () => {
+test('the picker fills the field from the native dialog, falling back to /api/fs/dirs; a picked folder can be saved', async () => {
   let pick = { status: 'picked', path: '/srv/projects' };
+  let closeDialog;
+  const dialog = new Promise((r) => { closeDialog = r; });
   const listings = {
     '/home/me': { path: '/home/me', parent: '/home', home: '/home/me', dirs: [{ name: 'code', path: '/home/me/code' }] },
     '/home/me/code': { path: '/home/me/code', parent: '/home/me', home: '/home/me', dirs: [] },
@@ -136,7 +138,7 @@ test('the picker fills the field from the native dialog, falling back to /api/fs
       if (url.includes('/api/settings'))
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ root: '', projectsRoot: '/home/me', projectsRootDefault: '/home/me', default: '/home/me' }) });
       if (url.endsWith('/api/fs/pick-folder') && opts.method === 'POST')
-        return Promise.resolve({ ok: true, status: 200, json: async () => pick });
+        return dialog.then(() => ({ ok: true, status: 200, json: async () => pick }));
       if (url.includes('/api/fs/dirs')) {
         const q = decodeURIComponent(url.split('path=')[1] || '');
         const body = listings[q] || listings['/home/me'];
@@ -150,7 +152,11 @@ test('the picker fills the field from the native dialog, falling back to /api/fs
   const click = (node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
   click(doc.querySelector('#settingsProjectsRootBrowse'));
+  await tick();
+  assert.equal(doc.querySelector('#settingsSave').disabled, true, 'nothing to save while the dialog is open');
+  closeDialog();
   await tick(); await tick();
+  assert.equal(doc.querySelector('#settingsSave').disabled, false, 'a pick turns Save on');
   assert.equal(doc.querySelector('#settingsProjectsRoot').value, '/srv/projects', 'native pick fills the field');
   assert.ok(doc.querySelector('#folder-browser').classList.contains('hidden'), 'no fallback modal on a native pick');
 

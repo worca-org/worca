@@ -82,7 +82,6 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     if (state.workflowCache[id]) return state.workflowCache[id];
     try {
       const q = capabilitiesOf(id).takesMemoryScope ? `&engine=${state.engine}${state.projectDir ? `&projectDir=${encodeURIComponent(state.projectDir)}` : ''}` : '';
-      // Why: Without use=live the form shows the draft, while the run uses the version in use.
       const res = await fetch(`/api/workflows/${encodeURIComponent(id)}?use=live${q}`);
       const data = await safeJson(res);
       if (!res.ok || !data || !(Array.isArray(data.nodes) || Array.isArray(data.steps))) return null;
@@ -137,7 +136,6 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     const stale = bumpGen(sel);
     await loadEnabledPluginNames();
     const workflows = await listWorkflowsApi();
-    // Why: An older list that answers late would put back the workflow chosen before this one.
     if (stale()) return;
     if (workflows === null) {
       appendLog({ source: 'ui', level: 'error', text: 'workflows: list failed', ts: Date.now() });

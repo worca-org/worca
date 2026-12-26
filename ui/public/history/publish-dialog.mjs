@@ -37,7 +37,6 @@ export function createPublishDialog({ deps }) {
     if (!ENDED_SET.has(status) || !record.id) return none();
     if ((record.sameAsSource && record.mergeBack?.merged === true) || data?.state?.branch?.mergeBack?.merged === true) return none();
     const { ok, data: d } = await jsonResult('GET', `/api/runs/${encodeURIComponent(record.id)}/publish?${new URLSearchParams(publishScope(record))}`);
-    // Why: Reads overlap: an older answer that lands last would offer a push that is already done.
     if (gen !== publishPaintGen) return;
     const ws = record.target === 'workspace';
     const prOf = (m) => (ws ? histWsMembers(record).find((x) => x.memberKey === m.memberKey)?.pr : record.pr);

@@ -5,7 +5,6 @@ export const THREAD_KEY = 'worca-cc.composer.thread';
 
 export function createComposerChatClient({ fetch: fetchFn, sendWs, storage = null, onChange } = {}) {
   const read = (k) => { try { return storage ? storage.getItem(k) : null; } catch { return null; } };
-  // Why: setItem throws when browser storage is full: the first message of a chat would then not be sent.
   const write = (k, v) => { try { if (!storage) return; if (v == null) storage.removeItem(k); else storage.setItem(k, v); } catch {} };
   const { open, drop, ...client } = createSurfaceChatClient({
     fetch: fetchFn, sendWs, onChange,

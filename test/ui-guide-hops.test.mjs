@@ -140,14 +140,23 @@ test('the Workflows page\'s bars and stage are the stacking contexts those stops
   assert.match(body('.wfv-stage'), /isolation:\s*isolate/);
 });
 
-async function startTour(t, { level }) {
+test('a ringed control and its lifted bar lie above the scrim whatever their own z-index', () => {
+  const css = styleRules();
+  const body = (sel) => css.filter((r) => r.sel === sel && !r.media).map((r) => r.body).join(';');
+  for (const sel of ['.guide-target', '.guide-lift']) {
+    assert.ok(zIndexOf(body(sel)) > zIndexOf(body('.guide-scrim')), sel);
+    assert.match(body(sel), /z-index:[^;]+!important/, sel);
+  }
+});
+
+async function startTour(t, { level, step = 'workspace' }) {
   await app.fresh({ level });
   await setProjects(PAIR);
   restoreAfter(t, app.window.Element.prototype, 'getBoundingClientRect');
   app.window.Element.prototype.getBoundingClientRect = function () { const n = shown(this) ? 20 : 0; return { x: 10, y: 10, top: 10, left: 10, width: n, height: n, right: 10 + n, bottom: 10 + n }; };
   t.after(async () => { app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape' })); await app.settle(6); });
   await show('getting-started');
-  await press('.gs-tile[data-step="workspace"]');
+  await press(`.gs-tile[data-step="${step}"]`);
   const rings = async (sel) => {
     for (let i = 0; i < 100 && $('.guide-layer')?.dataset.target !== sel; i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal($('.guide-layer')?.dataset.target, sel);
@@ -178,4 +187,18 @@ test('on a phone the tour first rings the menu button, then the entry in the ope
   await press('#mbar-menu');
   await rings('.nav button[data-nav="workspaces"]');
   assert.ok($('.sidebar').classList.contains('guide-lift'), 'and so is the drawer');
+});
+
+test('the Workflows tour, once its user leaves the editor, goes on to New run and never sends them back', async (t) => {
+  const { rings } = await startTour(t, { level: 'expert', step: 'workflows' });
+  await rings('.nav button[data-nav="workflows"]');
+  await show('workflows');
+  await type('#wfv-name', 'Mine');
+  for (let i = 0; i < 10 && $('.guide-layer').dataset.target !== '#wfv-back'; i++) {
+    await press($('.guide-next') ? '.guide-next' : $('.guide-layer').dataset.target);
+  }
+  await press('#wfv-back');
+  await rings('.nav button[data-nav="runs"]');
+  await show('new');
+  await rings('#projectSelect');
 });

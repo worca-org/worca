@@ -248,6 +248,13 @@ test('install consent: models section — base URL verbatim + model secrets red'
   assert.ok([...el.querySelectorAll('.pl-secret')].length >= 2, 'base URL + model secret render red');
 });
 
+test('install consent shows the base URL of a model whole, however long it is', () => {
+  const baseUrl = `https://api.anthropic.example.${'eu.'.repeat(40)}relay.example/v1`;
+  const el = renderInstallConsent({ name: 'team-models', repoUrl: 'https://example.com/r', sha: 'a1b2c3d4e5f6' },
+    { agents: [], taskSources: [], skills: [], workflows: [], models: [{ id: 'ds', baseUrl }] }, { doc });
+  assert.equal(el.querySelector('.pl-baseurl').textContent.trim(), `routes to: ${baseUrl}`);
+});
+
 test('update preview: model delta flags — env change and new model secret are red', () => {
   const el = renderUpdatePreview({
     pinnedSha: 'a'.repeat(12), candidateSha: 'b'.repeat(12),

@@ -62,6 +62,8 @@ test('checkAttachment: Ask\'s checks in Ask\'s order, with its messages; a same-
 test('bytesToBase64 matches Buffer across its 32 KB chunks', () => {
   const bytes = new Uint8Array(70_000).map((_, i) => (i * 31) % 256);
   assert.equal(bytesToBase64(bytes), Buffer.from(bytes).toString('base64'));
+  const large = new Uint8Array(1_000_000);
+  assert.equal(bytesToBase64(large), Buffer.from(large).toString('base64'), 'a file of 1 MB');
   assert.equal(bytesToBase64(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), (s) => btoa(s)), 'iVBORw==');
 });
 

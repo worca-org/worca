@@ -67,7 +67,6 @@ export function createInstallSheet({ doc, win, page, deps }) {
   }
 
   async function install(ev) {
-    // Why: The second click of a double click on a tile can land on Install and install the plugin unseen.
     if (ev.detail > 1 || ev.target.closest?.('[data-act]')?.dataset.fbState) return;
     const e = epoch;
     const it = item;

@@ -99,6 +99,8 @@ test('in the real panel: the Terminal action starts a shell in the run, another 
     b.model.activate(b.panel.view(), r2tab.id);
     await b.panel.open();
     assert.equal(b.sent.filter((m) => m.type === 'term-attach').at(-1).sessionId, 't-9', 'r2 had no tab on screen: the new one shows');
+    assert.deepEqual([...new Set(b.calls.filter((c) => c.url.startsWith('/api/runs/r2/')).map((c) => c.url))], ['/api/runs/r2/terminal?projectDir=%2Fp%2Fapp'],
+      'its tab knows only the run id: the page adds the project, without it the lookup is refused');
 
     await b.go(RUN_CTX);
     assert.equal(b.sent.filter((m) => m.type === 'term-attach').at(-1).sessionId, 't-1', 'back on r1: its tab reattaches');

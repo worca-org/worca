@@ -390,6 +390,13 @@ test('a sequence group row folds its runs and its waiting tickets, and a waiting
   assert.equal(failedStop.model.state, 'failed');
 });
 
+test('a run that has just started from a waiting ticket, with no pipeline id yet, lists only inside its group', () => {
+  const G = { id: 'c1', groupKind: 'chain', title: 'Chain', members: [
+    { position: 1, title: 'One', pipelineId: 'p1', kind: 'hist', run: { status: 'done' } },
+    { position: 2, title: 'Two', pipelineId: null, ticketId: 't2', kind: 'sched', run: { ticket: { status: 'scheduled', runAt: null, after: null } } }] };
+  assert.deepEqual(keysOf(buildRunsModel({ live: [liveIt('t2')], groups: [G], now: NOW })), ['chain:c1']);
+});
+
 test('a growing sequence\'s row reads Planning while its planning run works, then counts its build runs (chat flow C15)', () => {
   const planner = (status) => ({ position: 1, title: 'Plan accounts', pipelineId: 'p1', kind: 'hist', plans: true, run: { status } });
   const wait = (n) => ({ position: n, title: `Build ${n}`, pipelineId: null, ticketId: `t${n}`, kind: 'sched', href: '#group/seq_g',
@@ -1111,6 +1118,14 @@ test('rounds (Task 3, D8): two unmarked runs on one open PR — the newest in Ne
   assert.equal(g.members[1].model.state, 'in-review');
   const two = buildRunsModel({ history: [a, histIt('u3', { run: { status: 'done', pr: { ...PR947, url: `${PR947.url}0` } } })], now: NOW });
   assert.equal(two.counts.needs, 2);
+});
+
+test('of two runs on one open PR, the older one stays in Needs you while a round of it that failed is not seen yet', () => {
+  const mark = marker(2, { outcome: undefined });
+  const failed = liveIt('run2', { pipelineId: 'rnd2', status: 'error', unread: true, roundOf: mark, run: { status: 'error', branch: { roundOf: mark } } });
+  const newer = histIt('u2', { mtime: Date.parse(at(29, 9, 0)), run: { status: 'done', pr: PR947 } });
+  const m = buildRunsModel({ live: [failed], history: [ORIGIN, newer], now: NOW });
+  assert.deepEqual(m.sections.map((s) => [s.id, s.rows.map((r) => r.pipelineId).sort()]), [['needs', ['ba22d7fd', 'u2']]]);
 });
 
 const wsHist = (id, memberPrs) => histIt(id, { run: { status: 'done', memberPrs } });

@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { held } from './helpers/fake-host.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#schedules' });
 for (const k of ['document', 'location', 'DOMParser']) Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
@@ -564,6 +565,31 @@ test('Done shows 40 rows and Load more adds 40: loaded rows at once, the rest re
   } finally { m.view.destroy(); }
 });
 
+test('Load more pressed while the whole page is read again: the shorter answer that comes last does not cut the list', async () => {
+  const all = Array.from({ length: 230 }, (_, i) => past(`t_h${String(i).padStart(3, '0')}`, (i + 1) * MIN));
+  const m = mount({ tickets: [ticket('t_a')] });
+  const answer = historyOf(all);
+  m.srv.routes['GET /api/schedules/history'] = answer;
+  const more = () => m.host.querySelector('#sx-done [data-act="more"]');
+  const rows = () => m.host.querySelectorAll('#sx-done .sx-row').length;
+  try {
+    await m.view.load();
+    for (let i = 0; i < 3; i++) { press(more()); await settle(); }
+    const [slow, release] = held(answer);
+    m.srv.routes['GET /api/schedules/history'] = (body, u) => (/[?&]limit=200&/.test(u) ? slow(body, u) : answer(body, u));
+    const loading = m.view.load();
+    press(more());
+    await settle();
+    release();
+    await loading;
+    assert.equal(rows(), 200);
+    assert.ok(more(), 'the other 30 can still be asked for');
+    press(more());
+    await settle();
+    assert.equal(rows(), 230);
+  } finally { m.view.destroy(); }
+});
+
 test('Done past 500 rows: the history is read in pages of 500, the second with an offset and the same end', async () => {
   const all = Array.from({ length: 560 }, (_, i) => past(`t_k${String(i).padStart(3, '0')}`, (i + 1) * MIN));
   const m = mount({ tickets: [ticket('t_a')] });
@@ -726,6 +752,18 @@ test('show({ open }) opens the named row after load; an unknown one replaces the
   }
 });
 
+test('Cancel still asks and still cancels when the runs that wait for this one cannot be read', async () => {
+  const m = mount({ tickets: [ticket('t_a')] });
+  m.srv.routes['GET /api/schedules/dependents'] = [500, { error: 'busy' }];
+  try {
+    await m.view.load();
+    toggle(m.host, 't:t_a');
+    press(actOf(m.host, 't:t_a', 'cancel'));
+    await settle();
+    assert.deepEqual([m.confirms.length, m.srv.count('DELETE /api/schedules/t_a')], [1, 1]);
+  } finally { m.view.destroy(); }
+});
+
 test('a hold member\'s row has no actions; a firing ticket\'s row has none', async () => {
   const held = ticket('t_h', { runAt: AFTER_RUN_AT, after: { kind: 'ticket', id: 't_x', policy: 'hold', title: 'X', status: 'running' } });
   const firing = ticket('t_f', { status: 'firing' });
@@ -765,12 +803,12 @@ test('repaint keeps the open row, the note and the focused control', async () =>
   } finally { m.view.destroy(); }
 });
 
-test('destroy clears the minute timer', async () => {
+test('there is one minute timer: it keeps no process open, and destroy clears it', async () => {
   const realSet = globalThis.setInterval;
   const realClear = globalThis.clearInterval;
   const timers = [];
   const cleared = [];
-  globalThis.setInterval = (fn, ms) => { const t = { fn, ms, unref() {} }; timers.push(t); return t; };
+  globalThis.setInterval = (fn, ms) => { const t = { fn, ms, holdsProcess: true, unref() { t.holdsProcess = false; } }; timers.push(t); return t; };
   globalThis.clearInterval = (t) => { cleared.push(t); };
   const realNow = Date.now;
   try {
@@ -778,7 +816,7 @@ test('destroy clears the minute timer', async () => {
     await m.view.load();
     await m.view.load();
     assert.equal(timers.length, 1, 'one timer, however many paints');
-    assert.equal(timers[0].ms, 30_000);
+    assert.deepEqual([timers[0].ms, timers[0].holdsProcess], [30_000, false]);
     const eta = rowOf(m.host, 't:t_a').querySelector('.sx-eta[data-at]');
     assert.equal(eta.textContent, 'in 1 h 40 min');
     const t0 = realNow();

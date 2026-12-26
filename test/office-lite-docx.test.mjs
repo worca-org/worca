@@ -278,6 +278,8 @@ test('T-D10 imageRefBudget counts every relationship a reference names, resolved
     `Type="${REL}/image" Target="..//word/media/big.png"`,
     `Type="${REL}/image" Target="media/big.png" TargetMode="External"`,
   ]) assert.throws(run(attrs), expands, attrs);
+  assert.throws(run(`Type="${REL}/image" Target="//docx///word/media/big.png"`, { media: '/word/media/big.png' }), expands,
+    'an entry name that starts with a slash: docx-preview strips one slash of the target, not all');
   const dup = new Map([['word/document.xml', doc], ['word/_rels/document.xml.rels', '<Relationships xmlns="urn:r">'
     + `<Relationship Id="rBig" Type="${REL}/image" Target="media/big.png"/><Relationship Id="rBig" Type="${REL}/image" Target="media/tiny.png"/></Relationships>`]]);
   assert.throws(() => imageRefBudget(dup, (n) => ({ 'word/media/big.png': big, 'word/media/tiny.png': 1 })[n] || 0, win.DOMParser, tight,

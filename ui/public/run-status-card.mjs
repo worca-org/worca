@@ -221,7 +221,6 @@ export function syncActions(host, m, { own = {}, pool = [], covered = {}, disabl
     order.push(b);
   }
   for (const [id, b] of made) if (!want.includes(id) || drawn(id)) { b.remove(); made.delete(id); }
-  // Why: Appending a button already in place drops its focus, and this runs on every repaint of a live run.
   const now = [...host.children].filter((c) => order.includes(c));
   if (now.length !== order.length || now.some((b, i) => b !== order[i])) host.append(...order);
 }

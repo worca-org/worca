@@ -181,7 +181,7 @@ test('the Skills catalog: source and origin, badges, the counts line, In sets li
   assert.equal(host.querySelector('.form-msg.err'), null, 'a readable library says nothing');
 });
 
-test('View SKILL.md opens a read-only sheet (fetched once per entry); a failed read says so and offers Try again', async () => {
+test('View SKILL.md opens a read-only sheet (fetched once per entry and visit); a failed read says so and offers Try again', async () => {
   const { host, ctl, calls, sheet } = mount();
   await ctl.show('skills');
   const id = 'skill:library:release-notes';
@@ -196,6 +196,11 @@ test('View SKILL.md opens a read-only sheet (fetched once per entry); a failed r
   click(rowOf(host, id).querySelector('[data-skill-md]'));
   await settle();
   assert.equal(reads(), 1, 'the text is kept while the page is open');
+  sheet.close();
+  await ctl.show('skills');
+  click(rowOf(host, id).querySelector('[data-skill-md]'));
+  await settle();
+  assert.equal(reads(), 2, 'opening the page again reads it again: a plugin update can have changed it');
   sheet.close();
   const plugin = 'skill:plugin:acme/deploy-checklist';
   click(rowOf(host, plugin).querySelector('[data-skill-md]'));

@@ -110,3 +110,10 @@ test('board 36: the scope rows with folders and patterns in code; the command\'s
   assert.equal(failed.textContent, 'Failed: test/billing/invoice-totals.test.mjs · "rounds three lines of 0.125 to 0.38"; "invoice totals > adds lines"; "x" and 2 more');
   assert.deepEqual(texts(failed, '.code'), ['test/billing/invoice-totals.test.mjs']);
 });
+
+test('a text check that reads a project file keeps that file when it is saved while no project is picked', async () => {
+  const { doc, saved } = dialog({ project: false, check: { id: 'c_1', kind: 'mentions', text: '200 invoices', file: 'CHANGELOG.md' } });
+  click(byText(doc, '.mk-dialog button', 'Save check'));
+  await tick();
+  assert.deepEqual(saved, [{ id: 'c_1', kind: 'mentions', text: '200 invoices', file: 'CHANGELOG.md' }]);
+});

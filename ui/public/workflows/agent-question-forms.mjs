@@ -98,8 +98,6 @@ export function createAgentQuestionForms({ deps }) {
       let parsed = false;
       try { def = JSON.parse(row.__editor.getValue()); parsed = true; }
       catch (e) { msgs.push(`invalid JSON: ${e.message}`); }
-      // Why: Without this a save while the JSON is broken sends the form as it
-      // was opened: the good edits between are lost.
       if (def && typeof def === 'object' && !Array.isArray(def)) row.dataset.def = JSON.stringify(def);
       if (parsed) {
         for (const err of validateFormDef(def).errors) {
@@ -133,7 +131,6 @@ export function createAgentQuestionForms({ deps }) {
       host.replaceChildren(view.el);
       bindMarkdownReady().then((ok) => { if (ok && row.__preview === view) view.paintMarkdown(); });
     } catch {
-      // Why: The renderer can throw on a half-written form: uncaught, the forms below it would go unchecked.
       host.replaceChildren();
     }
     let text = '';

@@ -69,7 +69,6 @@ export function createNewRunPage({ host: el, deps }) {
       setTimeout(() => { void form.openAfterForNew(ref); }, 0);
     }
     if (form.newPipelinePrefill) {
-      // Why: Both at once race: the refresh can land last and put back the guardrail set the card replaced.
       form.applyAskPrefill();
     } else if (prevView && prevView !== 'new') {
       form.refreshNewPipelinePickers();

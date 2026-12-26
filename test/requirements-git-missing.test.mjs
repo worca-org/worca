@@ -1,38 +1,31 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { _testing as cap } from '../src/core/git-available.mjs';
 import { withNoGit, gitArrives } from './helpers/git-off.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
 const BODY = { error: 'git is not installed on this machine', code: 'GIT_MISSING' };
 const GIT_ONLY = ['POST /api/requirements/brief/:scopeType/:scopeKey', 'POST /api/requirements/:seq/look'];
-let home, app, srv, base, prev, T, projKey;
+let app, srv, base, prev, T, projKey;
+after(async () => {
+  cap.reset(); srv?.closeAllConnections?.();
+  if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
+  for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+});
+useTempHome(after, 'worca-req-nogit-');
 before(async () => {
-  home = tmpDir('worca-req-nogit-');
   prev = {};
-  for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
-  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
+  for (const k of ['WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'requirements';
-  (await import('../src/core/db.mjs'))._resetForTests();
   const { addProject } = await import('../src/core/projects.mjs');
   projKey = (await addProject({ name: 'shop', path: gitDir('req-nogit-shop') })).find((p) => p.name === 'shop').key;
   const mod = await import('../ui/server.mjs'); app = mod.app; srv = mod.server; T = mod._testing;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
-});
-after(async () => {
-  cap.reset(); srv?.closeAllConnections?.();
-  if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
-  for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
-  // Why: On Windows rm retries an open SQLite file for minutes: close the database first.
-  (await import('../src/core/db.mjs'))._resetForTests();
-  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 const call = async (method, path, body) => {
   const r = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

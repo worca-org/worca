@@ -42,13 +42,12 @@ function writeTree(root, files) {
     writeFileSync(join(root, rel), content);
   }
 }
-// Why: On Windows npm starts as node with npm-cli.js or as one command line: missed, the real npm ci runs.
-const isNpm = (cmd, args) => cmd === 'npm' || /^npm /.test(cmd) || /npm-cli\.js$/i.test(args?.[0] ?? '');
+const isNpmOnAnyOs = (cmd, args) => cmd === 'npm' || /^npm /.test(cmd) || /npm-cli\.js$/i.test(args?.[0] ?? '');
 function makeExec({ npmFails = false } = {}) {
   const calls = [];
   const exec = async (cmd, args, opts = {}) => {
     calls.push([cmd, ...(args ?? [])]);
-    if (isNpm(cmd, args)) {
+    if (isNpmOnAnyOs(cmd, args)) {
       if (npmFails) throw new Error('npm ci exploded (simulated)');
       mkdirSync(join(opts.cwd, 'node_modules'), { recursive: true });
       return { stdout: '', stderr: '' };
@@ -138,7 +137,7 @@ test('installPlugin: happy path — export, setup, precheck, symlink swap, lock,
   assert.equal(readlinkSync(current), curTarget(NAME, sha7), 'current -> versions/<sha7>');
   assert.equal(existsSync(join(current, 'worca-cc-plugin.json')), true, 'current resolves');
   assert.equal(existsSync(join(current, 'node_modules')), true, 'fake npm ci ran');
-  assert.ok(calls.some((c) => isNpm(c[0], c.slice(1)) && /(^| )ci( |$)/.test(c.join(' ')) && c.join(' ').includes('--ignore-scripts') && c.join(' ').includes('--omit=dev')));
+  assert.ok(calls.some((c) => isNpmOnAnyOs(c[0], c.slice(1)) && /(^| )ci( |$)/.test(c.join(' ')) && c.join(' ').includes('--ignore-scripts') && c.join(' ').includes('--omit=dev')));
   assert.deepEqual(readdirSync(pluginDir(NAME)).sort(), ['current', 'versions'], 'the swap left nothing of its own');
 
   const entry = readPluginsLock()[NAME];
@@ -826,7 +825,7 @@ test('an update that cannot be recorded leaves the old version in use', async ()
   await git(root, 'commit', '-qam', 'c2');
   const lock = readFileSync(pluginsLockFile(), 'utf8');
   const damaging = async (cmd, args, opts) => {
-    if (isNpm(cmd, args)) writeFileSync(pluginsLockFile(), '{');
+    if (isNpmOnAnyOs(cmd, args)) writeFileSync(pluginsLockFile(), '{');
     return exec(cmd, args, opts);
   };
   await assert.rejects(updatePlugin(name, { exec: damaging }), { code: 'JSON_UNREADABLE' });

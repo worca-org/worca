@@ -75,7 +75,6 @@ export function renderInstallConsent(entry, inventory, { doc = globalThis.docume
       const row = h(doc, 'div', 'pl-consent-row', `${m.label || m.id} `);
       row.appendChild(h(doc, 'span', 'mono', `(${m.id})`));
       if (m.engine && m.engine !== 'claude') row.appendChild(h(doc, 'span', 'badge blue pl-engine', engineLabel(m.engine)));
-      // Why: Shown whole: a shortened URL could hide the host that gets all traffic of this model.
       if (m.baseUrl) row.appendChild(h(doc, 'span', 'pl-secret pl-baseurl', ` routes to: ${m.baseUrl}`));
       if ((m.envKeys || []).length) row.appendChild(h(doc, 'small', 'hint', ` env: ${m.envKeys.join(', ')}`));
       models.appendChild(row);

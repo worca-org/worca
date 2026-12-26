@@ -621,6 +621,12 @@ test('route: hidden for a stopped run without kept work, a waiting run and a pro
   assert.equal(shape(routeModel(F({ m: M('stopped'), kept: KEPT, branch: 'feat/x' }))).rows[0][1], 'problem');
 });
 
+test('route: a run merged into the branch of the run before it does not read as merged into the base', () => {
+  const lands = (facts) => say(routeModel(F({ m: M('merged'), ...RUN2, ...facts })).rows.at(-1).second);
+  for (const facts of [{ group: FEATURE({ buildsOn: true }) }, { group: FEATURE({ buildsOn: null }) }, { groupPending: true }]) assert.notEqual(lands(facts), 'Merged here', JSON.stringify(facts));
+  assert.equal(lands({ group: FEATURE({ buildsOn: false }) }), 'Merged here', 'a run on the base itself does');
+});
+
 test('route: a feature run built on Run 1\'s branch never reads "Merged into" that branch; dev is where it lands', () => {
   const prev = 'feat/command-summaries-in-chat-911';
   const texts = (r) => [...r.rows.flatMap((x) => [placeOf(x.place), say(x.second)]), r.fold ? say(r.fold.parts) : ''].join('|');
@@ -1053,6 +1059,12 @@ test('1692 head: never on a live run, a workspace, kept work or a folder copy', 
   for (const [name, f] of [['live', F({ m: M('working'), ...facts })], ['workspace', F({ workspace: { members: [] }, ...facts })],
     ['kept', F({ kept: { provisional: false }, ...facts })], ['folder', F({ mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 1 }, ...facts })]]) {
     assert.equal(ids(headModel(f)).some((id) => id === 'publish' || id.startsWith('base-')), false, name);
+  }
+});
+
+test('head: a run that waits for an answer offers no Publish, Push or Update, its agents still use the branch', () => {
+  for (const facts of [{ published: { state: 'unpublished' } }, { published: { state: 'moved', remote: 'origin' } }, { published: PUB, baseLine: BASE_CLEAN }]) {
+    assert.deepEqual(ids(headModel(F({ m: M('needs-you'), ...facts }))), []);
   }
 });
 

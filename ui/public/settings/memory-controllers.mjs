@@ -31,7 +31,6 @@ export function createMemoryControllers({ host: el, deps }) {
   }
   const memoryHosts = new Set();
 
-  // Why: Made per controller, a file reopened during its Save shows the old text, and saving that undoes it.
   const saves = pendingSaves();
   function createMemoryController({ host, msgEl, scopeKey, hostProject = null, navigate = true }) {
     const base = memoryApiBase(scopeKey);

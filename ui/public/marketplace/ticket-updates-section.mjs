@@ -113,7 +113,6 @@ export function createTicketUpdates({ doc, api, plugin, sourceId, profile = null
       onToggle: (p, on) => {
         const v = String(p.value);
         if (on && !projects.some((x) => x.value === v)) projects.push({ value: v, label: String(p.name || p.label || v) });
-        // Why: A project's rule stays when the project is unticked: dropping it here would lose the rule unseen.
         if (!on) projects = projects.filter((x) => x.value !== v);
         renderChips();
         refreshRules();

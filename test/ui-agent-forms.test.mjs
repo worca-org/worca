@@ -133,6 +133,9 @@ test('unparseable JSON shows one invalid-JSON line and keeps the last good def',
   assert.equal(JSON.parse(row.dataset.def).title, 'Pick one', 'the last good parse is what a save would carry');
   const read = window.__agents.agentFormRead(root);
   assert.equal(read.meta.ask.forms['pick-one'].title, 'Pick one');
+  typeInto(window, row.querySelector('.afm-editor .code-editor-ta'), JSON.stringify({ ...FORM, title: 'Pick again' }));
+  typeInto(window, row.querySelector('.afm-editor .code-editor-ta'), '{ "version": ');
+  assert.equal(window.__agents.agentFormRead(root).meta.ask.forms['pick-one'].title, 'Pick again', 'a good edit made before the JSON broke is saved too');
 });
 
 async function openEditor(window, meta) {
@@ -236,6 +239,17 @@ test('each row previews its example + projection; only a changed def rebuilds th
       assert.match(row.querySelector('.afm-projection').textContent, /Pick another/);
     } },
   ]);
+});
+
+test('a half-written form that cannot be drawn has an empty preview, and the forms below it are still checked', async () => {
+  const window = await boot();
+  const half = { ...FORM, answer: { type: 'object', properties: { verdict: null } } };
+  const root = host(window, { ...AGENTS[0], ask: { forms: { half, 'Not An Id': FORM } } });
+  const [first, second] = root.querySelectorAll('.agent-form-row');
+  assert.equal(first.querySelector('.afm-preview').childElementCount, 0);
+  assert.match(first.querySelector('.afm-errors').textContent, /verdict/);
+  assert.match(second.querySelector('.afm-errors').textContent, /form id "Not An Id"/);
+  assert.ok(second.querySelector('.afm-preview').firstElementChild);
 });
 
 test('a built-in or plugin agent is read-only: no Edit button, a read-only forms list', async () => {

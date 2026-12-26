@@ -287,6 +287,16 @@ test('beyond the plan: a cancelled press resumes too; keys with a modifier stay 
   tl.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));
   assert.deepEqual(of('seek').slice(-2), [{ at: 20 }, { at: 0 }], 'keys stop at the ends');
 });
+test('a pointer that is gone when the press ends: the bar is let go all the same, and the film plays on', () => {
+  const { tl, of, doc, time } = atRun();
+  const fire = (type, clientX) => tl.dispatchEvent(new doc.defaultView.PointerEvent(type, { pointerId: 7, clientX, bubbles: true }));
+  tl.releasePointerCapture = () => { throw new Error('no such pointer'); };
+  time(4, true);
+  fire('pointerdown', 548);
+  fire('pointerup', 548);
+  fire('pointermove', 16);
+  assert.deepEqual([of('seek'), of('play').length], [[{ at: 10 }], 1]);
+});
 test('beyond the plan: destroy takes the bar, the transport and the inputs; a deck has no bar', () => {
   const { doc, chrome, tl, of } = atRun();
   chrome.destroy();

@@ -20,7 +20,7 @@ test('a failed same-origin fetch + an opaque-redirect probe shows the expired ba
     throw new TypeError('Failed to fetch');
   });
   await assert.rejects(win.fetch('/api/projects'), TypeError, 'the caller still sees its error');
-  await win.__worcaSessionGuard.check();
+  await new Promise((r) => setImmediate(r));
   const bar = banner(doc);
   assert.ok(bar, 'banner shown');
   assert.equal(bar.getAttribute('role'), 'alert');

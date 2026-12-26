@@ -170,7 +170,6 @@ function sameModelId(a, b) {
   return k(a) === k(b);
 }
 
-// Why: isTerminalStatus is also true for an interrupted run, which can resume: do not use it here.
 export const RD_TERMINAL = ENDED;
 
 export function createStepModel({ deps }) {

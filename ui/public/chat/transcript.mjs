@@ -117,7 +117,6 @@ export function createTranscript(ctx) {
   }
   function disposeCardEntry(c) {
     try { if (c.cancelAnim) c.cancelAnim(); } catch {}
-    // Why: A card whose dispose throws would stop every later repaint of the chat.
     try { if (c.dispose) c.dispose(); } catch {}
   }
   function pruneCardEls(keep = null) {
@@ -244,7 +243,6 @@ export function createTranscript(ctx) {
   }
   function ensureRunTick() {
     if (runTick || st.destroyed) return;
-    // Why: Without unref() the tick holds a test process open after its last test.
     runTick = setInterval(onRunTick, RUN_TICK_MS);
     if (runTick && typeof runTick.unref === 'function') runTick.unref();
   }
@@ -575,45 +573,44 @@ export function createTranscript(ctx) {
     return box;
   }
 
-  function buildMessage(row) {
-    const wrap = make('div', `ask-msg ask-msg-${row.role}`);
-    // Why: The model replaces the row object: a closure that reads `row` instead of `cur` shows old data.
-    let cur = row;
+  function buildMessage(firstRow) {
+    const wrap = make('div', `ask-msg ask-msg-${firstRow.role}`);
+    let latestRow = firstRow;
     let patch = null;
     let relevel = null;
     let renderAnswer = null;
     let retail = null;
     let answerKey = null;
-    const shownKey = row.role === 'user' || row.role === 'system' ? shownKeyOf(row) : null;
-    if (row.role === 'user') {
-      const synthetic = (row.blocks || []).filter((b) => b && b.kind === 'notice' && b.synthetic);
+    const shownKey = firstRow.role === 'user' || firstRow.role === 'system' ? shownKeyOf(firstRow) : null;
+    if (firstRow.role === 'user') {
+      const synthetic = (firstRow.blocks || []).filter((b) => b && b.kind === 'notice' && b.synthetic);
       if (synthetic.length) {
         for (const b of synthetic) if (!b.quiet) wrap.appendChild(buildNotice(b));
         if (synthetic.every((b) => b.quiet)) wrap.hidden = true;
       } else {
-        const { quote, rest } = parseQuotedMessage(row.text || '');
+        const { quote, rest } = parseQuotedMessage(firstRow.text || '');
         if (quote) {
           const card = make('div', 'ask-user-quote');
           card.append(make('div', 'ask-user-quote-h', quote.src ? `From ${quote.src}` : 'Quoted'), make('div', 'ask-user-quote-t', quote.text));
           wrap.appendChild(card);
         }
-        const chatCtx = (row.blocks || []).find((b) => b && b.kind === 'chat-context');
+        const chatCtx = (firstRow.blocks || []).find((b) => b && b.kind === 'chat-context');
         if (chatCtx) wrap.appendChild(buildChatContext(chatCtx));
-        const bubbleText = quote ? rest : (row.text || '');
+        const bubbleText = quote ? rest : (firstRow.text || '');
         if (bubbleText || (!quote && !chatCtx)) wrap.appendChild(make('div', 'ask-user-bubble', bubbleText));
-        const atts = (row.blocks || []).filter((b) => b && b.kind === 'attachment');
+        const atts = (firstRow.blocks || []).filter((b) => b && b.kind === 'attachment');
         if (atts.length) {
           const pills = make('div', 'extras-pills ask-user-pills');
           for (const b of atts) pills.appendChild(buildAttachmentPill(b));
           wrap.appendChild(pills);
         }
-        const feats = (row.blocks || []).filter((b) => b && b.kind === 'feature' && Number.isInteger(b.seq));
+        const feats = (firstRow.blocks || []).filter((b) => b && b.kind === 'feature' && Number.isInteger(b.seq));
         if (feats.length) {
           const cards = make('div', 'ask-user-features');
           for (const b of feats) cards.appendChild(renderSentFeatureCard(doc, b, { fetchJson: resolveFetch, flagOn: requirementsOn, renderMarkdown: renderFeatureMarkdown }));
           wrap.appendChild(cards);
         }
-        const where = (row.blocks || []).find((b) => b && b.kind === 'where' && typeof b.label === 'string' && b.label);
+        const where = (firstRow.blocks || []).find((b) => b && b.kind === 'where' && typeof b.label === 'string' && b.label);
         if (where) {
           const cap = make('div', 'ask-user-where');
           if (typeof where.icon === 'string' && Object.hasOwn(ICON_NAMES, where.icon)) cap.appendChild(icon(doc, where.icon, 12));
@@ -621,12 +618,12 @@ export function createTranscript(ctx) {
           wrap.appendChild(cap);
         }
       }
-    } else if (row.role === 'system') {
-      const shown = (row.blocks || []).filter((b) => b && (b.kind === 'notice' || b.kind === 'divider' || b.kind === 'card'));
+    } else if (firstRow.role === 'system') {
+      const shown = (firstRow.blocks || []).filter((b) => b && (b.kind === 'notice' || b.kind === 'divider' || b.kind === 'card'));
       if (shown.length) for (const b of shown) wrap.appendChild(b.kind === 'card' ? buildCard(b) : b.kind === 'divider' ? buildDivider(b) : buildNotice(b));
-      else wrap.appendChild(buildNotice({ text: row.text }));
+      else wrap.appendChild(buildNotice({ text: firstRow.text }));
     } else {
-      const activity = buildActivity(row);
+      const activity = buildActivity(firstRow);
       wrap.appendChild(activity.el);
       const answer = make('div', 'ask-answer');
       wrap.appendChild(answer);
@@ -634,12 +631,12 @@ export function createTranscript(ctx) {
       const answerDivs = () => [answer, ...inline.map((x) => x.piece)];
       const groups = new Map();
       const paintGroups = () => {
-        const cards = inlineCards(cur);
+        const cards = inlineCards(latestRow);
         if (!cards.some((b) => b.card && b.card.type === COMMAND_CARD_TYPE)) return;
         const handles = cards.map((b) => (b.card && b.card.type === COMMAND_CARD_TYPE ? st.commands.get(String(b.card.blockId || '')) : null));
         for (const b of cards) if (b.card && b.card.blockId) commandGroupOf.delete(String(b.card.blockId));
-        const live = () => !!(st.model && st.model.live() && st.model.live().messageId === cur.id);
-        const runs = summariesOn() ? commandRuns(handles.map(Boolean), answerPieces(live() ? st.model.live().text : cur.text || '', cards)) : [];
+        const live = () => !!(st.model && st.model.live() && st.model.live().messageId === latestRow.id);
+        const runs = summariesOn() ? commandRuns(handles.map(Boolean), answerPieces(live() ? st.model.live().text : latestRow.text || '', cards)) : [];
         const placed = inline.length === cards.length && cards.every((b, i) => inline[i].id === b.id);
         const grouped = new Set();
         const kept = new Set();
@@ -671,19 +668,19 @@ export function createTranscript(ctx) {
         if (placed) cards.forEach((b, i) => { if (!grouped.has(i) && inline[i].card.parentNode !== wrap) inline[i].piece.before(inline[i].card); });
         for (const [id, box] of groups) if (!kept.has(id)) { box.el.remove(); groups.delete(id); }
       };
-      renderAnswer = () => { answerKey = answerKeyOf(cur); renderAnswerInto(answerDivs(), cur); paintGroups(); };
+      renderAnswer = () => { answerKey = answerKeyOf(latestRow); renderAnswerInto(answerDivs(), latestRow); paintGroups(); };
       renderAnswer();
       let tailSig = null;
       retail = () => { tailSig = null; };
       const renderTail = () => {
-        const sig = tailSignature(cur);
+        const sig = tailSignature(latestRow);
         if (sig === tailSig) return;
         tailSig = sig;
-        const cards = inlineCards(cur);
+        const cards = inlineCards(latestRow);
         let keep = 0;
         while (keep < inline.length && keep < cards.length && cards[keep].id === inline[keep].id) keep += 1;
         for (let i = 0; i < keep; i += 1) {
-          const cardEl = buildCard(cards[i], cur);
+          const cardEl = buildCard(cards[i], latestRow);
           if (cardEl !== inline[i].card || !wrap.contains(cardEl)) {
             if (cardEl !== inline[i].card) inline[i].card.remove();
             inline[i].piece.before(cardEl);
@@ -694,7 +691,7 @@ export function createTranscript(ctx) {
         while (wrap.lastChild && wrap.lastChild !== last) wrap.removeChild(wrap.lastChild);
         if (keep !== inline.length || keep !== cards.length) {
           inline = inline.slice(0, keep).concat(cards.slice(keep).map((b) => {
-            const card = buildCard(b, cur);
+            const card = buildCard(b, latestRow);
             const piece = make('div', 'ask-answer');
             wrap.append(card, piece);
             return { id: b.id, card, piece };
@@ -702,13 +699,13 @@ export function createTranscript(ctx) {
           renderAnswer();
         }
         paintGroups();
-        for (const b of cur.blocks || []) {
+        for (const b of latestRow.blocks || []) {
           if (!b) continue;
           if (b.kind === 'notice') wrap.appendChild(buildNotice(b));
-          else if (b.kind === 'card' && !Number.isFinite(b.textAt)) wrap.appendChild(buildCard(b, cur));
+          else if (b.kind === 'card' && !Number.isFinite(b.textAt)) wrap.appendChild(buildCard(b, latestRow));
         }
-        if (cur.status === 'error') {
-          if (cur.errorCode === 'claude-signed-out' && typeof openEngineSetup === 'function') {
+        if (latestRow.status === 'error') {
+          if (latestRow.errorCode === 'claude-signed-out' && typeof openEngineSetup === 'function') {
             const line = make('div', 'ask-error-line', "Claude Code isn't signed in. ");
             const link = make('a', '', 'Sign in…');
             link.href = '#';
@@ -716,25 +713,24 @@ export function createTranscript(ctx) {
             line.appendChild(link);
             wrap.appendChild(line);
           } else {
-            const classified = (cur.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || isEngineSetupNotice(b)));
+            const classified = (latestRow.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || isEngineSetupNotice(b)));
             if (!classified) {
-              const explained = (cur.blocks || []).some((b) => b && b.kind === 'notice');
-              if (cur.errorMessage) wrap.appendChild(make('div', 'ask-error-line', cur.errorMessage));
+              const explained = (latestRow.blocks || []).some((b) => b && b.kind === 'notice');
+              if (latestRow.errorMessage) wrap.appendChild(make('div', 'ask-error-line', latestRow.errorMessage));
               else if (!explained) wrap.appendChild(make('div', 'ask-error-line', 'This turn ended with an error.'));
             }
           }
         }
-        if (isLiveRow(cur)) {
+        if (isLiveRow(latestRow)) {
           wrap.appendChild(ensureThinking());
           el.elapsed = el.thinkingElapsed;
           updateThinking();
         }
       };
       renderTail();
-      patch = (row2) => { cur = row2; activity.update(row2); renderTail(); };
-      relevel = () => activity.update(cur);
+      patch = (row2) => { latestRow = row2; activity.update(row2); renderTail(); };
+      relevel = () => activity.update(latestRow);
     }
-    // Why: Without this, an older draft card keeps Save and Edit after a newer draft lands in a later answer.
     const cardsAway = (r) => r.role !== 'user' && (r.blocks || []).some((b) => {
       if (!b || b.kind !== 'card' || b.id == null) return false;
       const c = buildCard(b);

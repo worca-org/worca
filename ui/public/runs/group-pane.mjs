@@ -155,7 +155,6 @@ export function createGroupPane({ host: el, deps }) {
     if (!openQuestion(r)) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
     if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
     if (!slot.__offQ) {
-      // Why: A resume gives the run a new id: read from an old one, the question is gone and no answer is sent.
       const cur = () => chatLiveRun({ runId: slot.__runId, pipelineId: slot.__pipelineId });
       slot.__offQ = delegateQuestion(slot, {
         question: () => openQuestion(cur()),
@@ -190,7 +189,6 @@ export function createGroupPane({ host: el, deps }) {
   async function paintGroupDecisions(host, row) {
     const all = row.members.filter((mb) => mb.pipelineId);
     const receipts = all.map((mb) => runReceipts(mb.run));
-    // Why: Without the member's state here, a decision made while this tab is open would not show.
     const sig = all.map((mb, i) => `${mb.pipelineId}:${mb.model ? mb.model.state : ''}:${receipts[i].length}`).join(',');
     if (host.dataset.sig === sig) return;
     host.dataset.sig = sig;

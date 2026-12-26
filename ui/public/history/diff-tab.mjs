@@ -514,7 +514,6 @@ export function createDiffTab({ deps }) {
         block.appendChild(hdCommentThread(document, thread, ctx));
       }
       for (const stale of body.querySelectorAll('.hd-cmt-block [data-thread-id]')) {
-        // Why: A thread deleted elsewhere stays while its reply is open, or the text being typed is lost.
         if (!live.has(stale.dataset.threadId) && stale.dataset.draft !== '1') stale.remove();
       }
       for (const b of body.querySelectorAll(':scope > .hd-cmt-block')) {
@@ -660,7 +659,6 @@ export function createDiffTab({ deps }) {
             pstate.index = patchIndex(splitPatchSections(await res.text()));
           } catch (e) {
             pstate.error = e.message;
-            // Why: A failed load must not stay memoized: every file would show the error until the page is reopened.
             pstate.patchPromise = null;
           }
         })();
@@ -721,7 +719,6 @@ export function createDiffTab({ deps }) {
       none.textContent = '(no files changed)';
       pane.appendChild(none);
     }
-    // Why: Set before the first load ends: a comment that lands meanwhile would otherwise not show.
     hdCommentState = { key: hdStoreKey(record), id: record.id, reload };
     void hdMarkdown.ensure().then((ok) => { if (ok && hdPaneLive()) repaintCards(); });
     void ensureComments().then(() => {

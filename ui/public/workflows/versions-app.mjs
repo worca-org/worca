@@ -58,7 +58,6 @@ export function createWorkflowVersions(deps) {
     }
     if (!wfvVersionsOverview || wfvVersionsOverview.workflowId !== t.id) paintPage();
     const r = await gvApi.versionsRead(t.id);
-    // Why: A late answer for the workflow that left would leave this page stuck on "Reading the versions…".
     const now = composer().template();
     if (!now || now.id !== t.id) return null;
     wfvVersionsOverview = r.ok ? r.overview : null;
@@ -78,7 +77,6 @@ export function createWorkflowVersions(deps) {
     if (els.versions) els.versions.hidden = page !== 'versions';
     if (els.tests) els.tests.hidden = page !== 'tests';
     doc.getElementById('wfv-canvas')?.toggleAttribute('inert', page === 'versions' || page === 'tests');
-    // Why: With focus on the page body, Delete still removes a node left selected on the hidden canvas.
     if (page === 'tests') {
       composer()?.select(null);
       els.tests?.focus();
@@ -189,7 +187,6 @@ export function createWorkflowVersions(deps) {
   }
   function mount() {
     const e = wfvEls();
-    // Why: Leaving the Tests page drops the unsaved changes of an open example, so the switch asks first.
     e.pages?.addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-page]');
       if (!b) return;
@@ -208,7 +205,6 @@ export function createWorkflowVersions(deps) {
       versionsEnabled: (w) => flagOn('workflowTests') && workflowCanHaveVersions(w),
     };
   }
-  // Why: Undo ignores the key fence: here it would change a canvas that nobody sees.
   doc.addEventListener('keydown', (ev) => {
     if (!(ev.metaKey || ev.ctrlKey) || (ev.key !== 'z' && ev.key !== 'Z')) return;
     const page = ['wfv-versions', 'wfv-tests'].map((x) => doc.getElementById(x)).find((p) => p && !p.hidden && !p.closest('.view.hidden'));
@@ -217,7 +213,6 @@ export function createWorkflowVersions(deps) {
     if (t && ((t.matches && t.matches('input, textarea, select')) || t.isContentEditable)) return;
     ev.preventDefault();
   }, true);
-  // Why: With the flag off the open page is hidden, but the canvas under it would stay inert and dead.
   onFlagChange('workflowTests', (on) => { if (!on) wfvShowPage('canvas'); void wfvRefreshVersions(); });
   return { refresh: wfvRefreshVersions, showPage: wfvShowPage, mount, libraryActions };
 }

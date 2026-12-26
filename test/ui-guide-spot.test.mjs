@@ -192,3 +192,16 @@ test('target resolution: the first fallback selector that shows wins; hidden cou
     } },
   ]);
 });
+
+test('the balloon stays inside the window for a control taller than it, and for one scrolled out above or below', async () => {
+  const { window, doc } = page();
+  const go = doc.getElementById('go');
+  window.Element.prototype.getBoundingClientRect = function () { return { left: 0, top: 0, width: 260, height: this.classList.contains('guide-balloon') ? 90 : 0 }; };
+  for (const [name, top, height] of [['taller than the window', -200, 1400], ['out above', -300, 44], ['out below', 1000, 44]]) {
+    go.getBoundingClientRect = () => ({ left: 300, top, width: 120, height, right: 420, bottom: top + height });
+    const spot = createGuideSpot({ doc, win: window, target: '#go', text: 't', onDismiss() {}, onTargetClick() {} });
+    const at = parseFloat(spot.layer.querySelector('.guide-balloon').style.top);
+    assert.ok(at >= 0 && at + 90 <= window.innerHeight, `${name}: Skip and Next at ${at}`);
+    spot.destroy();
+  }
+});

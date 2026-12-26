@@ -227,6 +227,23 @@ test('Try it first: disabled while the checkout is out, "Not checked out" on fai
   assert.equal(checkouts.length, 2);
 });
 
+test('Try it first: what a closed Create PR dialog still asked never lands in the dialog opened next', async () => {
+  const answers = [];
+  const ctx = await bootShip({
+    arms: (url, opts) => (/\/api\/runs\/[^/]+\/actions\?/.test(url) && (opts.method || 'GET') === 'GET' ? new Promise((r) => { answers.push(r); }) : null),
+  });
+  await openModal(ctx);
+  pressEscape(ctx.window);
+  const modal = await openModal(ctx);
+  assert.equal(answers.length, 2, 'each dialog asked for its run');
+  answers[0](await ok(tryModel(null)));
+  await settle(ctx.window, 4);
+  assert.equal(modal.querySelector('.shipit-try-btn').hidden, true, 'the closed dialog\'s answer');
+  answers[1](await ok(tryModel(null)));
+  await settle(ctx.window, 4);
+  assert.equal(modal.querySelector('.shipit-try-btn').hidden, false, 'its own answer');
+});
+
 test('#620: no PR yet, the stored base check shows for the chosen base and hides for another', async () => {
   const baseCheck = { status: 'conflicts', base: 'feat/log-ux', fileCount: 2, files: ['a.js', 'b.js'], at: new Date().toISOString() };
   const ctx = await bootShip({ detail: { ...DETAIL, state: { ...DETAIL.state, branch: { ...DETAIL.state.branch, baseCheck } } } });
@@ -528,6 +545,32 @@ test('one confirm click is one POST: a second open or a teardown mid-POST never 
       assert.equal(prPosts(ctx).length, 2, 'two confirm clicks === two POSTs, never three');
     } },
   ]);
+});
+
+test('a Create PR that fails after its dialog was left changes nothing in the dialog another run has open by then', async () => {
+  const OTHER = row({ id: app.uid('aaaa1111-'), title: 'Another run' });
+  const answers = [];
+  const ctx = await bootShip({ rows: [row(), OTHER], arms: (url, opts) => {
+    if (url.endsWith('/api/pr') && opts.method === 'POST') return new Promise((r) => { answers.push(r); });
+    return url.endsWith(`/api/history/${KEY}/${OTHER.id}`) ? ok({ ...DETAIL, state: { ...DETAIL.state, id: OTHER.id } }) : null;
+  } });
+  const { window } = ctx;
+  const modal = await openModal(ctx);
+  click(window, modal.querySelector('.shipit-ok'));
+  await settle(window);
+  await openDetail(ctx, `history/${KEY}/${OTHER.id}`);
+  click(window, hdPr(window));
+  await settle(window);
+  click(window, modal.querySelector('.shipit-ok'));
+  await settle(window);
+  assert.deepEqual(prPosts(ctx).map((c) => JSON.parse(c.opts.body).id), [ROW.id, OTHER.id], 'both are out');
+  answers[0](await fail(500, { error: 'git push failed: denied' }));
+  await settle(window, 6);
+  assert.deepEqual(['.shipit-ok', '.shipit-cancel'].map((s) => modal.querySelector(s).disabled), [true, true], 'still waiting for its own answer');
+  assert.equal(cardAlertOf(modal.querySelector('.shipit-card')), null);
+  answers[1](await ok(PR_OK));
+  await settle(window, 6);
+  assert.equal(isOpen(window), false);
 });
 
 test('leaving the detail screen or detail->detail navigation tears the modal down, and Create PR still works after', async () => {
@@ -1190,6 +1233,25 @@ test('autoGeneratePrDescription: closing mid-draft aborts it cleanly; words type
       await settle(window, 6);
       assert.equal(descOf(modal).value, '', 'a late answer writes nothing');
       assert.equal(descErrOf(modal).hidden, true);
+    } },
+    { name: 'a dialog closed before the setting was read asks for no draft; opened again it asks for one', run: async () => {
+      const g = gatedDescribe();
+      const reads = [];
+      const held = (url) => (url.endsWith('/api/settings') ? new Promise((r) => { reads.push(async () => r(await ok({ autoGeneratePrDescription: true }))); }) : null);
+      const ctx = await bootShip({ arms: withArms(held, g.arm) });
+      const { window } = ctx;
+      const land = async () => { for (const read of reads.splice(0)) await read(); await settle(window, 6); };
+      const modal = await openModal(ctx);
+      click(window, modal.querySelector('.shipit-cancel'));
+      await land();
+      assert.deepEqual([describeCalls(ctx).length, descOf(modal).readOnly], [0, false], 'closed: nobody waits for a draft');
+      for (const last of [false, true]) {
+        click(window, hdPr(window));
+        await settle(window);
+        if (!last) click(window, modal.querySelector('.shipit-cancel'));
+      }
+      await land();
+      assert.equal(describeCalls(ctx).length, 1, 'only the dialog on screen asks');
     } },
     { name: 'a description typed before the remotes answer is kept: no draft, no confirm', run: async () => {
       const g = gatedDescribe();

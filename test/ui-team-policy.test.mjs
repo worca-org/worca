@@ -497,8 +497,8 @@ test('"Set up team policy": while the enable POST is out, Escape and the header 
   assert.equal(modal.classList.contains('hidden'), true, 'once it answered, Escape closes it');
 });
 
-test('Configure…: an installed plugin opens its settings pane with the policy\'s seeds filled into blank fields', async () => {
-  const REQ = { name: 'acme-jira', marketplace: 'acme', minVersion: '1.2.0', state: 'ok', installed: { version: '1.3.0', enabled: true }, homes: ['acme/gateway'], config: { baseUrl: 'https://acme.atlassian.net', projectKey: 'GW' } };
+test('Configure…: an installed plugin opens its settings pane with the policy\'s seeds filled into blank fields, never into a secret', async () => {
+  const REQ = { name: 'acme-jira', marketplace: 'acme', minVersion: '1.2.0', state: 'ok', installed: { version: '1.3.0', enabled: true }, homes: ['acme/gateway'], config: { baseUrl: 'https://acme.atlassian.net', projectKey: 'GW', token: 'from-the-policy' } };
   const configGets = [];
   const { doc, go, settle } = await boot({
     scopes: { ...SCOPES, requirements: [REQ] },
@@ -506,7 +506,7 @@ test('Configure…: an installed plugin opens its settings pane with the policy\
     fetchHandler: (u, opts) => {
       if (/\/api\/plugins\/acme-jira\/config/.test(u) && (!opts.method || opts.method === 'GET')) {
         configGets.push(u);
-        return json({ sources: [{ id: 'jira', schema: [{ key: 'baseUrl', label: 'Base URL' }, { key: 'projectKey', label: 'Project' }, { key: 'token', label: 'Token', secret: true }], values: { projectKey: 'OLD' } }], channels: [] });
+        return json({ sources: [{ id: 'jira', schema: [{ key: 'baseUrl', label: 'Base URL' }, { key: 'projectKey', label: 'Project' }, { key: 'token', label: 'Token', secret: true }], values: { projectKey: 'OLD', token: { set: true } } }], channels: [] });
       }
       if (u.includes('/api/plugins') && (opts.method || 'GET') === 'GET') return json({ plugins: [{ name: 'acme-jira', version: '1.3.0', enabled: true }], marketplaces: [] });
       return null;
@@ -528,7 +528,7 @@ test('Configure…: an installed plugin opens its settings pane with the policy\
   assert.equal(inputs.baseUrl.value, 'https://acme.atlassian.net', 'a blank field takes the seed');
   assert.equal(inputs.baseUrl.dataset.seeded, '1');
   assert.equal(inputs.projectKey.value, 'OLD', 'a stored value is never overwritten');
-  assert.equal(inputs.token.value, '', 'a secret is never seeded');
+  assert.equal(inputs.token.value, '', 'the stored secret stays: Save would replace it with a seed');
   assert.match(modal.querySelector('.pl-seeded-note').textContent, /^baseUrl filled in from the team policy\. Save keeps them/);
 });
 

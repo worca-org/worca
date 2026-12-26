@@ -76,6 +76,21 @@ test('a card that takes the change itself keeps its element; a builder that fail
   } finally { console.warn = warn; }
 });
 
+test('a card that fails while it is given back leaves all the same, and the rows after it are drawn', () => {
+  const r = rig({ builder: (b) => (b.card?.type === 'demo' ? () => ({ el: page.document.createElement('button'), dispose: () => { throw new Error('no'); } }) : null) });
+  r.load(reply('m1', [card('c1')]));
+  r.load(reply('m1'), user('u1'));
+  assert.deepEqual([r.st.cardEls.size, r.rows().map((n) => n.querySelector('button')), r.rows().length], [0, [null, null], 2]);
+});
+
+test('a change of the level after a reply has ended still reads Done over its steps', () => {
+  const r = rig(); const row = (status) => reply('m1', [{ kind: 'tool', id: 't1', name: 'Read', status: 'done', input: {} }], { status });
+  const label = () => page.$('.ask-activity-label').textContent;
+  r.load(row('streaming')); assert.equal(label(), 'Thinking');
+  r.load(row('done')); assert.equal(label(), 'Done');
+  r.st.rowEls.get('m1').relevel(); assert.equal(label(), 'Done');
+});
+
 test('a command’s first frame may come before its card; what the server says later never overwrites a newer one', async () => {
   const answers = []; const asks = [];
   const r = rig({ ctx: { fetch: (url) => { asks.push(url); return new Promise((ok) => { answers.push((view) => ok({ ok: !!view, json: async () => view })); }); } } });
@@ -143,6 +158,12 @@ test('one tick a second drives the cards that take it: not behind a closed panel
   r.load(reply('m1')); assert.deepEqual([sec(), live.size], [0, 0], 'no card left: the timer goes');
   r.load(reply('m1', [card('c1')])); assert.equal(sec(), 1, 'a new card starts it again');
   r.transcript.destroy(); assert.equal(live.size, 0);
+});
+
+test('the tick of the cards holds no process open', (t) => {
+  const ticks = t.mock.method(globalThis, 'setInterval');
+  rig(demo({ handle: { tick() {} } })).load(reply('m1', [card('c1')]));
+  assert.deepEqual(ticks.mock.calls.map((c) => c.result.hasRef()), [false]);
 });
 
 test('a card hears of its width when it changes, and of the run links that moved', () => {

@@ -105,7 +105,8 @@ test('the Jobs tab: Save sends what changed; a refusal keeps the picks and says 
   page.answers['GET /api/settings'] = route;
   const read = tab.loadJobs();
   page.click(page.$('.mdl-save')); await page.settle();
-  release(); await read;
+  release();
+  assert.equal(await Promise.race([read.then(() => 'ended'), page.settle(30).then(() => 'still waiting')]), 'ended', 'the read a save overtook ends');
   assert.deepEqual([state.jobs.settings.saved, Object.keys(state.jobs.draft)], [true, []]);
   tab.destroy();
 });
@@ -264,6 +265,17 @@ test('the Models page: one tab shows; the newest read wins; a lost one is said o
   assert.deepEqual([byId('models-msg').textContent, byId('providers-msg').textContent, a.view.mvState.data.models.length],
     ["Worca's server could not be reached. Try again once the connection is back.", "Worca's server could not be reached. Try again once the connection is back.", 1]);
   a.view.destroy();
+});
+
+test('the Models page: a refused model list leaves the Providers tab its rows', async () => {
+  page.body(MODELS);
+  Object.assign(page.answers, { 'GET /api/models': { status: 500, body: { error: 'No catalogue.' } }, 'GET /api/providers': PROVIDERS });
+  const { go, view } = modelsPage();
+  view.wire();
+  go('providers', 'new');
+  await page.settle();
+  assert.deepEqual([byId('models-msg').textContent, !!page.$('.mv-pv-card[data-row="copilot"]')], ['No catalogue.', true]);
+  view.destroy();
 });
 
 test('the Models page: an address opens the model\'s panel; Escape closes it until destroy()', async () => {

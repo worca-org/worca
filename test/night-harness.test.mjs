@@ -133,10 +133,9 @@ test('max decisions reached → the run pauses with night_guardrail', async () =
   orch._nightCount = () => 1;
   orch.state.status = 'running';
   const p6 = orch._ask({ id: 'c6', kind: 'clarify', questions: Q });
-  // Why: Attached after the tick, the rejection would be unhandled and fail this file.
-  const rejected = assert.rejects(p6, (e) => isPause(e));
+  const rejectsDuringTheTick = assert.rejects(p6, (e) => isPause(e));
   await clock.tick(0);
-  await rejected;
+  await rejectsDuringTheTick;
   assert.equal(orch.pauseReason, 'night_guardrail');
   assert.match(orch.pauseDetail, /worca answered 1 times on this run, the limit you set/);
   assert.equal(orch._night.override, 'off', 'a guardrail pause turns night mode off for this run');
@@ -414,9 +413,9 @@ test('the night spend cap ignores attended daytime spend and counts the unattend
 
     recordCostDelta({ pipelineId: pid, amountUsd: 2000, tsMs: clock.now() });
     const p2 = orch._ask({ id: 'c20b', kind: 'clarify', questions: Q });
-    const rejected = assert.rejects(p2, (e) => isPause(e));
+    const rejectsDuringTheTick = assert.rejects(p2, (e) => isPause(e));
     await clock.tick(61_000);
-    await rejected;
+    await rejectsDuringTheTick;
     assert.equal(orch.pauseReason, 'night_guardrail');
     assert.match(orch.pauseDetail, /spending while away reached \$1,000\.00\. /);
     assert.ok(Math.abs(orch._nightSpentUsd({ window: '22:00-08:00', timeZone: 'UTC', graceMinutes: 1 }) - 2000) < 1e-9, 'only the unattended $2,000 counts');

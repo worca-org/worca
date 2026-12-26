@@ -16,7 +16,6 @@ export function createRunStore({ deps }) {
 
   const runs = new Map();
   let runOrderSeq = 0;
-  // Why: A late frame can bring a dropped run back; a new key would rank it above the run that replaced it.
   const runOrderKeys = new Map();
 
   function orderKeyFor(runId) {
@@ -164,7 +163,6 @@ export function createRunStore({ deps }) {
   const acknowledged = loadIdSet(ACK_RUNS_KEY);
   const lingering = loadIdSet(LINGER_RUNS_KEY);
 
-  // Why: setItem throws when storage is full or blocked; uncaught, a run could not finish on the page.
   function persistIdSet(key, set) {
     try { localStorage.setItem(key, JSON.stringify([...set])); } catch {}
   }

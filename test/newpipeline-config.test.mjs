@@ -548,13 +548,13 @@ test('picking a set posts its guardrailsId and paints the selected-set summary h
   assert.equal(runs[0].guardrailsId, 'gr_org');
 });
 
-test('a failing guardrails list keeps the dropdown options and selection (never silently reroute)', async () => {
-  let fail = false;
+test('a guardrails list that is refused or never answers keeps the dropdown options and selection (never silently reroute)', async () => {
+  let fail = null;
   const base = guardrailsFetch();
   const { window } = await boot({
     fetchHandler: (url, opts) => {
       if (url.includes('/api/guardrails')) {
-        if (fail) return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+        if (fail) return fail();
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ guardrails: GR_SETS }) });
       }
       return base(url, opts);
@@ -563,12 +563,14 @@ test('a failing guardrails list keeps the dropdown options and selection (never 
   selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   pickGuardrails(window, 'secure');
-  fail = true;
-  selectProjectAnd(window);
-  await new Promise((r) => setTimeout(r, 0));
-  const opts = [...window.document.querySelectorAll('#guardrailsSelect option')].map((o) => o.value);
-  assert.ok(opts.includes('secure'), 'options kept on failure');
-  assert.equal(window.document.querySelector('#guardrailsSelect').value, 'secure', 'selection kept');
+  for (const failure of [() => Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) }), () => Promise.reject(new TypeError('Failed to fetch'))]) {
+    fail = failure;
+    selectProjectAnd(window);
+    await new Promise((r) => setTimeout(r, 0));
+    const opts = [...window.document.querySelectorAll('#guardrailsSelect option')].map((o) => o.value);
+    assert.ok(opts.includes('secure'), 'options kept on failure');
+    assert.equal(window.document.querySelector('#guardrailsSelect').value, 'secure', 'selection kept');
+  }
 });
 
 test('a VANISHED selection falls back to the default set with a VISIBLE form message (never a silent revert)', async () => {

@@ -122,7 +122,6 @@ export function createRunEngine({ host: el, deps, form }) {
     const prevSteps = JSON.stringify(state.runDefaults?.steps ?? null);
     state.runDefaults = data?.engine && ENGINE_NAMES.includes(data.engine.value) ? data : null;
     if (state.runDefaults && !state.engineTouched) setRunEngine(data.engine.value); else paintEngineHints();
-    // Why: The backend list can come later: a check here shows Local while the run goes to a remote sandbox.
     state.execEnvDefault = typeof data?.execEnv?.value === 'string' ? data.execEnv.value : 'local';
     paintRunExecEnv();
     if (JSON.stringify(state.runDefaults?.steps ?? null) !== prevSteps) void form.renderWorkflowConfig(state.workflowId);
@@ -134,8 +133,6 @@ export function createRunEngine({ host: el, deps, form }) {
     el.engineRefusal.hidden = !data;
     el.engineRefusalText.textContent = data ? data.error || '' : '';
     el.engineAllowRow.hidden = !(data && data.overridable);
-    // Why: A consent left ticked after its refusal is gone would let a later
-    // run start unguarded without being asked for.
     if (!data || !data.overridable) el.engineAllowUnguarded.checked = false;
   }
 

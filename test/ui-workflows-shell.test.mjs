@@ -138,6 +138,15 @@ test('an open menu owns the arrows: ArrowRight never nudges the selected node', 
   assert.equal(s.doc.activeElement, s.g('wfv-zoom'), 'focus returns to the trigger');
 });
 
+test('Cmd+Backspace and Ctrl+Backspace in an open menu never delete the selected card', async () => {
+  const s = await bootShell();
+  const { id } = s.c.template().nodes.find((n) => n.kind === 'agent');
+  s.c.select({ kind: 'node', id });
+  click(s.g('wfv-zoom'));
+  for (const held of ['metaKey', 'ctrlKey']) keydown(s.doc.activeElement, 'Backspace', { [held]: true });
+  assert.ok(s.c.template().nodes.some((n) => n.id === id));
+});
+
 test('Max cycles stops at the limit a run accepts (LIMITS.maxCycles, 20): "+" is disabled there and saves nothing', async () => {
   const t = loopFixture();
   for (const w of t.wires) if (w.config && w.config.maxCycles) w.config = { ...w.config, maxCycles: 20 };

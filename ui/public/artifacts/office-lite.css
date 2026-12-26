@@ -1,4 +1,3 @@
-/* Why: Without contain:paint a document's position:fixed content leaves the preview and covers the app. */
 .olp{contain:paint;overflow:auto;display:flex;flex-direction:column;gap:12px;min-height:0;padding:12px;}
 .olp-banner{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:8px 12px;border:1px solid var(--amber-line);border-radius:var(--r-sm);background:var(--amber-bg);color:var(--amber-ink);}
 .olp-note{flex:1 1 220px;margin:0;font-size:var(--fs-meta);}

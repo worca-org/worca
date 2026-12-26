@@ -1569,3 +1569,21 @@ test("Ticket updates (D14): Report back's hint says the rule's move; without one
   assert.equal(await hint(null), 'When the run ends, Worca comments with the result and the pull request link, '
     + 'and moves the ticket to Done (the status named in the Jira connection; without one, it only comments).');
 });
+
+test('Forget the link: a page read that was out before it does not bring the ticket chip back', async () => {
+  const linked = { feature: feature({ export: XV({ link: LINK }) }), turns: [] };
+  const late = held(linked);
+  let read = () => linked;
+  const m = await openFeature(null, { ...SETUP_ROUTES(), [`GET ${F}`]: () => read(),
+    [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode, gone: true }), [`DELETE ${EXPORT_URL}/link`]: () => ({ feature: feature(), turns: [] }) });
+  q('menu-export', m.host).click();
+  q('mi-export', m.host).click();
+  await settle();
+  read = late.route;
+  const repaint = m.view.changed(7);
+  q('export-forget').click();
+  await settle();
+  late.release();
+  await repaint;
+  assert.equal(q('export-chip', m.host), null);
+});

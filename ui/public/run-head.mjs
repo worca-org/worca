@@ -35,7 +35,6 @@ const ADV = new Set(['advanced', 'expert']);
 export function canResolvePr(w) {
   return !!w && !HD_PR_WATCH_ACTIVE.has(w.status) && (!w.watching || w.status === 'needs-person');
 }
-// Why: A run that waits for an answer is still at work: Publish or Update would touch its live branch.
 const isLive = (m) => LIVE.has(m.state) || (m.state === 'needs-you' && !m.prNeeds);
 const watchStopped = (m) => (m.actions || []).includes('ask-changes');
 export function showsFixConflicts(m, w) {
@@ -365,7 +364,6 @@ function prSecond(f, st, note = [], tail = []) {
     st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
 }
 
-// Why: A run built on another run's branch is merged there, not in the base: never call it merged.
 export function routeEnds(f) {
   const m = (f && f.m) || {};
   const g = f && f.group;

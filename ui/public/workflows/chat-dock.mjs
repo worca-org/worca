@@ -228,8 +228,6 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
   }
   function saveScope(next) {
     scope = next;
-    // Why: setItem throws when browser storage is full: New chat would stop
-    // halfway and keep the old chat's cards and files.
     try { if (storage) storage.setItem(SCOPE_KEY, JSON.stringify(scope)); } catch {}
     paintScope();
   }
@@ -239,7 +237,6 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     if (!here) saveScope({ pinned: false });
   }
   void Promise.resolve().then(() => projects()).then((list) => prunePin('project', list), () => {});
-  // Why: A list that could not be read must not count as empty: the pinned workspace would be dropped.
   void Promise.resolve().then(() => workspaces()).then((list) => prunePin('workspace', list), () => {});
   scopeBtn.addEventListener('click', async () => {
     const read = (load, kind) => Promise.resolve().then(() => load()).then((list) => { prunePin(kind, list); return Array.isArray(list) ? list : []; }, () => []);
@@ -271,7 +268,6 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     const context = { view: 'workflows', pinned: Boolean(scope.pinned), ...(scope.pinned && scope.projectKey ? { projectKey: scope.projectKey } : scope.pinned && scope.workspaceId ? { workspaceId: scope.workspaceId } : {}) };
     const r = await client.send(text, { context, composer: payload, attachments: sent });
     pending = false;
-    // Why: A refused send must keep the text and the files, or what the person wrote is lost.
     if (r.ok) { if (input.value.trim() === text) input.value = ''; autosize(); dropFiles(sent); }
     else error = r.error || 'Not sent.';
     render();
@@ -321,7 +317,6 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     pendingFiles = pendingFiles.filter((p) => p !== f);
     renderFiles();
     const xs = [...fileRow.querySelectorAll('.wfc-file-x')];
-    // Why: Safari does not focus a clicked button: without this the focus is on <body>, where Backspace deletes a card.
     (xs[Math.min(at, xs.length - 1)] || input).focus({ preventScroll: true });
   }
   function dropFiles(sent) {
@@ -543,8 +538,6 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
       return;
     }
     liveAnswerEl = null;
-    // Why: A repaint moves or rebuilds the focused card: a focus left on
-    // <body> lets Backspace delete the selected card.
     const focused = thread.contains(doc.activeElement) ? doc.activeElement : null;
     const kids = [];
     const msgs = m ? m.messages() : [];
@@ -563,7 +556,6 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
         if (!b) continue;
         if (b.kind === 'tool') wrap.appendChild(toolLine(b));
         else if (b.kind === 'card' && b.card && /^(canvas-edit|workflow-build|agent-draft|script-draft|script-approval)$/.test(b.card.type)) {
-          // Why: A card rebuilt under the pointer loses the click on it, and an open program in it closes.
           const sg = cards.sig(b);
           const hit = cardEls.get(b.id);
           const el = hit && hit.sig === sg ? hit.el : cards.render(b);

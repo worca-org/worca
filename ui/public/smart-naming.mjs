@@ -41,7 +41,6 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
   const hint = (which, text, warn = false) => {
     const h = hintEl(which);
     if (!h) return;
-    // Why: `text` can hold the model's own words: as HTML they could put links or forms into the page.
     h.textContent = text;
     h.classList.toggle('warn', warn);
   };
@@ -179,8 +178,6 @@ export function createSuggestedName({ doc, input, chipSlot, hint = null, retry =
     input.value = '';
     set('loading');
     const r = await suggest(mine.signal);
-    // Why: A late answer must not replace the name that the person typed meanwhile.
-    // Why: The person can type while the answer is on its way: writing it then would replace the typed name.
     if (r?.aborted || mine !== ctl || state !== 'loading') return;
     if (r && r.source === 'model' && r.name) { input.value = r.name; set('suggested'); } else set('idle');
   }

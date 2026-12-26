@@ -144,7 +144,6 @@ export function createAwayAnswers({ deps }) {
     const d0 = awayBodyFor(r);
     if (!d0) {
       pill.textContent = '';
-      // Why: Paint again only with a body in hand: a failed read would repaint without end and freeze the tab.
       if (r.projectDir) void awayModeFor(r.projectDir).then(() => { if (awayBodyFor(r)) paintRdAwayPill(screen, r); });
       else if (!_awayLoading['']) _awayLoading[''] = fetchAwayMode().then((d) => { if (d && !state.awayMode) state.awayMode = d; });
       return;
@@ -164,7 +163,6 @@ export function createAwayAnswers({ deps }) {
     _awayMiss.clear();
     const seq = ++_awayRefreshSeq;
     const d = await fetchAwayMode();
-    // Why: A late answer to an older refresh would bring the old Away mode state back.
     if (seq !== _awayRefreshSeq) return;
     if (d) {
       state.awayMode = d;

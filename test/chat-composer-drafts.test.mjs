@@ -163,6 +163,19 @@ test('a throwing storage never throws: drafts are held in memory', () => {
   }
 });
 
+test('a storage that cannot be read for a moment is not written over: the other chats keep their drafts', () => {
+  const storage = fakeStorage();
+  createComposerDrafts({ storage }).put(A, draft('a'));
+  const read = storage.getItem;
+  storage.getItem = () => { throw new Error('denied'); };
+  const d = createComposerDrafts({ storage });
+  d.put(B, draft('b'));
+  storage.getItem = read;
+  assert.deepEqual([d.get(A).text, d.get(B).text], ['a', 'b']);
+  d.put('ask_c', draft('c'));
+  assert.deepEqual(Object.keys(stored(storage)).sort(), [A, B, 'ask_c']);
+});
+
 test('a full storage (reads work, writes throw): the open tab sees its latest drafts, and they are written once there is room', () => {
   const storage = fakeStorage();
   const d = createComposerDrafts({ storage });

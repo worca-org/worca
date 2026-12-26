@@ -93,6 +93,17 @@ test('a switch moves at once and is saved to the chat, one save at a time in the
   assert.deepEqual(previews().at(-1).body.mcpOff.sets, ['billing'], 'and the counts are read again');
 });
 
+test('a choice that could not be saved does not stop the next one from being saved', async () => {
+  page.answers['POST /api/ask/mcp-preview'] = PREVIEW;
+  page.answers['PATCH /api/ask/threads/ask_1'] = LOST;
+  const r = rig({ threadId: 'ask_1' });
+  await r.open();
+  r.press('[data-mcp-key="set:general"]'); await page.settle();
+  page.answers['PATCH /api/ask/threads/ask_1'] = { thread: {} };
+  r.press('[data-mcp-key="set:billing"]'); await page.settle();
+  assert.deepEqual(page.sent('PATCH').map(([, body]) => body.mcpOff.sets), [['general'], ['general', 'billing']]);
+});
+
 test('inside a set: a switch for each server and skill, a reason where one cannot start; back returns to the row it came from', async () => {
   page.answers['POST /api/ask/mcp-preview'] = PREVIEW;
   const r = rig(); const panel = await r.open();

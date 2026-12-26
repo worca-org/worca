@@ -1,5 +1,4 @@
 .guide-scrim{position:fixed;inset:0;z-index:calc(var(--z-nav) + 4);background:var(--scrim);}
-/* Why: Without !important a control's own z-index wins and leaves the ringed control under the scrim. */
 .guide-target{z-index:calc(var(--z-nav) + 5) !important;}
 .guide-target-static{position:relative !important;}
 .guide-lift{z-index:calc(var(--z-nav) + 5) !important;}

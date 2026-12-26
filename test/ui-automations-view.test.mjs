@@ -111,3 +111,14 @@ test('a triage comment that gave up shows Comment not posted and the reason', ()
   assert.equal(render({ ...gh, commentStopped: '451' }), 'Triage and propose · a question · GitHub refused it (HTTP 451)');
   assert.ok(!render(gh).includes('triaged as'));
 });
+
+test('markup in an issue\'s title or its author\'s login is shown as text', () => {
+  const BAD = '<img src=x onerror=alert(1)>';
+  const e = { id: 'e1', number: 3, title: BAD, author: BAD, kind: 'issue', action: 'propose', repo: 'o/r' };
+  const root = renderAutomations(domOf().window.document, { scope: 'project', repo: 'o/r', forge: 'github', rules: [], switches: [],
+    events: [{ ...e, status: 'done' }], queue: [{ ...e, id: 'e2', reason: 'daily-cap' }] });
+  assert.ok(root.querySelector('.automations-event .pl-head').textContent.includes(BAD));
+  assert.ok(root.querySelector('.automations-event .hint').textContent.startsWith(`by @${BAD} · `));
+  assert.ok(root.querySelector('.automations-waiting .pl-head').textContent.includes(BAD));
+  assert.equal(root.querySelector('[onerror]'), null);
+});

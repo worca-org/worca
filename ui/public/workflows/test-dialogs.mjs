@@ -131,7 +131,6 @@ function suggestionsBox(doc, note, onSuggest) {
       asked = '';
       show(' is-none', [doc.createTextNode((r && r.error) || 'Worca could not get suggestions this time. Try again.')]);
     }
-    // Why: The answer can land after the dialog closed or during a press on it: asking then is a paid call.
     if (r && Array.isArray(r.suggestions) && note.value.trim() !== text && doc.activeElement !== note && !pressing && box.isConnected) void ask();
   };
   let pressing = false;
@@ -402,7 +401,6 @@ export function openTestVersionDialog({ doc, win, options = [], a = null, b = 'd
     doc, win, kind: 'form', isDirty: () => picks() !== picksAtOpen, title: 'Test a version', confirmLabel: 'Start',
     body: [vs, reuse, row2, conn, quickRow, safe, lock, est, refuse, capField, note],
     onConfirm: async () => {
-      // Why: testDialog enables Start after a refusal, so a newer pick without an estimate could start here.
       if (!estimate || !estimate.total || noVersion() || selA.value === selB.value || sameDraft()) return { ok: false, error: note.textContent || 'Wait for the estimate, then start.' };
       const capUsd = parseUsd(cap.value);
       if (!(capUsd > 0)) { markCap(true); cap.focus(); return { ok: false, error: CAP_ERROR }; }

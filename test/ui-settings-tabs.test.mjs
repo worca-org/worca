@@ -134,7 +134,7 @@ test('opening Runs or Chat loads the settings payload', async () => {
   }
 });
 
-test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fills the command, the ⓘ shows the server OS examples, Try and a save warning land on the field', async () => {
+test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fills the command and turns Save on, the ⓘ shows the server OS examples, Try and a save warning land on the field', async () => {
   const { window } = await boot();
   const base = globalThis.fetch;
   let tryAnswer = { ok: true, status: 200, json: async () => ({ ok: true }) };
@@ -181,6 +181,7 @@ test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fil
   assert.equal(doc.getElementById('act-editor-note').textContent, 'Picked VS Code. Try checks that it opens a folder; Save keeps it.');
   input.value = '';
   await pick('__browse__');
+  assert.equal(doc.getElementById('act-save').disabled, false, 'an app picked with Browse… can be saved');
   assert.equal(input.value, '"C:\\Users\\ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" {folder}');
   assert.equal(doc.getElementById('act-editor-note').textContent, 'Picked Code. Try checks that it opens a folder; Save keeps it.');
   browseAnswer = { status: 'unsupported' };

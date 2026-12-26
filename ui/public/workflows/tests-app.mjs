@@ -40,7 +40,6 @@ export function createWorkflowTests(deps) {
     const { ok, status, data } = await jsonResult(method, path, body, { fetch: deps.fetch });
     return ok ? { ok, data } : { ok, status, error: wftSentence(refusalText(status, data, asks ? 'GET' : method)), body: data };
   }
-  // Why: A late answer must not repaint the page: an example open by then may hold changes nobody saved.
   const wftHere = () => {
     const at = () => [currentView(), wftWorkflowId(), wftOpenSeq, !!wfvEls().tests?.hidden].join();
     const clicked = at();
@@ -67,10 +66,8 @@ export function createWorkflowTests(deps) {
     const page = `${wft.runId}|${wft.exampleId}|${wft.roundId}`;
     if (view === 'list' && !wft.overview) renderTestsPage(els.tests, null, wftListActions(), { doc, loading: true });
     const r = view === 'list' ? await wftCall('GET', wftBase(id)) : await wftReadView(id);
-    // Why: Without the page check, a slow answer for one test is painted over another test's page.
     if (wftWorkflowId() !== id || wft.view !== view || `${wft.runId}|${wft.exampleId}|${wft.roundId}` !== page) return;
     if (!r.ok && r.status === 404 && view !== 'list') { wftShow('list', { overview: null }); return; }
-    // Why: An answer that broke off reads as {}, and painting that crashes.
     const got = r.ok && r.data && Object.keys(r.data).length ? r.data : null;
     if (view === 'list') wft.overview = got; else wft.data = got;
     wft.error = r.ok ? null : r.error;
@@ -189,7 +186,6 @@ export function createWorkflowTests(deps) {
       if (currentView() === 'workflows' && wft.view === 'checker' && `${wftWorkflowId()}|${wft.roundId}` === key) void wftRefresh();
     }, 2000);
   }
-  // Why: Clearer words that come late would show in another round, whose Use button saves them there.
   function wftCheckerActions() {
     const id = wftWorkflowId();
     const { exampleId, roundId } = wft;
@@ -222,7 +218,6 @@ export function createWorkflowTests(deps) {
         try { r = await wftCall('POST', `${base}/answers`, { judgementId, right }); } finally { if (wft.answering === roundId) wft.answering = null; }
         if (!r.ok) { notify({ tone: 'err', title: r.error }); if (still()) wftRender(); return; }
         if (!still()) return;
-        // Why: An older reply can land last and would show an answered card as open again.
         if (!(wft.data && Number.isInteger(wft.data.left) && r.data.left > wft.data.left)) wft.data = r.data;
         if (right === false) { await reword(); return; }
         wftRender();
@@ -302,7 +297,6 @@ export function createWorkflowTests(deps) {
           if (still()) wftRender();
         }
         if (!still()) return;
-        // Why: Shown as Markdown, a diff would lose the HTML tags in it: a person must see it as plain text.
         openWholeResult({ doc, win, title, name: wftPatchCut.has(tryId) ? PATCH_CUT_TEXT : null, text: patch || NO_DIFF_TEXT });
       },
       commandOutput: (title, output) => openWholeResult({ doc, win, title, text: output || '' }),
@@ -314,7 +308,6 @@ export function createWorkflowTests(deps) {
       },
     };
   }
-  // Why: A late answer that changes the page drops what was typed in an example opened meanwhile.
   function wftProgressActions() {
     const id = wftWorkflowId();
     const runId = wft.runId;
@@ -372,7 +365,6 @@ export function createWorkflowTests(deps) {
     if (wft.view !== 'list') { wftRenderView(els.tests); return; }
     renderTestsPage(els.tests, wft.overview, wftListActions(), { doc, storage: wftStorage(), error: wft.error, dateText: wftDate, mock: mock() });
   }
-  // Why: In another view an open dialog belongs to the page there: closing it would drop what was typed.
   function wftShow(view, extra = {}) { if (currentView() === 'workflows') closeTestDialogs(); wftPatchCut.clear(); wftOpenSeq += 1; wft = { ...wft, view, data: null, patches: null, checkStopped: null, openingExample: null, ...extra }; wftSyncHash(); void wftRefresh(); }
   function wftSyncHash() {
     const els = wfvEls();
@@ -494,7 +486,6 @@ export function createWorkflowTests(deps) {
   let wftEditorSeq = 0;
   const wftPatchLoading = new Set();
   const wftPatchCut = new Set();
-  // Why: Every page change must raise this, or an example still opening takes over the page that came.
   let wftOpenSeq = 0;
   const wftEditorLive = (s) => wft.view === 'editor' && wft.editorToken === s.token && wftWorkflowId() === s.workflowId;
   let wftEditorHandle = null;
@@ -584,7 +575,6 @@ export function createWorkflowTests(deps) {
   }
   function wftEditorActions(session) {
     const base = wftBase(session.workflowId);
-    // Why: An upload can end once another example is open: its example must not take the place of that one.
     const keep = (example) => { if (wftEditorLive(session)) wft.example = example; };
     const after = (value) => {
       const sent = JSON.stringify(value);

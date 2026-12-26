@@ -93,6 +93,22 @@ test('a move that failed after Turn on: the alert does not say nothing changed; 
   }
 });
 
+test('keys that were moved are never called "not moved" when the notice about them cannot be read', async () => {
+  const { doc, card } = page();
+  const toasts = [];
+  let moved = false;
+  const json = async (url) => {
+    if (url === '/api/secrets/enable') { moved = true; return { ok: true, moved: 1, status: st() }; }
+    if (url === '/api/secrets/notice' && moved) throw Object.assign(new Error('x'), { status: 500 });
+    return url === '/api/secrets/notice' ? { notice: null } : st({ vault: 'none', counts: counts({}, { settings: 1 }) });
+  };
+  await loadSecretVaultCard(doc, { json, confirm: async () => true, notify: (t) => toasts.push(t.title) });
+  card.querySelector('[data-act="turn-on"]').click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(toasts, ['Keys moved into the vault']);
+  assert.equal(card.querySelector('.card-alert'), null);
+});
+
 test('with its own requests: a move refused after Turn on says why and paints the vault the refusal names; a wordless refusal gives its number; no answer never says that nothing changed', async (t) => {
   const { doc, card } = page();
   let lost = false;

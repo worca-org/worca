@@ -2206,6 +2206,15 @@ test('slice 2, live: a finished run History has not listed yet still offers Arch
   assert.equal(lastToast(doc).title, 'Run archived');
 });
 
+test('a finished run that History never lists reloads History once, not after every answer', async () => {
+  const ctx = await bootRunning({ rows: [] });
+  let asked = 0;
+  Object.defineProperty(ctx.box, 'rows', { get: () => { asked += 1; return asked > 20 ? [{ ...HISTORY_ROW, id: P1, status: 'running', live: true }] : []; } });
+  await openGlance(ctx, `running/${R1}`, { status: 'stopped', active: [] });
+  await settle(ctx.window, 12);
+  assert.ok(asked <= 2, `${asked} reads: one as its page opens, one because it is not listed`);
+});
+
 test('slice 2, live: a checkout that arrives through a History refresh (no new frame) gates the next ⋯ open', async () => {
   const ctx = await bootRunning({ rows: [liveRow()] });
   await openGlance(ctx, `running/${R1}`, { status: 'stopped', active: [] });

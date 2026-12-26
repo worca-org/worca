@@ -25,13 +25,10 @@ export function dedupeFetch(fetchFn, { origin = globalThis.location?.origin || '
       if (!api) return fetchFn.call(this, input, init);
       invalidate();
       const w = Promise.resolve().then(() => fetchFn.call(this, input, init));
-      // Why: A GET asked during the write may hold the old list; a re-read after it must not join that GET.
-      // Why: A read begun during a write may be older than it: a GET after the write must not join that one.
       w.then(invalidate, invalidate);
       return w;
     }
     const plain = typeof input === 'string' || input instanceof URL;
-    // Why: A shared request that one caller aborts fails for all, so a call with its own signal is not shared.
     const own = init && (init.body != null || init.signal || init.headers || (init.cache && init.cache !== 'default'));
     const key = method === 'GET' && plain && !own ? dedupKey(url, origin) : null;
     if (!key) return fetchFn.call(this, input, init);
@@ -45,7 +42,6 @@ export function dedupeFetch(fetchFn, { origin = globalThis.location?.origin || '
     inflight.set(key, entry);
     const drop = () => { if (inflight.get(key) === entry) inflight.delete(key); };
     p.then(drop, drop);
-    // Why: Returning `p` itself lets the first caller read the body, and clone() then throws for the joiners.
     return p.then((r) => (typeof r?.clone === 'function' ? r.clone() : r));
   };
   wrapped.dedupStats = () => ({ shared, inflight: inflight.size });

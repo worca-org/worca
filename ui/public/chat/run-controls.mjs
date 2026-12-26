@@ -14,7 +14,6 @@ export function createRunControls({ deps, chatDeps, latestPipelineRun, pokeAskRu
 
   function chatLiveRun(ref) {
     if (!ref) return null;
-    // Why: After a resume ref.runId names the old copy: taken first, the new question cannot be answered.
     const byPipeline = ref.pipelineId ? latestPipelineRun(ref.pipelineId) : null;
     if (byPipeline) return byPipeline;
     const r = ref.runId ? runs.get(ref.runId) : null;

@@ -62,13 +62,11 @@ export function updateRowModel({ vs, info, chosen = null }) {
   return { hidden: false, primary: offer ? { label: `Update to ${offer}`, version: offer, disabled: false } : null, choose: true, note, command: null };
 }
 
-// Why: The old server still answers while it drains: only a new startedAt means the update is running.
 export async function waitForServer({ fetchImpl, bootStartedAt, sleep, now = Date.now, intervalMs = 1500, timeoutMs = 10 * 60_000 }) {
   const end = now() + timeoutMs;
   while (now() < end) {
     await sleep(intervalMs);
     try {
-      // Why: fetch rejects while Worca is down; if that ended the wait, the overlay would stay up for good.
       const r = await fetchImpl('/api/health', { cache: 'no-store' });
       if (r.ok) { const h = await r.json(); if (h.startedAt && h.startedAt !== bootStartedAt) return { back: true, version: h.version || null }; }
     } catch {}
@@ -77,7 +75,6 @@ export async function waitForServer({ fetchImpl, bootStartedAt, sleep, now = Dat
 }
 
 export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => {}, reload = () => doc.defaultView.location.reload(),
-  // Why: Node's own setTimeout would hold `node --test` open after the last test, for the whole poll.
   sleep = (ms) => new Promise((r) => doc.defaultView.setTimeout(r, ms)), guardModal = null }) {
   const $ = (id) => doc.getElementById(id);
   let vs = null; let info = null; let chosen = null;
@@ -235,7 +232,6 @@ export function createUpdateUi({ doc, fetchImpl, copyFromButton, report = () => 
     $('updateOverlayManual').hidden = j.autoRestart;
     $('updateOverlayStartCmd').textContent = j.startCommand;
     doc.body.classList.add('worca-updating');
-    // Why: Escape must not close this: Worca is down, and its return reloads the page and drops typed text.
     ov.classList.remove('hidden');
   }
 

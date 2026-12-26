@@ -176,7 +176,6 @@ export function createSavedTabs({ deps }) {
       tabClass: 'hd-tab', secClass: 'hd-sec', badgeClass: 'hd-tab-badge',
       idPrefix: 'hd',
       overflow: {},
-      // Why: A newer row replaces this record, so a tab opened later would draw the outdated one.
       buildArgs: () => [hdCurrentRecord(record), data],
     });
   }

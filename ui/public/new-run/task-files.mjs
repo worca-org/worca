@@ -65,7 +65,6 @@ export function createTaskFiles({ host: el, deps, form }) {
             if (e.file.name === f.name && !(await canReadFile(e.file))) { target = e; break; }
           }
         }
-        // Why: A file removed during the wait above shifts the list: an older index would overwrite another file.
         const at = target ? extrasFiles.indexOf(target) : -1;
         const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.file.size), 0);
         if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
@@ -76,7 +75,6 @@ export function createTaskFiles({ host: el, deps, form }) {
       extrasFailure = err;
     } finally {
       if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
-      // Why: If this throws, every later pick and every Start fails until the page is loaded again.
       try { renderExtrasPills(); } catch {}
       extrasQueued -= 1;
     }

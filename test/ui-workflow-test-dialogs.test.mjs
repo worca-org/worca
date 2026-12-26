@@ -600,6 +600,28 @@ test('Start posts once while busy; a refusal or a throw gives the button back wi
   assert.equal(d2.querySelector('.wft-dlg-ok').textContent, 'Start 6 tries');
 });
 
+test('after a refused Start, a pick made meanwhile starts nothing while its estimate is still loading, or when it leaves nothing to try', async () => {
+  const reusable = (q, n) => { const p = planFor(q); return { ...p, b: { ...p.b, reusable: n ?? p.b.want, reusableAt: p.a.reusableAt } }; };
+  for (const [what, second] of [['loading', () => new Promise(() => {})], ['nothing to try', (q) => reusable(q)]]) {
+    let refuse;
+    let starts = 0;
+    let plans = 0;
+    const { doc } = openTv({ loadPlan: async (q) => ((plans += 1) === 1 ? reusable(q, 1) : second(q)), onStart: () => { starts += 1; return new Promise((r) => { refuse = r; }); } });
+    await tick();
+    const ok = doc.querySelector('.wft-dlg-ok');
+    doc.querySelector('#wft-tv-reuse-b').checked = true;
+    click(ok);
+    click([...doc.querySelectorAll('.wft-tv-tries .seg button')].find((x) => x.textContent === '5'));
+    await tick();
+    refuse({ ok: false, error: 'A test of this workflow is running.' });
+    await tick();
+    assert.equal(ok.disabled, false, `${what}: the refusal gave Start back`);
+    click(ok);
+    await tick();
+    assert.equal(starts, 1, what);
+  }
+});
+
 test('board 30 (Task 13 review): an off reason Worca does not know reads generically; no count in the Real hint with nothing to try', async () => {
   const { doc } = openTv({}, { connectors: { mode: 'pretend', pretend: [], scripts: [], engines: [],
     off: [{ name: 'confluence_team', reason: 'no-tools' }, { name: 'odd_server', reason: 'something-new' }] } });

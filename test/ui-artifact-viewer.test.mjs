@@ -92,6 +92,15 @@ test('code is highlighted through the hljs loader inside the caps; past them, or
   assert.equal(lossy.querySelector('span'), null);
 });
 
+test('code stays plain text when the highlighter lets a tag or an attribute of the file through', async () => {
+  const src = 'x = 1';
+  for (const html of [`<img src="x" onerror="alert(1)">${src}`, `<span class="hljs-keyword" onclick="alert(1)">${src}</span>`]) {
+    const m = mountIn();
+    await renderPreview({ kind: null, relPath: 'src/app.py', text: src }, m, { hljsLoader: { forLanguage: async () => ({ highlight: () => html }) } });
+    assert.equal(m.querySelector('pre.apv-code').innerHTML, src, html);
+  }
+});
+
 test('json is pretty-printed and highlighted; csv is a table when small and text when not', async () => {
   const j = mountIn();
   const loader = fakeLoader();
@@ -253,6 +262,42 @@ test('a preview still loading never paints over the file shown after it', async 
   await tick(p.win);
   assert.equal(p.doc.querySelector('.apv .apv-title').textContent, 'fast.txt');
   assert.equal(p.doc.querySelector('.apv .apv-stage').textContent, 'FAST');
+});
+
+test('a preview still being drawn when the next file opens neither draws over it nor gives Copy its text', async () => {
+  const bodies = { 'plan.md': '# SLOW', 'next.txt': 'NEXT' };
+  const p = page((url) => { const rel = url.split('rel=')[1]; return { status: 200, body: { rel, text: bodies[rel] } }; });
+  const writes = [];
+  Object.defineProperty(p.win.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { writes.push(t); } } });
+  const libs = { marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default };
+  let draw;
+  const drawing = new Promise((started) => { draw = { started }; });
+  const deps = { loadMarkdown: () => { draw.started(); return new Promise((r) => { draw.finish = () => r(libs); }); } };
+  const list = [{ kind: 'plan', relPath: 'plan.md', bytes: 6 }, { kind: 'x', relPath: 'next.txt', bytes: 4 }];
+  const v = p.open({ artifact: list[0], list, deps });
+  await drawing;
+  press(p.win, p.doc.activeElement, 'ArrowRight');
+  await tick(p.win);
+  draw.finish();
+  await v.ready;
+  assert.equal(p.doc.querySelector('.apv .apv-body').textContent, 'NEXT');
+  tap(p.win, p.doc.querySelector('.apv .apv-copy'));
+  await tick(p.win);
+  assert.deepEqual(writes, ['NEXT']);
+});
+
+test('an undo of the page\'s marks that throws stops neither the step to the next file nor Close', async () => {
+  const p = page((url) => ({ status: 200, body: { text: url.split('rel=')[1] } }));
+  const list = [{ kind: 'x', relPath: 'a.txt', bytes: 5 }, { kind: 'x', relPath: 'b.txt', bytes: 5 }];
+  let undone = 0;
+  const decorate = () => () => { undone += 1; throw new Error('the marks are gone'); };
+  await p.open({ artifact: list[0], list, decorate }).ready;
+  press(p.win, p.doc.activeElement, 'ArrowRight');
+  await tick(p.win);
+  assert.equal(p.doc.querySelector('.apv .apv-stage').textContent, 'b.txt');
+  press(p.win, p.doc.activeElement, 'Escape');
+  assert.equal(p.doc.querySelector('.apv'), null);
+  assert.equal(undone, 2);
 });
 
 test('Download probes the download URL, then saves through a detached <a download>; a failure is said in the viewer', async () => {

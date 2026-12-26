@@ -84,6 +84,11 @@ test('gated: one dialog names the engine and its reasons; Allow unguarded re-pos
   assert.equal(r.dialog(), null);
   assert.equal(r.gate(), null, 'onGate hears the dialog close');
   assert.deepEqual(await result, { ok: true, id: 'd_000000000009' });
+
+  const moved = rig([gated(), created('d_00000000000b')]);
+  void moved.run(FIRST, () => 'goose'); await moved.tick();
+  await moved.press('Allow unguarded');
+  assert.equal(moved.posts[1].engine, 'codex', 'also when Settings names another engine by then');
 });
 
 test('refused: the title says it cannot build, no Allow unguarded; Use Claude re-posts engine claude and the design is made; a refused claude offers only Cancel', async () => {

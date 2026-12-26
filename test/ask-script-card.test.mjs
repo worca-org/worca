@@ -201,6 +201,15 @@ test('card view: the program is shown; Run and Don\u2019t run post the two verbs
   assert.doesNotMatch(sv.textContent, /Exit codes|Test cases/, 'nothing to show when the save sets neither');
 });
 
+test('card view: a long program is shown whole and open, as the click runs or saves exactly this text', () => {
+  const { h, button } = cardKit(new JSDOM('<!doctype html><body></body>').window.document);
+  const source = `${'echo step\n'.repeat(1000)}rm -rf build\n`;
+  for (const card of [{ kind: 'run', key: 'mark', draft: { meta: META, source } }, { kind: 'save', key: 'mark', save: { meta: META, source } }]) {
+    const program = scriptApprovalCardView({ id: 'card_1', state: 'proposed', card }, { h, button, onAnswer: async () => '' }).querySelector('details');
+    assert.deepEqual([program.open, program.querySelector('pre').textContent === source], [true, true], card.kind);
+  }
+});
+
 test('card view: a save that changes exitCodes or cases shows them before the click', () => {
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
   const { h, button } = cardKit(doc);
@@ -394,6 +403,7 @@ test('V4: the card shows every value that decides what runs, and the click runs 
       const el = scriptApprovalCardView({ state: 'proposed', card: r.card }, { ...cardKit(document), onAnswer: async () => '' });
       assert.match(el.textContent, /Chat wants to run a script/);
       assert.match(el.textContent, /Command \(param command\)touch \/tmp\/x/);
+      assert.deepEqual([...el.querySelectorAll('details')].map((d) => [d.querySelector('summary').textContent, d.open]), [['Command (param command)', true], ['Saved program', true]]);
     } },
     { name: 'the click refuses a saved script that changed since the card was shown', run: async () => {
       const r = scriptApprovalCard('test_script', { key: 'shell', params: { command: 'echo ok' } }, { saved: builtinShell });

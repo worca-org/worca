@@ -144,7 +144,6 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     redoStack.length = 0;
   }
-  // Why: Else an Undo marks a rename or a chat-built draft as saved, and Open discards it without asking.
   let metaDirty = false;
   function commit(label, mutate) {
     pushUndo();
@@ -378,7 +377,6 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     }
     if (g.type === 'session' && g.moved) {
       const to = new Map([...g.starts.keys()].flatMap((id) => { const n = nodeById(id); return n ? [[id, { x: n.x, y: n.y }]] : []; }));
-      // Why: Without this rewind the undo entry holds the new places, and Undo moves no card back.
       for (const [id, st] of g.starts) { const n = nodeById(id); if (n) { n.x = st.x; n.y = st.y; } }
       finish(g);
       commit('move session', () => { for (const [id, p] of to) { const n = nodeById(id); if (n) { n.x = p.x; n.y = p.y; } } });
@@ -563,7 +561,6 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
   function splitSession(sid) {
     const spec = sessionById(sid);
     if (!spec) return { ok: false, reason: 'no such session' };
-    // Why: Every subset is tried: each further step doubles the work, and a long session freezes the page.
     if (spec.members.length > 10) return { ok: false, reason: 'too many steps to split' };
     const m = spec.members;
     let best = null;
@@ -641,7 +638,6 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     if (ev.defaultPrevented) return;
     if (modalUp()) return;
     if (ev.key === 'Escape' && ev.defaultPrevented) return;
-    // Why: Below the Space line this check comes too late: no field on the page would take a space.
     if (isTyping(ev.target)) return;
     if ((ev.metaKey || ev.ctrlKey) && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
     if (ev.target && ev.target.closest && ev.target.closest('[data-canvas-keys="off"]')) return;
@@ -1138,7 +1134,6 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
   function loadDraft(draft) {
     loadTemplate({ id: '', name: String(draft.name || ''), version: 2, domain: String(draft.domain || ''),
       nodes: draft.nodes, wires: draft.wires, ...(draft.sessions ? { sessions: draft.sessions } : {}) });
-    // Why: Undo sets dirty from the graph alone: without this, a draft could be dropped with no question.
     metaDirty = true;
     dirty = true;
     paintChrome();

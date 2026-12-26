@@ -44,7 +44,6 @@ function heldFocus(root, doc) {
 function giveFocusBack(root, doc, held) {
   if (!held.had || root.contains(doc.activeElement)) return;
   const again = held.key ? keyed(root, held.key) : null;
-  // Why: Focus left on <body> gives Delete and the arrows to the hidden canvas.
   (again && !again.disabled ? again : root).focus({ preventScroll: true });
 }
 function act(doc, root, runId, label, fn, cls, key, { busy = false, busyKey = key } = {}) {

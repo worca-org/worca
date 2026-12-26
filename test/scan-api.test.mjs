@@ -1,6 +1,5 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { workspaceKey, addWorkspaceMembers } from '../src/core/workspaces.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { rmEvenIfStillWrittenTo, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -52,11 +51,9 @@ after(async () => {
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
   process.chdir(origCwd);
-  // Why: A stopped run can still be removing its checkouts: without retries this can fail (ENOTEMPTY).
-  const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-  if (cwdSandbox) await rm(cwdSandbox, RM);
-  await rm(homeDir, RM);
-  await Promise.all(created.map((d) => rm(d, RM)));
+  if (cwdSandbox) await rmEvenIfStillWrittenTo(cwdSandbox);
+  await rmEvenIfStillWrittenTo(homeDir);
+  await Promise.all(created.map(rmEvenIfStillWrittenTo));
 });
 
 async function freshRepo() {

@@ -86,7 +86,6 @@ export function createMetricsView({ deps }) {
     } catch { try { localStorage.removeItem(TM_SCOPES_CACHE_KEY); } catch {} return null; }
   }
   function writeTmScopesCache(data) {
-    // Why: setItem throws when the browser's storage is full, and the page would then never load.
     try { localStorage.setItem(TM_SCOPES_CACHE_KEY, JSON.stringify({ v: 1, ts: Date.now(), data })); } catch {}
   }
   function peekTmScopes() {
@@ -97,7 +96,6 @@ export function createMetricsView({ deps }) {
   }
   async function loadTmScopes({ force = false } = {}) {
     if (!force && tmCache.data && Date.now() - tmCache.at < 15_000) return tmCache.data;
-    // Why: A forced load that joined an older request would show the state from before the change.
     if (!force && tmCache.inflight) return tmCache.inflight;
     const gen = ++tmCache.gen;
     const p = jsonResult('GET', '/api/team-metrics/scopes')
@@ -142,7 +140,6 @@ export function createMetricsView({ deps }) {
     const custom = document.getElementById('tm-custom');
     if (custom) custom.hidden = tmState.range !== 'custom';
     const scopesData = await loadTmScopes({ force: true });
-    // Why: An older load that goes on here can paint its empty state over the numbers of the newer one.
     if (seq !== tmState.loadSeq) return;
     const ids = [...scopesData.scopes.projects, ...scopesData.scopes.workspaces].map((x) => x.id);
     if (!ids.includes(tmState.scopeId)) tmState.scopeId = ids[0] || '';
@@ -173,7 +170,6 @@ export function createMetricsView({ deps }) {
       data = await jsonFetch('GET', `/api/team-metrics?${qs}`);
       if (seq !== tmState.loadSeq) return;
     } catch (err) {
-      // Why: An older load that fails late would otherwise wipe the numbers of the newer scope.
       if (seq !== tmState.loadSeq) return;
       tmState.data = null;
       tmState.lastAgg = null;
@@ -275,7 +271,6 @@ export function createMetricsView({ deps }) {
     const pr = tmPrsFor(scopeId);
     const gen = pr.gen;
     pr.inflight = true; pr.loading = true;
-    // Why: Marked before the answer: a failing lookup would otherwise repaint and ask again without end.
     for (const r of need) pr.asked.add(r.id);
     onStart();
     try {
@@ -332,7 +327,6 @@ export function createMetricsView({ deps }) {
     if (!ctl) return false;
     const d = ctl.dataset;
     if (d.tlFilter) tl.filter = tl.filter === d.tlFilter ? null : d.tlFilter;
-    // Why: setItem throws when the browser storage is full or blocked: the click would then change nothing.
     else if (d.tlMode) { tl.mode = d.tlMode; try { localStorage.setItem('worca.teamMetrics.tlMode', tl.mode); } catch {} }
     else if (d.tlShift) tl.anchor = shiftAnchor(tl.zoom, tl.anchor, Number(d.tlShift));
     else if (d.tlToday) tl.anchor = Date.now();

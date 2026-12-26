@@ -41,6 +41,19 @@ async function openThread(ctx) {
 const userRow = (id, seq, text, blocks = []) => ({ id, threadId: TID, seq, role: 'user', text, blocks, status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't' });
 const asstRow = (id, seq, over = {}) => ({ id, threadId: TID, seq, role: 'assistant', text: 'the answer', blocks: [], status: 'done', reason: null, model: 'claude-opus-5-5', effort: 'high', usage: { input: 900, output: 1100, cacheRead: 0, cacheCreation: 0, ctx: 2000 }, costUsd: 0.14, durationMs: 6400, createdAt: 't', ...over });
 
+test('markup in a message or a chat title shows as text and makes no element', async () => {
+  const markup = '<img src="x" onerror="alert(1)">';
+  const snapshot = snapBody([userRow('askm_u0000001', 1, markup)]);
+  snapshot.thread.title = markup;
+  const ctx = makePanel({ fetchHandler: (url) => (url.startsWith('/api/ask/threads?')
+    ? { ok: true, status: 200, json: async () => listBody({ title: markup }) } : handlerFor(snapshot)(url)) });
+  ctx.panel.setHost('dock');
+  await openThread(ctx);
+  await ctx.tick();
+  for (const place of ['.ask-user-bubble', '.ask-title', '.ask-side-recent-t']) assert.equal(ctx.doc.querySelector(place)?.textContent, markup, place);
+  assert.equal(ctx.doc.querySelector('[onerror]'), null);
+});
+
 test('ask-panel-render (#398): an image attachment block renders as a thumbnail served by the download route; pdf stays a pill', async () => {
   const snap = snapBody([
     userRow('askm_u0000001', 1, 'see the screenshot', [

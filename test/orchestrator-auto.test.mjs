@@ -210,6 +210,12 @@ test('--yes: the proposal is accepted internally and the run completes', { timeo
   assert.equal(orch.getState().stepper.auto.humanInLoop, false);
 });
 
+const rejectOnAbortEvenAPastOne = (signal) => new Promise((_r, rej) => {
+  const fire = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
+  if (signal.aborted) fire();
+  else signal.addEventListener('abort', fire, { once: true });
+});
+
 test('a Pause during the classifier call aborts it through the composed signal and parks the run undecided; nothing is written', { timeout: 120000 }, async () => {
   const before = await ids();
   let orch;
@@ -217,12 +223,7 @@ test('a Pause during the classifier call aborts it through the composed signal a
   const classify = async (input) => {
     seenSignal = input.signal;
     orch.pause();
-    // Why: Already aborted here: an abort listener alone never fires and the test hangs.
-    await new Promise((_r, rej) => {
-      const fire = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-      if (input.signal.aborted) fire();
-      else input.signal.addEventListener('abort', fire, { once: true });
-    });
+    await rejectOnAbortEvenAPastOne(input.signal);
   };
   orch = orchFor({ classify, humanInLoop: false });
   const res = await orch.run();

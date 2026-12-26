@@ -1,37 +1,24 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const home = tmpDir('worca-cc-model-uses-home-');
-const whome = tmpDir('worca-cc-model-uses-whome-');
-const dirs = [home, whome];
-const prevEnv = {
-  HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
-  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, WORCA_FLAGS: process.env.WORCA_FLAGS,
-};
+after(() => { delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; });
+const home = useTempHome(after, 'worca-cc-model-uses-');
 delete process.env.WORCA_FLAGS;
-// Why: With WORCA_HOME alone, these tests would overwrite the developer's real settings.json.
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = whome;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 
 const { modelUses, clearModelUses, rewriteModelUses } = await import('../src/core/model-uses.mjs');
 const { projectModelPicks, setStep, setNodeModel } = await import('../src/core/config.mjs');
 const { settingsFile, addGlobalModel } = await import('../src/core/settings.mjs');
 const { addProject } = await import('../src/core/projects.mjs');
-const { getDb, _resetForTests } = await import('../src/core/db.mjs');
+const { getDb } = await import('../src/core/db.mjs');
 const { projectKey } = await import('../src/core/store.mjs');
 const { HELPER_JOBS, DESIGN_JOBS } = await import('../src/shared/model-jobs.mjs');
 const { roleOfJob } = await import('../src/shared/model-roles.mjs');
 const { JOB_LABELS, DESIGN_ROW_LABELS, utilityId } = await import('../ui/public/engine-settings-view.mjs');
-
-after(() => {
-  _resetForTests();
-  for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
-});
 
 const writeSettings = (s) => {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
@@ -144,7 +131,6 @@ test('projectModelPicks: step and node picks of every project, minus a project w
   await addGlobalModel({ id: 'pm-1' });
   const pA = tmpDir('worca-cc-model-uses-pa-');
   const pB = tmpDir('worca-cc-model-uses-pb-');
-  dirs.push(pA, pB);
   await addProject({ name: 'demo', path: pA });
   await setStep(pA, 'implementer', { model: 'pm-1' });
   await setNodeModel(pA, 'wf_x', 's2_0', { model: 'pm-1' });

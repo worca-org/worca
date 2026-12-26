@@ -456,3 +456,13 @@ test('the Projects page: no project is said in its own words; two pages keep the
   assert.deepEqual([a.view.projFilter, b.view.projFilter], ['folder', 'all']);
   a.view.destroy(); b.view.destroy();
 });
+
+test('the projects list: markup in a branch name or in a path shows as text', () => {
+  const name = 'feat/<img src=x>';
+  const { view, list } = projectsView(projState({ projects: [{ ...PROJECT, path: `/w/${name}` }], syncChips: { 'api-1': { ...BEHIND, base: name } } }));
+  view.paint();
+  view.paintSyncChips();
+  assert.deepEqual([list.querySelector('.ps-bname').textContent, list.querySelector('.proj-path').textContent], [name, `/w/${name}`]);
+  assert.equal(list.querySelector('img'), null);
+  view.destroy();
+});

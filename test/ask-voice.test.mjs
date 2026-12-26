@@ -258,6 +258,15 @@ test('stop() mid-transcription discards the late result', async () => {
   assert.equal(t.v.state(), 'off');
 });
 
+test('a turn that fails before its reply starts brings the voice back to listening', async () => {
+  const t = setup();
+  await t.v.start('handsfree');
+  t.vad.opts.onSpeechEnd(new Float32Array(10)); await tick(); await tick();
+  assert.equal(t.v.state(), 'thinking');
+  t.v.onFrame(frame('ask-error', { error: 'the engine did not start' }), null);
+  assert.equal(t.v.state(), 'listening');
+});
+
 test('after a barge-in, the stopped turn ending does not reopen listening before the new turn starts', async () => {
   const t = setup();
   await t.v.start('handsfree');
@@ -392,6 +401,9 @@ test('hands-free unlocks audio output synchronously, inside the click that start
   await t.v.start('talk');
   await t.v.start('dictate');
   assert.equal(t.audio.unlocks, 1);
+  const switching = t.v.start('handsfree');
+  assert.equal(t.audio.unlocks, 2, 'also when another voice mode is still on');
+  await switching;
   await t.v.destroy();
   assert.equal(t.audio.closes, 1);
 });
@@ -2131,6 +2143,19 @@ test('turns are bound by id (P1-P9)', async () => {
       assert.equal(t.states.length, k);
       assert.equal(t.v.state(), 'off');
     } },
+    { name: 'P8b: a 202 for a message of an earlier session says nothing about the first message of this one: its reply is spoken', run: async () => {
+      const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs.', 'And the failed ones.') });
+      await t.v.start('handsfree');
+      await say(t, { realStart: false });
+      await t.v.stop();
+      await t.v.start('handsfree');
+      await say(t, { realStart: false });
+      t.v.noteSent({ sendId: t.sendIds[0], userMessageId: 'u-m1', assistantMessageId: 'm1' });
+      t.frame(startOf('m2'), '', null);
+      t.frame(spokenOf('m2'), '', 'Two failed. ');
+      await ticks();
+      assert.deepEqual(t.audio.played, ['Two failed.']);
+    } },
     { name: 'P9: a 202 that lands after its turn ended: listening, nothing awaits', run: async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs.') });
       await t.v.start('handsfree');
@@ -2243,6 +2268,18 @@ test('turns are bound by id (P1-P9)', async () => {
       assert.equal(t.sends.length, 1, 'the held flush waits for m2');
       t.frame(doneOf('m2', 'x', 'stopped'), null, null);
       assert.deepEqual(t.sends.slice(1), [['Show me the runs that failed and the ones from,', { autoSend: true, supersede: true }]]);
+    } },
+    { name: 'P12b: a waiting merge claimed an event turn by order; the 202 names the stopped turn, which already ended: the merge goes out at once', run: async () => {
+      const t = setupBrowser({ transcribe: texts('Show me the runs and', 'the failed ones.') });
+      await t.v.start('talk');
+      await say(t, { realStart: false });
+      await say(t);
+      assert.equal(t.bargeIns(), 1);
+      t.frame(eventStart('m9'), '', null);
+      t.frame(doneOf('m2', 'x', 'stopped'), null, null);
+      assert.equal(t.sends.length, 1, 'still tied to the event turn');
+      bindM2(t);
+      assert.deepEqual(t.sends.slice(1), [MERGED]);
     } },
     { name: 'P11d: the real turn wrote something before the 202 corrected an adopted event turn: the continuation goes out plain', run: async () => {
       const t = setupBrowser({ tts: true, transcribe: texts('Show me the runs and', 'the failed ones.') });

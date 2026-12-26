@@ -45,6 +45,10 @@ async function addProject(dir) {
   const { projects } = await res.json();
   return projects.find((p) => p.name === name);
 }
+async function addProjectWithoutItsReadinessCheck(dir) {
+  process.env.WORCA_READINESS = '0';
+  try { return await addProject(dir); } finally { delete process.env.WORCA_READINESS; }
+}
 function freshRepo(files = {}) {
   const dir = templateRepo('readiness-routes', { branch: 'main', user: true, files: { 'README.md': '# hi\n', ...files } });
   created.push(dir);
@@ -112,10 +116,7 @@ test('GET /api/projects/:key/readiness returns {readiness: null} when the folder
 });
 
 test('GET /api/projects carries a cache-only readiness summary, null until a report is cached', async () => {
-  // Why: Adding a project starts a readiness check in the background, which can fill the cache first.
-  process.env.WORCA_READINESS = '0';
-  let p;
-  try { p = await addProject(freshRepo()); } finally { delete process.env.WORCA_READINESS; }
+  const p = await addProjectWithoutItsReadinessCheck(freshRepo());
   const cold = await (await call('GET', '/api/projects')).json();
   assert.equal(cold.projects.find((x) => x.key === p.key).readiness, null, 'listing never evaluates');
 

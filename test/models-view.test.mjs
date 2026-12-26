@@ -699,6 +699,17 @@ test('form: the edit title names the model as the Catalogue does (displayName)',
   assert.equal(title({ id: 'bare', efforts: [] }), 'Edit bare', 'no label: the id');
 });
 
+test('form: a click on the name of a group of buttons or boxes presses none of them', () => {
+  const el = renderModelEditor({ ...GLOBAL, cost: { free: true } }, EFFORTS, { doc });
+  doc.body.replaceChildren(el);
+  const before = collectModelEditor(el);
+  const names = [...el.querySelectorAll('.mv-field-label')].filter((n) => ['Efforts', 'Pricing', 'Env vars'].includes(n.textContent));
+  assert.equal(names.length, 3);
+  for (const name of names) name.click();
+  assert.deepEqual(collectModelEditor(el), before);
+  el.remove();
+});
+
 test('form: the id suggested through a provider is written with no input event, and Save follows it', () => {
   const ed = renderModelEditor(null, EFFORTS, { doc, providers: P, where: 'provider', steps: true });
   const save = ed.querySelector('.mv-save');

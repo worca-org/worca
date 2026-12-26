@@ -181,7 +181,6 @@ export function createSharedHead({ deps }) {
       if (title.id !== id) title.id = id;
       if (where.getAttribute('aria-labelledby') !== id) where.setAttribute('aria-labelledby', id);
     }
-    // Why: With site data blocked, reading the global localStorage throws: this is the safe one from deps.
     renderRoute(routeHost, route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home,
       fold: false, labelEl: title, iconSize: 14 });
     if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && (acts.hidden || acts.parentNode !== home));

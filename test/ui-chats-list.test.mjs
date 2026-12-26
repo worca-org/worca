@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, CHATS_VIEW_KEY,
+import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, saveChatsView, CHATS_VIEW_KEY,
   chatGroupRow, chatGroupMenuItems, CHAT_KINDS } from '../ui/public/chats-list.mjs';
 import { CHAT_BUSY, chatGroupBusyText } from '../src/shared/chat-busy.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
@@ -146,6 +146,11 @@ test('Show = Archived and Group by None are flat (bare); the chip names the view
   }
   const mem = { m: new Map([[CHATS_VIEW_KEY, '{"show":"bogus","sort":"cost"}']]), getItem(k) { return this.m.get(k) ?? null; } };
   assert.deepEqual(loadChatsView(mem), { show: 'all', sort: 'cost', groupBy: 'date', runs: 'nested' });
+});
+
+test('a view can be picked when the browser storage is full or blocked', () => {
+  const full = { setItem() { throw new Error('QuotaExceededError'); } };
+  assert.doesNotThrow(() => saveChatsView(full, { show: 'needs' }));
 });
 
 test('Sort by orders rows inside a section, not across sections', () => {

@@ -53,7 +53,6 @@ export function installSessionGuard({ win = window, doc = document, reload = () 
       if (res.status === 401 && sameOrigin(input)) showBanner('unauthorized');
       return res;
     } catch (err) {
-      // Why: An expired sign-in fails like a dead server here: only this check tells the person to sign in again.
       if (sameOrigin(input) && err?.name !== 'AbortError') check();
       throw err;
     }

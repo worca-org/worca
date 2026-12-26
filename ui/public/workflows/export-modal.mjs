@@ -197,7 +197,6 @@ export function createExportModal({ deps }) {
   function exportSetBusy(busy) {
     exportModalState.busy = busy;
     document.getElementById('export-cancel').disabled = busy;
-    // Why: Unlock always: the person may have switched destination, and the plugin name would stay locked.
     for (const id of ['export-plugin-name', 'export-marketplace', 'export-draft', 'export-use']) document.getElementById(id).disabled = busy;
     if (busy) {
       if (!exportIsMarketplace()) return;
@@ -409,7 +408,6 @@ export function createExportModal({ deps }) {
         const nameProblem = marketplaceNameProblem(exportPluginName());
         if (nameProblem) { exportSay(nameProblem, true); return; }
         exportSay('Building the plugin in a copy of the marketplace, validating, then creating the PR…');
-        // Why: This runs for about a minute: with the button on, a second click would start a second export.
         exportSetBusy(true);
         try {
           const r = await exportApply(exportModalState.item.id, exportBuildOpts());
@@ -427,7 +425,6 @@ export function createExportModal({ deps }) {
       }
       exportSetBusy(true);
       exportSay('Exporting…');
-      // Why: One body for both: an input changed during the dry run would send the write to an unchecked place.
       const opts = exportBuildOpts();
       try {
         if (!exportModalState.planned) {
@@ -439,7 +436,6 @@ export function createExportModal({ deps }) {
           }
         }
         const applied = await exportApply(exportModalState.item.id, { ...opts, resolutions: exportGatherResolutions() });
-        // Why: A file can change after the dry run: the server then skips it, and this would say all was exported.
         const written = new Set(applied.written || []);
         const unwritten = (applied.conflicts || []).filter((c) => !written.has(c.path));
         if (unwritten.length) {

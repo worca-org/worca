@@ -305,6 +305,31 @@ test('a preview that lands after Cancel, after another source was picked or afte
   assert.deepEqual([i.modal.opened, i.done.length], [null, 1]);
 });
 
+test('an Import that lands after its dialog was closed leaves the dialog opened since', async () => {
+  let land;
+  const m = harness({ shows: true, over: { 'POST /api/skills/import': () => new Promise((r) => { land = () => r({ ok: true, status: 200, data: { ok: true, id: 'skill:library:db-migrations' } }); }) } });
+  type(body(m.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
+  await act(m.modal, 'Preview');
+  const importing = act(m.modal, 'Import');
+  m.modal.open('New set', doc.createElement('form'), []);
+  land();
+  await importing;
+  assert.equal(m.modal.opened?.title, 'New set');
+  assert.equal(m.done.length, 1, 'the import itself is done');
+});
+
+test('Cancel while Back still discards the stage leaves the dialog closed', async () => {
+  let gone;
+  const m = harness({ over: { [`DELETE /api/skills/import/${STAGE}`]: () => new Promise((r) => { gone = () => r({ ok: true, status: 200, data: { ok: true } }); }) } });
+  type(body(m.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
+  await act(m.modal, 'Preview');
+  const back = act(m.modal, 'Back');
+  void act(m.modal, 'Cancel');
+  gone();
+  await back;
+  assert.equal(m.modal.opened, null);
+});
+
 test('an Import refused after its dialog was closed says so on the page and drops the stage; one refused in it keeps the stage for a retry', async () => {
   for (const closes of [true, false]) {
     let answer;

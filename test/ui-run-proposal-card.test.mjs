@@ -634,6 +634,12 @@ test('prefillFromProposal: a named guardrail set rides as named; a workspace; No
   assert.equal(picked.sourceBranch, 'dev');
 });
 
+test('Advanced takes the default guardrail set for a card that named none, also when that is stricter than the Normal it stores', async () => {
+  const { ctx } = makeCtx({ runDefaults: () => ({ ...DEFAULTS, guardrails: 'secure' }) });
+  const p = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, guardrailsId: 'normal' }), ctx);
+  assert.equal(p.guardrailsId, 'secure');
+});
+
 test('no Advanced on a tracker card', async () => {
   const c = await paint(ISSUE_CARD);
   assert.equal(c.q('.rpc-adv'), null);
@@ -748,7 +754,7 @@ test('a branch under Remote reads origin/<branch>, and Start sends it with syncB
   assert.equal(c.rec.starts[0].syncBeforeStart, true);
 });
 
-test('a pick takes the lines about the old source away: the source warning, and a held line that names it', async () => {
+test('a pick takes the lines about the old source away: the source warning, and a held line that names it, not one that names main-2', async () => {
   const warned = await paint({ ...PROJECT_CARD, sourceWarning: 'main is 3 commits behind origin' }, { branchesOf: withRemote });
   assert.equal(warned.q('.rpc-extra').textContent, 'Main is 3 commits behind origin');
   click(warned.q('.rpc-pick-branch'));
@@ -766,12 +772,28 @@ test('a pick takes the lines about the old source away: the source warning, and 
   await settle();
   assert.equal(held.q('.rpc-extra'), null, 'the line named the branch that was replaced');
 
-  const other = await paint(PROJECT_CARD, { branchesOf: withRemote }, { held: { code: 'confirm', why: 'This deletes the old export. Check first.' } });
-  click(other.q('.rpc-pick-branch'));
+  for (const stays of ['This deletes the old export. Check first.', 'This deletes the branch main-2. Check first.']) {
+    const other = await paint(PROJECT_CARD, { branchesOf: withRemote }, { held: { code: 'confirm', why: stays } });
+    click(other.q('.rpc-pick-branch'));
+    await settle();
+    click(leaf(other, 'local', 'dev'));
+    await settle();
+    assert.equal(other.q('.rpc-extra')?.textContent, stays, 'a line about something else, or about another branch, stays');
+  }
+});
+
+test('the branch picker opened again after a failed read lists the local branches', async () => {
+  let down = true;
+  const c = await paint(PROJECT_CARD, { branchesOf: () => (down ? { status: 'failed', branches: [] } : withRemote()) });
+  const pick = c.q('.rpc-pick-branch');
+  click(pick);
   await settle();
-  click(leaf(other, 'local', 'dev'));
+  assert.equal(Boolean(leaf(c, 'local', 'dev')), false);
+  click(pick);
+  down = false;
+  click(pick);
   await settle();
-  assert.equal(other.q('.rpc-extra').textContent, 'This deletes the old export. Check first.', 'a line about something else stays');
+  assert.equal(Boolean(leaf(c, 'local', 'dev')), true);
 });
 
 test('the pick is the host\'s (ctx.cardPicks): a card built again for the same block shows it and sends it', async () => {

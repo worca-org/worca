@@ -316,6 +316,16 @@ test('composer add-ons: mounted once into the lead row with the CONTRACT ctx, up
   assert.deepEqual(log.at(-1), ['destroy']);
 });
 
+test('a message is still sent when an add-on throws while it is asked', async () => {
+  registerComposerAddon({ id: 'broken', mount: () => ({ beforeSend: () => { throw new Error('boom'); } }) });
+  const rec = {};
+  const ctx = await openThread(rec);
+  ctx.doc.querySelector('.ask-input').value = 'hello';
+  ctx.doc.querySelector('.ask-send').click();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  assert.deepEqual(rec.messageBodies?.map((b) => b.text), ['hello']);
+});
+
 test('transformSend (lead amendment): when no add-on takes the send, the add-ons reword it in registration order; a throw, a non-string or an empty result keeps the text; the reworded text is sent and shown', async () => {
   registerComposerAddon({ id: 'intent', mount: () => ({ transformSend: (t) => `Start a run: ${t}` }) });
   registerComposerAddon({ id: 'broken', mount: () => ({ transformSend: () => { throw new Error('boom'); } }) });

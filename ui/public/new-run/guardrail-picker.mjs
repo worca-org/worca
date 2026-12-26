@@ -14,7 +14,6 @@ export function createGuardrailPicker({ host: el, deps, form }) {
       if (!res.ok || !Array.isArray(data.guardrails)) return null;
       if (typeof data.default === 'string' && data.default) state.guardrailsDefault = data.default;
       return data.guardrails;
-    // Why: An empty list here would fall back to Permissive: a failed read must stay null.
     } catch { return null; }
   }
 
@@ -34,7 +33,6 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     if (!sel) return;
     const stale = bumpGen(sel);
     const sets = await listGuardrailsApi();
-    // Why: An older read that lands last would put back the set picked before: the run gets the wrong policy.
     if (stale()) return;
     if (sets === null) {
       appendLog({ source: 'ui', level: 'error', text: 'guardrails: list failed', ts: Date.now() });
@@ -48,7 +46,6 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     sel.innerHTML = '';
     list.forEach((g) => sel.appendChild(option(g.id, g.id === dflt ? `${g.name} (default)` : g.name)));
     if (activeSetup() && !list.some((g) => g.id === want)) {
-      // Why: A preset's missing set stays picked: a fallback would start the run under another policy.
       state.guardrailsId = want;
       const o = option(want, '');
       o.textContent = `(missing) ${want}`;
@@ -63,7 +60,6 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     }
     sel.value = state.guardrailsId;
     updateGuardrailsHint();
-    // Why: At the Simple level this note is the only sign that another guardrail set applies to the run.
     form.paintHiddenSettings();
   }
 
@@ -71,7 +67,6 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     if (el.guardrailsSelect) {
       el.guardrailsSelect.addEventListener('change', () => {
         state.guardrailsId = el.guardrailsSelect.value || 'permissive';
-        // Why: Without this the team's default set replaces the install default a person picked on purpose.
         state.guardrailsTouched = true;
         form.showEngineRefusal(null);
         updateGuardrailsHint();

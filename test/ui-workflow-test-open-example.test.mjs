@@ -23,6 +23,7 @@ function harness({ exampleStatus = 200 } = {}) {
     [`GET ${B}/plan?b=draft&tries=1`]: { status: 200, body: { b: { perTryUsd: 0.1 } } },
     [`GET ${B}/judge-models`]: { status: 200, body: { models: [], suggested: null } },
     [`GET ${B}/examples/1/criteria`]: { status: 200, body: { trust: {} } },
+    [`GET ${B}/runs/3`]: { status: 200, body: { run: { id: 3, kind: 'once', status: 'done', exampleIds: [1], tries: 1 }, title: 'Test 3', done: 1, total: 1, costUsd: 0, rows: [] } },
   };
   let held = false;
   const fetch = (path, init = {}) => {
@@ -75,7 +76,12 @@ test('an example that cannot be read: the list stays, and its address comes back
   assert.match(h.root.textContent, /Bulk invoice export/, 'the list shows again, not the loading line');
 });
 
-for (const [label, sub, hash] of [['the list (the Tests tab)', 'tests', '#workflows/wf_a/tests']]) {
+const openFromToast = (ctl, doc) => {
+  ctl.changed({ workflowId: 'wf_a', testRunId: 3, finished: true, status: 'done', title: 'Test 3' });
+  [...doc.querySelectorAll('.toast button')].find((b) => b.textContent.trim() === 'Open').click();
+};
+for (const [label, leave, hash] of [['the list (the Tests tab)', (ctl) => ctl.route('wf_a', 'tests', true), '#workflows/wf_a/tests'],
+  ['a test, with Open on the toast of its results', openFromToast, '#workflows/wf_a/tests/run/3']]) {
   test(`leaving for ${label} while an example opens: the address follows, and the editor never takes the page over`, async () => {
     const h = harness();
     const ctl = await boot(h);
@@ -83,7 +89,7 @@ for (const [label, sub, hash] of [['the list (the Tests tab)', 'tests', '#workfl
     h.hold();
     ctl.route('wf_a', 'tests/1', true);
     await settle();
-    ctl.route('wf_a', sub, true);
+    leave(ctl, h.w.document);
     await settle();
     h.release();
     await settle();

@@ -8,7 +8,6 @@ const REPO = fileURLToPath(new URL('../', import.meta.url));
 
 const SECRET_NAME_RE = /proxy-login\.json|worca-vault|secrets\.json|\b(?:PROXY_LOGIN_BASENAME|PROXY_LOGIN_FILE|VAULT_NAME_PREFIX|WRAPPED_KEY_FILE|VAULT_FILE|VAULT_LOCK_FILE)\b/;
 const FS_CALL_RE = /\b(?:readFileSync|readFile|openSync|open|createReadStream|createWriteStream|writeFileSync|writeFile|writeJsonAtomic|writeFileAtomicSync|writeFileAtomic|copyFileSync|copyFile|cpSync|cp|renameSync|rename|rmSync|unlinkSync)\b(?=\s*\()|\bfs\.promises\b/;
-// Why: A new hit is a leak to fix in that module: listing its file here lets it open stored secrets unseen.
 const DOORS = ['src/core/proxy-credentials.mjs', 'src/core/plugin-config.mjs', 'src/core/mcp/store.mjs'];
 const isDoor = (file) => DOORS.includes(file) || /^src\/core\/secrets\/[^/]+\.mjs$/.test(file);
 const NAMES_ONLY = Object.freeze({
@@ -82,7 +81,8 @@ function repoSources() {
 test('src/ and ui/ have no secret-door violation', () => {
   const sources = repoSources();
   assert.ok(sources.length > 100 && sources.some((s) => s.file === 'src/core/mcp/registry.mjs'), 'the scan reads the repo');
-  assert.deepEqual(scanSecretDoors(sources), []);
+  const leaks = scanSecretDoors(sources);
+  assert.deepEqual(leaks, [], `${JSON.stringify(leaks)}: fix that module. Its file added to DOORS or NAMES_ONLY would open stored secrets unseen`);
 });
 
 test('every names-only allowlist entry still names a secret file (no stale entry)', () => {

@@ -30,7 +30,6 @@ async function dismiss(entry, how) {
     if (how === 'outside') return;
     if (!o.stops() && o.isDirty()) {
       if (!(await askDiscard(entry.modal.ownerDocument, o.discardMessage))) return;
-      // Why: A request can start while the question is up: closing now would drop its answer.
       if (!isShown(entry.modal) || o.busy()) return;
     }
   }
@@ -59,7 +58,6 @@ function routerFor(doc) {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
     const top = topOf(r);
     if (!top) return;
-    // Why: Else the browser acts on the same Escape too and closes the question this has just opened.
     e.preventDefault();
     void dismiss(top, 'escape');
   });
@@ -105,7 +103,6 @@ export function guardModal(modal, base = {}) {
       held.forEach(([field, value], i) => { if (value !== start[i]) mine.set(field, start[i]); });
       fn();
       const now = snapshot(modal);
-      // Why: With a row added or removed, starts no longer match fields: a guess would hide a change.
       if (held.length !== start.length || [...mine.keys()].some((field) => !now.has(field) && !field.closest('[data-dirty-ignore]'))) return;
       entry.baseline = new Map([...now].map(([field, value]) => [field, mine.has(field) ? mine.get(field) : value]));
     },
@@ -163,7 +160,6 @@ export function askDiscard(doc, message = DISCARD_MESSAGE) {
     keep.addEventListener('click', left);
     go.addEventListener('click', () => finish(true));
     doc.body.append(dlg);
-    // Why: Without showModal() this sits hidden under an open native <dialog>, and nobody can answer it.
     if (typeof dlg.showModal === 'function') {
       try { dlg.showModal(); } catch { dlg.setAttribute('open', ''); }
     } else dlg.setAttribute('open', '');

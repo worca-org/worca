@@ -173,7 +173,6 @@ export function createAskComposerCards({ doc, fetch, blocks = () => [], postCard
         row.appendChild(h('span', 'wfc-muted', String(b.state || '')));
       }
     } });
-    // Why: With the card's own list here, a redrawn card hides commands that the next Save confirms.
     const cmds = b.state === 'proposed' || b.state === 'saved' ? commandsOf(serverCmds.has(b.id) ? { scriptNodes: serverCmds.get(b.id) } : c) : null;
     if (cmds) el.insertBefore(cmds, el.querySelector('.wfc-actions'));
     if (b.state === 'saved' && b.workflowId) el.insertBefore(savedToLine(b), el.querySelector('.wfc-actions'));

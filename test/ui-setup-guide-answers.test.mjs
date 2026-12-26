@@ -50,6 +50,11 @@ test('pure helpers: proxyKey, initialAnswers, buildApplyBody, rolePatch, diffRow
       assert.equal(initialAnswers({ saved: saved(), entry: 'fix', step: 'access' }).access.copilot, true, 'the old id aliases');
       assert.equal(initialAnswers({ saved: saved(), entry: 'fix', step: 'roles' }).access.copilot, false);
     } },
+    { name: 'initialAnswers: a saved proxy address that does not parse leaves host and port blank', run: () => {
+      const s = saved({ proxy: { ...PROXY_ON, settings: { ...PROXY_ON.settings, upstream: 'http://proxy acme:8080' } } });
+      const { mode, host, port } = initialAnswers({ saved: s, entry: 'rerun' }).network;
+      assert.deepEqual({ mode, host, port }, { mode: 'proxy', host: '', port: '' });
+    } },
     { name: 'buildApplyBody: nothing changed → {}; only the per-run limit → { work: { pipelineCostLimitUsd: 7 } }; a blank key never rides', run: () => {
       const s = saved(); const a = initialAnswers({ saved: s, entry: 'rerun' });
       assert.deepEqual(buildApplyBody(s, a), {});
@@ -274,6 +279,8 @@ test('Models › Copilot: a tenant saved after the guide opened is never sent of
   const tenant = saved({ providers: { ...PROVIDERS, copilot: ON_TENANT } });
   assert.equal(a.access.copilotAccount, 'individual', 'the kept answer is still the old plan');
   assert.equal(buildApplyBody(tenant, a).access, undefined, 'the saved tenant is the account: nothing to move, nothing to sign out');
+  const signedOut = saved({ providers: { ...PROVIDERS, copilot: { ...ON_TENANT, connected: false, login: null } } });
+  assert.equal(buildApplyBody(signedOut, a).access, undefined, 'a tenant that is signed out stays saved too');
   a.access.importModels = ['gpt-6-sol'];
   assert.deepEqual(buildApplyBody(tenant, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import rides on the tenant, never on the kept plan');
   const picked = initialAnswers({ saved: individual, entry: 'rerun' });

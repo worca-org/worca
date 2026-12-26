@@ -62,6 +62,20 @@ test('search passes scope and the already-attached seqs as exclude, and re-queri
   assert.equal(searchCalls.at(-1).q, 'cart');
 });
 
+test('an older search answer that lands last does not replace the newer list', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const answer = {};
+  const searchFn = (asked) => new Promise((r) => { answer[asked.q] = (seq) => r({ features: [feat(seq)] }); });
+  openAttachPicker({ store: createAttachStore({ storage: memStorage(), key: 'k' }), scope: SCOPE, searchFn, doc: document });
+  q('input[type="search"]').value = 'cart';
+  q('input[type="search"]').dispatchEvent(new window.Event('input', { bubbles: true }));
+  t.mock.timers.tick(1000);
+  answer.cart(2);
+  answer[''](1);
+  await new Promise(setImmediate);
+  assert.deepEqual(rows().map((r) => r.getAttribute('for')), ['attach-pick-2']);
+});
+
 test('not Ready disabled: the row shows the label and cannot be checked', async () => {
   await open({ features: [feat(1), feat(2, { startable: false, label: 'Not Ready yet', ready: false })] });
   assert.equal(boxes()[1].disabled, true);

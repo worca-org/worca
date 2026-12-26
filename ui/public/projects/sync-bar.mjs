@@ -11,7 +11,6 @@ export function wsShortName(full, wsName) {
   return wsName && full.toLowerCase().startsWith(pre.toLowerCase()) && full.length > pre.length ? full.slice(pre.length) : full;
 }
 
-// Why: Branch names and paths may hold markup: build this from nodes, never through innerHTML.
 export function appendBreakable(node, text) {
   for (const piece of String(text).split(/(?<=[/_-])/)) {
     node.append(piece);

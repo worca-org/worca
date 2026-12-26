@@ -168,6 +168,17 @@ test('ask-markdown: hostile hljs output is rejected — code stays plain', async
   assert.equal(host.querySelector('code').textContent, 'const a = 1;\n');
 });
 
+test('ask-markdown: code stays plain when the highlighter lets one foreign tag, attribute or class through', async () => {
+  let html = '';
+  const r = await makeReady({ hljsLoader: { forLanguage: async (lang) => ({ lang, highlight: () => html }) } });
+  for (html of ['<b>const</b> a = 1;\n', '<span class="hljs-keyword" onclick="alert(1)">const</span> a = 1;\n', '<span class="btn">const</span> a = 1;\n']) {
+    const host = dom.window.document.createElement('div');
+    host.appendChild(r.render('```js\nconst a = 1;\n```').frag);
+    await r.highlight(host);
+    assert.equal(host.querySelector('code').innerHTML, 'const a = 1;\n', html);
+  }
+});
+
 test('ask-markdown: render() never throws on garbage', async () => {
   const r = await makeReady();
   for (const bad of [null, undefined, 42, '\u0000', '<'.repeat(500)]) {

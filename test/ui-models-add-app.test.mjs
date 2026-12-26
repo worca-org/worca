@@ -1,7 +1,7 @@
 import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
-import { lastToast, edit } from './helpers/feedback.mjs';
+import { lastToast, edit, cardAlertOf } from './helpers/feedback.mjs';
 import { pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { data } from './helpers/models-catalogue-fixture.mjs';
@@ -278,6 +278,34 @@ test('3. moving between the screens: Enter an id and Back keep the ticks; a prov
   assert.equal(doc.querySelector('#mimp-body .mvi'), null, 'Next again: the late Copilot list was never kept for this provider');
 });
 
+test('3a. the form a Back left behind goes to a provider on Claude Code, with that provider\'s address and no other', async () => {
+  const { window, doc, bodies } = await boot({ hash: 'models', arms: [['POST', '/api/models', ok({ ok: true })]] });
+  const manual = async () => { press(window, step2(doc).querySelector('.mdl-manual')); await settle(2); return form(doc); };
+  const back = async () => { press(window, form(doc).querySelector('.mv-back')); await settle(2); };
+  await toSignInForm(window, doc);
+  const f = form(doc);
+  edit(window, f.querySelector('.mv-engine'), 'codex');
+  assert.equal(f.dataset.engine, 'codex');
+  await back();
+  press(window, step1(doc).querySelector('.mdl-opt[data-where="provider"]'));
+  edit(window, step1(doc).querySelector('select.mdl-add-provider'), 'openrouter');
+  press(window, step1(doc).querySelector('.mdl-next'));
+  await settle();
+  assert.equal(await manual(), f, 'the same form');
+  assert.equal(f.dataset.engine, 'claude');
+  assert.equal(f.querySelector('.mv-conn-baseurl').value, 'https://openrouter.ai/api/v1');
+  await back();
+  edit(window, step2(doc).querySelector('select.mdl-add-provider'), 'openai');
+  await settle(2);
+  assert.equal(await manual(), f);
+  assert.deepEqual([f.querySelector('.mv-conn-provider').value, f.querySelector('.mv-conn-baseurl').value], ['openai', ''], 'the address of OpenRouter is gone');
+  edit(window, f.querySelector('.mv-id'), 'box-m1');
+  press(window, f.querySelector('.mv-save'));
+  await settle(16);
+  const post = bodies.find((b) => b.method === 'POST' && b.url === '/api/models');
+  assert.deepEqual([post?.body?.id, 'engine' in post.body], ['box-m1', false], 'no other harness is saved unseen');
+});
+
 test('3b. an import in flight: a provider change is put back, and the picker\'s mark follows its value back', async () => {
   const saving = held();
   const { window, doc } = await boot({ hash: 'models', arms: [
@@ -348,10 +376,11 @@ test('4. a provider that cannot list says why and offers the one next step; noth
   ]);
 });
 
-test('7. Escape asks before throwing typed work away; Cancel and Close do not; Next or a filter alone is no change', async () => {
+test('7. Escape asks before throwing typed work away; Cancel and Close do not; Next or a filter alone is no change; while a save is out no button leaves the form', async () => {
   let saving = null;
+  let answer = ok({ ok: true });
   const { window, doc } = await boot({ hash: 'models', arms: [
-    ['POST', '/api/models', () => (saving ? saving.promise.then(() => ok({ ok: true })) : ok({ ok: true }))],
+    ['POST', '/api/models', () => { const said = answer; return saving ? saving.promise.then(() => said) : said; }],
     ['GET', '/api/providers/copilot/models', ok(COPILOT_LIST)],
     ['GET', '/api/providers', ok({ copilot: { connected: true } })],
   ] });
@@ -405,6 +434,25 @@ test('7. Escape asks before throwing typed work away; Cancel and Close do not; N
       pressEscape(window);
       await settle(2);
       assert.equal(discardPrompt(doc), null);
+      assert.equal(shown(doc), false);
+    } },
+    { name: 'Back while Add model is out does nothing: the refusal lands on the form that is still there', run: async () => {
+      await toSignInForm(window, doc);
+      const f = form(doc);
+      edit(window, f.querySelector('.mv-id'), 'held-0');
+      saving = held();
+      answer = { status: 400, body: { error: 'no such model' } };
+      press(window, f.querySelector('.mv-save'));
+      await tick();
+      press(window, f.querySelector('.mv-back'));
+      await settle(2);
+      assert.equal(form(doc), f, 'the form stays');
+      saving.release();
+      saving = null;
+      await settle(16);
+      answer = ok({ ok: true });
+      assert.deepEqual(cardAlertOf(f), { title: 'Not added', detail: 'no such model' });
+      press(window, f.querySelector('.mv-cancel'));
       assert.equal(shown(doc), false);
     } },
     { name: 'Escape while Add model is out does nothing', run: async () => {
@@ -573,7 +621,6 @@ test('5. Duplicate keeps harness and connection and shows no secret: a copy form
       assert.deepEqual(post.body.env, MASKED_GW);
     } },
     { name: 'a copy the server refuses: the card says "Not added" with its reason, the form stays as typed, Save is usable again', run: async () => {
-      const { cardAlertOf } = await import('./helpers/feedback.mjs');
       let answer = null;
       const { window, doc } = await boot({ hash: 'models', arms: [
         ['POST', '/api/models', () => answer],
@@ -600,7 +647,6 @@ test('5. Duplicate keeps harness and connection and shows no secret: a copy form
       assert.equal(f.querySelector('.mv-save').disabled, true, 'an empty id keeps Save off');
     } },
     { name: 'a copy whose source was deleted meanwhile: the card says what to do; the values typed over the masks save, with no copyFrom', run: async () => {
-      const { cardAlertOf } = await import('./helpers/feedback.mjs');
       const { window, doc, bodies } = await boot({ hash: 'models', arms: [
         ['POST', '/api/models', (b) => (b.copyFrom ? { status: 400, body: { error: `unknown model to copy from "${b.copyFrom}"` } } : ok({ ok: true }))],
         ['GET', '/api/models', () => ok(maskedGwModels())],
@@ -627,14 +673,14 @@ test('5. Duplicate keeps harness and connection and shows no secret: a copy form
   ]);
 });
 
-test('6. Edit a copy asks for the plugin secrets, keeps harness and connection, and sends no copyFrom', async () => {
+test('6. Edit a copy asks for the plugin secrets, keeps harness, connection and price, and sends no copyFrom', async () => {
   const CODEX_UP = { provider: 'openai', api: 'openai-responses', model: 'gpt-x' };
   const plugins = () => modelsBody({ plugin: [...data().plugin, { id: 'acme-codex', label: 'Acme Codex', engine: 'codex', efforts: ['medium'], plugin: 'acme-models', upstream: CODEX_UP, testable: true }] });
   const PLACEHOLDER = 'value required: the plugin secret is not copied';
   await checkRows([
     { name: 'a Claude Code plugin model: its literal rows, an empty row per secret with the placeholder; the POST has no copyFrom', run: async () => {
       const { window, doc, bodies } = await boot({ hash: 'models', arms: [
-        ['GET', '/api/plugins/acme-models/model-env', ok({ id: 'acme-stable', label: 'Acme Stable', efforts: ['medium'], env: { L: 'lit' }, secretKeys: ['K'] })],
+        ['GET', '/api/plugins/acme-models/model-env', ok({ id: 'acme-stable', label: 'Acme Stable', efforts: ['medium'], env: { L: 'lit' }, secretKeys: ['K'], cost: { perMtok: { input: 2, output: 8 } } })],
         ['POST', '/api/models', ok({ ok: true })],
       ] });
       await openAct(window, doc, 'acme-stable', 'copy');
@@ -653,6 +699,7 @@ test('6. Edit a copy asks for the plugin secrets, keeps harness and connection, 
       const post = modelPost(bodies);
       assert.equal(post?.body?.id, 'acme-stable');
       assert.deepEqual(post.body.env, { L: 'lit', K: 'typed' });
+      assert.deepEqual(post.body.cost, { perMtok: { input: 2, output: 8 } }, 'the price the plugin set');
       assert.equal('copyFrom' in post.body, false);
     } },
     { name: 'a Codex plugin model with an upstream: the provider form on Codex keeps the plugin model\'s id (the copy shadows it); the POST keeps id, engine and upstream, no copyFrom', run: async () => {
@@ -879,6 +926,26 @@ test('13b. Values shown, and hidden again, are no change: Escape closes; a value
     assert.deepEqual([!!discardPrompt(doc), shown(doc)], [typed, typed], `${presses} presses`);
     if (typed) keepEditing(doc);
   }
+});
+
+test('13c. Show values and Hide values leave a value the person typed as it is, and Add model sends it', async () => {
+  const { window, doc, bodies } = await boot({ hash: 'models', arms: [
+    ['GET', '/api/models/gw-claude/env-value', ok({ env: RAW_GW })],
+    ['POST', '/api/models', ok({ ok: true })],
+    ['GET', '/api/models', () => ok(maskedGwModels())],
+  ] });
+  await openAct(window, doc, 'gw-claude', 'duplicate');
+  const f = form(doc);
+  const type = (i, value) => edit(window, f.querySelectorAll('.mv-env-val')[i], value);
+  const toggle = async () => { press(window, f.querySelector('.mv-env-reveal')); await settle(); return envRows(f).map((r) => r[1]); };
+  type(0, 'https://typed.example');
+  assert.deepEqual(await toggle(), ['https://typed.example', RAW_GW.ANTHROPIC_AUTH_TOKEN], 'shown: only the value left alone');
+  type(1, 'typed-token');
+  assert.deepEqual(await toggle(), ['https://typed.example', 'typed-token'], 'hidden');
+  assert.deepEqual(await toggle(), ['https://typed.example', 'typed-token'], 'shown again');
+  press(window, f.querySelector('.mv-save'));
+  await settle(16);
+  assert.deepEqual(modelPost(bodies)?.body?.env, { ANTHROPIC_BASE_URL: 'https://typed.example', ANTHROPIC_AUTH_TOKEN: 'typed-token' });
 });
 
 const menuItem = (doc, label) => [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === label);

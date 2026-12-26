@@ -128,6 +128,13 @@ test('one read again at a time; a switch that fails while one is out asks for on
   assert.deepEqual(r.reads(), []);
 });
 
+test('a chat whose repaint failed is read again at the next reconnect', async () => {
+  let broken = false;
+  const r = rig({ ctx: { renderTranscript: () => { if (broken) throw new Error('a row failed'); } } }); await open(r, A);
+  for (broken of [true, false]) { r.stream.onHello([]); await page.settle(); }
+  assert.deepEqual(r.reads(), [A, A]);
+});
+
 test('a running reply is followed on this socket once, and again after a switch or a new socket', async () => {
   const r = rig({ st: {} }); const running = { snap: { inFlight: { messageId: 'm1' } } };
   await r.stream.switchThread(A); assert.deepEqual(r.of('sendWs'), []);
@@ -247,4 +254,11 @@ test('the running time counts from the reply’s start and its tick ends with th
   r.stream.stopElapsed(); t.mock.timers.tick(5000); assert.equal(r.drawn.length, 0);
   r.stream.pushServerFrame({ type: 'ask-done', threadId: A, messageId: 'm1', seq: 2 }); r.stream.pushServerFrame(live(A, 1, { messageId: 'm2' })); r.frames();
   r.stream.destroy(); t.mock.timers.tick(5000); assert.equal(r.drawn.length, 0);
+});
+
+test('the tick of the running time holds no process open', async (t) => {
+  const r = rig(); await open(r, A);
+  const ticks = t.mock.method(globalThis, 'setInterval');
+  r.stream.pushServerFrame(live(A, 1));
+  assert.deepEqual(ticks.mock.calls.map((c) => c.result.hasRef()), [false]);
 });

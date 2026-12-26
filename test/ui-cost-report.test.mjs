@@ -61,6 +61,14 @@ test('clicking a value adds a filter chip; Ask Worca leaves; the chip × removes
   assert.equal(doc.querySelector('.cr-chip'), null);
 });
 
+test('a filter still shows its rows when the browser storage is full', () => {
+  const storage = mem();
+  const { doc } = mount({ storage, state: { by: 'tag:client', thenBy: 'tag:project' } });
+  storage.setItem = () => { throw new Error('QuotaExceededError'); };
+  doc.querySelector('tr[data-path="v:acme"] .cr-value').click();
+  assert.deepEqual([doc.querySelector('.cr-chip')?.textContent.trim(), rowLabels(doc)], ['Client = acme', ['web-app', 'api']]);
+});
+
 test('Runs opens the row\'s runs (and adds no filter); Tag N runs opens the Unallocated runs', () => {
   const { doc, calls } = mount({ state: { by: 'tag:client' } });
   doc.querySelector('tr[data-path="v:acme"] .cr-runs').click();

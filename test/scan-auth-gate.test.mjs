@@ -43,7 +43,8 @@ before(async () => {
   process.env.WORCA_CLAUDE_BIN = bin;
   process.env.WORCA_CODEX_BIN = fakeCodex(scratch, null, { fail: '401 Unauthorized' }).bin;
   clearClaudeAuthCache();
-  // Why: The engine reads its bin at import, so importing the server any earlier starts the real claude.
+  const { DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');
+  assert.equal(DEFAULT_BIN, bin, 'the claude engine was imported before the fake one was named, and would start the real claude');
   ({ seedPipeline } = await import('./helpers/db-seed.mjs'));
   const mod = await import('../ui/server.mjs');
   runs = mod._testing.ctx.runs;

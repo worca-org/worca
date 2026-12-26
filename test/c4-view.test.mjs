@@ -1,10 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { parseC4, buildViews, renderToSVG } from '../ui/public/c4/c4-view.mjs';
 import { loadDagre } from '../scripts/c4-dagre.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
+const SMALL_MODEL = `specification { element system }
+model { a = system 'A'  b = system 'B'  a -> b 'calls' }
+views { view all { include * } }`;
 const WORCA_MODEL = readFileSync(new URL('../docs/architecture/architecture.c4', import.meta.url), 'utf8');
 
 test('the vendored dagre loads in Node', () => {
@@ -24,6 +30,19 @@ test("every view of worca's own model renders headless, with and without dagre, 
       assert.doesNotMatch(svg, /NaN|undefined/, `${v.id} ${dagre ? 'dagre' : 'rows'}`);
     }
   }
+});
+
+test('a graph dagre cannot lay out is drawn as plain rows', () => {
+  const m = parseC4(SMALL_MODEL);
+  const dagre = { ...loadDagre(), layout() { throw new Error('dagre gave up'); } };
+  assert.deepEqual(renderToSVG(m, 'all', { dagre }), renderToSVG(m, 'all', { dagre: null }));
+});
+
+test('the file works alone in a folder, as the docs site ships it', async () => {
+  const alone = join(tmpDir('c4-alone-'), 'c4-view.mjs');
+  copyFileSync(new URL('../ui/public/c4/c4-view.mjs', import.meta.url), alone);
+  const c4 = await import(pathToFileURL(alone));
+  assert.match(c4.renderToSVG(c4.parseC4(SMALL_MODEL), 'all', {}).svg, /<title>calls<\/title>/);
 });
 
 test('an edge that ends at a container drawn as a frame does not break the layout', () => {

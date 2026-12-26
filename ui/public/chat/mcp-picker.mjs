@@ -46,7 +46,6 @@ export function createMcpPicker(ctx) {
 
   function patchMcpOff(tid, value) {
     const body = JSON.stringify({ mcpOff: value });
-    // Why: Without the catch, one save that fails stops every later save of this chat's choices.
     st.mcp.saving = st.mcp.saving
       .then(() => fetch(`/api/ask/threads/${tid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }))
       .catch(() => {});

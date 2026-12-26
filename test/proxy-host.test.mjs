@@ -68,6 +68,12 @@ test('chatStatus: enabled follows networkProxy.enabled', async () => {
   assert.equal(h.chatStatus().enabled, false);
 });
 
+function onlyTheFirstBlocks(answer) {
+  const first = Promise.withResolvers();
+  let calls = 0;
+  return { check: async () => (calls++ ? answer : first.promise), release: () => first.resolve(answer) };
+}
+
 test('test(): NOT_CONFIGURED, UPSTREAM_INVALID, a candidate host, TEST_RUNNING', async () => {
   assert.equal((await host({ settings: {} }).h.test()).body.code, 'NOT_CONFIGURED');
   assert.equal((await host({ settings: { upstream: 'https://proxy.acme.test:8080' } }).h.test()).body.code, 'UPSTREAM_INVALID');
@@ -77,10 +83,8 @@ test('test(): NOT_CONFIGURED, UPSTREAM_INVALID, a candidate host, TEST_RUNNING',
   assert.deepEqual([r.status, r.body.upstream], [200, 'proxy2.acme.test:3128'], 'the candidate is tested, not the running host');
   assert.equal(other.calls.saved.length, 0, 'a test writes nothing');
   assert.equal((await other.h.test({ auth: 'kerberos' })).status, 400);
-  let release; let checks = 0;
-  const done = { ok: true, upstream: { upstream: 'proxy.acme.test:8080' }, results: [] };
-  // Why: Only the first check may block: if every one did, this test would never end.
-  const slow = host({ egress: running('proxy.acme.test:8080'), check: () => (checks++ ? Promise.resolve(done) : new Promise((r2) => { release = () => r2(done); })) });
+  const { check, release } = onlyTheFirstBlocks({ ok: true, upstream: { upstream: 'proxy.acme.test:8080' }, results: [] });
+  const slow = host({ egress: running('proxy.acme.test:8080'), check });
   const first = slow.h.test();
   assert.equal((await slow.h.test()).body.code, 'TEST_RUNNING');
   release(); await first;

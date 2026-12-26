@@ -5,7 +5,6 @@ function stackOf(doc) {
   if (st) return st;
   st = { list: [] };
   stacks.set(doc, st);
-  // Why: Must be added before the page-level handlers: added later, one Escape also closes the page below.
   doc.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     for (let i = st.list.length - 1; i >= 0; i--) {

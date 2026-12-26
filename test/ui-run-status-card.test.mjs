@@ -235,6 +235,16 @@ test('syncActions: pool hides unowned page buttons; covered actions make no butt
   assert.equal(slot.querySelector('[data-model-action="resume"]').disabled, false, 'the reason went, so did the disabled state');
 });
 
+test('syncActions: painting the same actions again keeps the focus on the button that has it', () => {
+  const doc = dom();
+  const host = doc.body.appendChild(doc.createElement('div'));
+  syncActions(host, { actions: ['answer', 'stop'] });
+  const answer = host.querySelector('[data-model-action="answer"]');
+  answer.focus();
+  syncActions(host, { actions: ['answer', 'stop'] });
+  assert.equal(doc.activeElement, answer);
+});
+
 test('pauseResumeOwn: the button stands for what it reads, never Pause for a parked run', () => {
   const doc = dom();
   const b = doc.createElement('button');

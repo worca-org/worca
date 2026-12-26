@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { styleRules } from './helpers/css-rules.mjs';
 import { stylePart } from './helpers/style-part.mjs';
 
 const { css, start, text: home } = stylePart('chat/chat-home.css');
@@ -101,6 +102,13 @@ test('measured in Chrome: the focus ring on the cards and tabs; the hero placeho
   assert.match(b, /\n\.chat-home\{position:relative;\}\n/, 'no isolation / z-index on the home');
   assert.doesNotMatch(b, /isolation:isolate/);
   assert.doesNotMatch(b, /\b298\b|\b76px\b/);
+});
+
+test('the home and its parts make no stacking context: the tour can lift a control in them above its scrim', () => {
+  const part = /(?:^|\s)\.(?:chat-home|chat-home > \*|chat-home-title|chat-home-body|chat-hero-slot)$/;
+  const rules = styleRules().filter((r) => r.sel.split(',').some((sel) => part.test(sel.trim())));
+  assert.ok(rules.length >= 6, 'the rules are read');
+  for (const { sel, body } of rules) assert.doesNotMatch(body, /(?:^|[;\s])(?:z-index|isolation|transform|translate|scale|rotate|filter|opacity|will-change|mix-blend-mode)\s*:/, sel);
 });
 
 test('a flat white Chat page: .chat-page paints --panel, and no aurora is styled or built', () => {

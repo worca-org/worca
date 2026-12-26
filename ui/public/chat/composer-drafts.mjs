@@ -31,7 +31,6 @@ export function createComposerDrafts({ storage, key = DRAFTS_KEY, max = MAX_DRAF
   function write(changes) {
     for (const [k, rec] of changes) unsaved.set(k, rec);
     const stored = readStored();
-    // Why: Storage that cannot be read is not empty: a write now would wipe the drafts of every other chat.
     if (!stored) return;
     const next = withUnsaved(stored);
     const evicted = [...next]

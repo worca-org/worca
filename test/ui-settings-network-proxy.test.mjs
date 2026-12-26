@@ -51,6 +51,14 @@ test('the fields, a status fetch, and the status line is the payload line as is 
   assert.equal(p.$('npEnabled').checked, false, 'settings without enabled: the switch is off');
 });
 
+test('a saved proxy address that cannot be read leaves only the host empty: the rest of the form is filled', async (t) => {
+  const settings = { upstream: 'proxy acme:8080', auth: 'basic', noProxy: ['intranet.acme.example'], timeouts: { connectMs: 30000 } };
+  const p = mount({ 'GET /api/proxy/status': { ok: true, status: 200, data: { ...STATUS, settings } } });
+  t.after(p.close);
+  await tick();
+  assert.deepEqual(['npHost', 'npAuth', 'npNoProxy', 'npConnectS', 'npUser'].map((id) => p.$(id).value), ['', 'basic', 'intranet.acme.example', '30', 'jdoe']);
+});
+
 test('Test posts once and lists one row per host', async (t) => {
   const p = mount({ 'POST /api/proxy/test': { ok: true, status: 200, data: TEST_OK } });
   t.after(p.close);

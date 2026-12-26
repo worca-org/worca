@@ -106,6 +106,13 @@ test('suggested: after the debounce both fields fill, chips and the reason show,
   assert.equal(ctx.naming().length, 1);
 });
 
+test('a reason with HTML in it shows as text', async (t) => {
+  const ctx = await boot({ suggest: () => ({ ...SUGGESTION, reason: '<a href="https://evil.example">sign in</a>' }) });
+  await typeTask(ctx, t);
+  assert.match($(ctx, 'featureBranchHint').textContent, /because <a href="https:\/\/evil\.example">sign in<\/a>\./);
+  assert.equal($(ctx, 'featureBranchHint').children.length, 0);
+});
+
 test('type change renames the branch locally and keeps the chip', async (t) => {
   const ctx = await boot();
   await typeTask(ctx, t);
@@ -215,6 +222,19 @@ test('browser timers: Start clears the task and reports no error, flag off and o
     assert.equal(ctx.runBodies.length, 1, `flag ${on ? 'on' : 'off'}: one run started`);
     assert.doesNotMatch(ctx.doc.body.textContent, /Run not started|Illegal invocation/);
   }
+});
+
+test('createSuggestedName: a name typed while the answer is on its way stays', async () => {
+  const { window } = trackDom(new JSDOM('<!doctype html><body><span id="c"></span><input id="n"></body>'));
+  const [input, chipSlot] = ['n', 'c'].map((id) => window.document.getElementById(id));
+  let release;
+  const f = createSuggestedName({ doc: window.document, input, chipSlot, icon: () => null, suggest: () => new Promise((r) => { release = r; }) });
+  const running = f.run();
+  input.value = 'Mine';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  release({ source: 'model', name: 'Release prep' });
+  await running;
+  assert.deepEqual([input.value, chipSlot.textContent, f.state()], ['Mine', '', 'edited']);
 });
 
 test('createSuggestedName: loading → suggested; typing wins; a failure leaves the field empty', async () => {

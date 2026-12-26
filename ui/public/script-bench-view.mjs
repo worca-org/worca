@@ -226,7 +226,6 @@ function resultColumn(doc) {
   return col;
 }
 
-// Why: What highlight returns goes to innerHTML: unescaped, a script's text runs as code in the page.
 export function renderBench(data, { doc = globalThis.document, projects = [], caseState = new Map(),
   highlight = async (t) => escapeHtml(t), unsaved = false } = {}) {
   const root = h(doc, 'div', 'bench');
@@ -242,7 +241,7 @@ export function renderBench(data, { doc = globalThis.document, projects = [], ca
 const OUT_PANE = { log: 'log-out', verdict: 'verdict-out', envelope: 'envelope-out' };
 const paneIdFor = (port) => (Object.hasOwn(OUT_PANE, port) ? OUT_PANE[port] : port);
 
-function outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }) {
+function outputPane(doc, port, out, { highlightToSafeHtml, renderMarkdown, outputHref }) {
   const pane = h(doc, 'div', 'bench-pane');
   pane.dataset.rpane = paneIdFor(port);
   pane.hidden = true;
@@ -271,8 +270,7 @@ function outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }) {
     code.textContent = pretty;
     pre.appendChild(code);
     body.appendChild(pre);
-    // Why: highlight() must return escaped HTML: it goes into innerHTML, and a script's output is not trusted.
-    void Promise.resolve(highlight(pretty, 'json')).then((html) => { if (typeof html === 'string') code.innerHTML = html; }).catch(() => {});
+    void Promise.resolve(highlightToSafeHtml(pretty, 'json')).then((safeHtml) => { if (typeof safeHtml === 'string') code.innerHTML = safeHtml; }).catch(() => {});
   }
   pane.appendChild(body);
   if (out.truncated) {
@@ -343,7 +341,7 @@ export function renderBenchResult(result, { doc = globalThis.document, highlight
   for (const [port, out] of Object.entries(result.outputs || {})) {
     if (!out || out.type === 'void') continue;
     addTab(paneIdFor(port), port);
-    panes.push(outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }));
+    panes.push(outputPane(doc, port, out, { highlightToSafeHtml: highlight, renderMarkdown, outputHref }));
   }
   addTab('verdict', 'verdict');
   panes.push(jsonPane(doc, 'verdict', result.verdict));
@@ -564,7 +562,6 @@ export function createBenchController({
     const reshaped = Boolean(edit || ports);
     if (reshaped && editor) editor.replaceWith(renderPortEditor(next, { doc, hasVerdict: Boolean(meta.verdict) }));
     q('.bench-inputs').replaceWith(inputRows(doc, next.inputs || []));
-    // Why: Matched by place only, the text of a removed port would land in the port after it.
     (next.inputs || []).forEach((p, i) => {
       const was = reshaped ? held.find((x) => x.id === p.id) : held[i];
       if (!was) return;
@@ -627,7 +624,6 @@ export function createBenchController({
       const node = root.querySelector(`[data-field="param:${id}"]`);
       if (!node) continue;
       if (node.type === 'checkbox') node.checked = value === true; else node.value = String(value);
-      // Why: Without this event the code editor keeps showing the command of the case picked before.
       node.dispatchEvent(new (doc.defaultView || globalThis).Event('input', { bubbles: true }));
     }
     const cwd = q('[data-field="bench:cwd"]');

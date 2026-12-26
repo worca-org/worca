@@ -174,7 +174,6 @@ export function createRunTarget({ host: el, deps, form }) {
       placeholder.selected = true;
     }
     if (state.runTarget === 'workspace') { void form.refreshRunTagDims(); void form.runPrFields().refresh(); }
-    // Why: A background refresh must not rebuild the member rows: the branches picked there would be lost.
     if (keepMembers && state.selectedWorkspaceId && state.selectedWorkspaceId === shown) return;
     form.renderWorkspaceMembers();
     form.renderWorkspaceSourceBranches();

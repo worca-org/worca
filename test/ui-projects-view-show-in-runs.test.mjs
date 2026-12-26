@@ -28,6 +28,7 @@ const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => {
     window.confirm = () => true;
     window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    window.cancelAnimationFrame = clearTimeout;
     globalThis.requestAnimationFrame = window.requestAnimationFrame;
   },
   fetchHandler: defaultFetch,
@@ -89,6 +90,20 @@ test('Show in Runs unfolds the project group and goes to it; New pipeline select
       assert.deepEqual(cfgDirs, ['/Users/me/dev/alpha']);
     } },
   ]);
+});
+
+test('Show in Runs: a live frame drawn before the list is on screen does not use up the move to the project', async (t) => {
+  const { window } = await boot({ storage: FOLDED });
+  await goHash(window, 'projects/alpha-00000001');
+  const doc = window.document;
+  const seen = [];
+  const { scrollIntoView } = window.Element.prototype;
+  t.after(() => { window.Element.prototype.scrollIntoView = scrollIntoView; });
+  window.Element.prototype.scrollIntoView = function () { seen.push([this.dataset.section, this.closest('.view').classList.contains('hidden') ? 'unseen' : 'on screen']); };
+  doc.querySelector('#proj-detail .pd-history').click();
+  app.recv({ type: 'phase', runId: app.uid(), phase: 'plan', cycle: 0 });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(seen, [['project:alpha-00000001', 'on screen']]);
 });
 
 test('Show in Runs while the list shows archived runs that are still on their way: All, picked after it, does not move the list', async (t) => {

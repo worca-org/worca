@@ -2,6 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { usePage, LOST } from './helpers/fake-host.mjs';
 import { createBranches, PREVIOUS_BRANCH } from '../ui/public/new-run/branches.mjs';
+import { createGuardrailPicker } from '../ui/public/new-run/guardrail-picker.mjs';
 import { createRunTags } from '../ui/public/new-run/run-tags.mjs';
 
 const page = usePage({ beforeEach, afterEach });
@@ -85,6 +86,52 @@ test('while the list loads after a change of project, the run still starts from 
   assert.equal(select.value, PREVIOUS_BRANCH);
   slow.go(); await listed;
   assert.equal(select.value, PREVIOUS_BRANCH);
+});
+
+test('a fresh list that brings a branch of the remote leaves the branch of the run before picked', async () => {
+  const { branches, select } = branchRig({ pendingSchedule: { after: { id: 'run-1' } } });
+  const list = { current: 'main', branches: ['main'] };
+  page.answers['GET /api/branches'] = ({ url }) => (url.includes('fresh=1') ? { ...list, remote: { name: 'origin', branches: ['main', 'release'] } } : list);
+  await branches.refreshBranches('/one'); await page.settle();
+  assert.deepEqual([select.value, values(select)], [PREVIOUS_BRANCH, [PREVIOUS_BRANCH, '', 'main', 'release']]);
+});
+
+test('a run to wait for, picked after a card asked for a branch: a late list does not bring that branch back', async () => {
+  const { branches, select, form } = branchRig();
+  const slow = held({ current: 'main', branches: ['main', 'next'] });
+  page.answers['GET /api/branches'] = slow.say;
+  const listed = branches.refreshBranches('/one');
+  branches.wantBranches({ branch: 'next' });
+  form.pendingSchedule = { after: { id: 'run-1' } };
+  branches.syncPreviousBranchEverywhere();
+  slow.go(); await listed; await page.settle();
+  assert.equal(select.value, PREVIOUS_BRANCH);
+});
+
+function guardrailRig(activeSetup = () => null) {
+  page.body('<select id="g"></select>');
+  const state = { runTarget: 'project', guardrailSets: [], guardrailsId: '', guardrailsDefault: 'normal' };
+  const picker = createGuardrailPicker({ host: { guardrailsSelect: $('#g') }, deps: { state, activeSetup }, form: page.deps().deps });
+  return { picker, state, select: $('#g') };
+}
+const SETS = { guardrails: ['permissive', 'normal', 'strict'].map((id) => ({ id, name: id, settings: null })) };
+
+test('of two reads of the guardrail sets the later one picks the set, whichever answers last', async () => {
+  const { picker, state, select } = guardrailRig();
+  const slow = held(SETS);
+  page.answers['GET /api/guardrails'] = slow.say;
+  const older = picker.loadGuardrailsInto('permissive');
+  page.answers['GET /api/guardrails'] = SETS;
+  await picker.loadGuardrailsInto('strict');
+  slow.go(); await older;
+  assert.deepEqual([state.guardrailsId, select.value], ['strict', 'strict']);
+});
+
+test('a guardrail set that is gone stays picked as missing while a preset names it', async () => {
+  const { picker, state, select } = guardrailRig(() => ({ setup: { guardrailsId: 'gone-1' } }));
+  page.answers['GET /api/guardrails'] = SETS;
+  await picker.loadGuardrailsInto('gone-1');
+  assert.deepEqual([state.guardrailsId, select.value, select.selectedOptions[0].textContent], ['gone-1', 'gone-1', '(missing) gone-1']);
 });
 
 test('the tag slots follow the last chosen project and hold Start back while a needed one is empty', async () => {

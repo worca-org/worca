@@ -90,7 +90,6 @@ const TIPS = Object.freeze({
 
 let fieldSeq = 0;
 
-// Why: A <label> around a group presses its first button or box when its name is clicked.
 function fieldOf(doc, text, box, { tip = '', names = box } = {}) {
   const control = /^(?:INPUT|SELECT|TEXTAREA)$/.test(names.tagName);
   if (control && tip && names === box) return tippedField(doc, text, box, tip);

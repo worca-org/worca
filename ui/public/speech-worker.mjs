@@ -7,8 +7,6 @@ const TTS_VOICE_RE = /^[ab][fm]_[a-z]+$/;
 const TTS_DEFAULT_VOICE = 'af_heart';
 const TTS_RATE = 24000;
 
-// Why: Without this the browser loads the models straight from
-// huggingface.co: at no pinned commit, and that site sees the user.
 const netFetch = self.fetch.bind(self);
 self.fetch = (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

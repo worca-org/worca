@@ -47,7 +47,6 @@ export function loadRunsView(storage) {
 }
 
 export function saveRunsView(storage, v) {
-  // Why: setItem throws when browser storage is full: uncaught, a choice in the View menu does nothing.
   try { storage.setItem(VIEW_KEY, JSON.stringify(clean(v))); } catch {}
 }
 

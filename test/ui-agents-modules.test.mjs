@@ -136,6 +136,34 @@ test('a chat\'s draft opens at step 3, is only lost once it is edited, and is sa
   assert.deepEqual(asked.filter(([name]) => name === 'wfvLibrary.highlight'), [['wfvLibrary.highlight', 'agent', 'notes']], 'the Library points at the new agent');
 });
 
+test('entering the wizard again keeps a chat\'s draft on its review step, with what was typed into it', async () => {
+  const { view } = rig();
+  await view.enterAgentWizard({ draft: DRAFT });
+  type('#agw-step-3 .agent-f-name', 'Typed by hand');
+  await view.enterAgentWizard();
+  assert.deepEqual([step(), $('#agw-step-3 .agent-f-name').value], [[3], 'Typed by hand']);
+});
+
+test('Regenerate on a chat\'s draft asks for an agent with the name and the purpose of that draft', async () => {
+  const { view } = rig();
+  await view.enterAgentWizard({ draft: DRAFT });
+  page.answers['POST /api/agents/generate'] = { genId: 'g1' };
+  page.click($('#agw-regen'));
+  await page.settle();
+  assert.deepEqual(page.sent('POST').map(([url, body]) => [url, body.name, body.purpose]), [['/api/agents/generate', 'Notes', 'Writes notes.']]);
+});
+
+test('the wizard does not save an agent while two of its forms share an id: it names the id instead', async () => {
+  const { view } = rig();
+  await view.enterAgentWizard({ draft: { ...DRAFT, meta: { ...DRAFT.meta, ask: { forms: { 'pick-one': { version: 1, title: 'Pick one' } } } } } });
+  page.click($('#agw-step-3 .afm-add'));
+  [...page.document.querySelectorAll('#agw-step-3 .afm-id')].at(-1).value = 'pick-one';
+  page.click($('#agw-save'));
+  await page.settle();
+  assert.deepEqual(page.sent('POST'), []);
+  assert.equal($('#agw-msg').textContent, 'duplicate form id "pick-one"');
+});
+
 const OTHER = { key: 'tester', displayName: 'Tester', origin: 'user', runnerType: 'producer', inputs: [], outputs: [{ id: 'log', type: 'md', filename: 'log.md' }] };
 async function editOther(view) {
   await view.openAgentSheet('tester', { edit: true });

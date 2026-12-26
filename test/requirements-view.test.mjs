@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { backdropClick, discardChanges, discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
+import { calendarDaysAgo } from './helpers/calendar-days-ago.mjs';
+import { held } from './helpers/fake-host.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { readFileSync } from 'node:fs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -13,8 +16,6 @@ const clip = [];
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (t) => { clip.push(t); } } }, configurable: true, writable: true });
 window.confirm = () => true;
 const tick = () => new Promise((r) => setTimeout(r, 0));
-// Why: Taking off n × 24 hours lands on the wrong day near midnight once the clocks have changed.
-const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
 const { age, createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
@@ -44,7 +45,7 @@ function fakeApi(routes) {
     const method = opts.method || 'GET';
     calls.push({ method, url, body: opts.body ? JSON.parse(opts.body) : undefined });
     const hit = routes[`${method} ${url}`];
-    let body = typeof hit === 'function' ? hit() : hit;
+    let body = typeof hit === 'function' ? await hit() : hit;
     let status = body !== undefined ? 200 : 404;
     if (body && body.__status) { status = body.__status; body = body.body; }
     return { ok: status < 400, status, json: async () => body ?? { error: 'not found' }, text: async () => '# md' };
@@ -1952,6 +1953,51 @@ test('list: a started feature with questions waiting says so in its meta line', 
   assert.equal(meta(3).classList.contains('need'), false);
 });
 
+const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
+async function sendStart(host) {
+  host.querySelector('[data-ui="start-go"]').click();
+  await settle();
+  setupGo().click();
+  await tick();
+}
+
+test('Start: a not Ready answer that comes after another feature was opened asks for no reason there', async () => {
+  const [answer, release] = held({ __status: 409, body: { error: 'Not Ready.', failing: ['assumptions'] } });
+  fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }),
+    'GET /api/requirements/5': () => ({ feature: readyFeature({ seq: 5, id: 'FEAT-5' }), turns: [] }), 'POST /api/requirements/4/start': answer });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  await sendStart(host);
+  await view.show('feature/5');
+  release();
+  await settle();
+  assert.equal(document.querySelector('.req-dialog'), null);
+  host.remove();
+});
+
+test("Start before it's Ready: a live frame while the start is out, then a refusal, leaves Start in Worca enabled", async () => {
+  const [answer, release] = held({ __status: 409, body: { error: 'The budget for this month is used up.' } });
+  const answers = [() => ({ __status: 409, body: { error: 'Not Ready.', failing: ['assumptions'] } }), answer];
+  fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }),
+    'PUT /api/requirements/4/early-start-reason': { earlyStartReason: 'Demo' }, 'POST /api/requirements/4/start': () => answers.shift()() });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  await sendStart(host);
+  await settle();
+  await typeReason('Demo');
+  reasonDlg().querySelector('.btn-primary').click();
+  await settle();
+  await view.changed(4);
+  const start = () => host.querySelector('[data-ui="start-go"]').disabled;
+  assert.equal(start(), true, 'the start is still out');
+  release();
+  await settle();
+  assert.equal(start(), false);
+  host.remove();
+});
+
 test('Start: when another feature is on screen by the time the start answers, its page keeps the focus and its paint', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -1970,9 +2016,9 @@ test('Start: when another feature is on screen by the time the start answers, it
   document.body.append(host, msgEl);
   try {
     await view.show('feature/4');
-    host.querySelector('[data-ui="start-go"]').click();
-    await tick();
+    await sendStart(host);
     await view.show('feature/5');
+    assert.equal(host.querySelector('[data-ui="start-go"]').disabled, true, 'one start at a time');
     host.querySelector('[data-ui="build-change"]').focus();
     release();
     await tick(); await tick(); await tick();
@@ -2181,6 +2227,49 @@ test('brief page: Your notes for Worca: the card, Save notes puts the body and t
   assert.equal(host.querySelector('[data-ui="notes-body"]').value, 'New notes');
 });
 
+test('a page read still out when a start or Create the brief is answered does not bring the old page back', async () => {
+  const overtaken = async ({ page, url, post, old, answer, press, frame }) => {
+    const [late, landLate] = held(old);
+    const [reply, release] = held(answer);
+    let read = () => old;
+    fakeApi({ ...BASE, [`GET ${url}`]: () => read(), [`POST ${post}`]: reply });
+    const { host, view } = make();
+    document.body.append(host);
+    await view.show(page);
+    await press(host);
+    read = late;
+    const repaint = view.changed(...frame);
+    release();
+    await settle();
+    landLate();
+    await repaint;
+    host.remove();
+    return host;
+  };
+  await checkRows([
+    { name: 'a start', run: async () => {
+      const host = await overtaken({ page: 'feature/4', url: '/api/requirements/4', post: '/api/requirements/4/start', old: { feature: readyFeature(), turns: [] },
+        answer: startedReply(), press: sendStart, frame: [4] });
+      assert.ok(host.querySelector('.req-runs'), 'the runs card stays');
+    } },
+    { name: 'Create the brief', run: async () => {
+      const host = await overtaken({ page: 'brief/project/shop-1', url: BRIEF_URL, post: BRIEF_URL, old: briefBody(),
+        answer: briefBody({ brief: briefRow({ status: 'making' }) }), press: async (h) => createBtn(h).click(), frame: [undefined, 'project:shop-1'] });
+      assert.equal(createBtn(host).textContent, 'Creating…');
+    } },
+  ]);
+});
+
+test('brief page: notes nobody typed in follow what another tab saved, at the next live repaint', async () => {
+  let saved = 'Shoppers order things.';
+  fakeApi(briefRoutes(() => briefBody({ notes: { body: saved, lookAtCode: true } })));
+  const { host, view } = make();
+  await view.show('brief/project/shop-1');
+  saved = 'Saved in another tab';
+  await view.changed(undefined, 'project:shop-1');
+  assert.equal(host.querySelector('[data-ui="notes-body"]').value, 'Saved in another tab');
+});
+
 test('brief page: unsaved notes survive a live repaint; a workspace has the same notes card', async () => {
   fakeApi(briefRoutes());
   const { host, view } = make();
@@ -2204,7 +2293,7 @@ test('list: each group header names its brief: none yet with Create, being made,
   fakeApi({ ...LIST_BASE, 'GET /api/workspaces': { workspaces: [{ id: 'ws:1', name: 'Storefront' }, { id: 'ws2', name: 'Mall' }] },
     'GET /api/requirements': listOf([row(), row({ seq: 3, scopeType: 'workspace', scopeKey: 'ws:1' }), row({ seq: 6, scopeType: 'workspace', scopeKey: 'ws2' })], {
       briefs: [{ scopeType: 'workspace', scopeKey: 'ws:1', status: 'making', madeAt: null, lookAtCode: true },
-        { scopeType: 'workspace', scopeKey: 'ws2', status: 'ready', madeAt: daysAgo(3), lookAtCode: true }] }) });
+        { scopeType: 'workspace', scopeKey: 'ws2', status: 'ready', madeAt: calendarDaysAgo(3), lookAtCode: true }] }) });
   const { host, view, routed } = make();
   await view.show('');
   assert.deepEqual([...host.querySelectorAll('.req-group h2')].map((x) => x.textContent), ['Project · shop', 'Workspace · Storefront', 'Workspace · Mall']);
@@ -2294,7 +2383,7 @@ const MADE_SECTIONS = {
 };
 const madeRow = (over = {}) => briefRow({ status: 'ready', sections: MADE_SECTIONS, edited: { users: true },
   sources: [{ project: 'shop-1', branch: 'main', ref: 'refs/heads/main', sha: '3f9c2a1deadbeef00' }], files: ['README.md', 'src/orders.mjs', 'src/slip.mjs'],
-  model: 'claude-opus-5-5', costUsd: 1.42, madeBy: 'po', madeAt: daysAgo(2), ...over });
+  model: 'claude-opus-5-5', costUsd: 1.42, madeBy: 'po', madeAt: calendarDaysAgo(2), ...over });
 const STALE = { known: true, commits: 38, touching: 6, areas: ['Orders', 'Payments'], checked: true, partial: false,
   sources: [{ project: 'shop-1', branch: 'main', ref: 'refs/heads/main', sha: '3f9c2a1deadbeef00', known: true, commits: 38 }] };
 const madeBody = (over = {}) => briefBody({ brief: madeRow(), usedBy: [{ seq: 2, id: 'FEAT-2' }, { seq: 3, id: 'FEAT-3' }], staleness: STALE, ...over });
@@ -2738,7 +2827,7 @@ test('brief page, made: Copy Markdown that fails says so and copies nothing', as
   assert.ok(msgEl.className.includes('err'));
 });
 
-const usableBrief = (over = {}) => ({ scopeType: 'project', scopeKey: 'shop-1', status: 'ready', madeAt: daysAgo(2), lookAtCode: true, ...over });
+const usableBrief = (over = {}) => ({ scopeType: 'project', scopeKey: 'shop-1', status: 'ready', madeAt: calendarDaysAgo(2), lookAtCode: true, ...over });
 const NEW_TARGETS = { 'GET /api/projects': { projects: [{ key: 'shop-1', name: 'shop' }, { key: 'blog', name: 'blog' }] }, 'GET /api/workspaces': { workspaces: [{ id: 'ws1', name: 'Storefront' }] } };
 const forField = (host) => [...host.querySelectorAll('.req-new .field')][3];
 
@@ -2806,7 +2895,7 @@ test('new feature with a brief (A1.1 merged): only the words after the dot becom
   assert.doesNotMatch(host.textContent, /null|undefined/);
 });
 
-const briefOf = (over = {}) => ({ id: 3, status: 'ready', madeAt: daysAgo(2), sources: [], matches: ['Orders', 'Packing', 'Packing slip'], matchesMore: 0, lookAtCode: true, ...over });
+const briefOf = (over = {}) => ({ id: 3, status: 'ready', madeAt: calendarDaysAgo(2), sources: [], matches: ['Orders', 'Packing', 'Packing slip'], matchesMore: 0, lookAtCode: true, ...over });
 const SKIPPED = { summary: '', files: [], skipped: 'brief', briefMadeAt: '2026-10-20T10:00:00Z' };
 const knowsFeature = (over = {}) => feature({ brief: briefOf(), lookCostUsd: 0.25, orientation: SKIPPED, ...over });
 const knows = (host) => host.querySelector('.req-left > section.req-knows');

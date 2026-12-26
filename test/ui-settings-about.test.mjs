@@ -6,6 +6,7 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { paintAboutInto, paintVersionStatusInto, paintUpdateMarkerInto } from '../ui/public/about-links.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { lastToast } from './helpers/feedback.mjs';
+import { backdropClick, pressEscape } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -406,4 +407,22 @@ test('Update to → confirm pane with "No runs are active."; Update & restart PO
   assert.equal($('#update-modal').classList.contains('hidden'), true);
   assert.equal($('#update-overlay').classList.contains('hidden'), false);
   assert.equal($('#updateOverlayTitle').textContent, 'Updating Worca to 10.0.0');
+});
+
+test('Escape and a click beside it leave the update overlay up: Worca is down until the update is done', async (t) => {
+  const { $, window, openSettings, tick } = await boot({ version: vOutdated, update: uEligible });
+  await openSettings(); await tick(); await tick();
+  $('#aboutUpdateGo').click();
+  await tick(); await tick();
+  t.after(() => { $('#update-overlay').classList.add('hidden'); app.document.body.classList.remove('worca-updating'); });
+  $('#updateConfirmGo').click();
+  await tick(); await tick(); await tick();
+  const up = () => !$('#update-overlay').classList.contains('hidden');
+  assert.equal(up(), true);
+  pressEscape(window);
+  await tick();
+  assert.equal(up(), true, 'Escape');
+  backdropClick(window, $('#update-overlay'));
+  await tick();
+  assert.equal(up(), true, 'a click beside it');
 });

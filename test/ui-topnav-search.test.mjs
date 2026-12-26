@@ -381,6 +381,27 @@ test('a lazy read that fails (rejects or throws) leaves the rows already in memo
   ]);
 });
 
+test('rows that repaint on a late answer keep the chosen row: Enter opens what was picked before the answer came', async () => {
+  for (const late of ['lists', 'chats']) {
+    const answer = {};
+    const { options, settle, key, type, window, $, calls } = setup({ chatsFirst: () => true,
+      lazy: (src) => new Promise((r) => { answer.lists = () => { src.live = [{ ...src.live[0], runId: 'r2', title: 'Login again' }, ...src.live]; r(); }; }),
+      searchChats: () => new Promise((r) => { answer.chats = () => r([{ kind: 'chat', id: 'a1', title: 'Login chat', sub: '', meta: 'Fri', href: '#chat/a1' }]); }) });
+    window.setTimeout = (fn) => { fn(); return 1; };
+    key(null, 'k', { metaKey: true });
+    type('login');
+    key($('tsearch-input'), 'ArrowDown');
+    key($('tsearch-input'), 'ArrowDown');
+    const rows = options().length;
+    await settle();
+    answer[late]();
+    await settle();
+    assert.equal(options().length, rows + 1, `the ${late} brought one more row`);
+    key($('tsearch-input'), 'Enter');
+    assert.deepEqual(calls.navigate, ['#workspaces/wks-1'], late);
+  }
+});
+
 test('combobox ARIA: role, owns the listbox, expanded state, active descendant only while open', () => {
   const { $, key } = setup();
   const input = $('tsearch-input');

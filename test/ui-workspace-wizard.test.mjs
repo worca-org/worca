@@ -2,6 +2,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { openMenu } from '../ui/public/workflows/menu.mjs';
 import { pressEscape } from './helpers/popups.mjs';
 import { engineLabel } from '../src/shared/engine-switch.mjs';
 
@@ -447,6 +448,20 @@ test('Escape over a pop-up on the wizard closes only that pop-up and the wizard 
       pressEscape(window);
       assert.equal(window.location.hash, '#new', 'nothing on top: Escape leaves the wizard');
     } },
+    { name: 'the account menu', run: async () => {
+      const { window } = await boot();
+      goCreate(window);
+      await tick();
+      const doc = window.document;
+      doc.querySelector('#wiz-name').value = 'Keep me';
+      click(window, doc.getElementById('side-acct'));
+      const menu = doc.getElementById('acct-menu');
+      assert.equal(menu.hidden, false);
+      pressEscape(window);
+      assert.equal(menu.hidden, true, 'the menu took the Escape');
+      assert.equal(window.location.hash, '#workspace-create', 'the wizard stays');
+      assert.equal(doc.querySelector('#wiz-name').value, 'Keep me');
+    } },
     { name: 'Connect Claude Code, opened by "Sign in…" after a signed-out refusal', run: async () => {
       const { window } = await boot({
         fetchHandler: (u, opts) => (u.endsWith('/api/workspaces/scan') && opts.method === 'POST'
@@ -465,6 +480,19 @@ test('Escape over a pop-up on the wizard closes only that pop-up and the wizard 
       pressEscape(window);
       assert.equal(setup.classList.contains('hidden'), true, 'the pop-up took the Escape');
       assert.equal(window.location.hash, '#workspace-create', 'the wizard stays');
+    } },
+    { name: 'an open menu', run: async () => {
+      const { window } = await boot();
+      goCreate(window);
+      await tick();
+      const doc = window.document;
+      const name = doc.querySelector('#wiz-name');
+      name.value = 'Typed by hand';
+      openMenu({ doc, anchor: doc.querySelector('.sidebar button'), items: [{ label: 'Rename' }] });
+      pressEscape(window, doc.activeElement);
+      await tick();
+      assert.equal(doc.querySelector('.wfv-menu'), null, 'the menu took the Escape');
+      assert.deepEqual([window.location.hash, name.value], ['#workspace-create', 'Typed by hand']);
     } },
   ]);
 });

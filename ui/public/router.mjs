@@ -138,7 +138,6 @@ export function createRouter({ win, doc, views, navLinks, movedRoutes, table, de
       })
     );
     win.addEventListener('hashchange', () => {
-      // Why: showView writing the address also fires hashchange; without this the page is entered a second time.
       if (syncingHash) { syncingHash = false; return; }
       const [view, param] = parseHash();
       const moved = redirectRoute(movedRoutes, view, param);

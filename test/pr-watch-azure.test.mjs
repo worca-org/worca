@@ -275,7 +275,7 @@ test('the build log: a private key that the cut to the last lines would open sho
   assert.equal(r.text.split('\n').length, 1 + 200);
 });
 
-test('git-info dispatches by the PR URL: Azure logs are redacted and tail-capped, GitHub keeps gh', () => withEnv(ENV, async () => {
+test('git-info dispatches by the PR URL: Azure logs and a failed task\'s error messages are redacted and tail-capped, GitHub keeps gh', () => withEnv(ENV, async () => {
   const secret = 'wbt_' + 'a'.repeat(30);
   const big = `${'x'.repeat(PR_WATCH_LOG_BYTES * 2)}\ntoken ${secret}\nthe failing assertion`;
   az._testing.setFetch(fakeFetch([
@@ -287,16 +287,15 @@ test('git-info dispatches by the PR URL: Azure logs are redacted and tail-capped
   assert.ok(!log.text.includes(secret), 'the broker token was redacted');
   assert.ok(Buffer.byteLength(log.text) <= PR_WATCH_LOG_BYTES);
   assert.ok(log.text.endsWith('the failing assertion'), 'the end of the log is kept');
-  // Why: Only ciLogTail masks a failed task's error messages: without it a token there would reach an agent.
   const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
   az._testing.setFetch(fakeFetch([
-    { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },
+    { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 }, issues: [{ type: 'error', message: `npm login with ${npm}` }] }] }) },
     { match: /\/logs\/3\?/, reply: res(200, null, `npm publish with ${npm}\nthe failing assertion`) },
   ]));
   const shapes = await prWatchJobLog({ projectDir: '/p', prUrl: PR, databaseId: 900 });
   assert.equal(shapes.ok, true, shapes.error);
   assert.ok(!shapes.text.includes(npm.slice(4)), shapes.text);
-  assert.match(shapes.text, /npm publish with npm_\*\*\*\nthe failing assertion$/);
+  assert.match(shapes.text, /^## T\nnpm login with npm_\*\*\*\nnpm publish with npm_\*\*\*\nthe failing assertion$/);
   az._testing.setFetch(fakeFetch([
     { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },
     { match: /\/logs\/3\?/, reply: res(200, null, `npm publish with ${npm}\n${'y'.repeat(PR_WATCH_LOG_BYTES - 1 - 20)}`) },

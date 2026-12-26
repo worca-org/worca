@@ -164,6 +164,17 @@ test('focus survives a live update; a row that went hands focus to its folder', 
   assert.equal(s.doc.activeElement.dataset.folder, 'n:n_impl');
 });
 
+test('focus survives a live update on a row whose path holds a quote or a backslash', () => {
+  for (const rel of ['notes "v2".md', 'C:\\run\\notes.md']) {
+    const s = boot({ list: [...LIST(), A(rel, 'n_impl', 1)] });
+    const main = [...s.host.querySelectorAll('.afb-main')].find((m) => m.dataset.focusKey.endsWith(`|${rel}`));
+    main.focus();
+    s.b.update([...LIST(), A(rel, 'n_impl', 1), A('extra.md', 'n_impl', 1)]);
+    assert.notEqual(s.doc.activeElement, main, 'a repaint built a new row');
+    assert.equal(s.doc.activeElement.dataset.focusKey, main.dataset.focusKey, rel);
+  }
+});
+
 test('an empty list says so; sources add trailing folders; a double click toggles a folder once; destroy empties the host', async () => {
   await checkRows([
     { name: 'empty', run: () => {

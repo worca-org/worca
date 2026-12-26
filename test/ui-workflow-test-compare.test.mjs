@@ -189,6 +189,20 @@ test('Try 3 more and Test again stay busy across repaints until their action ans
   assert.equal(again().dataset.focusKey, 'wft-cmp-again');
 });
 
+test('a repaint that takes the focused button away, or disables it, puts the focus on the page, never on the canvas behind it', () => {
+  const lucky = (b) => compare({ examples: 1, model: compareModel({ examples: [{ id: 1, name: 'X' }], a: { label: 'v4' }, b: { label: 'v5 draft' },
+    tries: [...tries('a', 1, 'PPF', 0.5, 1000), ...tries('b', 1, b, 0.5, 1000)] }) });
+  for (const [what, next] of [['gone', 'PPF'], ['disabled', 'PPP']]) {
+    const b = boot(renderCompare, lucky('PPP'), {}, { tryMore: () => new Promise(() => {}) });
+    const more = () => b.root.querySelector('.wft-why button');
+    more().focus();
+    if (what === 'disabled') click(more());
+    b.again(lucky(next));
+    assert.equal(more() ? 'disabled' : 'gone', what);
+    assert.equal(b.doc.activeElement, b.root, what);
+  }
+});
+
 test('Try 3 more on two examples: each button is busy on its own, and each answer gives back only its own button', async () => {
   const pending = [];
   const list = [1, 2].flatMap((id) => [...tries('a', id, 'PPF', 0.5, 1000), ...tries('b', id, 'PPP', 0.5, 1000)]);
@@ -659,14 +673,30 @@ test('the page hands both the side by side and Read the whole result the markdow
   assert.deepEqual(texts(p.doc, '#mk-dialog .wft-whole.ask-md h2'), ['The whole brief']);
 });
 
+const project = { changes: { counts: { added: 0, changed: 1, removed: 0 }, total: 1, files: [{ status: 'changed', path: 'a.mjs', added: 1, removed: 1 }] } };
+const tried = (id) => ({ ...tv(id, true), text: null, name: null, truncated: false, project });
+const changes = (id) => `GET ${RUN}/tries/${id}/changes`;
+const projectSide = () => side({ tries: [{ n: 1, a: tried(1), b: tried(11) }], start: { ref: 'main', short: 'abc1234', at: '2026-10-28T09:00:00Z' } });
+
+test('all the changes of a try are shown as plain text, so the HTML tags and # lines in a diff stay readable', async (t) => {
+  const patch = 'diff --git a/a.html b/a.html\n-# Old title\n+<h1 class="top">New title</h1>\n';
+  const markdown = (doc) => ({ isReady: () => true, isFailed: () => false, render: (text) => {
+    const frag = doc.createDocumentFragment();
+    frag.append(doc.createElement('p'));
+    frag.firstChild.innerHTML = text;
+    return { kind: 'md', frag };
+  } });
+  const p = await openCompare(t, { [`GET ${RUN}/examples/1`]: projectSide(), [changes(1)]: { patch, cut: false }, [changes(11)]: { patch, cut: false } }, markdown);
+  await p.openExample();
+  await p.press(p.root.querySelector('[aria-label^="Read all the changes"]'));
+  const whole = p.doc.querySelector('#mk-dialog .wft-whole');
+  assert.deepEqual([whole.tagName, whole.textContent], ['PRE', patch]);
+});
+
 test('the diffs of a project try are read once while its page shows, and again after leaving it: up to 5 MB each are not kept', async (t) => {
-  const project = { changes: { counts: { added: 0, changed: 1, removed: 0 }, total: 1, files: [{ status: 'changed', path: 'a.mjs', added: 1, removed: 1 }] } };
-  const tried = (id) => ({ ...tv(id, true), text: null, name: null, truncated: false, project });
   let cut = true;
-  const changes = (id) => `GET ${RUN}/tries/${id}/changes`;
   const patch = () => ({ patch: 'diff --git a/a.mjs b/a.mjs\n', cut });
-  const p = await openCompare(t, { [`GET ${RUN}/examples/1`]: side({ tries: [{ n: 1, a: tried(1), b: tried(11) }], start: { ref: 'main', short: 'abc1234', at: '2026-10-28T09:00:00Z' } }),
-    [changes(1)]: patch, [changes(11)]: patch });
+  const p = await openCompare(t, { [`GET ${RUN}/examples/1`]: projectSide(), [changes(1)]: patch, [changes(11)]: patch });
   const reads = () => [p.sent(changes(1)), p.sent(changes(11))];
   const allChanges = async () => {
     await p.press(p.root.querySelector('[aria-label^="Read all the changes"]'));

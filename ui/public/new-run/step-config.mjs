@@ -21,12 +21,10 @@ export function createStepConfig({ host: el, deps, form }) {
     el.configError.hidden = !text;
   }
 
-  // Why: A slow answer for a project left meanwhile would put its setup and workflow in this form.
   let configGen = 0;
 
   let configProject = '';
   let configWanted = '';
-  // Why: A write answered after a project switch would put the old project's setup in this form.
   function takeConfig(projectDir, config) {
     if (config && projectDir === (configProject || form.selectedProjectPath())) state.config = config;
   }
@@ -60,7 +58,6 @@ export function createStepConfig({ host: el, deps, form }) {
         }
         setConfigError('');
       } else {
-        // Why: Without this reset the last project's picks stay in the rows, and a save writes them to this one.
         state.config = { steps: {}, customModels: [] };
         state.stepDefaults = {};
         appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() });
@@ -69,7 +66,6 @@ export function createStepConfig({ host: el, deps, form }) {
     } catch {
       if (stale()) return;
       configProject = projectDir || '';
-      // Why: Without the reset the setup of the project before stays, and the next run or save would use it here.
       state.config = { steps: {}, customModels: [] };
       state.stepDefaults = {};
       setConfigError('Could not load saved config (network error). Showing defaults.');
@@ -77,7 +73,6 @@ export function createStepConfig({ host: el, deps, form }) {
     if (state.pinWorkflowId) state.workflowId = state.pinWorkflowId;
     else if (state.config.activeWorkflowId) state.workflowId = state.config.activeWorkflowId;
     await form.loadWorkflowsInto(state.workflowId);
-    // Why: An older load going on here would repaint the guardrails and drop the set just picked for this run.
     if (stale()) return;
     await form.loadGuardrailsInto(state.guardrailsId);
   }
@@ -97,7 +92,6 @@ export function createStepConfig({ host: el, deps, form }) {
       { onRefuse: () => form.renderWorkflowConfig(state.workflowId) });
   }
 
-  // Why: Read from state.config instead, a second quick change would undo the model picked a moment before.
   function liveRowValues(row, body) {
     const host = body || (el.agentRows
       && el.agentRows.querySelector(`.agent-row[data-node-id="${row.nodeId}"] .agent-row-body`));

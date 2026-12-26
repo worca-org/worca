@@ -11,11 +11,12 @@ const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 async function bootLive({ resumeFails = false, baseMoved = false } = {}) {
+  let ws = null;
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class {
-    constructor() { this.readyState = 1; this._listeners = {}; }
+    constructor() { this.readyState = 1; this._listeners = {}; ws = this; }
     send() {} close() {}
     addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
   };
@@ -50,7 +51,8 @@ async function bootLive({ resumeFails = false, baseMoved = false } = {}) {
   await new Promise((r) => setTimeout(r, 0));
   const go = (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); };
   const settle = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
-  return { window, fetchCalls, go, settle };
+  const recv = (msg) => ws._listeners.message.forEach((fn) => fn({ data: JSON.stringify(msg) }));
+  return { window, fetchCalls, go, settle, recv };
 }
 
 test('onState mirrors the pipeline id (an id-less snapshot never clobbers it) and a same-session paused run resumes via POST /api/resume {pipelineId, baseCheck}', async () => {
@@ -125,6 +127,17 @@ test('while the base-moved question is open the button reads Resume again (disab
   assert.ok(getRun('r1'), 'Cancel leaves the run paused');
 });
 
+test('Resume on the open page of a run lands on the resumed run, not on the saved page of the run it replaces', async () => {
+  const { window, go, settle, recv } = await bootLive();
+  recv({ type: 'hello', runs: [{ runId: 'r1', title: 't', projectDir: '/tmp/proj', status: 'paused', kind: 'run', pipelineId: 'p1' }] });
+  go('running/r1');
+  await settle();
+  window.localStorage.setItem('worca-cc.runs.last', JSON.stringify({ runId: 'r1', pipelineId: 'p1', projectKey: 'proj-1' }));
+  await window.__np.resumeRunFromCard('r1', window.document.querySelector('#run-detail .rd-pause'));
+  await settle();
+  assert.equal(window.location.hash, '#running/r-new');
+});
+
 test('failed resume restores the Resume button: enabled, icon intact, error logged', async () => {
   const { window, go, settle } = await bootLive({ resumeFails: true });
   const { upsertRun, onState, resumeRunFromCard, getRun } = window.__np;
@@ -157,4 +170,14 @@ test('seedResumedLog re-hydrates cycle and stream from the persisted NDJSON', as
   const lines = getRun('r-new').logLines;
   assert.ok(lines.some((l) => l.cycle === 2), 'cycle survives the seed projection');
   assert.ok(lines.some((l) => l.stream === 'err'), 'stderr provenance survives the seed projection');
+});
+
+test('a line the resumed run sent before its earlier log was read stays in its log, after the earlier lines', async () => {
+  const { window } = await bootLive();
+  const { upsertRun, seedResumedLog, getRun } = window.__np;
+  const r = upsertRun({ runId: 'r-new', title: 't', projectDir: '/tmp/proj', status: 'starting' });
+  r.logLines = [{ source: 'planner', level: 'info', text: 'back at work', ts: Date.now() }];
+  await seedResumedLog('r-new', null, '/api/history/p1/log');
+  const lines = getRun('r-new').logLines.map((l) => l.text);
+  assert.deepEqual([lines[0], lines.at(-1)], ['pass one', 'back at work']);
 });

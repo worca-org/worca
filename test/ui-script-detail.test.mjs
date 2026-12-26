@@ -398,7 +398,99 @@ test('changing the runtime through the picker swaps the template only while the 
   root = q(c.host, '.script-detail');
   assert.equal(field(root, 'meta:runtime').value, 'node');
   assert.equal(field(root, 'script:source').value, SCRIPT_TEMPLATES.node, 'a shell COMMAND is not a node program: the template comes back');
+  type(field(root, 'script:source'), '// my own program\n');
+  await c.ctl.route('new');
+  await c.ctl.route('new/shell');
+  q(c.host, '.script-src-mode button[data-src-mode="file"]').click();
+  assert.equal(field(c.host, 'script:source').value, '// my own program\n', 'a program a person wrote stays, whatever runs it');
   c.cleanup();
+});
+
+test('the runtime picker keeps what was typed right before it opened: the page still counts as unsaved, and Cancel asks first', async () => {
+  const asked = [];
+  const c = mountCtl({}, { confirm: async (o) => { asked.push(o.title); return false; } });
+  await c.ctl.route('new/node');
+  await flush();
+  type(field(c.host, 'script:source'), '// typed right before\n');
+  await c.ctl.route('new');
+  assert.equal(c.ctl.isDirty(), true);
+  q(c.host, '.wz-cancel').click();
+  await flush();
+  assert.deepEqual([asked, c.nav], [['Discard changes'], []]);
+  await c.ctl.route('new/node');
+  assert.equal(field(c.host, 'script:source').value, '// typed right before\n');
+  c.cleanup();
+});
+
+test('a default typed for a param stays when a chip is clicked or the code changes; one nobody touched follows the code', async () => {
+  const code = (other) => `export default ({ params, outputs }) => [outputs.report, params.limit ?? 5, params.other ?? ${other}];\n`;
+  const c = mountCtl({ read: async () => ok({ ...USER, meta: { ...USER_META, params: [] }, source: code(1) }) });
+  await c.ctl.route('diffGate');
+  await flush();
+  const defaults = () => ['limit', 'other'].map((id) => field(c.host, `iface:param:${id}:default`).value);
+  field(c.host, 'iface:param:limit:default').value = '9';
+  q(c.host, '[data-chip="out:report:type"]').click();
+  assert.deepEqual(defaults(), ['9', '1']);
+  type(field(c.host, 'script:source'), code(2));
+  await flush();
+  assert.deepEqual(defaults(), ['9', '2']);
+  c.cleanup();
+});
+
+test('a port that was removed and saved does not come back when the code is edited after the Save', async () => {
+  const c = mountCtl();
+  await c.ctl.route('diffGate');
+  await flush();
+  const inputs = () => qa(c.host, '.wz-prow[data-side="inputs"]').map((r) => r.dataset.id);
+  assert.deepEqual(inputs(), ['plan', 'diff', 'done']);
+  q(c.host, '[data-remove="inputs:done"]').click();
+  q(c.host, '.script-save').click();
+  await flush();
+  type(field(c.host, 'script:source'), `${USER.source}// edited\n`);
+  await flush();
+  assert.deepEqual(inputs(), ['plan', 'diff']);
+  c.cleanup();
+});
+
+test('a hop from File to Command shows, and saves, the ports the command names', async () => {
+  const both = { ...SHELL, meta: { ...SHELL_META, command: 'npm test > "$WORCA_OUT_REPORT"', outputs: [], verdict: null } };
+  const c = mountCtl({ read: async () => ok(both) });
+  await c.ctl.route('lint');
+  await flush();
+  const outputs = () => qa(c.host, '.wz-prow[data-side="outputs"]').map((r) => r.dataset.id);
+  assert.deepEqual(outputs(), ['log']);
+  q(c.host, '.script-src-mode button[data-src-mode="command"]').click();
+  assert.deepEqual(outputs(), ['report']);
+  q(c.host, '.script-save').click();
+  await flush();
+  assert.deepEqual(c.api.calls.find((x) => x[0] === 'update')[2].meta.outputs.map((p) => p.id), ['report']);
+  c.cleanup();
+});
+
+test('a test case renamed after a sh | win32 hop or a Save keeps its new name once the runtime picker was opened and closed', async () => {
+  const cases = ['one', 'two'].map((id) => ({ id, name: id, inputs: {}, params: {}, expect: null }));
+  for (const press of ['.script-src-plat button[data-src-tab="win32"]', '.script-save']) {
+    let stored = null;
+    const c = mountCtl({ read: async () => ok(structuredClone({ ...SHELL, cases })), writeCases: async (_key, list) => { stored = structuredClone(list); return ok({ cases: list }); } });
+    const rename = async (id) => {
+      q(c.host, `.bench-case-row[data-case-id="${id}"] .bench-case-rename`).click();
+      const box = q(c.host, '.bench-case-rename-input');
+      box.value = `new ${id}`;
+      box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await flush();
+    };
+    await c.ctl.route('lint');
+    await flush();
+    q(c.host, press).click();
+    await flush();
+    await rename('one');
+    q(c.host, '.wz-step-pill[data-step="1"]').click();
+    q(c.host, '.wz-cancel').click();
+    await flush();
+    await rename('two');
+    assert.deepEqual(stored.map((k) => k.name), ['new one', 'new two'], press);
+    c.cleanup();
+  }
 });
 
 test('leaving a dirty page asks first, one macrotask later; Cancel stays; Escape in the chrome is the same exit', async () => {
@@ -491,6 +583,7 @@ test('after a code keystroke and a chip click the page is still the user`s: Save
   const updated = c.api.calls.find((x) => x[0] === 'update');
   assert.ok(updated, 'Save still writes');
   assert.equal(updated[2].meta.inputs[0].required, true);
+  assert.deepEqual(updated[2].meta.verdict, { filename: 'dg-{cycle}.json' }, 'the verdict file keeps its saved name');
   type(field(root, 'bench:caseName'), 'first');
   q(root, '.bench-save-case').click();
   await flush();

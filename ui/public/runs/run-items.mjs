@@ -33,7 +33,6 @@ export function runPrFor(h, stored) {
 function withPrBase(pr, m) {
   const base = (m.pr && m.pr.base) || m.prBase || '';
   const url = (m.pr && m.pr.url) || m.prUrl || '';
-  // Why: Another pull request's base here would make the whole group read Merged when it is not.
   return pr && base && !pr.base && (!pr.url || !url || pr.url === url) ? { ...pr, base } : pr;
 }
 const memberLivePr = (x, m) => (x && x.pr && withPrBase(x.pr, m) !== x.pr ? { ...x, pr: withPrBase(x.pr, m) } : x);

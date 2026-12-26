@@ -127,3 +127,43 @@ test('the not-taken line goes when the next answer is sent and when the question
   await ctx.settle();
   assert.equal(notTaken(runPanel(ctx)).length, 0, 'a new question rebuilds the panel without the line');
 });
+
+test('a question that comes while the answer to an earlier one is still on its way can be answered', async () => {
+  const ctx = await boot({ fetchHandler: (url) => (url.includes('/api/answer') ? new Promise(() => {}) : null) });
+  await pickAndSubmit(ctx, await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY }));
+  ctx.dispatch({ type: 'question', runId: RUN_ID, ...CLARIFY, id: 'clarify-2' });
+  await ctx.settle();
+  await pickAndSubmit(ctx, runPanel(ctx));
+  assert.deepEqual(answers(ctx).map((c) => JSON.parse(c.opts.body).id), ['clarify-1', 'clarify-2']);
+});
+
+function chatCard(t, ctx) {
+  const { chatRunControls } = ctx.window.__np;
+  const host = ctx.window.document.createElement('div');
+  host.innerHTML = '<div class="qpanel hidden"></div>';
+  ctx.window.document.body.append(host);
+  t.after(() => { chatRunControls.releaseQuestion(host); host.remove(); });
+  const paint = () => chatRunControls.paintQuestion({ runId: RUN_ID }, host);
+  paint();
+  assert.ok(host.querySelector('.qopt'), 'the chat card draws the question');
+  return { host, paint };
+}
+
+test('a question asked again under the same id right after it was resolved is drawn again in its chat card', async (t) => {
+  const ctx = await boot();
+  await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY });
+  const { host, paint } = chatCard(t, ctx);
+  ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: CLARIFY.id });
+  ctx.dispatch({ type: 'question', runId: RUN_ID, ...CLARIFY });
+  paint();
+  assert.equal(host.querySelector('.qpanel').classList.contains('hidden'), false);
+  assert.equal(host.querySelectorAll('.qopt').length, 2);
+});
+
+test('with two panels open on one question, Submit sends the answers picked in the panel it was pressed in', async (t) => {
+  const ctx = await boot();
+  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY });
+  chatCard(t, ctx);
+  await pickAndSubmit(ctx, panel);
+  assert.deepEqual(answers(ctx).map((c) => JSON.parse(c.opts.body).payload.answers[0].choice), ['Redis']);
+});

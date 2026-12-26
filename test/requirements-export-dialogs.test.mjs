@@ -354,3 +354,69 @@ test('an answer for a feature that is no longer on screen is not painted; a tick
   assert.deepEqual(await go(...found, { seq: 8 }), [0, 'Export FEAT-7 again']);
   assert.deepEqual(await go(...found, { closed: true }), [0, null]);
 });
+
+test('export setup: a late answer for an earlier pick changes neither the choices on screen nor what Save sends', async () => {
+  const option = (value) => ({ value, label: value });
+  const cases = [
+    { ui: 'setup-conn', picks: ['jira-source|jira|beta', 'jira-source|jira|gamma'], slow: (b) => b.profile === 'beta', late: { projects: [option('BETA')] }, want: ['gamma', 'SHOP', '1', 'high'] },
+    { ui: 'setup-project', picks: ['OPS', 'WEB'], slow: (b) => b.project === 'OPS', late: { issueTypes: [option('ops-type')] }, want: ['acme', 'WEB', '1', 'high'] },
+    { ui: 'setup-type', picks: ['2', '3'], slow: (b) => b.issueType === '2', late: { priorities: [], criteriaFields: [] }, want: ['acme', 'SHOP', '3', 'high'] },
+  ];
+  const choices = { projects: ['SHOP', 'OPS', 'WEB'].map(option), issueTypes: ['1', '2', '3'].map(option), priorities: [option('high')], criteriaFields: [] };
+  const trackers = [{ ...JIRA[0], profiles: ['acme', 'beta', 'gamma'].map((id) => ({ id, label: id })) }];
+  for (const { ui, picks, slow, late, want } of cases) for (const answer of [late, REFUSED]) {
+    const r = rig();
+    const hold = held();
+    Object.assign(page.answers, { [`GET ${SETUP}`]: { setup: { ...SAVED, priority: 'high' }, trackers }, [`PUT ${SETUP}`]: {},
+      [`POST ${SETUP}/options`]: (c) => (slow(c.body) ? hold.route() : choices) });
+    page.click(r.item(feature(), 'mi-export-setup'));
+    await page.settle(12);
+    for (const v of picks) { r.ui(ui).value = v; r.ui(ui).dispatchEvent(new page.window.Event('change')); }
+    await page.settle(12);
+    hold.give(answer);
+    await page.settle(12);
+    assert.equal(page.$('[role="alert"]').textContent, '', ui);
+    page.click(r.ui('setup-save'));
+    const { profile, project, issueType, priority } = page.sent('PUT').at(-1)[1];
+    assert.deepEqual([profile, project, issueType, priority], want, ui);
+    await page.settle();
+  }
+});
+
+test('a refused send is explained even when the feature cannot be read again, and its dialog can still be closed', async () => {
+  const known = feature({ readiness: { ok: true, checks: [{ key: 'goal', ok: true, label: 'The goal is written' }] } });
+  const send = async (refusal) => {
+    const r = rig();
+    Object.assign(page.answers, { [`POST ${EXPORT}/preview`]: PREVIEW, [`POST ${SETUP}/options`]: OPTIONS, 'GET /api/requirements/7': { status: 500, body: { error: 'down' } },
+      [`POST ${EXPORT}`]: { status: 409, body: refusal } });
+    page.click(r.item(known, 'mi-export'));
+    await page.settle();
+    page.click(r.ui('export-go'));
+    await page.settle();
+    return r;
+  };
+  const notReady = await send({ error: 'Not ready any more.', failing: ['goal'] });
+  assert.equal(notReady.title(), 'Export FEAT-7 before it’s Ready?');
+  assert.equal(page.$('.req-dlg-fail li').textContent, 'The goal is written');
+  const found = await send({ error: 'An earlier export made SHOP-123.', linked: 'SHOP-123' });
+  assert.equal(page.$('[role="alert"]').textContent, 'An earlier export made SHOP-123.');
+  page.click(found.ui('export-cancel'));
+  assert.equal(found.state.dialog, null);
+});
+
+test('an export answer that lands after another dialog opened leaves that dialog and its text alone', async () => {
+  const r = rig();
+  const hold = held();
+  page.answers[`POST ${EXPORT}/preview`] = PREVIEW;
+  page.answers[`POST ${EXPORT}`] = hold.route;
+  page.click(r.item(feature(), 'mi-export'));
+  await page.settle();
+  page.click(r.ui('export-go'));
+  r.close();
+  page.click(r.part.exportItems(feature({ readiness: { ok: false, checks: [] } }))[1]);
+  r.ui('export-reason').value = 'the board asked';
+  hold.give({ action: 'created', key: 'SHOP-124', feature: feature() });
+  await page.settle();
+  assert.equal(r.title(), 'Export FEAT-7 before it’s Ready?');
+  assert.equal(r.ui('export-reason').value, 'the board asked');
+});

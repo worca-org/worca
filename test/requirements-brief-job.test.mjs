@@ -443,8 +443,8 @@ test('briefTarget: a workspace in key order, the first 8 repositories, the names
   const members = workspace(11, { plain: ['m03'] });
   const ws = { id: 'ws-t', name: 'Shop WS', description: 'How it fits.', members: [...members].reverse() };
   const scannedAt = '2026-10-01T10:00:00.000Z';
-  // Why: On a busy machine eleven real git probes pass the normal limit: some count as slow and this fails.
-  const t = await briefTarget('workspace', 'ws-t', deps({ ws, wsRow: { descriptionOrigin: 'generated', mapSummary: { scannedAt } } }), { probeMs: 600_000 });
+  const NO_PROBE_IS_SLOW_MS = 600_000;
+  const t = await briefTarget('workspace', 'ws-t', deps({ ws, wsRow: { descriptionOrigin: 'generated', mapSummary: { scannedAt } } }), { probeMs: NO_PROBE_IS_SLOW_MS });
   assert.deepEqual(t.slow, []);
   assert.equal(t.name, 'Shop WS');
   assert.equal(t.description, 'How it fits.');

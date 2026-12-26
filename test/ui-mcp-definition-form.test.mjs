@@ -38,6 +38,17 @@ test('stdio: {name} in Arguments is a required field (prefix/suffix kept); rows 
   assert.deepEqual(nocase.errors, ['x_team: its field "x_team" is already declared. Rename the row'], 'field keys compare ignoring case');
 });
 
+test('two rows of a stored definition that share a field keep it only while both are secret or both are not', () => {
+  const shared = { type: 'stdio', command: 'x', args: [], env: { DB: { field: 'db' }, DB_COPY: { field: 'db' } }, fields: [{ key: 'db', label: 'db', required: true }] };
+  const errorsWith = (...ticked) => {
+    const edited = formFromDefinition('srv', structuredClone(shared));
+    for (const i of ticked) edited.rows[i].secret = true;
+    return compileDefinition(edited).errors;
+  };
+  const refused = ['DB_COPY: its field "db" is already declared. Rename the row'];
+  assert.deepEqual([errorsWith(), errorsWith(0, 1), errorsWith(1), errorsWith(0)], [[], [], refused, refused]);
+});
+
 test('http: one Bearer tick = a secret OAuth token behind Authorization: Bearer; URL placeholders; secret query placeholders', () => {
   const { def } = compileDefinition(form({
     name: 'linear', type: 'http', url: 'https://mcp.example.com/{team}/mcp?api_key={key}', bearer: true,

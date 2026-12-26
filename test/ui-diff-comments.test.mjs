@@ -438,6 +438,16 @@ test('a diff-comments-changed frame for THIS run repaints in place; one for anot
   assert.ok(ctx.window.document.querySelector('[data-comment-id="dc_00000001"]'), 'card rendered in place');
 });
 
+test('a comment that lands while the comments are read for the first time is shown', async () => {
+  const asked = [];
+  const ctx = await bootComments({ pokes: true, arms: (url) => (url.endsWith('/comments') ? new Promise((r) => { asked.push(r); }) : null) });
+  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'diff-comments-changed', storeKey: KEY, pipelineId: ROW.id }) });
+  await settle(ctx.window, 4);
+  assert.equal(asked.length, 2, 'they are read again');
+  for (const [i, comments] of [[], [cmt()]].entries()) { asked[i](ok({ comments, patchAvailable: true })); await settle(ctx.window, 8); }
+  assert.ok(ctx.window.document.querySelector('[data-comment-id="dc_00000001"]'));
+});
+
 test('a reload whose answer cannot be read keeps the cards it has', async () => {
   const ctx = await bootComments({ pokes: true, comments: [cmt()] });
   const doc = ctx.window.document;
@@ -634,6 +644,20 @@ test('a poke never destroys an open REPLY draft, and the thread catches up when 
   await settle(window, 4);
   assert.equal(doc.querySelector('[data-thread-id="dc_00000001"] [data-comment-id="dc_00000003"] .hd-cmt-body').textContent,
     'landed while typing', 'closing the draft repaints the thread');
+});
+
+test('a reply that is being typed stays when its thread is deleted elsewhere', async () => {
+  const other = cmt({ id: 'dc_00000002', line: 3, lineText: 'added', body: 'other' });
+  const ctx = await bootComments({ comments: [cmt(), other] });
+  const { window } = ctx;
+  const doc = window.document;
+  click(window, doc.querySelector('[data-comment-id="dc_00000001"] .hd-cmt-reply'));
+  doc.querySelector('.hd-cmt-input').value = 'half-written';
+  ctx.cbox.comments = [{ ...other, body: 'read again' }];
+  click(window, doc.querySelector('[data-comment-id="dc_00000002"] .hd-cmt-resolve'));
+  await settle(window, 8);
+  assert.equal(doc.querySelector('[data-comment-id="dc_00000002"] .hd-cmt-body').textContent, 'read again');
+  assert.equal(doc.querySelector('.hd-cmt-input')?.value, 'half-written');
 });
 
 test('a reply draft on a DETACHED thread survives its row entering the window, and the thread is never doubled', async () => {

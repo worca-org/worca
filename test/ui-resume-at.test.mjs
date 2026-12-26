@@ -264,6 +264,20 @@ test('History detail: the bar carries the Resume split (no card Resume); "Resume
   ]);
 });
 
+test('"Resume at…" after a usage limit names no harness when the picked one is left, so each step of the run keeps its own', async () => {
+  const saved = detailFor({ pauseReason: 'usage_limit' });
+  Object.assign(saved.state, { runEngine: 'claude', runEngines: ['claude', 'codex'], limitEngine: 'claude' });
+  const ctx = await boot({ level: 'advanced', fetchHandler: (url) => (url.endsWith(`/api/history/${KEY}/fcec04e8`) ? ok(saved) : histFetch('usage_limit')(url)) });
+  ctx.go(`history/${KEY}/fcec04e8`);
+  await ctx.settle(8);
+  ctx.doc.querySelector('.hd-resume-at-item').click();
+  await ctx.settle();
+  assert.equal(ctx.doc.getElementById('sched-engine').value, 'claude');
+  await confirmSheet(ctx);
+  const posts = ctx.fetchCalls.filter((c) => c.url.includes('/api/schedules/resume')).map((c) => JSON.parse(c.opts.body));
+  assert.deepEqual(posts.map((b) => [b.pipelineId, 'engine' in b]), [['fcec04e8', false]]);
+});
+
 test('History detail keeps the split for every cap pause but disables "Resume at…"', async () => {
   for (const reason of ['cost_pipeline', 'cost_total', 'cost_pipeline_policy', 'cost_total_policy']) {
     const ctx = await boot({ fetchHandler: histFetch(reason) });

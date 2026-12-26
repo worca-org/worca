@@ -184,6 +184,13 @@ test('readInputFile: the text, the 256 KiB cap and a reader failure', async () =
     { message: '"plan.md" could not be read.' });
 });
 
+test('a file over the cap is refused before anything of it is read', async () => {
+  const read = [];
+  class Reader { readAsText(f) { read.push(f.name); setTimeout(() => this.onload(), 0); } }
+  await assert.rejects(readInputFile({ name: 'huge.md', size: MAX_INPUT_BYTES + 1 }, { FileReaderImpl: Reader }));
+  assert.deepEqual(read, []);
+});
+
 const META = {
   key: 'runTests', displayName: 'Run tests', origin: 'user', runtime: 'node', timeoutMs: 20000, params: [],
   inputs: [{ id: 'plan', type: 'md', required: false }, { id: 'done', type: 'void', required: false }],

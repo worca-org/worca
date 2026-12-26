@@ -208,6 +208,23 @@ test('a change of target asks before it removes attached features: Cancel puts t
   } })));
 });
 
+test('a project chosen in the feature picker moves the run target only after the question is answered', async () => {
+  await choose('workspaceSelect', '');
+  app.window.__np.openNewPipeline({ prompt: 'Do it', target: 'workspace', requirements: [{ seq: 7 }] });
+  await app.settle(20);
+  assert.deepEqual([target(), $('workspaceSelect').value, chips()], ['workspace', '', [7]]);
+  $('pull-from-requirements').click();
+  await app.settle(6);
+  const project = app.document.querySelector('[data-ui="attach-pick-project"]');
+  project.value = 'api-1';
+  project.dispatchEvent(event('change'));
+  await app.settle(6);
+  assert.deepEqual([asking(), target()], [true, 'workspace']);
+  await cancelDialog(app.window);
+  await app.settle(6);
+  assert.deepEqual([target(), chips()], ['workspace', [7]]);
+});
+
 test('a change of target with nothing attached, or to the target it is on, asks nothing', async () => {
   await choose('projectSelect', '/a/api');
   assert.deepEqual([asking(), $('projectSelect').value], [false, '/a/api']);

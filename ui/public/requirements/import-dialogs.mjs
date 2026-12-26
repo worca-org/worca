@@ -8,7 +8,6 @@ import { connFrom, connValue, createTrackerForm, exportField, focusLost, mdBlock
 const CAP_FILES_UI = 'A feature takes up to 10 files; 10 are picked.';
 const CAP_BYTES_UI = "Picked files are at 100 MB, a new feature's limit. Add more on the feature page.";
 
-// Why: Ticket text is written by other people: set it as text, never as HTML, or a ticket can run script in Worca.
 export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDialog, errText, targets }) {
   const { live, syncSelect, exportSelect } = createTrackerForm({ dialogGen, shownDialog });
   let importPrefs = null;
@@ -145,7 +144,6 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
         if (added && (document.activeElement === more || !card.contains(document.activeElement))) added.focus();
       } catch (err) { if (live(g) && n === st.seq) showFail(err); }
     }
-    // Why: Else a late answer for the connection before fills the list with projects this one does not have.
     async function loadProjects() {
       const n = ++st.projSeq;
       let r;

@@ -40,6 +40,16 @@ test('the first send creates a composer thread, then posts the message WITH the 
   assert.equal(storage.getItem(THREAD_KEY), null);
 });
 
+const fullStore = () => ({ getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem: () => {} });
+
+test('a full browser storage does not stop the first message of a chat', async () => {
+  const { createComposerChatClient } = await imp('chat-client.mjs');
+  const f = fetchWith([]);
+  const c = createComposerChatClient({ fetch: f.fn, storage: fullStore() });
+  assert.equal((await c.send('Add a review', { composer: CANVAS })).ok, true);
+  assert.deepEqual(f.calls.filter((x) => /\/messages$/.test(x.url)).map((x) => x.body.text), ['Add a review']);
+});
+
 test('frames of other threads are dropped; a stored non-composer thread is forgotten on open', async () => {
   const { createComposerChatClient, THREAD_KEY } = await imp('chat-client.mjs');
   const changes = [];
@@ -735,6 +745,34 @@ test('a streaming frame rewrites only the answer: the card under the pointer sta
   assert.equal(s.g('wfc').querySelector('.wfc-text').textContent, 'Hello world');
 });
 
+test('a tool step in the middle of a reply leaves an unchanged card alone: the same element, its program still open', async () => {
+  const s = await bootDock();
+  await draftTurn(s, [agentDraft('card_0000dddd', 'releaseNotes', 'Release Notes')], { live: true });
+  const shown = () => s.g('wfc').querySelector('[data-card-id="card_0000dddd"]');
+  const before = shown();
+  before.querySelector('details').open = true;
+  s.dock.pushFrame({ type: 'ask-block', threadId: THREAD.id, messageId: 'msg_0000bbbb', seq: 3, block: { kind: 'tool', id: 'toolu_01', name: 'mcp__worca__get_canvas', input: {}, status: 'running' } });
+  await settle();
+  assert.equal(s.g('wfc').querySelectorAll('.wfc-tool').length, 1);
+  assert.equal(shown(), before);
+  assert.equal(shown().querySelector('details').open, true);
+});
+
+test('a focused card button keeps the focus while the reply goes on, also when its card is drawn anew', async () => {
+  const s = await bootDock();
+  const draft = agentDraft('card_0000dddd', 'releaseNotes', 'Release Notes');
+  await draftTurn(s, [draft], { live: true });
+  const save = () => [...s.g('wfc').querySelectorAll('button')].find((b) => b.textContent === 'Save agent');
+  const first = save();
+  first.focus();
+  const push = async (seq, type, block) => { s.dock.pushFrame({ type, threadId: THREAD.id, messageId: 'msg_0000bbbb', seq, block }); await settle(); };
+  await push(3, 'ask-block', { kind: 'tool', id: 'toolu_01', name: 'mcp__worca__get_canvas', input: {}, status: 'running' });
+  assert.equal(s.doc.activeElement, first, 'a tool step');
+  await push(4, 'ask-card', { ...draft, card: { ...draft.card, draft: { ...draft.card.draft, markdown: '# y' } } });
+  assert.notEqual(save(), first);
+  assert.equal(s.doc.activeElement, save(), 'the card changed: the same button of the new card');
+});
+
 test('New chat waits for the reply: disabled while a turn runs (it would keep running and spending), enabled once it ends', async () => {
   const s = await bootDock();
   const input = s.g('wfc').querySelector('#wfc-input');
@@ -784,6 +822,24 @@ test('a pinned project or workspace that is gone falls back to No project once i
   const e = await bootDock([], { storage: pin({ pinned: true, workspaceId: 'wks-team-0000abcd', label: 'Team' }), workspaces: teams });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(scopeText(e), 'Team');
+  const g = await bootDock([], { storage: pin({ pinned: true, workspaceId: 'wks-gone-0000abcd', label: 'Old' }), workspaces: async () => { throw new Error('offline'); } });
+  await settle();
+  assert.equal(scopeText(g), 'Old', 'a workspace list that could not be read is not an empty one');
+  g.g('wfc').querySelector('#wfc-scope').click();
+  await settle();
+  assert.equal(scopeText(g), 'Old', 'nor is it when the menu reads the list again');
+});
+
+test('New chat clears the cards and the files also when the browser storage is full', async () => {
+  const s = await bootDock([], { storage: fullStore() });
+  const root = s.g('wfc');
+  await draftTurn(s, [agentDraft('card_0000dddd', 'releaseNotes', 'Release Notes', 'saved')]);
+  pickFiles(s, [mkFile(s, 'spec.md', '# Spec')]);
+  await settle();
+  assert.deepEqual([root.querySelectorAll('[data-card-id]').length, chipNames(root)], [1, ['spec.md']]);
+  root.querySelector('#wfc-new').click();
+  await settle();
+  assert.deepEqual([root.querySelectorAll('[data-card-id]').length, chipNames(root)], [0, []]);
 });
 
 test('New chat starts in No project (U5): a pinned scope resets, and the reset is stored', async () => {
@@ -1006,6 +1062,23 @@ test('a chat card button in flight (aria-disabled, never `disabled`) looks inact
   const { readFileSync } = await import('node:fs');
   const css = readStyleCss();
   assert.match(css, /\.wfc :is\(\.btn,\.wfc-link\)\[aria-disabled="true"\]\{opacity:\.55;cursor:default;\}/);
+});
+
+test('a chat card button keeps the focus while its answer is out: it is never disabled, and a second click does nothing', async () => {
+  const { cardKit } = await imp('card-views.mjs');
+  const doc = new JSDOM('<!doctype html><body></body>').window.document;
+  let runs = 0;
+  let answer;
+  const b = cardKit(doc).button('Run', '', () => { runs += 1; return new Promise((r) => { answer = r; }); });
+  doc.body.append(b);
+  b.focus();
+  b.click();
+  b.click();
+  assert.deepEqual([b.disabled, b.getAttribute('aria-disabled'), doc.activeElement === b, runs], [false, 'true', true, 1]);
+  answer();
+  await settle();
+  b.click();
+  assert.equal(runs, 2, 'answered: it can be pressed again');
 });
 
 test('the dock is the card controller\'s occluder: an edit landing under the open panel fits into the band above it', async () => {
@@ -1298,8 +1371,9 @@ test('the paperclip opens the picker and the chat; picked files become chips (an
   xs()[1].click();
   assert.deepEqual(chipNames(root), ['spec.md', 'notes.txt']);
   assert.equal(s.doc.activeElement, xs()[1], 'the × of the chip that took its place');
+  s.doc.activeElement.blur();
   xs()[1].click();
-  assert.equal(s.doc.activeElement, xs()[0], 'the last chip gone: the × before it');
+  assert.equal(s.doc.activeElement, xs()[0], 'the last chip gone: the × before it, also when the click gave the × no focus (Safari)');
   xs()[0].click();
   assert.deepEqual(chipNames(root), []);
   assert.equal(s.doc.activeElement, root.querySelector('#wfc-input'), 'no chip left: the input');
@@ -1343,6 +1417,7 @@ test('Enter sends the chips as base64 with the text; a refused send keeps them, 
     { name: 'flow.png', dataBase64: 'iVBORw==' },
   ]);
   assert.deepEqual(chipNames(root), ['spec.md', 'flow.png'], 'refused: the chips stay for the retry');
+  assert.equal(input.value, 'Build a workflow from this spec', 'and so does the text');
   assert.equal(root.querySelector('.wfc-err').textContent, 'attachments over 104857600 bytes per message');
   status = 202;
   await enter('Build a workflow from this spec');
@@ -1780,4 +1855,19 @@ test('#1127: the build\'s Undo brings back an unsaved Use as template copy as a 
   const back = composer.log.find((l) => l[0] === 'loadTemplate');
   assert.ok(back, 'precondition: Undo reloaded the previous document');
   assert.deepEqual(back[2], { copyOf: { id: 'wf_default', name: 'Default' } });
+});
+
+test('the build\'s Undo brings an unsaved workflow back as unsaved: the next workflow opened asks before it drops that work', async () => {
+  const { bootShell } = await import('./helpers/workflows-shell.mjs');
+  const { createCardController } = await imp('chat-cards.mjs');
+  const { c, doc, win } = await bootShell();
+  c.setName('Half done');
+  const build = card('card_0000eeee', 'proposed', { type: 'workflow-build', name: 'Bug fix', counts: {}, workflow: { nodes: [{ id: 'n_a', kind: 'task' }], wires: [] }, drafts: [], loops: [] });
+  const cc = createCardController({ doc, composer: c, sessionId: 'cs_ab12cd34', blocks: () => [build], client: { postCard: async () => ({ ok: true }) } });
+  const press = async (state, text) => { [...cc.render({ ...build, state }).querySelectorAll('button')].find((b) => b.textContent === text).click(); await settle(); };
+  await press('proposed', 'Apply to canvas');
+  assert.equal(c.template().name, 'Bug fix');
+  await press('applied', 'Undo');
+  assert.deepEqual([c.template().name, c.isDirty()], ['Half done', true]);
+  win.close();
 });

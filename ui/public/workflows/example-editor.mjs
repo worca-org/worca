@@ -237,7 +237,6 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       read = () => ({ ...base(), ...(fil.r.checked && from.value.trim() ? { file: from.value.trim() } : {}) });
       if (PART4_KINDS.includes(kind.value) && kind.value !== 'links') fields.append(el(doc, 'p', 'hint', SAME_CHOICE_HINT));
       refuse = () => (fil.r.checked && !from.value.trim() ? FILE_NAME_NEEDED : null);
-    // Why: No project picked any more: without this, Save would drop the file the check reads, unasked.
     } else if (c.file && TEXT_KIND_SET.has(kind.value)) {
       const base = read;
       read = () => ({ ...base(), file: c.file });
@@ -328,7 +327,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   paintTitle();
   crumbs.append(btn(doc, 'Tests', () => actions.back(), 'wft-crumb'), title);
   const acts = el(doc, 'div', 'wft-acts');
-  // Why: Keep in step with the fingerprint in the store, or a save changes a running test without asking.
   const fingerprintSig = (v = value()) => {
     return JSON.stringify([v.request, v.answers, v.otherwise, v.basics, v.checks.map(({ id: _id, ...c }) => c), v.project]);
   };
@@ -365,7 +363,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     const how = fn === actions.save || fn === actions.saveQuiet ? await askFirst(fingerprintSig() !== baseline) : 'go';
     if (how === 'cancel') return { ok: false };
     const sent = value();
-    // Why: After the wait, a check added meanwhile would count as saved, and leaving would lose it unasked.
     const sigs = [JSON.stringify(sent), fingerprintSig(sent)];
     const r = await busyWhile(() => stopFirst(how, () => fn(sent)));
     if (r && r.ok) {
@@ -470,7 +467,6 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     const v = value();
     const sig = JSON.stringify(v);
     const r = await busyWhile(() => stopFirst(how, () => actions.addFiles(list, v)));
-    // Why: Only a first upload saves the form too; else typed changes would count as saved and be lost.
     if (firstSave && r && r.example && r.example.id != null) savedSig = sig;
     showFiles(r);
     failed(r, 'The file was not added.');

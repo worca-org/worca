@@ -17,28 +17,30 @@ let docsList = null;
 let shopFresh = null;
 let docsFresh = null;
 let config = null;
+let runAnswer = null;
+let workspaces = [];
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, opts) => {
   const post = opts && opts.method === 'POST';
   if (url.endsWith('/api/projects')) return ok({ projects: PROJECTS });
-  if (url.endsWith('/api/workspaces')) return ok({ workspaces: [WORKSPACE] });
+  if (url.endsWith('/api/workspaces')) return ok({ workspaces });
   if (url.includes('/api/branches')) {
     const docs = url.includes('docs');
     const fresh = url.includes('fresh=1') && (docs ? docsFresh : url.includes('shop') && shopFresh);
     return fresh ? fresh() : docs ? docsList() : ok(LIST);
   }
-  if (url.endsWith('/api/config') && config) return config();
+  if (url.includes('/api/config') && config) return config();
   if (url.endsWith('/api/workflows')) return ok({ workflows: [{ id: 'wf_default', name: 'Default', version: 2 }, { id: 'wf_auto', name: 'Auto' }] });
   if (url.includes('/api/guardrails')) return ok({ guardrails: [{ id: 'permissive', name: 'Permissive', settings: null }, { id: 'normal', name: 'Normal', settings: {} }] });
   if (url.endsWith('/api/presets')) return ok({ presets: [PRESET] });
-  if (url.includes('/api/schedules/after/')) return ok({ kind: 'pipeline', id: 'p1', title: 'Before', status: 'running', projectDir: DOCS.path });
-  if (url.endsWith('/api/run') && post) { const body = JSON.parse(opts.body); posts.push(body); return ok({ runId: 'run-1', status: body.after ? 'scheduled' : 'running' }); }
+  if (url.includes('/api/schedules/after/')) return ok({ kind: 'pipeline', id: url.split('/').at(-1), title: 'Before', status: 'running', projectDir: DOCS.path, branchGone: url.endsWith('/gone-1') });
+  if (url.endsWith('/api/run') && post) { const body = JSON.parse(opts.body); posts.push(body); return runAnswer ? runAnswer() : ok({ runId: 'run-1', status: body.after ? 'scheduled' : 'running' }); }
   return null;
 } });
 
 async function formWaiting(hash = '#new', level) {
   posts = [];
   const [answer, release] = held({ ok: true, status: 200, json: async () => LIST });
-  docsList = answer; shopFresh = docsFresh = config = null;
+  docsList = answer; shopFresh = docsFresh = config = runAnswer = null; workspaces = [WORKSPACE];
   await app.fresh({ hash, level });
   await app.settle(12);
   return release;
@@ -87,6 +89,34 @@ test('a chat card or a finished run on a project: Start before the list is here 
   assert.equal($('#sourceBranch').value, 'main', 'that run is started: the next one starts from the current branch');
 });
 
+test('Start while the setup of the card’s project is still loading sends the branch of the card', async () => {
+  const release = await formWaiting(); release();
+  const [answer, letConfig] = held({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
+  config = answer;
+  app.window.__np.openNewPipeline({ prompt: 'Do it', title: 'Card', workflowId: 'wf_default', target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
+  await app.settle(30);
+  const body = await start();
+  assert.deepEqual([body.projectDir, body.sourceBranch], [DOCS.path, 'dev']);
+  letConfig(); await app.settle(60);
+});
+
+test('a workspace card that runs after another run, but not on its branch, keeps the branches it names', async () => {
+  const release = await formWaiting(); release();
+  await fill({ target: 'workspace', workspaceId: WORKSPACE.id, sourceBranchByKey: { [DOCS.key]: 'dev' }, schedule: { after: { kind: 'pipeline', id: 'p1', title: 'Before', status: 'running' } } });
+  const body = await start();
+  assert.deepEqual([body.after?.id, body.sourceBranchByKey, body.sourceFromPrevious], ['p1', { [SHOP.key]: 'main', [DOCS.key]: 'dev' }, undefined]);
+});
+
+test('a workspace added elsewhere leaves the branch picked for a member of the one on the form', async () => {
+  const release = await formWaiting(); release();
+  await target('workspace');
+  member(DOCS).value = 'dev'; member(DOCS).dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  workspaces = [WORKSPACE, { ...WORKSPACE, id: 'wks-new-00000002', name: 'New' }];
+  app.recv({ type: 'workspaces-changed', action: 'created', workspaceId: 'wks-new-00000002' });
+  await waitFor(() => $('#workspaceSelect option[value="wks-new-00000002"]')); await app.settle(20);
+  assert.deepEqual([$('#workspaceSelect').value, member(DOCS).value], [WORKSPACE.id, 'dev']);
+});
+
 test('a preset pinned to a project: Start before the list is here sends its branch', async () => {
   const release = await formWaiting();
   await pickPreset('Careful');
@@ -101,6 +131,36 @@ test('a run after another one: Start before the list is here still waits for tha
   const body = await start();
   assert.deepEqual([body.after?.id, body.sourceFromPrevious, body.projectDir], ['p1', true, DOCS.path]);
   release(); await app.settle(30);
+});
+
+test('a run after another one: Start while the setup of its project is still loading waits for that run all the same', async () => {
+  const release = await formWaiting(); release();
+  const [answer, letConfig] = held({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
+  config = answer;
+  app.go('#new/after/p1'); await app.settle(20);
+  const body = await start();
+  assert.deepEqual([body.after?.id, body.sourceFromPrevious, body.projectDir], ['p1', true, DOCS.path]);
+  letConfig(); await app.settle(60);
+});
+
+test('a run after one whose branch is gone starts from the current branch, not from the branch of the card before', async () => {
+  const release = await formWaiting(); release();
+  await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
+  assert.equal($('#sourceBranch').value, 'dev');
+  app.go('#new/after/gone-1');
+  await waitFor(() => /its branch is gone/.test($('#new-sched-text').textContent)); await app.settle(30);
+  const body = await start();
+  assert.deepEqual([body.after?.id, body.sourceFromPrevious, body.sourceBranch], ['gone-1', undefined, 'main']);
+});
+
+test('a run after another one: the current branch typed as the feature name is a new branch, not a run on that branch', async () => {
+  const release = await formWaiting('#new/after/p1'); release();
+  await waitFor(() => !$('#new-sched').hidden); await app.settle(30);
+  assert.equal($('#sourceBranch').dataset.current, 'main');
+  $('#featureBranch').value = 'main'; $('#featureBranch').dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  const body = await start();
+  assert.deepEqual([body.sourceFromPrevious, body.featureBranch, body.sameAsSource], [true, 'main', undefined]);
+  $('#featureBranch').value = '';
 });
 
 test('the list of a workspace member that has left the form does not end what a project card asked for', async () => {
@@ -191,7 +251,9 @@ test('Reuse last task brings back the branch the task ran on, unless the person 
     await start(); await app.settle(20); posts = [];
     app.go('#projects'); await app.settle(40); app.go('#new'); await app.settle(40);
   };
-  await again(); $('#reuse-task-btn').click(); await app.settle(20);
+  await again(); $('#reuse-task-btn').click();
+  assert.equal($('#featureBranch').value, 'dev', 'the branch field names it too');
+  await app.settle(20);
   let body = await start();
   assert.deepEqual([body.sourceBranch, body.sameAsSource], ['dev', true]);
   await app.settle(20); posts = [];
@@ -221,6 +283,18 @@ test('a refused start keeps the branch, and so does an accepted one with the pre
   const body = await start();
   assert.deepEqual([body.presetId, body.sourceBranch], [PRESET.id, 'dev']);
   await presetOff();
+});
+
+test('a card that fills the form while a start is on its way keeps its branch when that start is accepted', async () => {
+  const release = await formWaiting(); release();
+  await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
+  const [answer, accept] = held({ ok: true, status: 200, json: async () => ({ runId: 'run-1', status: 'running' }) });
+  runAnswer = answer;
+  await start(); posts = [];
+  await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
+  accept(); await app.settle(30);
+  app.go('#runs'); await app.settle(20); app.go('#new'); await app.settle(40);
+  assert.equal((await start()).sourceBranch, 'dev');
 });
 
 test('a workspace card gets its workflow, also when the setup of the form comes last', async () => {
@@ -290,11 +364,20 @@ test('at the Simple level a branch that only the remote has no longer holds the 
   assert.deepEqual([member(SHOP).value, $('#branch-fields').dataset.levelKeep], ['release', undefined]);
 });
 
+test('at the Simple level a card that runs on the source branch keeps the branches on screen', async () => {
+  const release = await formWaiting('#new', 'simple'); release();
+  await fill({ target: 'project', projectDir: DOCS.path, sameAsSource: true });
+  assert.deepEqual([$('#sameAsSource').checked, $('#branch-fields').dataset.levelKeep], [true, '1']);
+});
+
 test('what one card asked for does not reach the next one, nor a project picked by hand', async () => {
   const release = await formWaiting(); release();
   await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
   await fill({ target: 'project', projectDir: DOCS.path });
   assert.equal($('#sourceBranch').value, 'main', 'a card without a branch starts from the current one');
+  await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
+  await fill({ target: 'project' });
+  assert.deepEqual([$('#projectSelect').value, $('#sourceBranch').value], [DOCS.path, 'main'], 'a card that names neither project nor branch');
   await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: 'dev' });
   for (const p of [SITE, DOCS]) {
     await pickProject(p);
@@ -310,4 +393,13 @@ test('a wanted branch that is not in the list is said to be missing, and is stil
   assert.match(member(SHOP).closest('.ws-src-row').querySelector('.bt-outcome').textContent, /No remote/);
   assert.equal($('#branch-fields').dataset.levelKeep, '1', 'at every level of the page');
   assert.equal((await start()).sourceBranchByKey[DOCS.key], 'gone/x');
+});
+
+test('a branch name that holds markup is shown as text and adds no element', async () => {
+  const release = await formWaiting(); release();
+  const name = '<img/src=x/onerror=alert(1)>';
+  await fill({ target: 'project', projectDir: DOCS.path, sourceBranch: name });
+  await waitFor(() => /There is no branch/.test($('#bt-project-outcome').textContent));
+  assert.ok($('#bt-project-outcome').textContent.includes(name));
+  assert.equal($('#bt-project-outcome img'), null);
 });

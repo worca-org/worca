@@ -1,7 +1,6 @@
 .viewer-modal{position:fixed;inset:0;z-index:var(--z-modal);display:grid;place-items:center;
   padding:24px;background:var(--scrim);}
 #confirm-modal.viewer-modal{z-index:var(--z-popup);}
-/* Why: This window opens over the plugin dialog, which comes later in the document and would cover it. */
 #scan-model-modal.viewer-modal{z-index:var(--z-popup);}
 #folder-browser.viewer-modal{z-index:var(--z-tip);}
 dialog.discard-modal{max-width:none;max-height:none;width:auto;height:auto;margin:0;border:0;color:inherit;}

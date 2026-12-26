@@ -87,7 +87,6 @@ export function createAttachedRequirements({ host: el, deps, form }) {
         },
       }));
     }
-    // Why: A real one here would move the run target before the person answers, and Cancel could not undo it.
     mountNewRunAttach({ button: pullBtn, store: newRunAttachStore, getTarget: newRunTarget, setRunTarget: () => {}, projectSelect: attachByKey });
     newRunAttachStore.subscribe(syncNewRunAttach);
     onFlagChange('requirements', syncNewRunAttach);

@@ -389,6 +389,26 @@ test('fix round 1: a note changed while Worca read it is asked again once the an
   assert.equal(asked.length, 2);
 });
 
+test('a note changed while Worca reads it is not asked again when the answer lands after the dialog closed, or during a press on its Cancel', async () => {
+  for (const leaves of ['closed', 'pressed']) {
+    const { doc, win } = dom();
+    const asked = [];
+    let answer;
+    openFromRunDialog({ doc, win, past: past(), onSuggest: (n) => { asked.push(n); return new Promise((r) => { answer = r; }); }, onSubmit: async () => ({ ok: true }) });
+    const note = doc.getElementById('wft-fr-note');
+    note.value = LONG;
+    blur(note);
+    note.value = `${LONG} And the export limit.`;
+    const cancel = [...doc.querySelectorAll('.mk-dialog-foot button')].find((b) => b.textContent === 'Cancel');
+    press(cancel);
+    if (leaves === 'closed') { release(cancel); await tick(); click(cancel); }
+    assert.equal(note.isConnected, leaves === 'pressed');
+    answer({ suggestions: ['Uses numbers from usage.csv'] });
+    await tick();
+    assert.deepEqual(asked, [LONG], leaves);
+  }
+});
+
 test('tests-app.mjs: the liked routes, the suggestions call, the tries to pick, and the side by side\'s answers', () => {
   const ctl = readFileSync(new URL('../ui/public/workflows/tests-app.mjs', import.meta.url), 'utf8');
   assert.match(ctl, /wftCall\('PUT', `\$\{base\}\/examples\/\$\{session\.exampleId\}\/liked`/);

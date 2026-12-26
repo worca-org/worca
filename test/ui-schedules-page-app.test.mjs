@@ -445,3 +445,17 @@ test('a line head\'s Open run opens the live page of a run started by hand', asy
   await app.settle(4);
   assert.equal(app.window.location.hash, '#history/svc-iam/p_m1');
 });
+
+test('Open run of a run that was resumed opens the copy that runs now, not the stopped one that has the ticket\'s id', async () => {
+  const at = iso(Date.now() - 5 * MIN);
+  const copy = (runId, status) => ({ runId, pipelineId: 'p_n1', title: 'N one', projectDir: '/a/svc-iam', status, kind: 'run', startedAt: at });
+  const member = (ticketId, pipelineId, title, state, after) => ({ ticketId, pipelineId, title, state, projectKey: 'svc-iam', historyKey: null, workspaceId: null, projectDir: '/a/svc-iam', after, waitsFor: null });
+  box.schedules = [];
+  box.tickets = [ticket('tk_n2', { title: 'N two', runAt: '9999-12-31T00:00:00.000Z', after: { kind: 'ticket', id: 'tk_n1', policy: 'done', title: 'N one', status: 'running', pipelineId: 'p_n1' } })];
+  box.chains = [{ id: 't:tk_n1', title: 'N one', members: [member('tk_n1', 'p_n1', 'N one', 'current', null), member('tk_n2', null, 'N two', 'waiting', 1)] }];
+  app.recv({ type: 'hello', runs: [copy('tk_n1', 'stopped'), copy('r_resumed', 'running')] });
+  await openSchedules();
+  doc().querySelector('#schedules-page .sx-chain[data-chain="t:tk_n1"] .sx-line-open').click();
+  await app.settle(4);
+  assert.equal(app.window.location.hash, '#running/r_resumed');
+});

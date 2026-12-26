@@ -90,7 +90,6 @@ export function createTaskTab({ deps }) {
       const key = had && had !== card && card.contains(had) ? had.closest('.rmem-row')?.dataset.key : undefined;
       paintMemoryCard(card, rows);
       if (key === undefined) return;
-      // Why: An agent writes the key: in a selector a quote in it would throw and stop the repaint.
       const again = [...card.querySelectorAll('.rmem-row')].find((el) => el.dataset.key === key);
       if (again) again.focus({ preventScroll: true });
     };

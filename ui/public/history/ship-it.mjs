@@ -296,7 +296,6 @@ export function createShipIt({ deps }) {
     okBtn.focus();
     const gen = ++shipItRemotesGen;
 
-    // Why: The modal node is shared: a late answer that skips this check would act on the next run's dialog.
     let closed = false;
     let posting = false;
     let genCtl = null;
@@ -437,7 +436,6 @@ export function createShipIt({ deps }) {
         }
       } catch (e2) {
         posting = false;
-        // Why: A late failure must not unlock Create PR in the dialog another run has open by now.
         if (closed) return;
         okBtn.disabled = false;
         cancelBtn.disabled = false;

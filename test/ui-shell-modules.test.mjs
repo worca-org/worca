@@ -90,6 +90,21 @@ test('router: an address nobody has opens Chat and says so; an old one opens the
   assert.equal(router.currentShownView, 'chat');
 });
 
+test('router: a page opened from code is entered once, also after its new address has landed', async () => {
+  const { router, take } = routerRig();
+  router.listen();
+  router.start();
+  await page.settle(3);
+  take();
+  const moves = () => take().filter((l) => /^(leave|enter) /.test(l));
+  router.showView('projects', 'p1');
+  await page.settle(3);
+  assert.deepEqual(moves(), ['leave chat for projects/p1', 'enter projects/p1 from chat']);
+  page.window.location.hash = 'settings';
+  await page.settle(3);
+  assert.deepEqual(moves(), ['leave projects for settings/', 'enter settings/ from projects'], 'the next address typed by hand still counts');
+});
+
 test('router: a page behind a switched-off flag lands on Chat, and a run to reopen takes the bare list\'s place', () => {
   const { router } = routerRig({ known: { flagOn: () => false, runToReopen: (name, param) => (name === 'runs' && !param ? 'running/r1' : '') } });
   router.showView('requirements');

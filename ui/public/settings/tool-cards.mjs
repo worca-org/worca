@@ -74,7 +74,6 @@ export function createToolCards({ deps }) {
     const input = document.getElementById(`act-${key}`);
     if (!input) return;
     input.value = line;
-    // Why: Setting .value fires no input event: without the refresh, Save stays greyed out after a pick.
     settingsCardDirty('act-save')?.refresh();
     actionsFieldMsg[key] = { kind: 'ok', text: `Picked ${label}. Try checks that it opens a folder; Save keeps it.` };
     paintActionsDetectNote(key);
@@ -114,8 +113,6 @@ export function createToolCards({ deps }) {
     return actionsLaunchers;
   }
   function paintE2bSettings(data) {
-    // Why: Through .value, a saved sandbox the list lacks reads as '': the
-    // next Save clears it, and runs lose their sandbox.
     setExecEnvSelectValue(document.getElementById('e2b-exec-env'), data?.execEnv);
     paintExecEnvCardValues(execEnvCard(), data);
     paintExecEnvCardSelection();

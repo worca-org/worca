@@ -141,7 +141,6 @@ function buildTunablesTable(w, wf, handle) {
     const list = effortsOf(mid);
     const kids = mid ? list.map((e) => option(e, e)) : [option('', 'default')];
     const picked = mid && list.includes(value) ? value : '';
-    // Why: The server drops an empty effort when a model is set, so a choosable "default" would do nothing.
     if (mid && !picked) { const ph = option('', 'default'); ph.disabled = true; kids.unshift(ph); }
     s.replaceChildren(...kids); s.value = picked;
     lockEffort(s, !mid);
@@ -201,11 +200,9 @@ export function createQuestionPanel({ deps }) {
   const { hdMarkdown, alertRun, confirmModal, bindMarkdownReady, pageMarkdown, activeNodes, onLog } = deps;
 
   function onQuestion(r, msg) {
-    // Why: After a resume an old id can return: its old receipt would name a decision nobody took this time.
     if (msg && msg.id && (!r.pendingQuestion || r.pendingQuestion.id !== msg.id)) forgetAnswer(r.runId, msg.id);
     r.pendingQuestion = msg;
     r._decorSeq = (r._decorSeq || 0) + 1;
-    // Why: An answer whose end never reached this tab would leave the new question locked: the run waits on.
     r._answering = false;
     if (openQuestion(r)) deps.alerts.onQuestion(alertRun(r), msg);
   }
@@ -281,7 +278,6 @@ export function createQuestionPanel({ deps }) {
     const questions = realQuestions(pq);
 
     r._answers = [];
-    // Why: More than one panel can be open: r._answers alone could send the answers picked in another one.
     panel.__answers = r._answers;
     lastClarifyRun = r;
 
@@ -640,7 +636,6 @@ export function createQuestionPanel({ deps }) {
       panel.__askForm = null;
       panel.innerHTML = '';
       panel.classList.add('hidden');
-      // Why: Else a question asked again under the same id reads as painted, and its panel stays blank.
       delete panel.dataset.qid;
     }
     if (r.el) r.el.classList.remove('attention');
@@ -678,7 +673,6 @@ export function createQuestionPanel({ deps }) {
         : `${(activeNodes(ctx.run)[0] || {}).label || 'Pipeline'} needs your input`),
       count: (pq) => { const n = realQuestions(pq).length; return `${n} question${n === 1 ? '' : 's'}`; },
       render: (panel, pq, ctx) => { renderClarifyBody(ctx.run, panel, pq); },
-      // Why: The fallback holds the panel drawn last, maybe another run's: read the submitted panel first.
       collect: (panel) => ({
         answers: ((panel && panel.__answers) || askFallbackAnswers() || []).map((s) => ({
           id: s.id, question: s.question,

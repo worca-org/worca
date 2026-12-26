@@ -324,11 +324,13 @@ test('commandTokens: first word per segment, operators, flags, quoted strings; j
 
 test('commandSpans: text only, never HTML', () => {
   const doc = dom();
-  const code = doc.createElement('code');
-  code.append(...commandSpans(doc, 'echo <img src=x onerror=alert(1)> | cat'));
-  assert.equal(code.querySelector('img'), null);
-  assert.equal(code.textContent, 'echo <img src=x onerror=alert(1)> | cat');
-  assert.ok([...code.querySelectorAll('*')].every((n) => n.tagName === 'SPAN' && n.children.length === 0));
+  for (const cmd of ['echo <img src=x onerror=alert(1)> | cat', 'echo "<img src=x onerror=alert(1)>" | cat']) {
+    const code = doc.createElement('code');
+    code.append(...commandSpans(doc, cmd));
+    assert.equal(code.querySelector('img'), null, cmd);
+    assert.equal(code.textContent, cmd);
+    assert.ok([...code.querySelectorAll('*')].every((n) => n.tagName === 'SPAN' && n.children.length === 0));
+  }
 });
 
 test('summary mode: opening the row shows the output directly (no inner Output toggle), pinned to the end', () => {

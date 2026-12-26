@@ -45,6 +45,7 @@ test('Enter commits a normalised chip and never submits; Tab commits only valid 
   assert.equal(f.input.value, '');
   assert.deepEqual(seen, [['client:acme']]);
   assert.equal(f.t.dirty(), true);
+  assert.equal(f.type('').defaultPrevented, true, 'Enter in the empty field does not submit either: that would start a run');
   assert.equal(f.type('team:web', 'Tab').defaultPrevented, true);
   assert.deepEqual(f.t.get(), ['client:acme', 'team:web']);
   assert.equal(f.type('client:', 'Tab').defaultPrevented, false, 'an invalid entry never traps focus');

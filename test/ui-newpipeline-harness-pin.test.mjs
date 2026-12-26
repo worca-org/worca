@@ -13,6 +13,7 @@ const MODELS = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-fable-5-1', label: 'Fable 5.1', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'] },
+  { id: 'gw-gpt', label: 'Gateway GPT', efforts: ['medium', 'high', 'max'], upstream: { provider: 'openai', api: 'openai-responses', model: 'gpt-x', baseUrl: 'https://gw.example/v1' } },
 ];
 const DEFRAG_META = JSON.parse(readFileSync(fileURLToPath(new URL('../agents/memoryDefragmenter.meta.json', import.meta.url)), 'utf8'));
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -187,6 +188,15 @@ test('a save of another tunable sends the pinned pick back untouched, with its h
     const sent = srv.writes.at(-1).nodes.n_defrag;
     assert.deepEqual([sent.model, sent.effort, sent.engine, sent.fanOut], [pick.model, pick.effort, 'codex', true], pick.model);
   }
+});
+test('a stored effort that only the pinned model has, not its harness, is shown and sent back on a save of another tunable', async () => {
+  const srv = makeServer({ stored: null, pick: { model: 'gw-gpt', effort: 'max', engine: 'codex' } });
+  const { window, row } = await openNew(srv);
+  assert.equal(row().effort.value, 'max');
+  row().fan.checked = true;
+  row().fan.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle(24);
+  assert.equal(srv.writes.at(-1).nodes.n_defrag.effort, 'max');
 });
 test('Save as workflow defaults sends a row\'s harness beside its model', async () => {
   const { window } = await openNew(makeServer({ stored: null }));

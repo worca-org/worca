@@ -113,6 +113,20 @@ test('eviction never leaves a separator leading the pane', async () => {
   assert.equal(pane.querySelectorAll('.log-sep').length, 0);
 });
 
+test('a line that arrives while another tab of the run is open is there when Logs opens again', async () => {
+  const ctx = await bootLive();
+  const { np, r, sec } = await openLogs(ctx, 'r-away');
+  const line = (text) => ({ source: 'planner', level: 'info', text, ts: 0, stepIndex: 0, cycle: 1 });
+  np.onLog(r, line('seen'));
+  go(ctx.window, 'running/r-away/details/overview');
+  await settle();
+  assert.equal(sec.hidden, true, 'Logs is not the open tab');
+  np.onLog(r, line('missed'));
+  go(ctx.window, 'running/r-away/details/logs');
+  await settle();
+  assert.match(sec.querySelector('.log').textContent, /seen.*missed/s);
+});
+
 test('re-opening the run page keeps the search term when a dropdown selection vanishes', async () => {
   const ctx = await bootLive();
   const { window } = ctx;

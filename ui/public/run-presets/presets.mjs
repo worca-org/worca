@@ -34,7 +34,6 @@ export function createPresets({ host: el, deps }) {
     loadProjects,
   } = deps;
 
-  // Why: Held here, an unrecorded rerun would replace the project's engine, workflow and guardrails.
   function activeSetup() {
     return state.preset || (state.rerun && !state.rerun.unrecorded ? state.rerun : null);
   }
@@ -68,7 +67,6 @@ export function createPresets({ host: el, deps }) {
     try {
       await cfgLoad;
       if (activeSetup() !== p) return;
-      // Why: The target change reset this flag: without it, the project's late defaults swap the preset's engine.
       state.engineTouched = true;
       setRunEngine(p.setup.engine || 'claude');
       await loadWorkflowsInto(p.setup.workflowId || DEFAULT_WORKFLOW_ID);
@@ -216,7 +214,6 @@ export function createPresets({ host: el, deps }) {
     }
     if (checkFailed && el.formMsg?.textContent === checkFailed) setFormMsg('');
     checkFailed = '';
-    // Why: The server checks the stored preset: unfiltered, an item the form has replaced still blocks Start.
     p.broken = p.modified ? r.data.broken.filter((b) => !presetItemReplaced(b)) : r.data.broken;
     paintPresetBroken();
     applyBudgetToNewView();

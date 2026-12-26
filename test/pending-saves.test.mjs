@@ -32,3 +32,19 @@ test('a save inside a save of the same item ends, and the read comes after both'
   await outer;
   assert.deepEqual(order, ['inner', 'outer', 'read']);
 });
+
+test('a read waits also for a save of its item that starts while it waits', async () => {
+  const saves = pendingSaves();
+  const [first, endFirst] = held();
+  const [second, endSecond] = held();
+  let read = false;
+  saves.save('a', first);
+  const reading = saves.read('a', async () => { read = true; });
+  saves.save('a', second);
+  endFirst();
+  await settle();
+  assert.equal(read, false, 'the second save is still out');
+  endSecond();
+  await reading;
+  assert.equal(read, true);
+});

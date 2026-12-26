@@ -276,7 +276,6 @@ export function createPolicyView({ host: el, deps }) {
     await saves.settled(scopeOf(data));
     const registry = data.registry || [];
     const known = await knownForPolicyEditor();
-    // Why: Compare the policy too: a late answer for the scope left behind would replace the editor open now.
     if (!tpState.editing || tpState.data !== data) return;
     const editor = renderPolicyEditor(data.policy?.doc || null, { registry, doc: document, known });
     editor.querySelector('.tp-copy-json').addEventListener('click', async () => {

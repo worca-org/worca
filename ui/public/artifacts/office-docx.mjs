@@ -208,7 +208,6 @@ export function docxResolve(target, folder) {
   }
 }
 
-// Why: Strip one slash as docx-preview does: strip more, and a picture it loads escapes the memory budget.
 const docxPath = (p) => (p.startsWith('/') ? p.slice(1) : p);
 
 export function docxPaths(names) {

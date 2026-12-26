@@ -187,6 +187,14 @@ test('the form\'s functions are gone: no buildCardForm, collectCardBody or prefi
   assert.deepEqual(hits, []);
 });
 
+test('a card type with a card of its own keeps that card once it started, never the line of a run', async () => {
+  registerChatCard('design-gate', (block, c) => ({ el: Object.assign(c.doc.createElement('div'), { className: 'own-card', textContent: block.state }) }));
+  const { ctx } = await openWith({ type: 'design-gate', label: 'OpenAI Codex' }, { state: 'started' });
+  assert.equal(q(ctx, '.own-card')?.textContent, 'started');
+  assert.equal(runLine(ctx), null);
+  ctx.panel.destroy();
+});
+
 test('a typed card never draws the run proposal card', async () => {
   const seen = [];
   registerChatCard(RUN_PROPOSAL_BUILDER, (block, c) => { seen.push(block.id); return { el: c.doc.createElement('div') }; });

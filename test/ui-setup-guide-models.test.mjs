@@ -271,7 +271,7 @@ test('a plan pick or a host edit while a code is pending cancels it: the code bo
   } finally { inFlight.close(); }
 });
 
-test('a plan change while the save is in flight starts no login; the Sign in button stays disabled until that save answers', async () => {
+test('a plan change while the save is in flight starts no login; the Sign in button stays disabled until that save answers, and what it stored is named as saved', async () => {
   const save = deferred();
   const h = await open({ entry: 'rerun', routes: { ...TENANT_ROUTES(), '/api/providers/copilot': (_o, n) => (n === 1 ? save.promise : reply(copilotOn({ accountType: 'business' }))) } });
   try {
@@ -289,10 +289,26 @@ test('a plan change while the save is in flight starts no login; the Sign in but
     assert.equal(h.$('.mv-cp-code'), null);
     assert.equal(h.$('.sg-cp-signin').disabled, false, 'free once the save answered');
     assert.equal(planButton(h, 'business').getAttribute('aria-pressed'), 'true', 'the screen keeps the new plan');
+    assert.match(h.$('.sg-cp-saved').textContent, /^GitHub Copilot is saved on acme\.ghe\.com\./);
     await h.click('.sg-cp-signin');
     assert.equal(patches(h).length, 2);
     assert.deepEqual(patches(h)[1].body, { accountType: 'business', agreedSignOut: null }, 'the saved tenant is replaced by what the screen shows');
     assert.equal(logins(h).length, 1);
+  } finally { h.close(); }
+});
+
+test('a plan pick while the code is asked for: no code on screen and no poll', async () => {
+  const start = deferred();
+  const h = await open({ entry: 'rerun', providers: TENANT(), routes: { ...TENANT_ROUTES(), '/api/providers/copilot/login': () => start.promise } });
+  try {
+    await h.goTo('models');
+    await h.click('.sg-cp-signin');
+    assert.equal(logins(h).length, 1);
+    await plan(h, 'business');
+    start.resolve(reply(TENANT_LOGIN)); await h.settle();
+    assert.equal(h.$('.mv-cp-code'), null);
+    assert.equal(h.queue.length, 0, 'no poll is armed');
+    assert.equal(h.$('.sg-cp-signin').disabled, false);
   } finally { h.close(); }
 });
 
@@ -474,6 +490,20 @@ test('a model list on the wire when a move overtakes it is dropped: the old acco
   } finally { step.close(); }
 });
 
+test('a move where the server keeps the sign-in reads the model list again: the new host offers its own', async () => {
+  const listOf = (name) => reply({ models: [{ ...OLD_MODELS.models[0], id: name, name, catalogId: `copilot-${name}` }] });
+  const h = await open({ entry: 'rerun', providers: TENANT({ connected: true, login: 'jdoe' }), routes: { ...TENANT_ROUTES({ patch: reply(copilotOn({ connected: true, login: 'jdoe' })) }),
+    '/api/providers/copilot/models': (_o, n) => listOf(n === 1 ? 'tenant-model' : 'github-model') } });
+  try {
+    await h.goTo('models');
+    assert.match(await offered(h), /tenant-model/);
+    await plan(h, 'individual');
+    await h.click('.sg-cp-move-go');
+    await h.goTo('models');
+    assert.equal(await offered(h), 'github-model');
+  } finally { h.close(); }
+});
+
 test('a refusal on screen goes with the plan pick or the ask\'s Cancel that makes it moot', async () => {
   const ask = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }), routes: TENANT_ROUTES() });
   try {
@@ -503,7 +533,7 @@ test('a refusal on screen goes with the plan pick or the ask\'s Cancel that make
 test('Use another account: one sign-out at a time (the button waits for its answer); a plan pick meanwhile leaves the account signed out and starts no sign-in', async () => {
   const out = deferred();
   const providers = { ...PROVIDERS, copilot: { connected: true, accountType: 'individual', login: 'jdoe' } };
-  const h = await open({ entry: 'rerun', providers, routes: { ...COPILOT_ROUTES(), '/api/providers/copilot/logout': () => out.promise } });
+  const h = await open({ entry: 'rerun', providers, routes: { ...COPILOT_ROUTES(), '/api/providers/copilot': reply(copilotOn({ accountType: 'business' })), '/api/providers/copilot/logout': () => out.promise } });
   const logouts = () => h.log.filter((r) => r.url === '/api/providers/copilot/logout').length;
   try {
     await h.goTo('models');
@@ -695,6 +725,45 @@ test('Models › Copilot: Use another account signs out only the account the row
     assert.equal(pressedPlan(h), 'ghe-com', 'an untouched pick follows what is saved');
     assert.equal(h.$('.sg-cp-switch-go'), null);
     assert.ok(h.$('.sg-cp-switch'), 'it can be asked again, about this account');
+  } finally { h.close(); }
+});
+
+test('Models › Copilot: Cancel while Use another account still reads who is signed in sends no sign-out', async () => {
+  const read = deferred(); const now = reply({ ...PROVIDERS, copilot: PLAIN_IN });
+  const h = await onAccess(copilotServer(PLAIN_IN, { routes: { '/api/providers': (_o, n) => (n === 1 ? now : read.promise), '/api/providers/copilot/logout': reply({ ok: true }) } }));
+  try {
+    await h.click('.sg-cp-switch');
+    await h.click('.sg-cp-switch-go');
+    assert.equal(providerReads(h), 2, 'the read is out');
+    await h.click('.sg-cp-switch-cancel');
+    read.resolve(now); await h.settle();
+    assert.deepEqual(copilotWrites(h), []);
+    assert.match(h.$('.sg-cp').textContent, /Connected as @jdoe/);
+  } finally { h.close(); }
+});
+
+test('Models › Copilot: Use another account with no usable tenant host asks for the host and sends no sign-out', async () => {
+  const h = await onAccess(copilotServer({ ...ON_TENANT, enterpriseHost: null }, { routes: { '/api/providers/copilot/logout': reply({ ok: true }) } }));
+  try {
+    await h.click('.sg-cp-switch');
+    await h.click('.sg-cp-switch-go');
+    assert.equal(h.status().textContent, GHE_HOST_LINE);
+    assert.deepEqual(copilotWrites(h), []);
+    assert.match(h.$('.sg-cp').textContent, /Connected as @jdoe/);
+  } finally { h.close(); }
+});
+
+test('Models › Copilot: Skip step after a sign-out leaves Copilot not connected', async () => {
+  const h = await onAccess(copilotServer(PLAIN_IN, { routes: { '/api/providers/copilot/logout': reply({ ok: true }) } }));
+  try {
+    await h.click('.sg-cp-switch');
+    await h.click('.sg-cp-switch-go');
+    assert.deepEqual(copilotWrites(h), ['POST /api/providers/copilot/logout', LOGIN]);
+    assert.equal(h.$('.sg-second').textContent, 'Skip step');
+    await h.click('.sg-second');
+    await h.goTo('models');
+    assert.doesNotMatch(h.$('.sg-copilot').textContent, /Connected as/);
+    assert.ok(h.$('.sg-cp-signin'), 'Sign in is offered');
   } finally { h.close(); }
 });
 
@@ -912,6 +981,22 @@ test('Models › Copilot: after a re-read, an untouched account follows what is 
 });
 
 
+test('Models › Copilot: a re-read that finds another saved host drops the code on screen and its poll', async () => {
+  const server = copilotServer({ ...ON_TENANT, connected: false, login: null }, { routes: { '/api/setup/apply': reply({ error: 'Changed elsewhere.', code: 'SETTINGS_CHANGED' }, 409) } });
+  const h = await onAccess(server);
+  try {
+    await h.click('.sg-cp-signin');
+    assert.ok(h.$('.mv-cp-code'), 'a code for acme.ghe.com');
+    assert.equal(h.queue.length, 1, 'its poll is armed');
+    server.st.copilot = { ...PLAIN_OUT };
+    await applyLimit(h);
+    assert.equal(h.applies().length, 1);
+    assert.equal(h.queue.length, 0, 'the old code is polled no more');
+    await h.goTo('models');
+    assert.equal(h.$('.mv-cp-code'), null);
+  } finally { h.close(); }
+});
+
 test('Models › a saved API key: the field says how to replace it', async () => {
   const providers = { ...PROVIDERS, openai: { configured: true, baseUrl: 'https://llm.example.com/v1', keyMasked: 'sk-…1234' } };
   const h = await open({ entry: 'rerun', providers });
@@ -1070,6 +1155,22 @@ test('broker: a keep-answers reload (409 SETTINGS_CHANGED) syncs the Copilot ans
     await applyLimit(h);
     assert.equal(h.title(), 'Check your choices and apply them');
     await h.goTo('models');
+    assert.match(copilotRow(h).textContent, SIGNED_IN);
+    assert.equal(h.next().disabled, false);
+  } finally { h.close(); }
+});
+
+test('broker: a sign-in read that a newer load overtook never puts the older sign-in back', async () => {
+  const late = deferred();
+  const h = await open({ entry: 'rerun', routes: { '/api/providers': bySeq(reply(BROKER('missing')), late.promise, reply(BROKER('set'))),
+    '/api/setup/apply': reply({ code: 'SETTINGS_CHANGED', error: 'Your settings changed elsewhere.' }, 409) } });
+  try {
+    await focus(h);
+    assert.equal(providerReads(h), 2, 'the read is out');
+    await applyLimit(h);
+    await h.goTo('models');
+    assert.match(copilotRow(h).textContent, SIGNED_IN);
+    late.resolve(reply(BROKER('missing'))); await h.settle();
     assert.match(copilotRow(h).textContent, SIGNED_IN);
     assert.equal(h.next().disabled, false);
   } finally { h.close(); }

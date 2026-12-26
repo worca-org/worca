@@ -574,6 +574,19 @@ test('a NEW, unsaved memory file survives the same hop', async () => {
   assert.equal(ed.querySelector('.mem-name').readOnly, false, 'still a NEW file');
 });
 
+test('an unsaved memory note survives a look at Team', async () => {
+  const { window } = await boot({ fetchHandler: (u, o) => (u.includes('/api/memory/team/') ? memJson(TEAM_ST()) : memFetch(u, o)) });
+  await goHash(window, 'projects/alpha-00000001/memory/conv');
+  const sec = window.document.querySelector('#proj-detail .pd-sec[data-sec="memory"]');
+  sec.querySelector('.mem-text').value = 'unsaved edit\n';
+  for (const view of ['team', 'notes']) {
+    click(window, sec.querySelector(`.mem-view[data-view="${view}"]`));
+    await tick(); await tick(); await tick();
+    assert.equal(sec.querySelector('.mem-team-host').hidden, view !== 'team');
+  }
+  assert.equal(sec.querySelector('.mem-text')?.value, 'unsaved edit\n');
+});
+
 test('Back with an unsaved memory draft asks first: Cancel stays, Discard leaves', async () => {
   const { window } = await boot({ fetchHandler: memFetch });
   await goHash(window, 'projects/alpha-00000001/memory/conv');
@@ -616,6 +629,22 @@ test('a row opened while the #projects fetch is in flight stays open: the late r
   await tick(); await tick(); await tick();
   assert.equal(window.location.hash, '#projects/alpha-00000001');
   assert.equal(doc.getElementById('proj-shell').classList.contains('detail-open'), true, 'the late reply did not close the page');
+});
+
+test('a linked project that is still loading opens, also when the projects change meanwhile', async () => {
+  const gates = [];
+  let hold = false;
+  const { window } = await boot({
+    fetchHandler: (u, o) => (hold && u.includes('/api/projects') ? new Promise((r) => { gates.push(r); }).then(() => defaultFetch(u, o)) : null),
+  });
+  hold = true;
+  await goHash(window, 'projects/alpha-00000001');
+  app.recv({ type: 'projects-changed' });
+  await tick();
+  assert.equal(gates.length, 2, 'the entry and the change each read the list');
+  for (const release of gates) release();
+  await tick(); await tick(); await tick();
+  assert.equal(window.document.getElementById('proj-shell').classList.contains('detail-open'), true);
 });
 
 test('leaving Projects while its fetch is in flight mounts nothing in the hidden view', async () => {

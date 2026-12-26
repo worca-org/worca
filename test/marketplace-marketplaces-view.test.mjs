@@ -26,6 +26,9 @@ test('helpers: display url, local path, web url, Synced text, notes', async () =
         '/srv/git/worca-plugins.git', 'C:\\repos\\m.git', 'file:///Users/dp/mkt.git'].map(displayUrl),
       ['github.com/org/m', 'gitlab.com/a/m', 'host/x', '/srv/git/worca-plugins.git', 'C:\\repos\\m.git', '/Users/dp/mkt.git']);
     } },
+    { name: 'a password with an @ in it is dropped whole, not only up to its first @', run: () => {
+      assert.deepEqual([displayUrl, repoWebUrl].map((show) => show('https://u:p@ss@host/x.git')), ['host/x', 'https://host/x']);
+    } },
     { name: 'displayUrl: a Windows file:// URL reads as its drive or UNC path (cycle 4)', run: () => {
       assert.deepEqual(['file:///C:/repos/m.git', 'file:///d:\\mkt', 'file://srv/share/mkt'].map(displayUrl), ['C:/repos/m.git', 'd:\\mkt', '//srv/share/mkt']);
     } },

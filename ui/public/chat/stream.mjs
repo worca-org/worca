@@ -94,7 +94,6 @@ export function createStream(ctx) {
   function startElapsed(startedAtMs) {
     elapsedStart = Number.isFinite(startedAtMs) ? startedAtMs : now();
     if (elapsedTimer) clearInterval(elapsedTimer);
-    // Why: Without unref() the tick holds a test process open; jsdom's window.setInterval has none.
     elapsedTimer = setInterval(() => scheduleFlush(), 1000);
     if (elapsedTimer && typeof elapsedTimer.unref === 'function') elapsedTimer.unref();
   }
@@ -232,7 +231,6 @@ export function createStream(ctx) {
     const id = st.threadId;
     Promise.resolve()
       .then(() => loadThread(id))
-      // Why: Without this catch one failed load leaves `resyncing` true and the chat never re-reads again.
       .catch(() => {})
       .then(() => {
         resyncing = false;

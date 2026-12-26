@@ -116,3 +116,25 @@ test('display widgets add nothing to the answer', () => {
   assert.deepEqual(f.collect(), { values: {}, errors: [] });
   assert.deepEqual(f.progress(), { done: 0, total: 0 });
 });
+
+test('markup in an agent\'s text or file name is shown as text by every display and layout widget', async () => {
+  const BAD = '<img src=x onerror=alert(1)>';
+  const row = { id: 'a', t: BAD, n: 1, file: BAD };
+  const ask = { ...askOf([
+    { widget: 'markdown', bind: 'data.s' }, { widget: 'code', bind: 'data.s', name: BAD, lang: BAD }, { widget: 'diff', bind: 'data.s', name: BAD },
+    { widget: 'table', bind: 'data.rows', columns: [{ key: 't', label: BAD }, { key: 't', format: 'pill' }, { key: 'n', format: 'delta', unit: BAD }] },
+    { widget: 'json', bind: 'data.blob' }, { widget: 'callout', title: BAD, text: BAD }, { widget: 'file-list', bind: 'data.rows', noteKey: 't' },
+    { widget: 'gallery', bind: 'data.rows', captionKey: 't' }, { widget: 'image', bind: 'data.file', caption: BAD }, { widget: 'image', bind: 'data.gone' },
+    { widget: 'compare', before: 'data.file', after: 'data.file', beforeLabel: BAD, afterLabel: BAD }, { widget: 'pdf', bind: 'data.file' },
+    { widget: 'media', bind: 'data.file', label: BAD }, { widget: 'markdown', bind: 'data.file' }, { widget: 'code', bind: 'data.file' },
+    { widget: 'group', title: BAD, children: [] }, { widget: 'tabs', tabs: [{ label: BAD, children: [] }] },
+  ], { s: BAD, rows: [row], blob: { [BAD]: BAD } }, [{ index: 0, rel: BAD, name: BAD, mime: 'image/png', bytes: 1 }]),
+  fileRefs: [{ path: 'data.file', rel: BAD }, { path: 'data.gone', rel: `${BAD}.png` }] };
+  const f = mount(ask, { fileUrl: (i) => `/f/${i}`, loadText: async () => BAD });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(f.el.children.length, ask.layout.length);
+  for (const [i, el] of [...f.el.children].entries()) {
+    assert.ok(el.textContent.includes(BAD), `${ask.layout[i].widget} shows the text`);
+    assert.equal(el.querySelector('[onerror]'), null, `${ask.layout[i].widget} makes no element of it`);
+  }
+});

@@ -122,7 +122,6 @@
 .proj-screen{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;padding:0 32px 40px;
   transition:transform .46s cubic-bezier(.65,.02,.28,1);}
 .proj-screen-list .topbar{padding-top:26px;}
-/* Why: A transform at rest is a stacking context: the tour's ringed control stays under its scrim. */
 .proj-screen-list{transform:none;}
 .proj-screen-detail{transform:translateX(100%);padding:0;background:var(--bg);}
 .proj-shell.detail-open .proj-screen-list{transform:translateX(-100%);}

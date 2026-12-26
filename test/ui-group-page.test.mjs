@@ -287,6 +287,12 @@ test('groupPrList: a chain\'s One PR shared by its 2 runs is listed once, owned 
   assert.deepEqual([list[0].pipelineId, list[0].key, list[0].name, list[0].position, list[0].conflicts], ['p2', 'p2', 'Run 2', 2, true]);
 });
 
+test('groupPrList: the group\'s own PR, when a run has the same one, leaves it that run\'s, so Fix conflicts and Watch PR know their run', () => {
+  const pr = { url: 'u1', number: 7, id: 'conflicts' };
+  const list = groupPrList({ model: { pr }, members: [{ position: 1, pipelineId: 'p1', model: { pr } }] });
+  assert.deepEqual(list.map((p) => [p.pipelineId, p.key, p.name, p.position]), [['p1', 'p1', 'Run 1', 1]]);
+});
+
 test('runLogItems lists the members with today\'s titles; hasRun only for a member with a run', () => {
   assert.equal(typeof GroupPage.runLogItems, 'function', 'group-page.mjs exports runLogItems');
   const r = { groupKind: 'chain', members: [

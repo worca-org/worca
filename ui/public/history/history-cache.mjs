@@ -39,14 +39,12 @@ export function createHistoryCache({ host: el, deps }) {
     try {
       const raw = localStorage.getItem(HISTORY_CACHE_KEY);
       if (!raw) return null;
-      // Why: A stored copy that does not parse must not throw: History would never load again in this browser.
       const c = JSON.parse(raw);
       if (!c || c.v !== HISTORY_CACHE_VER || !Array.isArray(c.pipelines)) {
         localStorage.removeItem(HISTORY_CACHE_KEY);
         return null;
       }
       return c;
-    // Why: Unreadable JSON here would stop every History load until the storage is cleared.
     } catch { localStorage.removeItem(HISTORY_CACHE_KEY); return null; }
   }
 
@@ -105,7 +103,6 @@ export function createHistoryCache({ host: el, deps }) {
 
   async function loadHistoryView({ force = false } = {}) {
     const token = ++historyLoadToken;
-    // Why: Until the new answer, the rows in hand must not say a run is gone: its open page would close.
     historyFresh = false;
     if (historyInFlight) { try { historyInFlight.abort(); } catch {} }
     const ac = new AbortController();
@@ -169,8 +166,6 @@ export function createHistoryCache({ host: el, deps }) {
 
   function requestHistoryPr(token) {
     clearHistoryPrWatchdog();
-    // Why: The final batch may never come (socket lost): without this, rows stay pending and the list busy.
-    // Why: The final batch can be lost with the socket: without this timer, PR states stay pending for good.
     historyPrWatchdog = setTimeout(() => {
       if (token === historyLoadToken) { finalizeHistoryPr(); setHistoryLoading(false); }
       historyPrWatchdog = null;
@@ -203,9 +198,7 @@ export function createHistoryCache({ host: el, deps }) {
     const settled = [];
     for (const row of historyAll) {
       if (!row) continue;
-      // Why: A reload keeps the row's PR but not its members': left unset, they would hide Create PR.
       const members = Array.isArray(row.members) ? row.members : [];
-      // Why: A workspace member no batch names would stay pending, and its run would never offer Create PR.
       const memberPending = members.some((m) => m && m.pr === undefined);
       if (row.pr !== undefined && !memberPending) continue;
       if (row.pr === undefined) row.pr = null;

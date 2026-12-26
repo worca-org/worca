@@ -135,14 +135,15 @@ test('F4: unlock plays then pauses each element once, skips a playing one and go
   assert.deepEqual(calls.splice(0).map(([name, el]) => [name, more.indexOf(el)]), [['play', 1], ['pause', 1], ['play', 2], ['pause', 2]]);
 });
 
-test('F5: a second load pauses and empties the elements of the first', () => {
-  const { doc } = page();
+test('F5: a second load pauses and empties the elements of the first, and stops their download', () => {
+  const { doc, calls } = page();
   const s = createFilmSound({ doc, fileUrl });
   s.load(FILM.tracks);
   s.onTime(at(1));
   const first = s._elements();
   s.load({ clips: [FILM.tracks.clips[1]], music: null });
   assert.ok(first.every((el) => el.paused && el.getAttribute('src') === null));
+  assert.deepEqual(calls.filter(([name]) => name === 'load').map(([, el]) => first.indexOf(el)), [0, 1, 2], 'an element with no src goes on loading until load() is called');
   assert.equal(s._elements().length, 1);
   assert.ok(!first.includes(s._elements()[0]));
 });

@@ -1,4 +1,3 @@
-// Why: Any stranger can write an issue title or login: set as HTML, it would run a script in this page.
 import { makeSwitch } from './switch.mjs';
 import { h, button } from './dom.mjs';
 import { icon, setRunButton } from './icons.mjs';

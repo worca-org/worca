@@ -15,7 +15,6 @@ export function cardKit(doc, { onChange = () => {} } = {}) {
     let busy = false;
     const b = makeButton(doc, text, { cls: cls || 'btn btn-sm', onClick: async () => {
       if (b.disabled || busy) return;
-      // Why: Chrome moves the focus of a disabled button to <body>, where the next Backspace deletes the selected card.
       busy = true; b.setAttribute('aria-disabled', 'true');
       try { await onClick(); } finally { busy = false; b.removeAttribute('aria-disabled'); onChange(); }
     } });
@@ -120,7 +119,6 @@ export function buildCardView(b, { h, graph = null, title = 'Proposed workflow',
   return el;
 }
 
-// Why: Show the whole program, open: the click runs or saves exactly this text.
 export function scriptApprovalCardView(b, { h, button, onAnswer }) {
   const c = b.card || {};
   const isSave = c.kind === 'save';
@@ -146,7 +144,6 @@ export function scriptApprovalCardView(b, { h, button, onAnswer }) {
       ? 'Saving replaces the program your workflows and schedules run with this one.'
       : `It runs on this machine with your access and no sandbox, in ${r.cwd === 'project' ? `the checkout of ${r.projectKey}` : 'an empty scratch folder'}, for up to ${r.timeoutSec || 120} s.`));
   }
-  // Why: Closed, a person would approve a command or code they never saw: these values decide what runs.
   for (const v of Array.isArray(c.values) ? c.values : []) {
     const vd = h('details', 'wfc-src');
     vd.open = b.state === 'proposed';

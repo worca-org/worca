@@ -23,6 +23,7 @@ function makeServer({ presets = [], check = () => ({ broken: [] }), runDefaults 
     const method = opts.method || 'GET';
     calls.push({ url: u, method, body: opts.body ? JSON.parse(opts.body) : null });
     if (u.includes('/api/run-defaults')) {
+      if (runDefaults?.gate) return runDefaults.gate.then(() => ok(runDefaults.body));
       const body = runDefaults ? runDefaults.body : { engine: { value: 'claude', source: 'default' }, steps: { claude: {} } };
       return new Promise((r) => setTimeout(() => r(ok(body)), runDefaults ? runDefaults.delayMs : 0));
     }
@@ -196,6 +197,20 @@ test('a broken item disables Start and names it; Reset clears it once the check 
   assert.equal(start.disabled, false);
 });
 
+test('Reset on a broken item frees Start, though the check reads the stored preset and names the item again', async () => {
+  const item = { item: 'model', ref: 'n_plan', message: 'Planner: model my-gateway-opus is no longer in the catalog', reset: true };
+  const ctx = await boot({ presets: [preset({ setup: { workflowId: 'wf_default', overlay: { nodes: { n_plan: { model: 'my-gateway-opus' } } } } })],
+    check: () => ({ broken: [item] }) });
+  await pick(ctx, 'rp_aaaaaaaaaaaa');
+  const start = ctx.doc.querySelector('#start-btn');
+  assert.equal(start.disabled, true);
+  const before = ctx.checks();
+  ctx.doc.querySelector('.preset-broken-row button').click();
+  await waitFor(() => ctx.checks() > before);
+  await settle(null, 6);
+  assert.deepEqual([start.disabled, ctx.doc.querySelectorAll('.preset-broken-row').length], [false, 0]);
+});
+
 test('Simple mode: the hidden-settings note names the preset\'s picks and Away mark, not agent overrides', async () => {
   const nodes = { ...NODES4, n_clarify: { fanOut: false, askQuestions: true } };
   const ctx = await boot({ presets: [preset({ setup: { workflowId: 'wf_default', nightMode: true, overlay: { nodes } } })] });
@@ -254,6 +269,20 @@ test('changing the project in preset mode puts the preset\'s workflow and guardr
   assert.equal(body.projectDir, '/a/api');
   assert.equal(body.workflowId, 'wf_auto');
   assert.equal(body.guardrailsId, 'normal');
+});
+
+test('another project picked in preset mode: its run defaults that come late do not replace the preset\'s engine', async () => {
+  const late = Promise.withResolvers();
+  const ctx = await boot({ presets: [preset({ setup: { workflowId: 'wf_default', engine: 'claude' } })],
+    runDefaults: { gate: late.promise, body: { engine: { value: 'codex', source: 'project' }, steps: { codex: {} } } } });
+  await pick(ctx, 'rp_aaaaaaaaaaaa');
+  const before = ctx.checks();
+  choose(ctx.doc, 'projectSelect', '/a/api');
+  await waitFor(() => ctx.checks() > before);
+  late.resolve();
+  await settle(null, 10);
+  const body = await submit(ctx);
+  assert.deepEqual([body.projectDir, body.engine], ['/a/api', 'claude']);
 });
 
 test('Save as preset under a name the menu holds reopens with the duplicate message and sends nothing', async () => {

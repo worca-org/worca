@@ -126,7 +126,6 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
   const cards = $('#mode-cards');
   const msg = $('#mode-msg');
   let confirmed = currentLevel(d);
-  // Why: Newest pick only: a late answer to an earlier one would undo it.
   let seq = 0;
   let saving = 0;
   let opener = null;
@@ -183,7 +182,6 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     saving += 1;
     try { out = await save(level); } catch (e) { out = { ok: false, error: (e && e.message) || 'network error' }; }
     saving -= 1;
-    // Why: Two quick picks can answer out of order; without this the older answer repaints the wrong mode.
     if (mine !== seq) return false;
     if (!out || !out.ok) {
       paint(previous);

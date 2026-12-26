@@ -2,7 +2,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { spawnSync } from 'node:child_process';
-import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,7 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { rmEvenIfStillWrittenTo, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -32,8 +31,7 @@ after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  // Why: Without retries this rm can fail (ENOTEMPTY) under load: sqlite or git may still write in there.
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  await rmEvenIfStillWrittenTo(homeDir);
 });
 
 const MINIMAL = {
@@ -54,7 +52,7 @@ const runDir = async () => {
   projects.push(d);
   return d;
 };
-after(() => Promise.all(projects.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))));
+after(() => Promise.all(projects.map(rmEvenIfStillWrittenTo)));
 
 test('POST /api/run workflow gate: a graph row dispatches (200); unknown id 400, archived id 400 with the archive message', async () => {
   await checkRows([

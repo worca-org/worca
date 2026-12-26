@@ -6,7 +6,7 @@ import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { CARD_TYPES, PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
-import { registerChatCard, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
+import { chatCardBuilder, registerChatCard, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import { CHANGE_CARD_TYPES } from '../ui/public/chat/change-cards.mjs';
 import { registerChatActionCards } from '../ui/public/chat/action-cards.mjs';
 import { registerEnvironmentCard } from '../ui/public/chat/environment-card.mjs';
@@ -232,6 +232,19 @@ test('each button sends its answer once: it is held while the request is out, an
   } })));
 });
 
+test('a web address and a command are shown in full, however long, before the person allows them', async () => {
+  const long = (start) => `${start}${'x'.repeat(300)}END`;
+  const url = long('https://docs.acme.test/?q=');
+  const changes = [{ op: 'add', label: 'Dev', after: long('npm run ') }, { op: 'change', label: 'Test', before: long('npm test '), after: long('npm t ') }];
+  const chat = await openChat();
+  const [web, actions, mcp] = chat.show(blockOf(1, 'proposed', { type: 'web', host: 'docs.acme.test', url }),
+    blockOf(2, 'proposed', { type: 'actions', kind: 'project', changes }), blockOf(3, 'proposed', { type: 'mcp', kind: 'edit', changes }));
+  assert.equal(web.querySelector('.ask-mcard-after').textContent, url);
+  for (const card of [actions, mcp]) {
+    assert.deepEqual([...card.querySelectorAll('.ask-acard-cmd')].map((n) => n.textContent), [changes[0].after, changes[1].before, changes[1].after]);
+  }
+});
+
 test('a workspace card sends the re-scan the person picked', async () => {
   const chat = await openChat();
   const [el] = chat.show(blockOf(1, ...CARDS['workspace, remove']));
@@ -308,4 +321,18 @@ test('every card type the assistant can name has something that draws it, or is 
   chat.show(...types.map((type, i) => blockOf(i, 'proposed', { type, summary: line(type), ...parts(i) })));
   const lines = chat.cards().filter((el) => el.className === 'ask-card-stub').map((el) => el.textContent);
   assert.deepEqual(types.filter((type) => lines.includes(line(type))), Object.keys(NOT_DRAWN));
+});
+
+test('a design card that the chat builds again before it drops the old one is still repainted, and the studio keeps it', () => {
+  const { doc } = makePanel();
+  const painted = [];
+  const dropped = [];
+  const studio = { paintCard: (el) => { painted.push(el); return true; }, dropCard: (id) => dropped.push(id) };
+  const cards = registerDesignChatCards({ doc, studio: () => studio });
+  const block = blockOf(1, 'proposed', { type: 'design-round', round: 1 });
+  const [old, fresh] = [1, 2].map(() => chatCardBuilder('design-round')(block));
+  old.dispose();
+  painted.length = 0;
+  cards.repaint();
+  assert.deepEqual([painted.length, painted[0] === fresh.el, dropped], [1, true, []]);
 });

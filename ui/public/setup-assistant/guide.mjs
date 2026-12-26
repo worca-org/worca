@@ -352,7 +352,6 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   async function showReady(applied, viaApply) {
     S.applied = applied; S.viaApply = viaApply; S.readyWait = true; paint();
     let r = null;
-    // Why: If finishSetup() throws, the guide would stay on Working… with no button.
     try { r = await finishSetup(); } catch { r = null; }
     if (closed) return;
     S.readyWait = false; S.ready = r && typeof r === 'object' ? r : null; S.readyShown = true;
@@ -424,7 +423,6 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     const base = JSON.parse(S.opened).access; const a = S.answers.access;
     if (a.copilotAccount !== base.copilotAccount || a.copilotHost !== base.copilotHost) return;
     const saved = savedCopilotAnswers(S.saved.providers);
-    // Why: This code is for the old host: approved later, it would show the new host as signed in.
     if (copilotAnswerHost(saved) !== copilotAnswerHost(a)) copilotFlow().cancel();
     Object.assign(a, saved); rebase(saved);
   }
@@ -574,7 +572,6 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     S.error = failed?.line || S.error || 'The network settings were not applied.'; paintFoot();
   }
 
-  // Why: Keys and the password must not stay in the page or the Retry body after the server accepted them.
   function scrubSecrets() {
     S.answers.network.password = ''; S.answers.access.openaiKey = ''; S.answers.access.anthropicKey = '';
     if (S.body?.network) { delete S.body.network.login; if (!Object.keys(S.body.network).length) delete S.body.network; }
@@ -629,7 +626,6 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
       S.error = r.data.error || 'Your settings changed elsewhere. Check the rows again.'; paintFoot(); return;
     }
     if (ready && S.step === 'apply') { S.done = ready.done; S.results = ready.results; goTo('ready'); S.error = r.data.error || `HTTP ${r.status}`; paintFoot(); return; }
-    // Why: Without a result here, a refused Retry leaves Applying on Working… with no button.
     if (S.step === 'apply') S.done = { ok: false, retry: fromStep || null, lost: r.status === 0 };
     paintHead();
     S.error = r.data.error || `HTTP ${r.status}`; paintFoot();

@@ -8,7 +8,7 @@ import { writeJsonAtomic } from '../src/core/json-atomic.mjs';
 import { ntHash } from '../src/core/ntlm.mjs';
 import { EGRESS_PROXY_VAR } from '../src/core/egress-policy.mjs';
 import {
-  saveProxyLogin, readProxyLogin, clearProxyLogin, markLoginRejected, watchProxyLogin, redactProxyLine, swapProxyLoginLiteral, restoreProxyLoginRef,
+  saveProxyLogin, saveProxyLoginPlain, readProxyLogin, clearProxyLogin, markLoginRejected, watchProxyLogin, redactProxyLine, swapProxyLoginLiteral, restoreProxyLoginRef,
   proxyState, stateLine, STATE_TEXT, upstreamEnv, loginView, parseAccount, ownerAclArgs, windowsAccount,
   proxyLoginFile, ProxyLoginError, PROXY_LOGIN_FILE,
 } from '../src/core/proxy-credentials.mjs';
@@ -241,14 +241,13 @@ test('watchProxyLogin fires on a new save and on a marker for the same id', asyn
 });
 
 test('watchProxyLogin sees a save made right after it starts, even with the thread pool busy', async (t) => {
-  // Why: fs.watchFile takes its baseline late: a login saved right after the watch starts is never reported.
   const home = tempHome(t);
   const jobs = Array.from({ length: Number(process.env.UV_THREADPOOL_SIZE) || 4 },
     () => new Promise((r) => pbkdf2('x', 'y', 200000, 32, 'sha512', r)));
   let calls = 0;
   const stop = watchProxyLogin(() => { calls += 1; }, { home, intervalMs: 20 });
   t.after(stop);
-  await saveProxyLogin({ user: 'jdoe', password: 'x' }, { home });
+  saveProxyLoginPlain({ user: 'jdoe', password: 'x' }, { home, env: {} });
   await Promise.all(jobs);
   await until(() => calls >= 1);
 });

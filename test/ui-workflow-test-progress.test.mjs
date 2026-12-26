@@ -311,6 +311,40 @@ test('U-T8 (F19): a stop that answers while the page still runs gives the button
     'the latest data, not the click\'s');
 });
 
+test('a cost limit typed for one stopped test is not carried over to the next one', () => {
+  const stopped = (id) => progress({}, { id, status: 'stopped', stopReason: 'person' });
+  const b = boot(stopped(9));
+  const limit = () => b.root.querySelector('#wft-pg-cap');
+  limit().value = '$400';
+  b.again(stopped(10));
+  assert.equal(limit().value, '$15');
+});
+
+test('Stop testing answered after another page took its place leaves that page and the text typed there', async () => {
+  let stopped;
+  const { window } = new JSDOM('<!doctype html><body><section id="root" tabindex="-1"></section></body>');
+  const doc = window.document;
+  const root = doc.getElementById('root');
+  renderTestProgress(root, progress(), { back() {}, open() {}, continue() {}, stop: () => new Promise((r) => { stopped = r; }) }, { doc });
+  click(root.querySelector('.wft-acts .btn-danger'));
+  const field = doc.createElement('input');
+  root.replaceChildren(field);
+  field.value = 'typed by hand';
+  stopped();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual([field.isConnected, field.value], [true, 'typed by hand']);
+});
+
+test('a page painted while a try works keeps no process running', () => {
+  const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+  const before = timers();
+  const b = boot(progress({ rows: [{ exampleId: 1, name: 'Bulk invoice export', label: null, dots: ['running'], summary: 'Trying 1 of 1',
+    now: { tryNo: 1, phase: 'working', checking: null, setupCmd: null, startedMs: Date.now() - 60000 } }] }));
+  const during = timers();
+  b.again(progress({}, { status: 'done' }));
+  assert.equal(during, before);
+});
+
 test('the stopped page\'s cost limit sits inline beside Finish the rest, at the board\'s width (M2)', () => {
   const cap = styleRules().find((r) => r.sel === '.wft-acts .wft-cap' && /width:96px/.test(r.body));
   assert.ok(cap && !cap.media, 'beats input[type="text"]{width:100%}');

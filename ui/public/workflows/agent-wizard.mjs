@@ -39,7 +39,6 @@ export function createAgentWizard({ host: el, deps }) {
   }
 
   async function enterAgentWizard({ draft = null } = {}) {
-    // Why: Entering the same address again would wipe a chat's draft, and the edits made to it, off the review step.
     const keepDraft = !draft && (wizard.opening || (wizard.draft && wizard.step === 3));
     if (draft) { leaveAgentWizard(); wizard.opening = true; } else if (!keepDraft && !wizard.genId && !wizard.abort) resetAgentWizard();
     const mine = wizard;
@@ -49,7 +48,6 @@ export function createAgentWizard({ host: el, deps }) {
     buildChipChecks(el.agwBefore, keys, []);
     buildChipChecks(el.agwAfter, keys, []);
     if (draft && draft.meta) {
-      // Why: Without these fields Regenerate posts an empty name and purpose for a chat's draft.
       if (el.agwName) el.agwName.value = draft.meta.displayName || draft.meta.key || '';
       if (el.agwPurpose) el.agwPurpose.value = draft.meta.description || '';
       wizard.draft = draft;
@@ -187,7 +185,6 @@ export function createAgentWizard({ host: el, deps }) {
       if (el.agwMsg) { el.agwMsg.textContent = ICON_STAGED_MSG; el.agwMsg.className = 'form-msg err'; }
       return;
     }
-    // Why: The store cannot see two forms under one id: without this stop the second one is lost without a word.
     if (problems.length) {
       if (el.agwMsg) { el.agwMsg.textContent = problems.join(' · '); el.agwMsg.className = 'form-msg err'; }
       return;

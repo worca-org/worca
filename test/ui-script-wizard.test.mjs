@@ -111,3 +111,41 @@ test('collectScriptDraft (config): ports:"config" and the defaultPorts pass thro
   assert.deepEqual(d.meta.params, [{ id: 'command', type: 'command', required: true }]);
   dispose(root);
 });
+
+const shellDraft = (meta, { source = '', sourceWin32 = '', ...shown } = {}, typed = {}) => {
+  const data = { meta: { ...blankScriptMeta('shell'), key: 'lint', displayName: 'Lint', ...meta }, source, sourceWin32 };
+  const root = renderWorkspace(data, { doc, runtimes: RUNTIMES, rows: rowsFor(data), highlight: async (t) => t, ...shown });
+  for (const [name, value] of Object.entries(typed)) q(root, `[data-field="${name}"]`).value = value;
+  const draft = collectScriptDraft(root);
+  dispose(root);
+  return draft;
+};
+
+test('a command that differs per system: Save after an edit of the shown one keeps the command of the other systems', () => {
+  const command = { default: 'npm run lint', win32: 'npm.cmd run lint' };
+  const d = shellDraft({ command, file: null }, { srcMode: 'command' }, { 'meta:command': 'npm run lint:all' });
+  assert.deepEqual(d.meta.command, { default: 'npm run lint:all', win32: 'npm.cmd run lint' });
+});
+
+test('the sh program and the Windows program are both saved, whichever of the two the editor shows', () => {
+  const both = { source: 'npm run lint', sourceWin32: 'npm.cmd run lint' };
+  for (const srcTab of ['default', 'win32']) {
+    const { source, sourceWin32 } = shellDraft({}, { ...both, srcMode: 'file', srcTab });
+    assert.deepEqual({ source, sourceWin32 }, both, srcTab);
+  }
+});
+
+test('an exit code box that is empty or ends with a comma adds no exit code 0', () => {
+  const codes = (clean, blocking) => shellDraft({}, {}, { 'meta:exitCodesClean': clean, 'meta:exitCodesBlocking': blocking }).meta.exitCodes;
+  assert.deepEqual([codes('0', ''), codes('0', '1, 2,')], [{ clean: [0], blocking: [] }, { clean: [0], blocking: [1, 2] }]);
+});
+
+test('a cleared Timeout or Order box goes back to 10 minutes and 50, not to zero', () => {
+  const { timeoutMs, order } = shellDraft({ timeoutMs: 90000, order: 7 }, {}, { 'meta:timeoutSec': '', 'meta:order': '' }).meta;
+  assert.deepEqual([timeoutMs, order], [600000, 50]);
+});
+
+test('what a script has no more is sent as null and not left out, so that Save clears the saved value', () => {
+  const { ports, defaultPorts, verdict, exitCodes, command } = shellDraft({}, { srcMode: 'file' }, { 'meta:exitCodesClean': '', 'meta:exitCodesBlocking': '' }).meta;
+  assert.deepEqual({ ports, defaultPorts, verdict, exitCodes, command }, { ports: null, defaultPorts: null, verdict: null, exitCodes: null, command: null });
+});

@@ -108,8 +108,6 @@ export function createAskCards({ host: el, deps }) {
     const seq = ++askEnginePaintSeq;
     const { data: cat } = await jsonResult('GET', '/api/ask/models');
     if (seq !== askEnginePaintSeq) return;
-    // Why: The list takes time to load: a choice made meanwhile would be painted over.
-    // Why: This check is no copy of the first: a pick made while the model list loads is lost without it.
     if (!force && Object.keys(readAskEngineSection(root)).length) return;
     const catalog = Array.isArray(cat.models) ? cat.models.map((m) => ({ ...m, engine: m.engine || 'claude' })) : [];
     renderAskEngineSection(root, { catalog, askEngine: data.askEngine ?? undefined, askEngineUnavailable: data.askEngineUnavailable || null, askModels: data.askModels || {}, defaults: cat.defaults || {}, onTest: testModelRow, status: document.getElementById('askEngineMsg') });
@@ -212,7 +210,6 @@ export function createAskCards({ host: el, deps }) {
       const body = askPatchToSettingsBody(readAskEngineSection(document.getElementById('ask-engine-root')));
       if (!Object.keys(body).length) { setHintMsg('askEngineMsg', 'Nothing changed.', ''); return; }
       setHintMsg('askEngineMsg', '', '');
-      // Why: Painting the other Chat cards here would throw away what the person is typing in them.
       postSettingsCard(body, { card: document.getElementById('ask-engine-card'), button: e.currentTarget, gate: false,
         paint: (data) => paintAskEngine(data, { force: true }), appliesWhen: 'New chats use this.' });
     });

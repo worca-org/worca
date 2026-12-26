@@ -14,8 +14,7 @@ const fake = posix ? makeFakeSoffice() : null;
 const cacheDir = tmpDir('worca-office-cache-');
 after(() => { fake?.cleanup(); rmSync(cacheDir, { recursive: true, force: true }); });
 const doc = (s) => Buffer.from(`PK\u0003\u0004 ${s}`);
-// Why: In a container a killed process can stay as a zombie that kill(pid, 0) still finds.
-const gone = (pid) => {
+const goneOrZombie = (pid) => {
   try { process.kill(pid, 0); } catch (e) { return e.code === 'ESRCH'; }
   const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
   return ps.status === 0 && /^Z/.test(ps.stdout.trim());
@@ -86,7 +85,7 @@ test('a failing soffice is CONVERT_FAILED; a hung one is killed at the limit (TI
   await new Promise((r) => setTimeout(r, 200));
   const pid = fake.hangPid();
   assert.ok(pid, 'the hung fake started its child');
-  const alive = !gone(pid);
+  const alive = !goneOrZombie(pid);
   if (alive) try { process.kill(pid, 'SIGKILL'); } catch {}
   assert.equal(alive, false, 'the hung soffice\'s child sleep was killed with its process group');
   fake.mode(null);
@@ -121,8 +120,8 @@ test('a hung soffice and its child end with the process that started them', { sk
   `, fake.bin, tmpDir('worca-office-exit-'), join(fake.dir, 'hang.pid')], { encoding: 'utf8', timeout: 20_000 });
   assert.equal(r.status, 0, r.stderr);
   const pid = fake.hangPid();
-  let ended = gone(pid);
-  for (const until = Date.now() + 3000; !ended && Date.now() < until; ended = gone(pid)) await new Promise((ok) => setTimeout(ok, 10));
+  let ended = goneOrZombie(pid);
+  for (const until = Date.now() + 3000; !ended && Date.now() < until; ended = goneOrZombie(pid)) await new Promise((ok) => setTimeout(ok, 10));
   if (!ended) process.kill(pid, 'SIGKILL');
   assert.ok(ended, 'the child of the hung soffice still ran');
 });

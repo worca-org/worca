@@ -189,6 +189,28 @@ test('every input path repaints: a paste, a popup insert, a loaded .md file, and
   ]);
 });
 
+test('a press on a file in the mention list inserts it, though the text field gives up the focus before the click', async () => {
+  const { window } = await boot();
+  pickFiles(window, ['notes.md']);
+  const ta = typeIn(window, '#prompt', 'see @no');
+  const item = window.document.querySelector('#mention-popup .mention-item');
+  const send = (node, type, Kind) => node.dispatchEvent(new window[Kind](type, { bubbles: type !== 'blur', cancelable: true }));
+  if (send(item, 'mousedown', 'MouseEvent')) send(ta, 'blur', 'FocusEvent');
+  send(item, 'click', 'MouseEvent');
+  assert.equal(ta.value, 'see @notes.md ');
+});
+
+test('Enter that only confirms the text of an input method inserts no mention', async () => {
+  const { window } = await boot();
+  pickFiles(window, ['notes.md']);
+  const ta = typeIn(window, '#prompt', 'see @no');
+  const enter = (isComposing) => ta.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', isComposing, bubbles: true, cancelable: true }));
+  assert.equal(enter(true), true, 'the key is left to the input method');
+  assert.equal(ta.value, 'see @no');
+  enter(false);
+  assert.equal(ta.value, 'see @notes.md ');
+});
+
 test('the backdrop gives up the width of a scrollbar, and ignores the pixels that rounded widths can add', async () => {
   const { window } = await boot();
   const ta = window.document.querySelector('#prompt');

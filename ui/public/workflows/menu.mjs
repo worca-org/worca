@@ -11,7 +11,6 @@ export function openMenu({ doc, anchor, items, align = 'start', side = 'bottom',
   el.className = ['menu wfv-menu', className].filter(Boolean).join(' ');
   el.setAttribute('role', 'menu');
   if (label) el.setAttribute('aria-label', label);
-  // Why: Cmd and Ctrl keys pass this menu: without this mark, Cmd+Backspace in it deletes the selected card.
   el.dataset.canvasKeys = 'off';
   const buttons = [];
   for (const it of items) {

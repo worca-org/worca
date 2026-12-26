@@ -43,7 +43,6 @@ const FLOW_VIEWBOX = '0 0 20 20';
 const AGENT_VIEWBOX = '0 0 24 24';
 
 export const USER_AGENT_ICON = '<circle cx="12" cy="12" r="3.4"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"></path>';
-// Why: An icon from a plugin or a user lands in innerHTML: uncleaned, it can run script in Worca's page.
 export function safeAgentIcon(meta) {
   const raw = String((meta && meta.icon) || '');
   if (!raw || (meta && meta.origin === 'builtin')) return raw;

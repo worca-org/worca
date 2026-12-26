@@ -1371,6 +1371,23 @@ test('a Chats list left on Needs you: the column still lists the newest chats an
   ctx.panel.destroy();
 });
 
+test('a Chats list left on Needs you: the column lists the newest chats, however many older pinned chats the server puts first', async () => {
+  const pinned = ['1', '2', '3'].map((n) => ({ ...listRow(`ask_0000005${n}`, `Pinned old ${n}`), pinnedAt: '2026-10-20T09:00:00.000Z', updatedAt: `2026-10-20T09:00:0${n}.000Z` }));
+  const list = [...pinned, listRow('ask_00000007', 'Middle'), { ...listRow('ask_00000006', 'Fresh'), updatedAt: '2026-10-24T12:00:00.000Z' }];
+  const base = api({});
+  const ctx = makePanel({ storage: savedView({ show: 'needs' }), fetchHandler: (url, o) => {
+    if (!url.startsWith('/api/ask/threads?')) return base(url, o);
+    const query = new URL(url, 'http://localhost').searchParams;
+    const threads = query.get('show') === 'needs' ? [] : list.slice(0, Number(query.get('limit')));
+    return { ok: true, status: 200, json: async () => ({ threads, total: threads.length }) };
+  } });
+  ctx.panel.setHost('dock');
+  ctx.panel.open();
+  await ticks(ctx, 6);
+  assert.deepEqual(recentTitles(ctx.doc), ['Fresh', 'Middle', 'Pinned old 3']);
+  ctx.panel.destroy();
+});
+
 test('a Chats list sorted by title with more to page: the column still lists the newest chats by activity', async () => {
   const old = (id, title) => ({ ...listRow(id, title), updatedAt: '2026-10-01T10:00:00.000Z' });
   const fresh = { ...listRow('ask_00000007', 'Zulu fresh'), updatedAt: '2026-10-24T12:00:00.000Z' };

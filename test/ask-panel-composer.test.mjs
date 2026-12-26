@@ -634,6 +634,25 @@ test('ask-panel-composer: queue — an item snapshots its attachments and quote;
   assert.match(body.text, /^> the quoted line\n\nabout this$/);
 });
 
+test('text typed while a queued message goes out stays: neither its echo nor its answer clears it', async () => {
+  let drained = null;
+  const { ctx, input, push } = await streamingPanel({ messages: (url, opts) => {
+    const body = JSON.parse(opts.body);
+    return body.text === 'first' ? taken202() : new Promise((r) => { drained = { body, answer: () => r(reply(202, { userMessageId: 'askm_u0000002', assistantMessageId: 'askm_00000002' })) }; });
+  } });
+  await typeAndEnter(ctx, input, 'second');
+  push(DONE());
+  await settle(ctx);
+  typeIn(ctx, 'typed meanwhile');
+  const { sendId } = drained.body;
+  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, ...(sendId ? { sendId } : {}), message: { id: 'askm_u0000002', threadId: TID, seq: 3, role: 'user', text: 'second', blocks: [], status: null, createdAt: 't' } });
+  ctx.flush();
+  assert.equal(shown(ctx), 'typed meanwhile', 'the echo');
+  drained.answer();
+  await settle(ctx);
+  assert.deepEqual([shown(ctx), savedTexts(ctx)], ['typed meanwhile', { [TID]: 'typed meanwhile' }], 'the answer');
+});
+
 test('ask-panel-composer: queue — a 409 "turn in flight" on a drained send keeps the item first for the next done', async () => {
   const posted = [];
   let n = 0;
@@ -931,6 +950,20 @@ test('a switch while the chat is created keeps the draft in New chat', async () 
   assert.equal(shown(ctx), 'first message');
 });
 
+test('a chat picked while New chat is created stays the open one, also before it has loaded', async () => {
+  const create = holding('POST', '/api/ask/threads');
+  const loadA = holding('GET', `/api/ask/threads/${CHAT_A}`);
+  const ctx = await draftRig({ open: { threadId: null }, hold: (m, u) => create.hold(m, u) || loadA.hold(m, u) });
+  typeIn(ctx, 'first message');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_A);
+  create.open();
+  await idle(ctx);
+  loadA.open();
+  await idle(ctx);
+  assert.deepEqual([ctx.posted, ctx.panel.threadId(), savedTexts(ctx)], [[], CHAT_A, { new: 'first message' }]);
+});
+
 const POST_A = `/api/ask/threads/${CHAT_A}/messages`;
 
 test('a switch during the send does not keep the sent text as that chat\'s draft', async () => {
@@ -1049,6 +1082,47 @@ test('text typed into the sent chat after the switch is kept', async () => {
   assert.equal(shown(ctx), 'and the next one');
 });
 
+test('text typed after coming back to a chat survives the late answer to the message sent before', async () => {
+  const post = holding('POST', POST_A);
+  const ctx = await draftRig({ hold: post.hold });
+  typeIn(ctx, 'send me');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_B);
+  await goTo(ctx, CHAT_A);
+  typeIn(ctx, 'and the next one');
+  post.open();
+  await idle(ctx);
+  assert.deepEqual([shown(ctx), savedTexts(ctx)], ['and the next one', { [CHAT_A]: 'and the next one' }]);
+});
+
+test('a "turn in flight" refusal that lands in the next chat queues nothing there and keeps the draft of the chat it was for', async () => {
+  const post = holding('POST', POST_A);
+  const ctx = await draftRig({ messages: () => reply(409, { error: 'turn in flight' }), hold: post.hold });
+  typeIn(ctx, 'send me');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_B);
+  post.open();
+  await idle(ctx);
+  assert.deepEqual([cards(ctx).length, savedTexts(ctx)], [0, { [CHAT_A]: 'send me' }]);
+});
+
+test('a queued message the server took leaves its queue, also when its chat was left before the answer', async () => {
+  const post = holding('POST', POST_A);
+  let busy = { messageId: MID };
+  const ctx = await draftRig({ hold: post.hold, load: (id) => reply(200, { thread: chatRow(id), messages: [], attachments: [], runLinks: [], inFlight: id === CHAT_A ? busy : null }) });
+  typeIn(ctx, 'wait your turn');
+  await pressSend(ctx);
+  assert.equal(cards(ctx).length, 1, 'precondition: queued');
+  busy = null;
+  for (const f of stampFrames([START(), DONE()], { threadId: CHAT_A, messageId: MID })) ctx.panel.pushServerFrame(f);
+  await idle(ctx);
+  await goTo(ctx, CHAT_B);
+  post.open();
+  await idle(ctx);
+  await goTo(ctx, CHAT_A);
+  assert.deepEqual([ctx.posted.map((p) => p.body.text), cards(ctx).length], [['wait your turn'], 0]);
+});
+
 test('a "turn in flight" refusal that lands while the next chat loads queues for the sender and leaves the incoming draft', async () => {
   const post = holding('POST', POST_A);
   const loadB = holding('GET', `/api/ask/threads/${CHAT_B}`);
@@ -1086,6 +1160,46 @@ test('a switch while an add-on decides: the incoming chat keeps its draft and ge
     assert.equal(shown(ctx), 'for B');
     assert.deepEqual(savedTexts(ctx), answer ? { [CHAT_B]: 'for B' } : { [CHAT_A]: 'for A', [CHAT_B]: 'for B' });
   } })));
+});
+
+test('nothing is sent to the chat being left when the person came back before a slow add-on decided', async (t) => {
+  t.after(() => _resetChatExtensions());
+  const decide = gate();
+  registerComposerAddon({ id: 'slow', mount: () => ({ beforeSend: async () => { await decide.wait; return false; } }) });
+  const loadA = holding('GET', `/api/ask/threads/${CHAT_A}`);
+  let holdA = false;
+  const ctx = await draftRig({ hold: (m, u) => (holdA ? loadA.hold(m, u) : undefined) });
+  typeIn(ctx, 'for A');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_B);
+  holdA = true;
+  await goTo(ctx, CHAT_A);
+  decide.open();
+  await idle(ctx);
+  assert.deepEqual([ctx.posted, shown(ctx)], [[], 'for A']);
+});
+
+test('an add-on is asked with the quote and the text, and a taken message takes its quote along', async (t) => {
+  t.after(() => _resetChatExtensions());
+  const asked = [];
+  registerComposerAddon({ id: 'take', mount: () => ({ beforeSend: (text) => { asked.push(text); return true; } }) });
+  const ctx = await draftRig();
+  ctx.panel.setQuote({ text: 'the quoted line' });
+  typeIn(ctx, 'a direction');
+  await pressSend(ctx);
+  assert.deepEqual([asked, quoteShown(ctx)], [['> the quoted line\n\na direction'], null]);
+});
+
+test('an add-on is asked about a queued message once, when it is typed, not again when the queue sends it', async (t) => {
+  t.after(() => _resetChatExtensions());
+  const asked = [];
+  registerComposerAddon({ id: 'second-time', mount: () => ({ beforeSend: (text) => { asked.push(text); return asked.length > 2; } }) });
+  const { ctx, input, posted, push } = await streamingPanel();
+  await typeAndEnter(ctx, input, 'second');
+  typeIn(ctx, 'typed meanwhile');
+  push(DONE());
+  await settle(ctx);
+  assert.deepEqual([asked, posted.map((b) => b.text), shown(ctx)], [['first', 'second'], ['first', 'second'], 'typed meanwhile']);
 });
 
 test('an add-on that takes the send, a voice transcript and sendQuoted update the stored draft', async (t) => {
@@ -1141,14 +1255,15 @@ test('a first open adds what was written to the hidden composer to the stored dr
   } })));
 });
 
-test('a first open with only a file added before it keeps the stored text', async () => {
+test('a first open keeps a file and a quote added before it, and the stored text', async () => {
   const before = await draftRig({ open: { threadId: null } });
   typeIn(before, 'typed before the reload');
   const ctx = makePanel({ storage: before.storage, fetchHandler: () => reply(200) });
   await attachFile(ctx, 'early.md');
+  ctx.panel.setQuote({ text: 'quoted early' });
   ctx.panel.open();
   await idle(ctx);
-  assert.deepEqual([shown(ctx), fileNames(ctx)], ['typed before the reload', ['early.md']]);
+  assert.deepEqual([shown(ctx), fileNames(ctx), quoteShown(ctx)], ['typed before the reload', ['early.md'], 'quoted early']);
   assert.deepEqual(savedTexts(ctx), { new: 'typed before the reload' });
 });
 
@@ -1235,6 +1350,22 @@ test('a history walk never leaves a stale draft behind', async () => {
       await goTo(ctx, CHAT_B);
       await goTo(ctx, CHAT_A);
       assert.equal(shown(ctx), 'earlier message\nand this');
+    } },
+    { name: 'a recalled message that is edited is the draft', run: async () => {
+      const ctx = await walking();
+      typeIn(ctx, 'earlier message, reworded');
+      await goTo(ctx, CHAT_B);
+      await goTo(ctx, CHAT_A);
+      assert.equal(shown(ctx), 'earlier message, reworded');
+    } },
+    { name: 'dictated words end the walk: what shows is the draft', run: async () => {
+      let hooks = null;
+      const ctx = await walking({ deps: { createVoice: (h) => { hooks = h; return { active: () => false, start() {}, stop() {}, preload() {}, destroy() {} }; } } });
+      ctx.doc.querySelector('[data-ask-mic]').click();
+      hooks.onTranscript('and spoken words', { autoSend: false });
+      await goTo(ctx, CHAT_B);
+      await goTo(ctx, CHAT_A);
+      assert.equal(shown(ctx), 'earlier message and spoken words');
     } },
     { name: 'no walk starts while the next chat loads', run: async () => {
       const loadB = holding('GET', `/api/ask/threads/${CHAT_B}`);

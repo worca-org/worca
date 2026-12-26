@@ -82,7 +82,6 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
     run: { stepper: state.stepper || null, status, steps: state.steps || [], active: state.active || [],
       endReached: !!state.endReached, tokens: state.tokens || {}, progressFacts: state.progressFacts || null,
       pendingQuestion: null, pauseReason: state.pauseReason || '', pr, ...(prUnknown ? { prUnknown } : {}),
-      // Why: No flag does not mean false: false tells the person that the run can never be resumed.
       ...(typeof state.resumable === 'boolean' ? { resumable: state.resumable } : {}),
       branch: state.branch && typeof state.branch === 'object' ? state.branch : null, round: state.round || null,
       target: state.target || null, branches: state.branches && typeof state.branches === 'object' ? state.branches : null,

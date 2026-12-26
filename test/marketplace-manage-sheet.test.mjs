@@ -941,3 +941,52 @@ test('a Save SM70 cut off leaves the next opening un-busy: its Close and Escape 
   gate.resolve(ok({ ok: true }));
   await settle();
 });
+
+test('a late answer for one plugin fills no field of the sheet another one has open by then, and Save writes only to that one', async () => {
+  const late = deferred();
+  const m = mount({ plugins: [ROW, DUAL_ROW], routes: { ...base({ 'GET /api/plugins/github-source/config': () => late.p }), ...dual() } });
+  const first = m.manage.open('github-source');
+  await m.manage.open('dual');
+  late.resolve(ok(CONFIG));
+  await first;
+  assert.deepEqual(m.$$('[data-group]').map((g) => g.dataset.group), ['source:alpha', 'source:beta']);
+  pick(m, 'source:alpha', 'token', 'a2');
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.deepEqual(m.calls.filter((c) => c[0] === 'PUT'), [['PUT', '/api/plugins/dual/config', { sourceId: 'alpha', values: { token: 'a2' } }]]);
+});
+
+test('Clear saved values keeps what is typed in another group, and Save sends it', async () => {
+  const KEY = { key: 'BASE_KEY', type: 'text', label: 'Base key', secret: true, required: false, default: null, help: null, options: [] };
+  let set = true;
+  const m = mount({ routes: base({ 'GET /api/plugins/github-source/config': () => ok({ ...CONFIG, models: { schema: [KEY], values: { BASE_KEY: { set } }, broker: { keyPage: null } } }),
+    'PUT /api/plugins/github-source/config': () => { set = false; return ok({ ok: true }); } }) });
+  await m.manage.open('github-source');
+  pick(m, 'source:github', 'closeOnDone', 'yes');
+  m.$('.mk-clear-secrets').click();
+  await settle();
+  assert.equal(m.$('.mk-clear-secrets'), null, 'cleared');
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.deepEqual(puts(m).at(-1), { sourceId: 'github', values: { closeOnDone: 'yes' } });
+});
+
+test('a second Test connection while the first one waits: only the newest one goes on asking, and an old answer never wins', async () => {
+  const waits = [];
+  const answers = [];
+  const m = mount({ plugins: [DUAL_ROW], wait: () => { waits.push(deferred()); return waits.at(-1).p; }, routes: dual(() => { answers.push(deferred()); return answers.at(-1).p; }) });
+  await m.manage.open('dual');
+  const press = async () => { m.$('[data-group="source:alpha"] .mk-test').click(); await settle(); };
+  const answer = async (i, result) => { answers[i].resolve(ok({ ok: true, result })); await settle(); };
+  await press();
+  await answer(0, { ok: false, pending: true });
+  await press();
+  await answer(1, { ok: false, pending: true });
+  for (const w of waits) w.resolve();
+  await settle();
+  assert.equal(answers.length, 3, 'two tests and one more question, from the newest');
+  await press();
+  await answer(3, { ok: true, identity: 'new' });
+  await answer(2, { ok: true, identity: 'old' });
+  assert.equal(m.$('[data-group="source:alpha"] .mk-test-out .mk-chip').textContent.trim(), 'Connected · signed in as new');
+});

@@ -275,7 +275,6 @@ export function createArtifactBrowser({
     if (!hits.length) next.appendChild(h('p', 'afb-empty', `No artifacts match “${st.query.trim()}”`));
   }
 
-  // Why: A key can hold a quote or a backslash: a selector built from it throws or finds nothing.
   const keyed = (k) => [...root.querySelectorAll('[data-focus-key]')].find((n) => n.dataset.focusKey === k) || null;
   function restore(want) {
     let el = keyed(want) || (want.endsWith('#dl') ? keyed(want.slice(0, -3)) : null);

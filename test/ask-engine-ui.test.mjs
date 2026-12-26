@@ -116,6 +116,8 @@ test('per-engine picks: remembered per engine; a switch leads with the last one,
   assert.equal(switchEffort({ id: 'm', efforts: ['high'] }, 'codex', {}, defaults), 'high', 'else what the model offers');
   storage.setItem('worca-cc.ask.enginePicks', '{broken');
   assert.deepEqual(readEnginePicks(storage), {}, 'a damaged record reads as none');
+  const full = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } };
+  assert.doesNotThrow(() => rememberEnginePick(full, 'codex', { model: 'gpt-5.4', effort: 'low' }), 'a full browser storage never stops the pick');
 });
 
 test('engineSwitchConfirm: always says what can differ, and the context window when it changes (#943)', () => {

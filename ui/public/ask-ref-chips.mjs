@@ -103,7 +103,6 @@ export function createRefChips({ doc, fetch, runStore = null, now = () => Date.n
     }
     title = title || fallback;
     if (parts.icon !== icon) { el.replaceChild(glyph(icon), el.firstChild); parts.icon = icon; }
-    // Why: Pull request and issue titles are written by strangers: set as HTML they could run script here.
     put(parts.title, 'textContent', title);
     put(parts.title, 'hidden', !title);
     put(parts.sep, 'hidden', !title || parts.label.hidden);

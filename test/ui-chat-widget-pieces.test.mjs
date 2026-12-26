@@ -223,6 +223,18 @@ test('pieces: the clock ticks once a second while shown, and stops when it goes'
   assert.equal(again.querySelector('.chat-piece-clock'), null);
 });
 
+test('pieces: the clock ticks where a timer is a plain number, as in a browser', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AT });
+  const ticks = t.mock.method(globalThis, 'setInterval', () => 7);
+  const doc = fresh();
+  const el = host(doc);
+  paintPiece(doc, el, { kind: 'clock', since: iso(AT - 200_000) });
+  t.mock.timers.setTime(AT + 1000);
+  ticks.mock.calls[0].arguments[0]();
+  assert.equal(el.querySelector('.chat-piece-clock').textContent, '3:21');
+  paintPiece(doc, el, null);
+});
+
 test('pieces: an unknown or missing piece paints nothing; a new kind replaces the old one', () => {
   const doc = fresh();
   const el = host(doc);

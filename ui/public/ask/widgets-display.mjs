@@ -1,4 +1,3 @@
-// Why: Agent text must never go through innerHTML here: its markup would run in this page.
 import { resolvePath } from '../../../src/shared/forms/paths.mjs';
 import { h, icon, ICON_INFO, fmtBytes, extOf, toneOf, own, fileRefAt, fileRefOfBind, noFileTile, servable } from './dom.mjs';
 import { cellFor, colsOf, galleryPicker } from './widgets-input.mjs';

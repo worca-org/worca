@@ -12,7 +12,7 @@ const ICONS = {
 };
 
 export function createQueue(ctx) {
-  const { doc, st, el, resolveFetch, fitInput, make, lineIcon, renderChips, turnBusy, motionOk, updateSendStop, sendMessage,
+  const { doc, st, el, resolveFetch, sizeInputAndSaveDraft, make, lineIcon, renderChips, turnBusy, motionOk, updateSendStop, sendMessage,
     settleSentElsewhere, requirementsOn, attachScope, dropAttached, announce, focusComposer, pageContext } = ctx;
   let queueEdit = null;
   let queueSeq = 0;
@@ -38,7 +38,7 @@ export function createQueue(ctx) {
       el.input.value = '';
       st.hist = { idx: -1, draft: '' };
       dropAttached(item.requirements);
-      fitInput();
+      sizeInputAndSaveDraft();
       st.pendingFiles = [];
       if (st.quote === draft.quote) st.quote = null;
       renderChips();
@@ -123,7 +123,6 @@ export function createQueue(ctx) {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); endQueueEdit(true); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endQueueEdit(false); }
     });
-    // Why: Closing without a save here would lose the text the person typed before they clicked elsewhere.
     ta.addEventListener('blur', () => { if (queueEdit && queueEdit.ta === ta) endQueueEdit(true, { refocus: false }); });
     queueEdit = { id, item, li, ta };
     li.classList.add('is-editing');
@@ -186,7 +185,6 @@ export function createQueue(ctx) {
     li.appendChild(feats);
     const pen = make('button', 'ask-queue-pen');
     pen.type = 'button';
-    // Why: Without this the press blurs and saves, then the click opens the edit again and the queue waits.
     pen.addEventListener('mousedown', (e) => { if (li.classList.contains('is-editing')) e.preventDefault(); });
     pen.addEventListener('click', () => { if (queueEdit && queueEdit.item === item) endQueueEdit(true); else startQueueEdit(item); });
     li.appendChild(pen);
@@ -272,7 +270,6 @@ export function createQueue(ctx) {
     }).reverse();
     if (queueEdit && !want.includes(queueEdit.li)) closeQueueEdit(true);
     for (const li of shown) if (!want.includes(li)) li.remove();
-    // Why: Moving a kept card drops its focus: an open edit would close half-typed and that text would be sent.
     want.forEach((li, i) => { if (el.queueList.children[i] !== li) el.queueList.insertBefore(li, el.queueList.children[i] || null); });
     el.queue.hidden = !items.length;
     const at = doc.activeElement;

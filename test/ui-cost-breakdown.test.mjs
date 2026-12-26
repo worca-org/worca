@@ -98,6 +98,7 @@ test('run page: the header cost opens its breakdown; a repaint keeps it open; a 
   await settle(window, 3);
   assert.equal(rd.querySelector('.rd-header > .cost-pop'), pop);
   assert.equal(pop.hidden, false, 'still open after a repaint');
+  assert.equal(rd.querySelector('.rd-meta .rd-cost'), btn, 'the same button: a press that began before the repaint still counts');
   assert.equal(rd.querySelector('.rd-meta .rd-cost').getAttribute('aria-expanded'), 'true');
   const firstRow = pop.querySelector('.cost-bd-row');
   ctx.frame({ type: 'state', runId: 'r1', status: 'running', steps: STEPS(), totalCostUsd: TOTAL });

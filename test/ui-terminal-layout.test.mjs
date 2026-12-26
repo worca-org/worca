@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
+import { cssRules, ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { pressEscape } from './helpers/popups.mjs';
@@ -84,6 +84,12 @@ test('the tool panel\'s lines meet the page\'s: the strip is the top bar\'s heig
 test('the xterm host has no padding or border: the frame lives on .term-screen, outside what FitAddon measures', () => {
   assert.ok(css.includes('.term-host{flex:1;min-height:0;min-width:0;padding:0;border:0;}'));
   assert.match(css, /\.term-screen\{[^}]*display:flex;flex-direction:column;\}/);
+});
+
+test('a page in the Browser tool brings its own background: a dark one that sets none must not end up on white', () => {
+  const rules = cssRules(css).filter((r) => /\.tool-browser-frame\b/.test(r.sel));
+  assert.ok(rules.length > 0);
+  assert.deepEqual(rules.filter((r) => /background/.test(r.body)), []);
 });
 
 test('every one of xterm\'s 16 ANSI colours has a token, and the dark tones of the base eight differ per theme', () => {

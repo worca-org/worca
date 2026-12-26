@@ -569,3 +569,16 @@ test('v5 — an unknown hand-off is unknown in the turn\'s title; a turn being b
   assert.deepEqual([...never.querySelectorAll('.rs-history li')].map((li) => li.textContent.replace(/^\d\d:\d\d · /, '')), ['paused'],
     'a session that never had a host: no resume or restart (every restore writes one for it), as the CLI');
 });
+
+test('a live report that could not be read is asked for again, though the run wrote no trace record since', async (t) => {
+  _resetSessionsCache();
+  const sec = doc.createElement('div');
+  let asked = 0;
+  const broken = async () => { asked += 1; return { ok: false, json: async () => null }; };
+  const timers = useAppTimers(t);
+  const open = () => paintSessionsTab(sec, { runId: 'seqfail1', live: true, seq: 3, labelOf, fetchImpl: broken });
+  await open();
+  await timers.advance(2001);
+  await open();
+  assert.equal(asked, 2);
+});

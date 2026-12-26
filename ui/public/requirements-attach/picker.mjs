@@ -30,7 +30,6 @@ export function openAttachPicker({
     let settled = false;
     let features = [];
     let selected = new Map();
-    // Why: An older search answer can land after a newer one and would replace its list.
     let seq = 0;
     let timer = null;
     let loading = false;

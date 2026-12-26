@@ -52,7 +52,7 @@ async function boot({ fresh = null, syncGet = null, syncPost = null, run = null,
     if (u.includes('/api/run-defaults')) return Promise.resolve(ok({ engine: { value: 'claude', source: 'default' }, steps: { claude: {}, codex: {} }, ...(runDefaults || {}) }));
     if (u.includes('/api/projects')) return Promise.resolve(ok({ projects: PROJECTS }));
     if (u.includes('/api/workspaces')) return Promise.resolve(ok({ workspaces }));
-    if (execEnvs && u.includes('/api/exec-envs')) return Promise.resolve(ok({ execEnvs }));
+    if (execEnvs && u.includes('/api/exec-envs')) return Promise.resolve(execEnvs).then((list) => ok({ execEnvs: list }));
     if (u.includes('/api/branches')) {
       const q = new URL(u, 'http://x').searchParams;
       const dir = q.get('projectDir') || '';
@@ -187,6 +187,20 @@ test('engine: a refusal the consent cannot lift offers no checkbox; switching to
   pick(ctx, 'claude');
   assert.equal(doc.getElementById('engineRefusal').hidden, true);
   assert.equal(doc.getElementById('engine-hint').hidden, true);
+});
+
+test('engine: a consent ticked for one refusal is gone when the next refusal cannot be lifted', async () => {
+  const refusal = (n) => ({ error: `engine codex: refusal ${n}`, code: 'engine-refused', overridable: n === 1 });
+  const ctx = await boot({ run: (_body, n) => ok(refusal(n), 409) });
+  pick(ctx, 'codex');
+  await submit(ctx);
+  await waitFor(() => /refusal 1/.test($(ctx.doc, '#engineRefusalText').textContent));
+  $(ctx.doc, '#engineAllowUnguarded').checked = true;
+  await submit(ctx);
+  await waitFor(() => /refusal 2/.test($(ctx.doc, '#engineRefusalText').textContent));
+  assert.equal($(ctx.doc, '#engineAllowUnguarded').checked, false);
+  await submit(ctx);
+  assert.deepEqual(ctx.posted.map((b) => b.allowUnguardedEngine), [undefined, true, undefined]);
 });
 
 test('engine: changing guardrails, project, or target clears a shown refusal and its consent', async () => {
@@ -395,6 +409,16 @@ test('execution environment: a saved default of another backend follows the same
   await waitFor(() => select.value === 'loopback');
   await submit(ctx);
   assert.equal('execEnv' in ctx.posted.at(-1), false, 'the run gets the saved default: nothing to send');
+});
+
+test('execution environment: a saved default whose backend is listed only later is shown once the list is here', async () => {
+  let letList;
+  const execEnvs = new Promise((r) => { letList = () => r([{ name: 'local', label: 'Local' }, { name: 'cloudbox', label: 'Cloudbox' }]); });
+  const ctx = await boot({ run: (_body, n) => ok({ runId: `r${n}` }), execEnvs, runDefaults: { execEnv: { value: 'cloudbox', source: 'user' }, tags: ['defaults-are-here'] } });
+  await waitFor(() => /defaults-are-here/.test($(ctx.doc, '#run-form').textContent));
+  assert.equal($(ctx.doc, '#execEnvSelect').value, 'local');
+  letList();
+  await waitFor(() => $(ctx.doc, '#execEnvSelect').value === 'cloudbox');
 });
 
 test('engine: on Claude, a liftable refusal for a step pinned to Codex offers the consent, and starting again sends it', async () => {

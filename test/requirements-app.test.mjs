@@ -1,6 +1,6 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
 const settle = () => app.settle(5);
@@ -94,6 +94,23 @@ test('leaving the Requirements page closes its open dialog and gives the app bac
   await settle();
   assert.equal(hidden(doc, 'runs'), false);
   assert.deepEqual([doc.querySelectorAll('.req-dialog').length, doc.getElementById('requirements-host').hasAttribute('inert')], [0, false]);
+});
+
+test('on a phone, leaving the Requirements page with Feature chat open leaves nothing inert', async (t) => {
+  const { window, doc } = await boot({ requirements: true }, (url) => ({
+    '/api/requirements/4': { feature: feature(true), turns: [] }, '/api/requirements/4/helper': { helper: { messages: [] } } })[url]);
+  restoreAfter(t, window, 'matchMedia');
+  window.matchMedia = (q) => ({ matches: q === '(max-width:900px)', addEventListener() {}, removeEventListener() {} });
+  const inert = () => [...doc.querySelectorAll('[inert]')].map((n) => n.id || n.className);
+  const before = inert();
+  window.location.hash = 'requirements/feature/4';
+  await settle();
+  doc.querySelector('[data-ui="helper-toggle"]').click();
+  await settle();
+  assert.ok(inert().length > before.length, 'the open sheet holds the rest of the app');
+  window.location.hash = 'runs';
+  await settle();
+  assert.deepEqual(inert(), before);
 });
 
 test('a run started from a feature opens on its own page', async () => {

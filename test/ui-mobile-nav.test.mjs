@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -124,6 +125,21 @@ test('rail derivation per tier: desktop follows the stored preference (hamburger
       assert.equal($('#mbar-menu').getAttribute('aria-label'), 'Menu: a pipeline needs your input');
     } },
   ]);
+});
+
+test('the menu button opens the drawer at every width that shows it, and the rail starts where its own button goes', async () => {
+  const widthWhere = (sel, display) => Number(/max-width:\s*(\d+)px/.exec(styleRules().find((r) => r.sel === sel && r.body.includes(`display:${display}`) && r.media).media)[1]);
+  const phone = widthWhere('.mbar-menu', 'flex');
+  const tablet = widthWhere('.side-toggle', 'none');
+  const { $, click, resize, window } = await boot({ width: tablet + 1 });
+  const at = (width) => {
+    resize(width);
+    const rail = $('.sidebar').classList.contains('collapsed');
+    click('#mbar-menu');
+    return { rail, drawer: window.document.body.classList.contains('nav-open') };
+  };
+  assert.deepEqual([tablet + 1, tablet, phone + 1, phone].map(at),
+    [{ rail: false, drawer: false }, { rail: true, drawer: false }, { rail: true, drawer: false }, { rail: false, drawer: true }]);
 });
 
 test('phone drawer: opens; closes by scrim/close/Escape/route/back/resize with focus + inert managed; the account menu does not close it', async () => {

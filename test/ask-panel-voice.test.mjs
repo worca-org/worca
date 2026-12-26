@@ -110,6 +110,27 @@ test('voice entry points: mic click dictates (again = off); the caret menu offer
       await new Promise((r) => setTimeout(r, 0));
       assert.deepEqual(f.calls, [['start', 'handsfree']]);
     } },
+    { name: 'a long press released off the mic, which sends no click, does not cost the next click: it turns voice off', run: async () => {
+      const f = fakeVoiceFactory();
+      const { doc, window, panel, tick } = makePanel({ deps: { createVoice: f.create, voiceLongPressMs: 0 } });
+      panel.open();
+      const mic = doc.querySelector('[data-ask-mic]');
+      mic.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+      await tick();
+      mic.dispatchEvent(new window.Event('pointerleave'));
+      mic.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+      mic.dispatchEvent(new window.Event('pointerup', { bubbles: true }));
+      mic.click();
+      assert.deepEqual(f.calls, [['start', 'handsfree'], ['stop']]);
+    } },
+    { name: 'a click starts voice also when the browser storage is full', run: async () => {
+      const f = fakeVoiceFactory();
+      const storage = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem() {} };
+      const { doc, panel } = makePanel({ storage, deps: { createVoice: f.create } });
+      panel.open();
+      doc.querySelector('[data-ask-mic]').click();
+      assert.deepEqual(f.calls, [['start', 'dictate']]);
+    } },
     { name: 'caret menu offers "Talk, read the replies" (voice in, text out) between dictation and hands-free', run: async () => {
       const f = fakeVoiceFactory();
       const { doc, panel, tick } = makePanel({ deps: { createVoice: f.create } });
@@ -624,6 +645,24 @@ test('a newer message in the chat (another tab): the merge is a plain send', asy
   const b = bodies(ctx);
   assert.equal(b.length, 2);
   assert.equal('supersedes' in b[1], false);
+});
+
+test('a typed message is never replaced by a merge of spoken words', async () => {
+  const f = fakeVoiceFactory();
+  const ctx = await openWith(mergeRef(), { deps: { createVoice: f.create } });
+  await startHandsFree(ctx);
+  f.hooks.onTranscript('Do you know how', { autoSend: true });
+  await ticks(ctx);
+  for (const fr of turnFrames('askm_u0000009', 'askm_00000009')) ctx.panel.pushServerFrame(fr);
+  await ticks(ctx);
+  ctx.doc.querySelector('.ask-input').value = 'a typed question';
+  ctx.doc.querySelector('[data-ask-send]').click();
+  await ticks(ctx);
+  for (const fr of turnFrames('askm_u000000a', 'askm_0000000a')) ctx.panel.pushServerFrame(fr);
+  await ticks(ctx);
+  f.hooks.onTranscript('Do you know how to bake bread?', { autoSend: true, supersede: true });
+  await ticks(ctx);
+  assert.deepEqual(bodies(ctx).map((b) => [b.text, b.supersedes]), [['Do you know how', undefined], ['a typed question', undefined], ['Do you know how to bake bread?', undefined]]);
 });
 
 test('a fragment sent with a quote: the merge is a plain send (its quote is never hidden)', async () => {

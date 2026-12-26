@@ -145,6 +145,18 @@ test('Settings › Tags: a values-only edit makes the card dirty and saves the n
   assert.deepEqual(posts.at(-1).tagDimensions[0].values, ['4410', '4420']);
 });
 
+test('Settings › Tags: unsaved tag rows are still there when the tab is opened again', async () => {
+  const { window, doc } = await openTags();
+  const go = async (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); for (let i = 0; i < 4; i++) await tick(); };
+  doc.querySelector('#tag-dims-settings-card .tag-dim-add').click();
+  const label = doc.querySelector('#tag-dims-settings-card .tag-dim-label-input');
+  label.value = 'Client'; label.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await go('settings');
+  await go('settings/tags');
+  assert.deepEqual([...doc.querySelectorAll('#tag-dims-settings-card .tag-dim-label-input')].map((i) => i.value), ['Client']);
+  assert.equal(doc.getElementById('tagDimsSave').disabled, false, 'and can still be saved');
+});
+
 test('Settings › Tags: the switch is off by default; on with no tag ticked Mandatory, a hint says runs are not blocked', async () => {
   const { window, doc } = await openTags();
   const sw = doc.getElementById('tagsEnforce');

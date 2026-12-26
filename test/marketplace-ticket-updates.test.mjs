@@ -96,6 +96,15 @@ test('D2: removing a project keeps its rule; focus goes to Add projects…', asy
   assert.deepEqual(body.rules.map((r) => r.project), ['', 'SHOP', 'CRM'], 'a choice is never dropped silently');
 });
 
+test('a project unticked in the projects list keeps its rule', async () => {
+  const m = await section();
+  m.$('.mk-tu-add-projects').click();
+  await settle();
+  m.pick('SHOP');
+  const { projects, rules } = m.tu.body();
+  assert.deepEqual([projects.map((p) => p.value), rules.map((r) => r.project)], [['CRM'], ['', 'SHOP', 'CRM']]);
+});
+
 test('board 3 from the section: a toggle adds a chip at once; the footer counts the picks', async () => {
   const m = await section();
   assert.deepEqual(['aria-haspopup', 'aria-expanded'].map((a) => m.$('.mk-tu-add-projects').getAttribute(a)), ['dialog', 'false']);
@@ -559,4 +568,47 @@ test('D12: the config PUT went through and the Ticket updates PUT was refused: t
   assert.equal(m.page.loads, before + 1, 'the saved part is on disk: the list is loaded again');
   assert.equal(m.$('[data-sec="settings"] .mk-save-err .mk-wash-text').textContent, 'All projects needs exactly one rule.');
   assert.equal(m.manage.isOpen(), true);
+});
+
+test('a value typed in another field before the Ticket updates section answers stays a change: Save sends it', async () => {
+  const gate = deferred();
+  const m = await sheet({ [`GET ${TU}${TU_Q}`]: async () => { await gate.p; return ok(SAVED); }, 'PUT /api/plugins/jira-source/config': ok({ ok: true }) });
+  m.type('baseUrl', 'https://acme2.atlassian.net');
+  gate.resolve();
+  await settle();
+  assert.ok(m.field('transitionOnComplete').querySelector('.mk-tu-moved'), 'the old field went meanwhile');
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.equal(m.calls.find((c) => c[0] === 'PUT')?.[2].values.baseUrl, 'https://acme2.atlassian.net');
+});
+
+test('Test connection with a changed setting keeps an unsaved change of Ticket updates, and Save sends it', async () => {
+  const m = await sheet({ 'PUT /api/plugins/jira-source/config': ok({ ok: true }), [`PUT ${TU}`]: ok({ ok: true }), 'POST /api/sources/call': ok({ ok: true, result: { ok: true } }) });
+  m.type('baseUrl', 'https://acme2.atlassian.net');
+  m.$('.mk-tu-chip[data-value="CRM"] .mk-tu-x').click();
+  m.$('.mk-test').click();
+  await settle();
+  assert.deepEqual(m.puts(), ['/api/plugins/jira-source/config'], 'the test saved the setting only');
+  m.$('[data-act="save"]').click();
+  await settle();
+  assert.deepEqual(m.calls.find((c) => c[0] === 'PUT' && c[1] === TU)?.[2].projects, [{ value: 'SHOP', label: 'Shop' }]);
+});
+
+test('a profile added while Save is out: the Ticket updates changed before Save still go to the profile they were made for', async () => {
+  const gate = deferred();
+  const m = await sheet({ 'PUT /api/plugins/jira-source/config': () => gate.p, [`PUT ${TU}`]: ok({ ok: true }), 'POST /api/plugins/jira-source/profiles': ok({ ok: true }),
+    'GET /api/plugins/jira-source/config?profile=beta': jconfig('beta'),
+    [`GET ${TU}?sourceId=jira&profile=beta`]: ok(tuGet({ profile: { id: 'beta', label: 'Beta' }, legacy: null })) });
+  m.deps.promptModal = async () => ({ id: 'beta', label: 'Beta' });
+  m.type('baseUrl', 'https://acme2.atlassian.net');
+  m.$('.mk-tu-chip[data-value="CRM"] .mk-tu-x').click();
+  m.$('[data-act="save"]').click();
+  await settle();
+  m.$('.mk-profile-add').click();
+  await settle();
+  assert.equal(m.$('.mk-tu-head .mk-meta').textContent, 'Beta (beta)');
+  gate.resolve(ok({ ok: true }));
+  await settle();
+  const sent = m.calls.find((c) => c[0] === 'PUT' && c[1] === TU)?.[2];
+  assert.deepEqual([sent?.profile, sent?.projects], ['acme', [{ value: 'SHOP', label: 'Shop' }]]);
 });

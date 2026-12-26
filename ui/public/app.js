@@ -1,5 +1,4 @@
 
-// Why: Before installFetchDedup: wrapped after it, fetch loses dedupInvalidate and lists stay outdated.
 const sessionGuard = installSessionGuard();
 const state = {
   ws: null,
@@ -411,7 +410,6 @@ const VIEWS = {
   'team-policy': { enter: (param) => loadTeamPolicyView(param) },
   requirements: {
     enter: (param) => { void requirementsView.show(param); },
-    // Why: Not in `leave`: the page still shows then, and its open phone sheet would keep the whole app inert.
     otherwise: () => requirementsView.leave(),
   },
   design: {
@@ -1731,7 +1729,6 @@ function connectWS() {
 
   ws.addEventListener('open', () => {
     state.wsReady = true;
-    // Why: Without a new set per socket, a live run's log keeps the gap of the time this tab was offline.
     state.helloSubscribed = new Set();
     for (const r of wsRescans.values()) if (r.state === 'running' && r.runId) subscribeRescan(r.runId);
   });
@@ -1801,7 +1798,6 @@ function readSidebarCollapsed() {
 
 let sidebarCollapsed = readSidebarCollapsed();
 
-// Why: Same widths as responsive-nav.css: where they differ, the phone menu button opens nothing.
 const PHONE_NAV_QUERY = '(max-width:760px)';
 const RAIL_TIER_QUERY = '(max-width:1080px)';
 function navMedia(q) {
@@ -2489,7 +2485,6 @@ const RUN_FRAMES = {
 
 function handleServerMessage(msg) {
   if (!msg || !msg.type) return;
-  // Why: First: a handler's list re-read must not join a request asked before the change.
   if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch {} }
 
   if (Object.hasOwn(FRAMES, msg.type)) { FRAMES[msg.type](msg); return; }
@@ -2616,7 +2611,6 @@ function onHello(msg, { historyAsked = false } = {}) {
     const nonTerminal =
       r0.status === 'starting' || r0.status === 'running' || r0.status === 'pausing' ||
       r0.status === 'paused' || (question != null);
-    // Why: A paused run replays too: without it a reload shows the run with no log, branch or steps.
     if (nonTerminal && ws && state.wsReady && !state.helloSubscribed.has(r0.runId)) {
       state.helloSubscribed.add(r0.runId);
       try {
@@ -2851,7 +2845,6 @@ async function initWorkflows() {
     canvas: () => wfvChatCanvas(),
     stage: els.stage, cluster: document.getElementById('wfv-br'), beside: [els.add, els.autolayout?.parentElement],
     confirm: (o) => confirmModal(o),
-    // Why: Must reject on a failed read: an empty list makes the chat drop its pinned project or workspace.
     projects: async () => {
       const r = await fetch('/api/projects');
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -2910,7 +2903,6 @@ function wfvShellActions() {
       catch (e) { notify({ tone: 'err', title: 'Not a valid workflow file', detail: `${f.name} is not valid JSON: ${e.message}` }); return; }
       await gvImportWorkflowObject(obj);
     },
-    // Why: Export reads the saved row by its id: edits not saved yet would be missing from the file.
     exportCurrent: () => {
       const t = gvComposer.template();
       const exportRow = (wf) => openExportModal({ id: wf.id, name: wf.name || wf.id, versionable: workflowCanHaveVersions(wf) });
@@ -3034,7 +3026,6 @@ async function routeWorkflows(param = '') {
     const build = wfvPendingDraft.build; wfvOpens += 1;
     wfvPendingDraft.build = null;
     await gvLoadAgents();
-    // Why: loadDraft replaces the canvas unasked: without this question, unsaved edits are lost.
     if (await gvComposer.guardDiscard()) { gvComposer.loadDraft(build); gvComposer.fit(); }
     return;
   }
@@ -3159,7 +3150,6 @@ function workflowsExit() {
   for (const d of document.querySelectorAll('#wfv-dialog-host dialog[open]')) {
     if (typeof d.close === 'function') d.close(); else d.removeAttribute('open');
   }
-  // Why: Last: closing the sheet resumes the canvas; left on, Delete in another view edits the graph.
   if (gvComposer) gvComposer.suspend();
 }
 
@@ -3366,7 +3356,6 @@ function pageEscapeYields(e) {
 
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || currentView() !== 'workspace-create' || pageEscapeYields(e)) return;
-  // Why: Without this, Escape on an open menu also leaves the wizard, and what was typed is lost.
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;
   if (el.wizClose) el.wizClose.click();
 }, true);
@@ -3736,7 +3725,6 @@ marketplacePage.onChange((s) => {
   const sig = marketplacesSyncSig(s.marketplaces);
   const prev = marketplaceSyncSig;
   marketplaceSyncSig = sig;
-  // Why: On every read, a trusted home's failing install would run again at each background refresh.
   if (prev !== null && sig !== prev && currentView() === 'marketplace') void paintPluginsPolicy(false);
 });
 async function loadPluginsView({ refresh = false } = {}) {
@@ -3774,7 +3762,6 @@ function openInstallConsent(entry, { onInstalled = null } = {}) {
       const btn = ev && ev.currentTarget; if (btn && !gitOn()) btn.disabled = true;
       const pre = gitOn() ? null : await pluginApi('POST', '/api/plugins/install', req);
       if (pre && !pre.ok && pre.data && pre.data.code === 'GIT_MISSING') { err.textContent = pre.data.error || GIT_MISSING_TEXT; err.hidden = false; if (btn) btn.disabled = false; return; }
-      // Why: Without the check, an install that answers late closes another dialog and what is typed there is lost.
       if (pluginModalShows(body)) closePluginModal();
       const key = `plugin-install-${entry.name}`;
       notify({ tone: 'info', title: `Installing ${entry.name}…`, key, timeout: 0 });
@@ -3897,7 +3884,6 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
     const filled = [];
     for (const input of body.querySelectorAll('.pl-config-form input[data-key], .pl-config-form select[data-key]')) {
       const key = input.dataset.key;
-      // Why: A stored secret reads as empty here: without this check a policy value would replace it on Save.
       if (!(key in seeds) || input.type === 'password' || input.dataset.set === '1') continue;
       if (String(input.value || '').trim()) continue;
       input.value = String(seeds[key]);
@@ -3947,7 +3933,6 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
     sel.addEventListener('change', async () => {
       const wanted = sel.value;
       if (edits !== kept) {
-        // Why: If the person says no, a list left on the new profile makes Save write into a profile it does not show.
         sel.value = prev;
         const ok = await confirmModal({
           title: 'Discard unsaved changes?',
@@ -4243,7 +4228,6 @@ async function paintShipItTry(modal, record, gen, isClosed) {
   const call = (method, tail, body) => viewApi(method, actionsRunUrl(record.id, tail, scope), body);
   const repaint = async () => {
     if (gen !== shipIt.shipItRemotesGen || isClosed()) return;
-    // Why: After this wait the dialog can belong to another run: its button would then check out the wrong run.
     const r = await call('GET', '/actions');
     if (gen !== shipIt.shipItRemotesGen || isClosed()) return;
     if (!r.ok) { box.hidden = true; box.replaceChildren(); tryBtn.hidden = true; settleTryFocus(); return; }
@@ -4363,7 +4347,6 @@ async function scriptHighlight(text, language) {
     const bound = await diffHljsLoader.forLanguage(language);
     if (bound) return bound.highlight(String(text ?? ''), language);
   } catch {}
-  // Why: The editor writes this as innerHTML: unescaped, a script's own text would run as markup.
   return escapeHtml(String(text ?? ''));
 }
 
@@ -4433,7 +4416,6 @@ const STATS_VIEW_KEY = 'worca-cc.stats.view';
 function storedChoice(key, allowed, fallback) {
   try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : fallback; } catch { return fallback; }
 }
-// Why: setItem throws when browser storage is full, and then a press on a view chip would load nothing.
 function storeChoice(key, value) {
   try { localStorage.setItem(key, value); } catch {}
 }
@@ -4851,7 +4833,6 @@ function reportPending() {
 
 async function refreshReport() {
   clearTimeout(reportState.debounce);
-  // Why: Only the newest answer may paint: a late one would show, and copy, paths or a prompt just unticked.
   const token = (reportState.token += 1);
   reportError('');
   reportPending();
@@ -4866,7 +4847,6 @@ async function refreshReport() {
       }),
     });
     const data = await safeJson(res);
-    // Why: Landing last, an older answer would give the link a report that still holds what was just unticked.
     if (token !== reportState.token) return;
     if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
     reportState.payload = data.payload;
@@ -4916,8 +4896,6 @@ el.reportClose.addEventListener('click', () => reportGuard.cancel());
 el.reportReason.addEventListener('change', refreshReport);
 el.reportExpectation.addEventListener('input', () => {
   clearTimeout(reportState.debounce);
-  // Why: An answer on its way must not paint: its issue link would lack the text just typed.
-  // Why: An answer still on its way would bring the link back without the text that was just typed.
   reportState.token += 1;
   reportPending();
   reportState.debounce = setTimeout(refreshReport, REPORT_PREVIEW_DEBOUNCE_MS);
@@ -5132,7 +5110,6 @@ const schedulesView = createSchedulesView({
     personLabel: (v) => personLabel(v),
     personShown: (v) => personShown(v),
     openRun: ({ runId, pipelineId, projectDir, projectKey }) => {
-      // Why: A resumed run leaves its older copy under the ticket id: asked first, that id opens the stopped copy.
       const live = pipelineId ? latestPipelineRun(pipelineId, { currentBoot: true }) : null;
       if (live && !RD_TERMINAL.includes(live.status)) { location.hash = `running/${live.runId}`; return; }
       if (runId && runs.has(runId)) { location.hash = `running/${runId}`; return; }
@@ -5181,7 +5158,6 @@ async function openDesignChat(designId) {
   } catch { threadId = null; }
   if (!threadId && location.hash === '#chat') { chatPage.chatHome?.showDesign({ designs: true }); return; }
   const target = threadId ? `chat/${threadId}` : 'design';
-  // Why: Pushed instead of swapped, Back would land on this address and be sent on again, with no way past it.
   if (DESIGN_HASH_RE.test(location.hash)) location.replace(`#${target}`);
   else location.hash = target;
 }

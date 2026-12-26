@@ -7,6 +7,7 @@ import { waitFor } from './helpers/wait.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { closeTlPopover, createMetricsView, tmPost } from '../ui/public/team-metrics/metrics-page.mjs';
 import { createPolicyView } from '../ui/public/team-policy/policy-page.mjs';
+import { createGuardrailPicker } from '../ui/public/new-run/guardrail-picker.mjs';
 import { createPolicyLine, isBaseRefusal } from '../ui/public/team-policy/policy-line.mjs';
 import { createRequiredPlugins } from '../ui/public/team-policy/required-plugins.mjs';
 import { createDetailTabs } from '../ui/public/run-page/detail-tabs.mjs';
@@ -27,9 +28,9 @@ const METRICS = `<section data-view="team-metrics"><div id="tm-tabs"><button dat
   <span id="tm-sync"></span><select id="tm-tag"></select><div id="tm-filters"></div><div id="tm-body"></div><div id="tm-timeline"></div><div id="tm-tip"></div></section>`;
 const metricsOf = (key, ...records) => ({ scope: { kind: 'project', id: key, name: key, home: `acme/${key}` }, records, refresh: {}, pending: 0 });
 const now = () => new Date().toISOString();
-function metricsRig({ view = 'team-metrics' } = {}) {
+function metricsRig({ view = 'team-metrics', localStorage = page.window.localStorage } = {}) {
   page.body(METRICS);
-  const { deps } = page.deps({ localStorage: page.window.localStorage, currentView: () => view, storedChoice: (_key, _all, fallback) => fallback, loadAllTagDims: async () => [] });
+  const { deps } = page.deps({ localStorage, currentView: () => view, storedChoice: (_key, _all, fallback) => fallback, loadAllTagDims: async () => [] });
   const metrics = createMetricsView({ deps });
   metrics.wire();
   Object.assign(page.answers, {
@@ -54,7 +55,10 @@ test('the scopes of a team: one request for several askers, kept a while; a chan
     await page.settle(2);
     assert.equal(reads(url), 1, 'a second asker joins the request that is out');
     page.answers[`GET ${url}`] = scopesOf('new');
-    assert.deepEqual(keys(await load({ force: true })), ['new']);
+    const changed = load({ force: true });
+    await page.settle(2);
+    assert.equal(reads(url), 2, 'after a change it never joins the request that is out');
+    assert.deepEqual(keys(await changed), ['new']);
     release();
     await first;
     assert.deepEqual(keys(await load()), ['new'], 'the older answer is not kept');
@@ -84,6 +88,32 @@ test('team metrics: the numbers of the scope left behind never land under the ne
   assert.equal(page.window.localStorage.getItem('worca.teamMetrics.scope'), 'project:one');
 });
 
+test('team metrics: an older load that ends late, without a scope or with a failure, leaves the numbers of the newer one', async () => {
+  await checkRows([['GET /api/team-metrics/scopes', scopesOf()], ['GET /api/team-metrics', LOST]].map(([slow, end]) => ({ name: slow, run: async () => {
+    const { metrics } = metricsRig();
+    const quick = page.answers[slow];
+    const [late, release] = held(end);
+    page.answers[slow] = late;
+    const older = metrics.load();
+    await page.settle(3);
+    page.answers[slow] = quick;
+    await metrics.load();
+    assert.match(text('#tm-body'), /Shown run/);
+    release(); await older;
+    assert.match(text('#tm-body'), /Shown run/);
+  } })));
+});
+
+test('team metrics: with a browser storage that takes nothing more, the page loads and its Timeline changes its grouping', async () => {
+  const { metrics } = metricsRig({ localStorage: { getItem: () => null, setItem() { throw new Error('storage is full'); }, removeItem() {} } });
+  await metrics.load();
+  assert.match(text('#tm-body'), /Shown run/);
+  metrics.tmState.tab = 'timeline';
+  metrics.applyTmTab(); await page.settle(4);
+  page.click($('[data-tl-mode="people"]')); await page.settle(4);
+  assert.equal($('[data-tl-mode="people"]').getAttribute('aria-pressed'), 'true');
+});
+
 test('team metrics: a load that failed says why and keeps no numbers; no scope shows how to start', async () => {
   const { metrics } = metricsRig();
   await metrics.load();
@@ -108,7 +138,7 @@ test('team metrics: the Timeline asks for pull requests once per run; Refresh as
   await page.settle(4);
   assert.equal(asked(), 1);
   await metrics.loadTeamMetricsView({ refresh: true });
-  page.answers['POST /api/team-metrics/prs'] = LOST;
+  page.answers['POST /api/team-metrics/prs'] = () => (asked() > 5 ? new Promise(() => {}) : LOST);
   release(); await page.settle(6);
   const prs = metrics.tmState.prs.get('project:one');
   assert.equal(prs.status.worcaError, UNREACHABLE_READ, 'a lookup changes nothing, so there is nothing to check');
@@ -283,6 +313,20 @@ test('team policy: the lists of the editor that come late do not open it over a 
   assert.equal(policy.tpState.checking, false);
 });
 
+test('team policy: Edit in the scope opened since keeps its own editor when the lists of the first Edit come late', async () => {
+  const { policy } = policyRig();
+  await policy.load();
+  const [slow, release] = held({ plugins: [] });
+  page.answers['GET /api/plugins'] = slow;
+  page.click($('.tp-edit')); await page.settle(4);
+  await policy.load('project:two');
+  page.answers['GET /api/plugins'] = { plugins: [] };
+  page.click($('.tp-edit')); await page.settle(8);
+  assert.equal($('.tp-title').value, 'Policy of two');
+  release(); await page.settle(8);
+  assert.equal($('.tp-title').value, 'Policy of two');
+});
+
 test('team policy: the caps of every home beside the person\'s own limits, the tightest on the label; two pages share nothing', async () => {
   const { policy, host } = policyRig();
   const caps = (value) => ({ pipeline: { kind: 'soft', value }, total: null, resetPeriod: 'weekly' });
@@ -337,21 +381,23 @@ test('the policy line: the team\'s guardrails are picked until the person choose
   line.schedulePolicyLine(); await debounced();
   assert.deepEqual([state.guardrailsId, $('#guard').value, reads('/api/policy/notes')], ['normal', 'normal', 2], 'the notes are read again for it');
   assert.ok(asked.some((a) => a[0] === 'updateGuardrailsHint'));
-  Object.assign(state, { guardrailsId: 'permissive', guardrailsTouched: true });
-  line.schedulePolicyLine(); await debounced();
-  assert.equal(state.guardrailsId, 'permissive');
+  createGuardrailPicker({ host: { guardrailsSelect: $('#guard') }, deps: page.deps({ state, schedulePolicyLine: line.schedulePolicyLine }).deps, form: page.deps().deps }).wireGuardrailPicker();
+  $('#guard').value = 'permissive';
+  $('#guard').dispatchEvent(new page.window.Event('change', { bubbles: true }));
+  await debounced();
+  assert.deepEqual([state.guardrailsId, $('#guard').value], ['permissive', 'permissive'], 'also when they choose the default of the install');
 });
 
 test('MCP servers of a run: an answer drops the choices it does not know, no answer keeps them all', async () => {
-  const { line, state } = lineRig({ state: { mcpOptOut: ['s1|a', 'gone|b'] } });
+  const { line, state } = lineRig({ state: { mcpOptOut: ['s1|a', 's1|on', 's1|out', 'gone|b'] } });
   const copy = { setId: 's1', serverId: 'a', name: 'a', setName: 'One' };
   page.answers['POST /api/mcp/preview'] = LOST;
   line.schedulePolicyLine(); await debounced();
-  assert.deepEqual(state.mcpOptOut, ['s1|a', 'gone|b']);
+  assert.deepEqual(state.mcpOptOut, ['s1|a', 's1|on', 's1|out', 'gone|b']);
   assert.equal($('#field').hidden, true);
-  page.answers['POST /api/mcp/preview'] = { sets: [{ id: 's1', name: 'One' }], copies: [copy], skipped: [] };
+  page.answers['POST /api/mcp/preview'] = { sets: [{ id: 's1', name: 'One' }], copies: [copy], skipped: [], skills: { mounted: [{ setId: 's1', id: 'on' }], skipped: [{ setId: 's1', skillId: 'out', reason: 'opted-out' }] } };
   line.schedulePolicyLine(); await debounced();
-  assert.deepEqual(state.mcpOptOut, ['s1|a']);
+  assert.deepEqual(state.mcpOptOut, ['s1|a', 's1|on', 's1|out'], 'a skill the person unticked stays unticked, whether it would load or not');
   assert.equal($('#field').hidden, false);
   assert.deepEqual(page.sent('POST').at(-1)[1], { target: { projectKey: 'one' }, models: [], engine: 'claude' });
 });
@@ -476,6 +522,16 @@ test('an MCP server that needs a yes: the dialog asks, two presses send once, an
   assert.ok(!names().includes('mcpTab'));
 });
 
+test('an MCP server that changes while its dialog is open: the yes goes to the definition the dialog showed', async () => {
+  const mine = { ...MCP, state: 'not-installed', def: { type: 'http', url: 'https://example.com', fields: [] }, values: {} };
+  const { required, dialogs, scopes } = requiredRig({ mcpRequirements: [mine] });
+  await required.openSetupChecklist();
+  page.click($('.tp-mcp-act')); await page.settle(4);
+  scopes.mcpRequirements = [{ ...mine, hash: 'h2' }];
+  dialogs.at(-1).press('Install'); await page.settle(6);
+  assert.deepEqual(page.sent('POST').map(([, body]) => body), [{ expectHash: 'h1' }]);
+});
+
 test('an update preview or the setup checklist read while the person typed in a form opened since stays away from it', async () => {
   const [preview, release] = held({ preview: { commits: [], access: [] } });
   page.answers['POST /api/plugins/jira/update'] = preview;
@@ -574,6 +630,24 @@ test('Update all: a refusal is said and the chain goes on; a preview that stayed
   $('#plugin-modal').classList.add('hidden');
   await done;
   assert.deepEqual(dialogs.map((d) => d.title), ['Install jira', 'Update notes', 'Update slack']);
+});
+
+test('Update all: the next dialog waits for as long as the person types in a form', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { required, dialogs } = requiredRig({ requirements: ['gone', 'slack'].map((name) => ({ name, state: 'outdated' })) });
+  $('#plugin-modal').classList.add('hidden');
+  const [gone, answerGone] = held({ status: 500, body: { error: 'remote is gone' } });
+  Object.assign(page.answers, { 'POST /api/plugins/gone/update': gone, 'POST /api/plugins/slack/update': { preview: { commits: [], access: [] } } });
+  const all = page.document.createElement('button'); all.className = 'pl-policy-all';
+  void required.handlePolicyPluginClick({ target: all, stopPropagation() {} });
+  await page.settle(4);
+  const form = openTypedForm(page.document);
+  answerGone(); await page.settle(4);
+  t.mock.timers.tick(1000); await page.settle(4);
+  assert.deepEqual(dialogs, []);
+  form.close();
+  t.mock.timers.tick(1000); await page.settle(4);
+  assert.deepEqual(dialogs.map((d) => d.title), ['Update slack']);
 });
 
 test('Install all opens one dialog after another; two pages keep their own', async () => {

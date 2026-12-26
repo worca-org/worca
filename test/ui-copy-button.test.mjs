@@ -77,6 +77,15 @@ test('empty text copies nothing and shows the × with the reason; a refused writ
   assert.equal(b.title, 'Copy failed');
 });
 
+test('on a plain http page the browser has no clipboard: the text is copied from a field that goes at once', async () => {
+  const { window, doc } = page();
+  const copied = [];
+  doc.execCommand = (what) => { copied.push([what, doc.querySelector('textarea').value]); return true; };
+  assert.equal(window.navigator.clipboard, undefined);
+  assert.equal(await copyFromButton(copyButton(doc, { name: 'Copy branch name' }), 'feat/x'), true);
+  assert.deepEqual([copied, doc.querySelector('textarea')], [[['copy', 'feat/x']], null]);
+});
+
 test('a second click inside the window never makes a flash the resting title', () => {
   const { doc } = page();
   const b = copyButton(doc, { name: 'Copy path' });

@@ -187,3 +187,57 @@ test('an HTTP failure on the binding GET offers a retry — never the first-time
   await waitFor(() => pane.querySelector('.sp-profile-bar'), 'the pane on the standing binding');
   assert.equal(pane.querySelector('.sp-profile-bar').dataset.profile, 'acme');
 });
+
+const CALLS = {
+  '/api/sources/call': (u, opts) => json({ ok: true, result: { validateConfig: { ok: true }, listTasks: { tasks: [] } }[JSON.parse(opts.body).op] ?? null }),
+  '/api/source-bindings': () => json({ profile: 'acme', via: 'binding' }),
+};
+const NOTES = { type: 'plugin', plugin: 'notes', sourceId: 'notes', displayName: 'Notes', inputs: [{ key: 'about', type: 'text', label: 'About' }] };
+const pickProject = (window, path) => { const s = window.document.querySelector('#projectSelect'); s.value = path; s.dispatchEvent(new window.Event('change')); };
+async function openSource(window, id) {
+  (await waitFor(() => window.document.querySelector(`#source-seg button[data-plugin-src="${id}/${id}"]`), 'plugin source button')).click();
+  return window.document.querySelector('#plugin-source-pane');
+}
+
+test('leaving New run and coming back keeps what is typed in the pane of a source', async () => {
+  let asked = 0;
+  const { window } = await boot({ ...CALLS, '/api/sources': () => { asked += 1; return json({ sources: [structuredClone(NOTES)] }); } });
+  const pane = await openSource(window, 'notes');
+  (await waitFor(() => pane.querySelector('input[data-input-key="about"]'), 'the text field')).value = 'Half a thought';
+  asked = 0;
+  for (const hash of ['#runs', '#new']) { window.location.hash = hash; await waitFor(() => window.document.querySelector(`.view[data-view="${hash.slice(1)}"]:not(.hidden)`), hash); }
+  await waitFor(() => asked, 'the sources are read again');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(pane.querySelector('input[data-input-key="about"]')?.value, 'Half a thought');
+});
+
+test('a profile that is saved after another source was picked leaves the pane of that source alone', async () => {
+  let saved;
+  const { window } = await boot({ ...CALLS,
+    '/api/source-bindings': (u, opts) => (opts.method === 'PUT' ? new Promise((r) => { saved = () => r({ ok: true, status: 200, json: async () => ({}) }); }) : json({ profile: null, via: 'none' })),
+    '/api/sources': (u, opts) => (u.endsWith('/call') ? CALLS['/api/sources/call'](u, opts) : json({ sources: [...SOURCES.sources, NOTES] })) });
+  pickProject(window, '/tmp/alpha');
+  const pane = await openSource(window, 'jira');
+  (await waitFor(() => pane.querySelector('.sp-profile-use'), 'the profile gate')).click();
+  await openSource(window, 'notes');
+  await waitFor(() => pane.querySelector('[data-input-key="about"]'), 'the pane of the other source');
+  saved(); await new Promise((r) => setTimeout(r, 0));
+  assert.ok(pane.querySelector('[data-input-key="about"]'), pane.textContent);
+});
+
+for (const [what, op] of [['profile', null], ['connection check', 'validateConfig']]) {
+  test(`the ${what} of the project left meanwhile, answered last, leaves the pane of the project shown now`, async () => {
+    let answer;
+    const late = (now) => new Promise((r) => { answer = () => r(now); });
+    const { window } = await boot({
+      '/api/source-bindings': (u) => { const b = json({ profile: u.includes('beta') ? 'globex' : 'acme', via: 'binding' }); return !op && u.includes('alpha') ? late(b) : b; },
+      '/api/sources/call': (u, opts) => { const r = CALLS['/api/sources/call'](u, opts); return op && JSON.parse(opts.body).op === op && JSON.parse(opts.body).profile === 'acme' ? late(r) : r; } });
+    pickProject(window, '/tmp/alpha');
+    const pane = await openSource(window, 'jira');
+    await waitFor(() => answer, 'the question for alpha');
+    pickProject(window, '/tmp/beta');
+    await waitFor(() => pane.querySelector('.sp-task-browser'), 'the pane for beta');
+    answer(); await new Promise((r) => setTimeout(r, 0));
+    assert.equal(pane.querySelector('.sp-profile-bar')?.dataset.profile, 'globex', pane.textContent);
+  });
+}

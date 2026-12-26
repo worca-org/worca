@@ -127,6 +127,15 @@ test('ask-ref-chips: one batched lookup after the answer is done; titles, pills 
   assert.equal(w.calls.length, 4, 'after the TTL the next render asks again');
 });
 
+test('ask-ref-chips: markup in a pull request title shows as text in its chip and makes no element', async () => {
+  const markup = '<img src="x" onerror="alert(1)">';
+  const w = await world({ results: { 'gh:o/r#7': { ok: true, kind: 'pr', title: markup, state: 'open' } } });
+  const div = w.answer('o/r#7');
+  await w.settle(); await w.settle();
+  assert.equal(div.querySelector('.ask-ref-title').textContent, markup);
+  assert.equal(div.querySelector('[onerror]'), null);
+});
+
 test('ask-ref-chips: an answer of the wrong kind for its ref paints nothing', async () => {
   const w = await world({ results: { 'gh:o/r#7': { ok: true, kind: 'chat', title: 'Not a PR' }, 'run:5c40dcc6': { ok: true, kind: 'pr', title: 'x', state: 'open' } } });
   const div = w.answer('o/r#7 and run 5c40dcc6');

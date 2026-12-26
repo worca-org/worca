@@ -152,6 +152,16 @@ test('keyboard (§11): ↓ opens; ↑ ↓ Home End move; type-ahead; Enter picks
   assert.equal(m.key('Escape'), true, 'closed: Esc is left to the sheet');
 });
 
+test('the Space that opens the list is used up on keyup too: no browser makes a click of it that closes the list at once', async () => {
+  const m = mount();
+  m.ms.button.focus();
+  m.key(' ');
+  await settle();
+  const up = new m.window.KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+  m.ms.button.dispatchEvent(up);
+  assert.deepEqual([up.defaultPrevented, m.ms.isOpen()], [true, true]);
+});
+
 test("C: the list opens at once with \"Getting CRM's statuses…\"; D: A6's sentence and Try again; a failed load is asked again on the next open", async () => {
   let n = 0;
   let reject;

@@ -11,7 +11,7 @@ function gatedFetch() {
     calls.push({ url: String(input), method: init?.method || 'GET' });
     return new Promise((resolve) => waiting.push(() => resolve(new Response(JSON.stringify({ n: calls.length }), { headers: { 'content-type': 'application/json' } }))));
   };
-  return { fn, calls, release: () => { while (waiting.length) waiting.shift()(); } };
+  return { fn, calls, release: (count = waiting.length) => { for (const answer of waiting.splice(0, count)) answer(); } };
 }
 
 test('concurrent GETs of one list share one request, and each caller reads its own body', async () => {
@@ -24,6 +24,27 @@ test('concurrent GETs of one list share one request, and each caller reads its o
   assert.equal(g.calls.length, 1);
   assert.deepEqual(bodies, [{ n: 1 }, { n: 1 }, { n: 1 }]);
   assert.equal(f.dedupStats().shared, 2);
+});
+
+test('a caller that reads its answer at once leaves a body for the one that joined it', async () => {
+  const g = gatedFetch();
+  const f = dedupeFetch(g.fn, { origin: ORIGIN });
+  const read = async () => (await f('/api/projects')).json();
+  const both = [read(), read()];
+  await Promise.resolve(); g.release();
+  assert.deepEqual(await Promise.all(both), [{ n: 1 }, { n: 1 }]);
+});
+
+test('a call that is aborted fails nobody else: one with its own signal is never shared', async () => {
+  const f = dedupeFetch((input, init) => new Promise((resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    setImmediate(() => resolve(new Response('[]')));
+  }), { origin: ORIGIN });
+  const ctl = new AbortController();
+  const calls = [f('/api/guardrails', { signal: ctl.signal }), f('/api/guardrails')];
+  await Promise.resolve(); await Promise.resolve();
+  ctl.abort();
+  assert.deepEqual((await Promise.allSettled(calls)).map((c) => c.status), ['rejected', 'fulfilled']);
 });
 
 test('a GET asked after the answer arrived goes to the server (no cache)', async () => {
@@ -90,14 +111,14 @@ test('dedupKey and installFetchDedup', () => {
   assert.equal(win.fetch, once, 'idempotent');
 });
 
-test('a GET asked while a write runs is not joined by a GET asked after the write settled', async () => {
+test('a GET asked while a write runs, and still unanswered, is not joined by a GET asked after the write settled', async () => {
   const g = gatedFetch();
   const f = dedupeFetch(g.fn, { origin: ORIGIN });
   const write = f('/api/projects', { method: 'POST', body: '{}' });
   await Promise.resolve(); await Promise.resolve();
   const during = f('/api/projects');
   await Promise.resolve(); await Promise.resolve();
-  g.release(); await write;
+  g.release(1); await write;
   await new Promise((r) => setTimeout(r, 0));
   const later = f('/api/projects');
   await Promise.resolve(); await Promise.resolve(); g.release();

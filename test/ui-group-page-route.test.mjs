@@ -77,6 +77,36 @@ test('#1747: a plain group\'s asking member — the page bar draws no Answer', a
   assert.deepEqual(shownButtons(gp).filter((b) => b.classList.contains('btn-primary')).map((b) => b.closest('.gpage-question') === slot), [true]);
 });
 
+const ASKED = { id: 'clarify-p4', kind: 'questions', questions: [{ id: 'q1', question: 'Which database?', options: ['Postgres', 'SQLite'] }] };
+const asks = (ctx, runId) => {
+  ctx.dispatch({ type: 'run-created', runId, pipelineId: 'p4', title: 'Slice 4', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' });
+  ctx.dispatch({ type: 'state', runId, id: 'p4', status: 'running', steps: [], active: [] });
+  ctx.dispatch({ type: 'question', runId, ...ASKED });
+};
+
+test('a member that was paused and resumed asks again on the group page, and its answer goes to the resumed run', async () => {
+  const ctx = await boot();
+  asks(ctx, 'r4');
+  ctx.go('group/g_1');
+  await ctx.settle(8);
+  ctx.dispatch({ type: 'question-resolved', runId: 'r4', id: ASKED.id });
+  ctx.dispatch({ type: 'done', runId: 'r4', status: 'paused' });
+  await ctx.settle();
+  asks(ctx, 'r4-resumed');
+  await ctx.settle(8);
+  pageOf(ctx).querySelector('.gpage-question [data-qpanel-submit]').click();
+  await ctx.settle();
+  assert.deepEqual(ctx.calls.filter((c) => c.url === '/api/answer').map((c) => JSON.parse(c.opts.body).runId), ['r4-resumed']);
+});
+
+test('a group page draws also when the browser storage is full', async (t) => {
+  const ctx = await boot();
+  t.mock.method(ctx.window.Storage.prototype, 'setItem', () => { throw new Error('QuotaExceededError'); });
+  ctx.go('group/g_1');
+  await ctx.settle(6);
+  assert.equal(pageOf(ctx).querySelectorAll('.gruns-row').length, 2);
+});
+
 test('offline: a failed /api/run-groups shows the error with Try again, not "no longer exists" (§5a.2)', async () => {
   for (const [name, fail] of [['rejected', () => Promise.reject(new TypeError('Failed to fetch'))], ['503', () => json({ error: 'busy' }, 503)]]) {
     for (const route of ['group/g_1']) {
@@ -316,6 +346,19 @@ test('Decisions: one section per member with a decision or a receipt; a live mem
   const secs = [...pageOf(ctx).querySelectorAll('.gpage-decision')];
   assert.equal(secs.length, 2);
   assert.ok([...secs[1].querySelectorAll('li.gpage-receipt')].some((li) => li.textContent === 'Plan accepted'));
+});
+
+test('Decisions: one that is made while the tab is open shows as soon as its run works on', async () => {
+  let made = [];
+  const ctx = await boot((url, o) => (url.startsWith('/api/night-decisions') ? json({ decisions: url.includes('pipelineId=p4') ? made : [] }) : handler(url, o)));
+  asks(ctx, 'r4');
+  ctx.go('group/g_1/decisions');
+  await ctx.settle(8);
+  assert.equal(pageOf(ctx).querySelectorAll('.gpage-decision').length, 0);
+  made = [{ id: 'd1', pipelineId: 'p4', kind: 'clarify', question: 'Which database?', answer: 'Postgres', decidedBy: 'away', at: '2026-10-18T10:00:00Z' }];
+  ctx.dispatch({ type: 'question-resolved', runId: 'r4', id: ASKED.id });
+  await ctx.settle(8);
+  assert.equal(pageOf(ctx).querySelectorAll('.gpage-decision').length, 1);
 });
 
 test('slice 3: a failed /api/run-groups reload keeps the page (same .gpage node, no error, no rebuild)', async () => {

@@ -320,3 +320,12 @@ test('Statistics tag filter: placeholder and accessible name say tags', async ()
   assert.equal(input.placeholder, 'Filter by tags: client:acme…');
   assert.equal(input.getAttribute('aria-label'), 'Filter by tags (key:value)');
 });
+
+test('a view chip loads its view also when the browser storage is full', async (t) => {
+  const { window, calls, tick, showStats } = await boot();
+  await showStats();
+  t.mock.method(window.Storage.prototype, 'setItem', () => { throw new window.DOMException('full', 'QuotaExceededError'); });
+  window.document.querySelector('#stats-view [data-stats-view="person"]').click();
+  await tick();
+  assert.ok(calls.at(-1).includes('groupBy=person'));
+});

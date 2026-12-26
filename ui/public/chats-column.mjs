@@ -313,7 +313,6 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       noteNear([g]);
       void groupWrite(() => call('POST', `/api/ask/groups/${gid(g.groupId)}/archive`, { archived: true }),
         { ok: (r) => `Archived ${word(r.threadIds.length)}`, detail: g.title, fail: 'Could not archive the group', lost: 'The group may not have been archived',
-          // Why: Undo by the group route would also restore chats that were archived before.
           action: (r) => ({ label: 'Undo', run: async () => {
             for (const id of r.threadIds) await patch(id, { archived: false }).catch(() => null);
             await refresh();

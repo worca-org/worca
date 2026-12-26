@@ -76,7 +76,6 @@ export function createBranches({ host: el, deps, form }) {
   }
 
   function spendWanted(asked) {
-    // Why: Filled in again since Start, the branches are for the next run: spent here, it starts from HEAD.
     if (wanted.fill !== asked.fill) return;
     const inWorkspace = state.runTarget === 'workspace';
     const spent = [...(inWorkspace ? el.wsSourceBranches?.querySelectorAll('select.ws-src-select') ?? [] : [el.sourceBranch])]
@@ -186,7 +185,6 @@ export function createBranches({ host: el, deps, form }) {
     if (select.dataset.branchSig !== branchListSig(fresh)) {
       const keep = select.value;
       paintBranchOptions(select, fresh);
-      // Why: The new list lacks the run before's branch: not put back, the run starts from the current branch.
       syncPreviousBranchOption(select);
       if (keep && keep !== PREVIOUS_BRANCH) showBranch(select, keep);
       else if ([...select.options].some((o) => o.value === keep)) select.value = keep;
@@ -218,14 +216,12 @@ export function createBranches({ host: el, deps, form }) {
     el.featureBranch.disabled = on;
     if (on) el.featureBranch.value = sameSourceLabel();
     if (el.sameAsSourceHint) el.sameAsSourceHint.hidden = !on;
-    // Why: Without this a card's Run on the source branch stays on but out of sight at the Simple level.
     form.paintHiddenSettings();
     form.paintFeatureHint();
   }
   function autoSameAsSource() {
     if (!el.sameAsSource || !el.featureBranch || el.sameAsSource.checked || el.featureBranch.disabled) return;
     if (state.runTarget === 'workspace') return;
-    // Why: effectiveBase() is HEAD's branch here, not that run's: a match would commit onto the wrong branch.
     if (el.sourceBranch && el.sourceBranch.value === PREVIOUS_BRANCH) return;
     const typed = el.featureBranch.value.trim();
     if (typed && typed === form.effectiveBase()) { el.sameAsSource.checked = true; paintSameAsSource(); }
@@ -254,7 +250,6 @@ export function createBranches({ host: el, deps, form }) {
   function syncPreviousBranchEverywhere() {
     const before = el.sourceBranch ? el.sourceBranch.value : '';
     syncPreviousBranchOption(el.sourceBranch);
-    // Why: The branch a card asked for would come back with the next list and replace the run before's.
     if (el.sourceBranch && el.sourceBranch.value === PREVIOUS_BRANCH) forgetWanted(el.sourceBranch);
     if (el.sourceBranch && el.sourceBranch.value !== before && state.runTarget !== 'workspace') {
       if (el.sourceBranch.value === PREVIOUS_BRANCH || (state.sync.block && state.sync.block.base === form.effectiveBase())) form.paintSyncRowNow();

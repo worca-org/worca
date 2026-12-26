@@ -339,3 +339,47 @@ test('an INTERRUPTED run offers no working Stop on its page (it stays resumable)
   assert.match(doc.getElementById('confirm-modal').textContent, /It is interrupted and can't be resumed afterwards\./);
   doc.getElementById('confirm-cancel').click();
 });
+
+const addRun = (ctx, id) => ctx.dispatch({ type: 'run-created', runId: id, title: 'Another run', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' });
+
+test('a Stop pressed for another run while the dialog is open changes nothing: the dialog stops its own run, once', async () => {
+  const ctx = await boot();
+  seed(ctx);
+  const other = app.uid('run-stop-');
+  addRun(ctx, other);
+  await openStop(ctx);
+  ctx.window.__np.chatRunControls.stop({ runId: other });
+  const modal = ctx.window.document.getElementById('stop-modal');
+  assert.equal(modal.querySelector('.stop-ident-title').textContent, 'Implement Chat Connectivity Follow-ups');
+  click(ctx.window, modal.querySelector('.stop-confirm'));
+  await tick();
+  assert.deepEqual(stopPosts(ctx).map((c) => JSON.parse(c.opts.body)), [{ runId }]);
+});
+
+async function answerAfterDialogMovedOn(answer) {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const ctx = await boot({ fetchHandler: (url) => (url.includes('/api/stop') ? gate : null) });
+  seed(ctx);
+  const other = app.uid('run-stop-');
+  addRun(ctx, other);
+  await openStop(ctx);
+  const modal = ctx.window.document.getElementById('stop-modal');
+  click(ctx.window, modal.querySelector('.stop-confirm'));
+  await tick();
+  ctx.go('new');
+  await tick();
+  assert.ok(modal.classList.contains('hidden'), 'leaving the page took the dialog away');
+  ctx.window.__np.chatRunControls.stop({ runId: other });
+  release(answer);
+  await ctx.settle();
+  const now = { open: !modal.classList.contains('hidden'), run: modal.dataset.runId, alert: cardAlertOf(modal.querySelector('.stop-card')) };
+  click(ctx.window, modal.querySelector('.stop-cancel'));
+  assert.deepEqual(now, { open: true, run: other, alert: null });
+}
+
+test('a stop that lands after its dialog was opened again for another run leaves that dialog open', () =>
+  answerAfterDialogMovedOn({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+
+test('a stop that fails after its dialog was opened again for another run says nothing in that dialog', () =>
+  answerAfterDialogMovedOn({ ok: false, status: 409, json: async () => ({ error: 'run already finished' }) }));

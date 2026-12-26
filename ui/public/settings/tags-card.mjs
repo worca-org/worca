@@ -74,7 +74,6 @@ export function createTagsCard({ deps }) {
   async function loadTagsTeam() {
     const { ok, data } = await jsonResult('GET', '/api/tag-dimensions');
     const next = ok ? data.team ?? null : null;
-    // Why: This runs on every visit to the tab: a repaint each time would drop unsaved tag edits.
     if (JSON.stringify(next) === JSON.stringify(tagsTeam)) return;
     tagsTeam = next;
     paintTagsTab();

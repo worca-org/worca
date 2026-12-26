@@ -720,6 +720,16 @@ test('CSS (board 36): at 900 px and narrower one column, author and date only, t
 const fillFrom = async (m) => { await toPreview(m); q('ipv-use').click(); await settle(); };
 const CREATED = { feature: { seq: 8, id: 'FEAT-8' }, turns: [], filesNotStored: [], notOnTicket: { key: 'SHOP-124', comments: [], attachments: [] } };
 
+test('a ticket whose URL is not http(s) is named in the strip without a link', async (t) => {
+  const m = await openNew(ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ url: 'javascript:alert(1)' }) }));
+  const later = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn) => later(fn, 0));
+  await fillFrom(m);
+  const chip = q('import-chip', m.host);
+  assert.deepEqual([chip.tagName, text(chip), m.host.querySelector('.req-import-strip a')], ['SPAN', 'SHOP-124', null]);
+  m.view.destroy();
+});
+
 test('board 32: Use this ticket fills the strip, the description hint, the criteria and the ticket\'s files; the strip\'s chip opens the ticket', async () => {
   const m = await openNew();
   await fillFrom(m);

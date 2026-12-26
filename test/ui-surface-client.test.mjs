@@ -124,6 +124,15 @@ test('a message whose chat was reloaded while it was out is not written into the
   assert.equal(client.busy(), false, 'and the reloaded chat waits for no reply of its own');
 });
 
+test('a reply that ended while the socket was down is no longer waited for once the chat is read again', async () => {
+  const { client } = rig();
+  await client.send('Hi');
+  assert.equal(client.busy(), true);
+  client.onHello();
+  await ticks();
+  assert.equal(client.busy(), false);
+});
+
 test('the message body: the words, the pick, what the surface adds, then the files', async () => {
   const { client, bodies } = rig({ extraBody: ({ pins = [] }) => ({ design: { pins } }) });
   await client.send('Hi', { pins: [1], attachments: [{ name: 'a.txt', dataBase64: 'YQ==', bytes: 1, attKind: 'text', mime: 'text/plain' }, { name: 'no data' }] });

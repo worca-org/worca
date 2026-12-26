@@ -1068,6 +1068,22 @@ test('History bar of a live pipeline: Pause and Stop act on its live run', async
   assert.equal(modal.dataset.runId, 'r-live2', 'Stop reads the live run at click time');
 });
 
+test('History bar: a run that goes on after a pause can be paused again', async () => {
+  const ctx = await bootDetail({ detail: { ...DETAIL, state: { ...DETAIL.state, status: 'running' } }, rows: [{ ...ROW, status: 'running' }] });
+  const says = async (status) => { ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'state', runId: 'r-live', id: ROW.id, status, ...STEPPING }) }); await settle(ctx.window, 4); };
+  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [{ runId: 'r-live', title: ROW.title, projectDir: PROJECT, status: 'running', startedAt: '00:00:00', pipelineId: ROW.id }] }) });
+  await says('running');
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const pause = ctx.window.document.querySelector('#hist-detail .hd-pause');
+  click(ctx.window, pause);
+  await settle(ctx.window);
+  await says('pausing');
+  assert.deepEqual([pause.hidden, pause.disabled], [true, true]);
+  await says('running');
+  assert.deepEqual([pause.hidden, pause.disabled], [false, false]);
+});
+
 test('History bar of a resumed pipeline: Pause/Stop and the Resume split follow the newest live run, never the superseded one', async () => {
   await checkRows([
     { name: 'History bar of a resumed pipeline: Pause and Stop act on the newest run, never the superseded one', run: async () => {

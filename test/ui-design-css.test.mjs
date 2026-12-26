@@ -98,6 +98,10 @@ test('the sound cards are the white ask card: no .dsc-sound- rule names an amber
   }
 });
 
+test('the composer box gives up its blur while it holds the design settings: a blurred box would place their fixed menus off screen', () => {
+  assert.equal(body('.chat-page .ask-composer-box:has(.dz-set)'), '-webkit-backdrop-filter:none;backdrop-filter:none;');
+});
+
 test('select-fit sizes a drow select to its content', () => {
   const ds = readFileSync(new URL('../ui/public/design-system/design-system.css', import.meta.url), 'utf8');
   assert.match(ds, /\.drow-control \.select\.select-fit\{width:auto;?\}/);

@@ -8,7 +8,6 @@ const VERSION = 1;
 const TOKEN_MARGIN_MS = 60000;
 const MODES = new Set(['build', 'run']);
 const TAG_RE = /^[a-z][a-z0-9-]{0,31}$/;
-// Why: The same caps as bridge.js: raised only there, its messages are refused or cut here.
 const RECT_MAX = 2e5;
 const MARKS_MAX = 24;
 const PATH_MAX = 512;
@@ -222,7 +221,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     if (!slot.dead || slot.loads < 0) return;
     slot.dead = false;
     stopTimer(slot);
-    // Why: Held stage messages go first: onMessage can send new ones, which must not overtake them.
     const held = slot.held;
     slot.held = null;
     if (!held) return;
@@ -230,7 +228,6 @@ export function createFrameHost({ doc, win, mount, mint, now, onMessage, onSwap,
     for (const m of held.fromFrame) if (isLive(slot) && slot === current && !slot.dead && !destroyed) onMessage(m);
   }
 
-  // Why: The stage answers a ready from inside onMessage: hold first, or its replies are lost or go astray.
   function onReady(slot, msg) {
     if (msg.mode !== slot.mode) return;
     if (slot.dead) {

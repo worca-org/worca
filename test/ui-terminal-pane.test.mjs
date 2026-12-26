@@ -340,6 +340,25 @@ test('a failed close keeps the tab attached and says why', async () => {
   assert.match(doc.querySelector('.term-error').textContent, /No running terminal/);
 });
 
+test('a close whose answer was cut off keeps the tab: its shell may still run', async () => {
+  const { tool, show, runTab, calls, sent } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes({ 'DELETE /api/terminal/sessions/t-1': null }) });
+  const tab = await show(runTab({ sessionId: 't-1' }));
+  assert.equal(await tool.kind.close(tab), false);
+  assert.equal(deletes(calls).length, 1);
+  assert.ok(!sent.some((m) => m.type === 'term-detach'));
+});
+
+test('a tab\'s × on an idle terminal that ran a command asks too: its background jobs and its output would go', async () => {
+  const asked = [];
+  const idle = { ...SNAP, commands: 1, currentBlock: null };
+  const { tool, show, runTab, calls } = makeTool({ ctx: RUN_CTX, confirm: async (o) => { asked.push(o.message); return false; }, routes: attachedRoutes({
+    'GET /api/terminal': { ...INFO, sessions: [idle] },
+  }) });
+  assert.equal(await tool.kind.close(await show(runTab({ sessionId: 't-1' }))), false);
+  assert.deepEqual(asked, ['A command has run in r1 · app. Closing it ends the shell.']);
+  assert.deepEqual(deletes(calls), []);
+});
+
 test('pipes mode: Ctrl+C typed in the terminal calls the stop API', async () => {
   const pipes = { ...SNAP, mode: 'pipes' };
   const { show, runTab, calls, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes({
@@ -622,6 +641,17 @@ test('replay segments: live data that arrives while the replay is still being dr
   assert.equal(xt.writes.join(''), 'A', 'the second part waits for the first one\'s parse; the live chunk waits too');
   while (xt.made.held.length) xt.made.held.shift()();
   assert.equal(xt.writes.join(''), 'ABC');
+});
+
+test('replay segments: a second replay takes the screen; what is left of the first is not drawn into it', async () => {
+  const { tool, show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes() });
+  await show(runTab({ sessionId: 't-1' }));
+  xt.made.held = [];
+  const replay = (seq, ...parts) => tool.onFrame({ type: 'term-replay', sessionId: 't-1', seq, segments: parts.map((data) => ({ cols: 80, rows: 24, data })) });
+  replay(2, 'old1', 'old2');
+  replay(4, 'new1', 'new2');
+  while (xt.made.held.length) xt.made.held.shift()();
+  assert.equal(xt.writes.join(' '), 'new1 new2');
 });
 
 test('a chat tab starts its shell through the chat route and binds it to the tab', async () => {

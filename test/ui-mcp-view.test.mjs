@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 import {
   parseMcpParam, mcpRoute, createMcpView,
 } from '../ui/public/mcp-view.mjs';
-import { collectFieldInputs } from '../ui/public/mcp-servers/member-fields.mjs';
+import { fieldInputs, collectFieldInputs } from '../ui/public/mcp-servers/member-fields.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -306,12 +306,16 @@ test('switching sets: the cards on screen write to their own set until the next 
   await settle();
   assert.equal(m.host.querySelector('.cx-set-head h2').textContent, 'Shop');
   let late;
-  const n = mount({ over: { 'GET /api/mcp/sets/billing': new Promise((r) => { late = r; }) } });
+  const n = mount({ over: { 'GET /api/mcp/sets/billing': new Promise((r) => { late = r; }),
+    'GET /api/mcp/sets/general': { ok: true, status: 200, data: { ...SET_VIEWS.general, members: [member({})] } } } });
   const first = n.ctl.show('sets/billing');
   await n.ctl.show('');
   late({ ok: true, status: 200, data: SET_VIEWS.billing });
   await first;
   assert.equal(n.host.querySelector('.cx-set-head h2').textContent, 'General');
+  change(n.host.querySelector('[data-toggle="plugin:acme-tools/sentry"]'));
+  await settle();
+  assert.deepEqual(n.writes().map(([, path]) => path), ['/api/mcp/sets/general/members/plugin%3Aacme-tools%2Fsentry'], 'the late answer changes no card on screen');
 });
 
 test('a prompt or confirm answered after Back/Forward moved the page to another set still acts on the set it was opened on', async () => {
@@ -343,6 +347,35 @@ test('a prompt or confirm answered after Back/Forward moved the page to another 
     ['PUT', '/api/mcp/sets/billing', { name: 'Invoices' }],
     ['PUT', '/api/mcp/projects/billing-1a2b3c4d', { sets: ['shop'], includeGeneral: true }],
   ]);
+});
+
+test('a skill removed, a set copied or forgotten, a project added: each acts on the set it was asked for, also when the page shows another one by then', async () => {
+  const notes = { skillId: 'skill:library:notes', name: 'notes', qualifiedName: 'billing:notes', source: 'library', sourceLabel: 'Imported', enabled: true, valid: true };
+  const save = (m, label) => m.modal.opened.actions.find(([l]) => l === label)[2]();
+  await checkRows([
+    { name: 'Remove a skill', from: 'sets/billing', press: (m) => pickMore(m.host.querySelector('.cx-row[data-skill]'), 'Remove from set'),
+      write: ['DELETE', '/api/sets/billing/skills/skill%3Alibrary%3Anotes', undefined] },
+    { name: 'Duplicate', from: 'sets/billing', press: (m) => click(m.host.querySelector('[data-act="duplicate"]')),
+      then: (m) => { m.modal.opened.body.querySelector('input').value = 'Copy'; save(m, 'Save'); }, write: ['POST', '/api/mcp/sets/billing/duplicate', { name: 'Copy' }] },
+    { name: 'Forget', from: 'sets/team-old-home-1234', press: (m) => click(m.host.querySelector('[data-act="forget"]')), write: ['POST', '/api/mcp/teams/old%2Fhome/forget', {}] },
+    { name: 'Use in a project', from: 'sets/billing', press: (m) => click(m.host.querySelector('[data-act="add-project"]')),
+      then: (m) => { assert.equal(m.modal.opened.title, 'Use Billing in a project'); save(m, 'Add'); }, write: ['PUT', '/api/mcp/projects/shop-2b3c4d5e', { sets: ['shop', 'billing'], includeGeneral: false }] },
+  ].map(({ name, from, press, then = () => {}, write }) => ({ name, run: async () => {
+    const [yes, answer] = held(true);
+    const [projects, listed] = held({ ok: true, status: 200, data: { projects: [{ key: 'shop-2b3c4d5e', name: 'shop' }] } });
+    const m = mount({ answer: yes, assignments: { 'shop-2b3c4d5e': { sets: [{ id: 'shop', name: 'Shop' }], includeGeneral: false, team: null } },
+      over: { 'GET /api/projects': projects, 'GET /api/mcp/sets/billing': { ok: true, status: 200, data: { ...SET_VIEWS.billing, skills: [notes] } } } });
+    await m.ctl.show(from);
+    press(m);
+    await settle();
+    await m.ctl.show('');
+    answer();
+    listed();
+    await settle();
+    then(m);
+    await settle();
+    assert.deepEqual(m.writes(), [write]);
+  } })));
 });
 
 test('a save repaints under the user: the input being typed in keeps its text, caret and focus', async () => {
@@ -415,6 +448,12 @@ test('secret inputs: an empty value keeps the stored secret; an MCP_ variable wi
     + '<input data-input="b" data-secret="1" value="typed"><input data-env="b" value="MCP_B">'
     + '<input data-input="c" data-secret="" value=" v ">';
   assert.deepEqual(collectFieldInputs(root), { values: { c: 'v' }, secrets: { b: { $env: 'MCP_B' } } });
+});
+
+test('the default of a field is only its placeholder: a set that leaves it empty saves no value, so a later default counts', () => {
+  const root = fieldInputs(doc, [field('org', 'Organization', { required: false, default: 'acme' })]);
+  const input = root.querySelector('[data-input="org"]');
+  assert.deepEqual([input.value, input.placeholder, collectFieldInputs(root).values], ['', 'acme', { org: '' }]);
 });
 
 test('Servers view is read-only with badges/In sets/Add to set; Remove on a manual server names the sets it leaves', async () => {
@@ -837,15 +876,19 @@ test('a connector field, name or definition and its own save: what shows next is
       await settle();
       assert.deepEqual([at('region').value, at('region').dataset.saved, at('org').value], [shown, stored, 'one.new']);
     } })),
-    { name: 'text typed in one set, then another set is opened', run: async () => {
+    ...[false, true].map((focused) => ({ name: `text typed in one set, then another set is opened${focused ? ' with the focus still in the field' : ''}`, run: async () => {
       const other = structuredClone(SET_VIEWS.billing);
       other.set = { ...other.set, id: 'shop', name: 'Shop' };
       const m = mount({ over: { 'GET /api/mcp/sets/shop': reply(200, other) } });
       await m.ctl.show('sets/billing');
-      m.host.querySelector('[data-field="org"]').value = 'typed for billing';
+      click(m.host.querySelector('[data-fold="billing|plugin:acme-tools/sentry"]'));
+      const org = m.host.querySelector('[data-field="org"]');
+      if (focused) org.focus();
+      assert.equal(doc.activeElement === org, focused);
+      org.value = 'typed for billing';
       await m.ctl.show('sets/shop');
       assert.equal(m.host.querySelector('[data-field="org"]').value, 'acme-billing', 'the text belongs to the set it was typed in');
-    } },
+    } })),
     { name: 'Use team value, the focus put into the field since', run: async () => {
       const { over, host, take, press } = await teamPage({ typed: null });
       const before = host().value;
@@ -859,7 +902,7 @@ test('a connector field, name or definition and its own save: what shows next is
       assert.notEqual(before, 'github.acme.io');
       assert.deepEqual([host().value, doc.activeElement === host()], ['github.acme.io', true]);
     } },
-    { name: 'Rename set, pressed again before the answer', run: async () => {
+    ...[false, true].map((typing) => ({ name: `Rename set, pressed again before the answer${typing ? ', then something typed in another dialog' : ''}`, run: async () => {
       let name = 'Billing';
       const [late, release] = held((body) => { name = body.name; return reply(200, { ok: true }); });
       const m = mount({ over: { 'PUT /api/mcp/sets/billing': late, 'GET /api/mcp/sets/billing': () => reply(200, { ...SET_VIEWS.billing, set: { ...SET_VIEWS.billing.set, name } }) } });
@@ -871,10 +914,13 @@ test('a connector field, name or definition and its own save: what shows next is
       await settle();
       m.modal.opened = null;
       await press();
+      const form = typing ? openTypedForm(doc) : null;
       release();
       await settle();
-      assert.equal(m.modal.opened.body.querySelector('input').value, 'Invoices');
-    } },
+      if (typing) assert.equal(m.modal.opened, null, 'the late dialog stays away');
+      else assert.equal(m.modal.opened.body.querySelector('input').value, 'Invoices');
+      form?.close();
+    } })),
     { name: 'Edit definition: no text until the answer; opened again meanwhile', run: async () => {
       let def = SERVERS[0].def;
       const [late, release] = held((body) => { def = { ...def, ...body }; return reply(200, { ok: true }); });

@@ -130,14 +130,12 @@ export function createAddModelFlow({ host: el, deps }) {
     const kept = dlg.form?.mode === 'add' ? dlg.form.formEl : null;
     if (kept) {
       showModelForm(kept, { mode: 'add', from });
-      // Why: A provider hides the harness field: a kept Codex form would save the model for Codex unseen.
       const harness = where === 'signin' ? engine || 'claude' : 'claude';
       if ((kept.dataset.engine || 'claude') !== harness) setModelEngine(kept, harness);
       setFormWhere(kept, where);
       const sel = where === 'provider' && provider ? kept.querySelector('.mv-conn-provider') : null;
       if (sel && sel.value !== provider) {
         sel.value = provider;
-        // Why: Setting value fires no change: the old provider's address would stay and get the new provider's key.
         sel.dispatchEvent(new window.Event('change', { bubbles: true }));
       }
       paintEditorSave(kept);

@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { usePage, CUT_OFF, LOST } from './helpers/fake-host.mjs';
+import { usePage, held, CUT_OFF, LOST } from './helpers/fake-host.mjs';
 import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { createSettingsCards, ensureOption, postSettingsCard } from '../ui/public/settings/cards.mjs';
@@ -12,6 +12,7 @@ import { createSmartNamingCard } from '../ui/public/settings/smart-naming-card.m
 import { createRunCards } from '../ui/public/settings/run-cards.mjs';
 import { createAskCards } from '../ui/public/settings/ask-cards.mjs';
 import { createToolCards } from '../ui/public/settings/tool-cards.mjs';
+import { setExecEnvListForTests } from '../ui/public/exec-envs.mjs';
 import { createSettingsView, paintMemoryModelLink } from '../ui/public/settings/settings-page.mjs';
 import { createMemoryControllers } from '../ui/public/settings/memory-controllers.mjs';
 
@@ -23,7 +24,7 @@ const type = (id, value) => { byId(id).value = value; say(byId(id), 'input'); };
 const card = (id, save, inner, extra = '') => `<section class="card" id="${id}">${inner}<div class="card-actions">${extra}<button type="button" id="${save}">Save</button></div></section>`;
 const hostOf = (...ids) => Object.fromEntries(ids.map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), byId(id)]));
 
-test('one card: Save waits for an edit, a refused field is marked, a lost answer never says "Not saved"', async () => {
+test('one card: Save waits for an edit, a refused field is marked, a lost answer never says "Not saved", one that cannot be read blanks nothing', async () => {
   page.body(card('c1', 's1', '<input id="f1" data-setting="alpha">', '<button type="button" id="r1">Reset</button>'));
   const painted = [];
   const a = createSettingsCards(); const b = createSettingsCards();
@@ -43,6 +44,10 @@ test('one card: Save waits for an edit, a refused field is marked, a lost answer
   assert.match(byId('c1').textContent, /It may not have been saved/);
   assert.doesNotMatch(byId('c1').textContent, /Not saved/);
   assert.equal(a.settingsCardDirty('s1').isDirty(), true, 'the edit is still there to send again');
+
+  page.answers['POST /api/settings'] = CUT_OFF;
+  page.click(byId('s1')); await page.settle();
+  assert.deepEqual([painted, byId('f1').value], [[], 'two']);
 
   page.answers['POST /api/settings'] = { alpha: null };
   page.click(byId('r1')); await page.settle();
@@ -131,6 +136,50 @@ test('Away mode: the fields show before the server answers; a refused switch is 
   assert.ok(toasts().at(-1).startsWith('Away mode may not have changed') && toasts().at(-1).includes(UNREACHABLE_DETAIL), toasts().join('\n'));
   a.awayModelCatalog = [{ id: 'm' }];
   assert.deepEqual(b.awayModelCatalog, []);
+});
+
+const awayWith = (graceMinutes) => ({ toggle: 'auto', config: { graceMinutes }, user: { graceMinutes }, sources: {}, inherited: { config: {}, sources: {} } });
+const awayMinutes = () => page.$('#night-mode-host [data-field="graceMinutes"]');
+function awayPage() {
+  page.body(card('night-settings-card', 'nightModeSave', '<div id="awayStatus"></div><div id="night-mode-host"></div>'));
+  page.answers['GET /api/settings/models'] = { models: [] };
+  page.answers['GET /api/away-mode'] = awayWith(5);
+  const cards = createSettingsCards();
+  const away = createAwayCard({ deps: page.deps({ state: {}, ...cards }).deps });
+  away.wire();
+  return { away, tracker: cards.settingsCardDirty('nightModeSave') };
+}
+
+test('Away mode: of two reads the later one shows, also when the answer to the first comes last', async () => {
+  const { away } = awayPage();
+  const [late, release] = held(awayWith(5));
+  page.answers['GET /api/away-mode'] = late;
+  const first = away.paintNightSettings(null);
+  page.answers['GET /api/away-mode'] = awayWith(30);
+  await away.paintNightSettings(null);
+  release(); await first;
+  assert.equal(awayMinutes().value, '30');
+});
+
+test('Away mode: once the form is saved, a change made elsewhere shows in it', async () => {
+  const { away } = awayPage();
+  await away.paintNightSettings(null);
+  awayMinutes().value = '45'; say(awayMinutes(), 'input');
+  page.answers['POST /api/settings'] = { nightMode: { graceMinutes: 45 } };
+  page.answers['GET /api/away-mode'] = awayWith(45);
+  page.click(byId('nightModeSave')); await page.settle();
+  page.answers['GET /api/away-mode'] = awayWith(60);
+  await away.paintNightSettings({});
+  assert.equal(awayMinutes().value, '60');
+});
+
+test('Away mode: a press on "I am away" or "I am here" does not count what is typed in the form as saved', async () => {
+  const { away, tracker } = awayPage();
+  await away.paintNightSettings(null);
+  awayMinutes().value = '45'; say(awayMinutes(), 'input');
+  page.answers['POST /api/settings'] = { nightModeToggle: 'on' };
+  page.click(byId('awayStatus').querySelector('button[data-mode]')); await page.settle();
+  assert.deepEqual([page.sent('POST').length, awayMinutes().value, tracker.isDirty(), byId('nightModeSave').disabled], [1, '45', true, false]);
 });
 
 test('Tags: what the team sets is shown locked and not sent; a rename whose answer was lost is said', async () => {
@@ -254,6 +303,36 @@ test('the chat engine card: an older list that comes late paints nothing', async
   assert.notEqual(byId('ask-engine-root').firstChild, now, 'another set of cards counts its own paints');
 });
 
+const engineChoice = () => page.$('#ask-engine-root [data-setting="askEngine"] select');
+const pickEngine = (name) => { engineChoice().value = name; say(engineChoice(), 'change'); };
+
+test('the chat engine card: a choice made while the model list loads stays', async () => {
+  page.body('<div id="ask-engine-root"></div>');
+  page.answers['GET /api/ask/models'] = { models: [] };
+  const a = createAskCards({ host: {}, deps: page.deps().deps });
+  await a.paintAskEngine({});
+  const [late, release] = held({ models: [] });
+  page.answers['GET /api/ask/models'] = late;
+  const painted = a.paintAskEngine({});
+  pickEngine('codex');
+  release(); await painted;
+  assert.equal(engineChoice().value, 'codex');
+});
+
+test('the chat engine card: its Save keeps what is typed in the card with the chat limits', async () => {
+  page.body(card('ask-settings-card', 'askLimitsSave', '<input id="askMaxTurns"><input id="askMaxBudgetUsd"><input type="checkbox" id="askNoCap">')
+    + card('ask-engine-card', 'askEngineSave', '<div id="ask-engine-root"></div>'));
+  page.answers['GET /api/ask/models'] = { models: [] };
+  const a = createAskCards({ host: {}, deps: page.deps(createSettingsCards()).deps });
+  a.wire();
+  await a.paintAskEngine({});
+  type('askMaxTurns', '77');
+  pickEngine('codex');
+  page.answers['POST /api/settings'] = { askMaxTurns: 20, askEngine: 'codex' };
+  page.click(byId('askEngineSave')); await page.settle();
+  assert.deepEqual([page.sent('POST'), byId('askMaxTurns').value], [[['/api/settings', { askEngine: 'codex' }]], '77']);
+});
+
 test('the tool cards: ports in the wrong order are refused; Try says what happened until the field changes', async () => {
   const tool = (k) => `<input id="act-${k}"><p id="act-${k}-note"></p><select id="act-${k}-choose"></select><button id="act-${k}-try">Try</button>`;
   page.body(card('actions-settings-card', 'act-save', `<select id="act-keep"><option value="never"></option></select><input id="act-port-low"><input id="act-port-high"><input id="act-max">${tool('editor')}${tool('terminal')}`));
@@ -291,6 +370,16 @@ test('the tool cards: ports in the wrong order are refused; Try says what happen
   other.paintActionsSettings({}); await page.settle();
   assert.equal(lists(), 3, 'a list that could not be read is asked for again');
   assert.ok([...byId('act-editor-choose').options].some((o) => o.textContent === 'Late'));
+});
+
+test('the tool cards: a saved sandbox that is not among the options of the page yet is sent back unchanged', () => {
+  page.body(card('e2b-settings-card', 'e2b-settings-save', '<select id="e2b-exec-env"><option value="local">Local</option><option value="e2b">E2B sandbox</option></select>'));
+  const cards = {};
+  const a = createToolCards({ deps: page.deps({ mountSettingsCard: (o) => { cards[o.save] = o; } }).deps });
+  a.wire();
+  setExecEnvListForTests([{ name: 'local', label: 'Local' }, { name: 'docker', label: 'Local sandbox (Docker)' }]);
+  try { a.paintE2bSettings({ execEnv: 'docker' }); } finally { setExecEnvListForTests(null); }
+  assert.equal(cards['e2b-settings-save'].read().execEnv, 'docker');
 });
 
 const BUDGET = ['budget-per-pipeline', 'budget-total', 'budget-reset-period', 'budget-human-rate'];
@@ -403,6 +492,27 @@ test('a Memory list: a change from outside keeps what is being typed; a closed o
   page.$('.mem-row-main').dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await page.settle();
   assert.deepEqual([page.calls.length, page.window.location.hash], before);
+});
+
+test('a memory file opened again on a new page while its Save is still out shows the text that was saved', async () => {
+  page.body('<div id="first"></div><div id="second"></div>');
+  const PROJECT = '/api/memory/projects/k1';
+  page.answers[`GET ${PROJECT}`] = { scope: 'projects/k1', files: [{ name: 'a', bytes: 3, lines: 1 }], totals: {}, findings: [], limits: {}, defragRunId: null };
+  page.answers[`GET ${PROJECT}/files/a`] = { text: 'old' };
+  const [late, release] = held(({ body }) => { page.answers[`GET ${PROJECT}/files/a`] = body; return { ok: true }; });
+  page.answers[`PUT ${PROJECT}/files/a`] = late;
+  const { deps } = page.deps({ state: { projects: [] }, historyAll: [] });
+  const { createMemoryController } = createMemoryControllers({ host: {}, deps });
+  const open = (id) => createMemoryController({ host: byId(id), msgEl: null, scopeKey: 'projects/k1', navigate: false });
+  const first = open('first');
+  await first.load('a');
+  page.$('#first .mem-text').value = 'saved';
+  page.click(page.$('#first .mem-save')); await page.settle();
+  first.destroy();
+  const opening = open('second').load('a');
+  await page.settle();
+  release(); await opening;
+  assert.equal(page.$('#second .mem-text').value, 'saved');
 });
 
 test('Team memory: a change whose answer was lost never says that it did not happen', async () => {

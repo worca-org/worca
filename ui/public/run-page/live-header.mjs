@@ -214,7 +214,6 @@ export function createLiveHeader({ deps }) {
     ];
     const execSeg = runExecEnvSeg(r, { label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle });
     if (execSeg) segs.push(execSeg);
-    // Why: A button rebuilt between press and release loses the click; every frame repaints this header.
     const metaSig = JSON.stringify([r.runId, r.totalCostUsd || 0,
       segs.map(([cls, txt]) => (cls.includes('run-time') ? [cls, !!txt] : [cls, txt]))]);
     const rebuild = meta.dataset.sig !== metaSig;

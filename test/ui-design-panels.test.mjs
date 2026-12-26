@@ -175,6 +175,19 @@ test('M8: a failed section gets its card, Retry waits until nothing else runs, D
   assert.equal(list.el.querySelector('.dz-fail'), null);
 });
 
+test('a repaint of the Plan list keeps the focus on Retry and Details', () => {
+  const { list } = rigList();
+  const M = { ...PLAN, stopped: [{ id: 'faq', name: 'FAQ' }], failed: [{ id: 'quotes', name: 'Quotes', agentId: 'q' }], canRetry: true };
+  list.paint(M);
+  const buttons = [...list.el.querySelectorAll('.dz-retry-row button, .dz-fail button')];
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Retry', 'Retry', 'Details']);
+  for (const b of buttons) {
+    b.focus();
+    list.paint({ ...M, count: 29 });
+    assert.equal(list.el.ownerDocument.activeElement === b, true, b.textContent);
+  }
+});
+
 test('a Retry posts once while its call is out; a refusal reads "Could not retry" with the server\'s word, until the next press', async () => {
   const { win, doc } = dom();
   const calls = []; const out = [];

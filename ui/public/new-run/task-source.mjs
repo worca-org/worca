@@ -86,7 +86,6 @@ export function createTaskSource({ host: el, deps, form }) {
       syncSourceToggle();
     } else if (fresh && fresh !== state.activePluginSource
         && JSON.stringify(fresh) !== JSON.stringify(state.activePluginSource)) {
-      // Why: Every fetch makes new objects: compared by identity, each visit would drop what is typed here.
       state.activePluginSource = fresh;
       mountPluginSourcePane(fresh);
     }
@@ -142,9 +141,7 @@ export function createTaskSource({ host: el, deps, form }) {
 
   async function mountPluginSourcePane(src) {
     const host = el.pluginSourcePane;
-    // Why: An await can end after the person changed the source: claiming then leaves the new pane stuck.
     if (state.activePluginSource !== src) return;
-    // Why: Claim before any await: a late answer for another project, same source, must not set its profile.
     const run = (Number(host.dataset.gateRun) || 0) + 1;
     host.dataset.gateRun = String(run);
     const owns = () => host.isConnected && host.dataset.gateRun === String(run)
@@ -234,8 +231,6 @@ export function createTaskSource({ host: el, deps, form }) {
       let v;
       try { v = await call('validateConfig', {}); }
       catch (e) { v = { ok: false, errors: [{ message: e.message }] }; }
-      // Why: A slow check for the project before would paint its pane over this
-      // one, and a task picked there would start the run.
       if (!owns()) return;
       if (v && v.ok === true) break;
       if (v && v.pending && Date.now() - started <= deps.CONNECT_MAX_MS) {

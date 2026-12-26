@@ -32,7 +32,6 @@ export function compileDefinition(form) {
       if (!key) continue;
       if (!r.perSet && !r.secret) { out[key] = r.value; continue; }
       const fk = r.fieldKey || fieldKeyFor(key);
-      // Why: Rows share a field only with equal Secret ticks: else a value ticked Secret is saved as plain text.
       const clash = fields.find((x) => x.key.toLowerCase() === fk.toLowerCase());
       if (clash && !(r.fieldKey && clash.key === fk && !!clash.secret === !!r.secret)) errors.push(`${key}: its field "${fk}" is already declared. Rename the row`);
       out[key] = { field: fk, ...(r.prefix ? { prefix: r.prefix } : {}), ...(r.suffix ? { suffix: r.suffix } : {}) };

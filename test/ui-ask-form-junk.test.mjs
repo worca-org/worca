@@ -123,6 +123,7 @@ test('inherited names as field, row key and column key: own values only, no prot
   assert.ok(validateFormDef(def, { id: 'f' }).ok, 'gate 1 admits `constructor` as a name');
   const f = renderAskForm(askOf(def, def.example), { doc });
   assert.doesNotMatch(f.el.textContent, BAD_TEXT);
+  assert.equal(f.el.querySelector('[data-field="constructor"] input').value, '', 'a field with no answer yet is empty');
   assert.equal(f.el.querySelector('.af-rank li b').textContent, 'ca', 'an OWN `constructor` row value is text');
   assert.equal(f.el.querySelectorAll('.af-rank li b')[1].textContent, 'b', 'a row without one falls back to its id');
   assert.deepEqual([...f.el.querySelectorAll('.af-tbl td')].map((td) => td.textContent), ['ca', '—', '—', '—'],
@@ -134,4 +135,11 @@ test('inherited names as field, row key and column key: own values only, no prot
   assert.deepEqual(f.snapshot(), { hasOwnProperty: 'typed', order: ['a', 'b'], constructor: 'go' });
   assert.deepEqual(f.collect().errors, []);
   assert.equal(({}).typed, undefined, 'nothing reached Object.prototype');
+});
+
+test('a stored form with a null column still draws its other columns', () => {
+  const columns = [null, { key: 'title', label: 'Title' }];
+  const f = renderAskForm({ data: { rows: [{ id: 'a', title: 'Ship it' }] }, answerSchema: { type: 'object', properties: { pick: { type: 'string' } } },
+    layout: [{ widget: 'table', bind: 'data.rows', columns }, { widget: 'table-select', field: 'pick', bind: 'data.rows', columns }] }, { doc });
+  assert.deepEqual([...f.el.querySelectorAll('th, td')].map((c) => c.textContent), ['Title', 'Ship it', '', 'Title', '', 'Ship it']);
 });

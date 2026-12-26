@@ -723,6 +723,19 @@ test('agent pill icons: no icon shows the placeholder, an image icon is a bare <
   assert.equal(t.host.querySelector('[data-item="script:gitDiff"] .wfl-ic svg').innerHTML, SCRIPT_GLYPH);
 });
 
+test('an icon of a user or a plugin that holds markup other than a drawing never reaches the Library: its row shows the neutral glyph', async () => {
+  const { USER_AGENT_ICON } = await import('../ui/public/graph/view.mjs');
+  const icon = '<img src="x" onerror="alert(1)">';
+  const rows = ['user', 'plugin:demo'].map((origin, i) => ({ key: `odd${i}`, displayName: `Odd ${i}`, origin, domain: 'general', icon, inputs: [], outputs: [] }));
+  for (const [tab, kind] of [['agents', 'agent'], ['scripts', 'script']]) {
+    const s = await boot({ [tab]: rows }, {}, { tab });
+    for (const { key, origin } of rows) {
+      assert.equal(s.host.querySelector(`[data-item="${kind}:${key}"] .wfl-ic svg`).innerHTML, USER_AGENT_ICON, `${kind} of ${origin}`);
+    }
+    assert.equal(s.host.querySelector('[onerror]'), null, kind);
+  }
+});
+
 test('the .is-img tile variant fills the tile, contains the image and leaves it untinted', () => {
   for (const sel of ['.wfl-ic.is-img', '.gv-world .nlabel .ltile.is-img']) {
     assert.doesNotMatch(rule(sel), /filter|mask|color:/);

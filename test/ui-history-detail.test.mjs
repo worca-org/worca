@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   settle, KEY, ROW, DETAIL, PAUSED_DETAIL, COMMIT_FAILED_DETAIL, RESULTS, retainedRow,
   blockedBudget, ok, fail, openDetail, deliverRows, click, TABS_DETAIL, tabsOf, secOf,
-  badgeOf, confirmDialog, go, detailHash, detailOn, historyFetch,
+  badgeOf, confirmDialog, go, detailHash, detailOn, historyFetch, DETAIL_URL, PROJECT,
 } from './helpers/history-detail-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
@@ -72,6 +72,16 @@ test('header meta: status word · day · clock · duration · cost · +A −R, f
   ]);
 });
 
+test('the head of a saved run is drawn also when the browser refuses the page its storage', async (t) => {
+  const ctx = await bootDetail();
+  for (const o of [ctx.window, globalThis]) {
+    restoreAfter(t, o, 'localStorage');
+    Object.defineProperty(o, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  }
+  await openDetail(ctx, '');
+  assert.equal(ctx.window.document.querySelectorAll('#hist-detail .hd-glance .rd-route .rd-route-row').length > 0, true);
+});
+
 test('team-metrics line: recorded / pending push / not enabled on terminal runs, absent on a paused run', async () => {
   await checkRows([
     { name: 'a terminal run with a recorded team-metrics entry shows the "recorded" line', run: async () => {
@@ -113,6 +123,19 @@ test('team-metrics line: recorded / pending push / not enabled on terminal runs,
       assert.equal(doc.querySelector('#hist-detail .hd-tm'), null);
     } },
   ]);
+});
+
+test('frames of a live run that arrive while a saved run is still being read break nothing, and the page then fills', async () => {
+  let land;
+  const read = new Promise((resolve) => { land = () => resolve({ ok: true, status: 200, json: async () => DETAIL }); });
+  const ctx = await bootDetail({ arms: (url) => (url.endsWith(DETAIL_URL) ? read : null) });
+  await openDetail(ctx, 'details/overview');
+  const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
+  frame({ type: 'hello', runs: [{ runId: 'r1', title: 'Live', projectDir: PROJECT, status: 'running', kind: 'run' }] });
+  assert.doesNotThrow(() => frame({ type: 'state', runId: 'r1', id: 'p1', status: 'running', steps: [] }));
+  land();
+  await settle(ctx.window, 6);
+  assert.ok(ctx.window.document.querySelector('#hist-detail .hd-tab[data-sec="overview"]'));
 });
 
 test('branch row copies the feature branch and flags .copied', async (t) => {

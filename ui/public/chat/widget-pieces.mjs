@@ -144,7 +144,6 @@ function tick() {
 function startTick() {
   if (timer !== null) return;
   timer = setInterval(tick, TICK_MS);
-  // Why: A browser's timer id is a plain number: an unchecked unref() would break every clock there.
   if (timer && typeof timer.unref === 'function') timer.unref();
 }
 function stopTick() {

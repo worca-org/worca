@@ -5,6 +5,7 @@ import { createChatRoute } from '../ui/public/chat/chat-route.mjs';
 import { createPageContext } from '../ui/public/chat/page-context.mjs';
 import { createOpenLinks } from '../ui/public/chat/open-links.mjs';
 import { createPinnedWorkflows } from '../ui/public/chat/pinned-workflows.mjs';
+import { createRunControls } from '../ui/public/chat/run-controls.mjs';
 import { createRunSnapshots } from '../ui/public/chat/run-snapshots.mjs';
 import { createSideColumn } from '../ui/public/chat/side-column.mjs';
 
@@ -32,6 +33,15 @@ test('an address that names no chat is home; coming back from another page opens
   const b = route({ current: OTHER });
   b.r.enterChatView('', 'runs');
   assert.deepEqual([b.said, hash()], [[['open', OTHER]], `#chat/${OTHER}`]);
+});
+
+test('a browser that refuses to change the address still opens the chat', () => {
+  page.window.history.replaceState = () => { throw new Error('SecurityError'); };
+  const a = route();
+  a.r.enterChatView('ask_typo', 'chat');
+  const b = route({ current: OTHER });
+  b.r.enterChatView('', 'runs');
+  assert.deepEqual([a.said, b.said], [[['open', null]], [['open', OTHER]]]);
 });
 
 test('text for a chat waits for its page: it reaches the chat the address opens, once', () => {
@@ -83,6 +93,16 @@ test('what the chat is told: its own page names nothing, a run names its folder,
   assert.deepEqual(c.getPageContext(), { view: 'stats', projectDir: '/other', projectSource: 'fallback' });
 });
 
+test('on a saved run\'s page the chat is told of the picked file only while the Diff tab shows it', () => {
+  page.body('<div id="s"><section class="hd-sec" data-sec="diff" hidden><button class="hd-diff-file active" data-path="src/a.js"></button></section></div>');
+  const { deps } = page.deps({ runs: new Map(), state: {}, parseHash: () => ['history', 'shop/p1'], historyDetail: { histDetailState: { screen: page.$('#s') } } });
+  const c = createPageContext({ deps, page: {} });
+  const told = { view: 'history-detail', pipelineId: 'p1', projectKey: 'shop', runPage: 'glance' };
+  assert.deepEqual(c.getPageContext(), told);
+  page.$('.hd-sec').hidden = false;
+  assert.deepEqual(c.getPageContext(), { ...told, diffPath: 'src/a.js' });
+});
+
 test('a setting read again repaints the answers only when it changed; a file the server cannot show says so', async () => {
   let painted = 0;
   page.document.documentElement.dataset.flags = 'toolPanel';
@@ -101,9 +121,11 @@ test('a setting read again repaints the answers only when it changed; a file the
 
 test('a pin is never written over a list that could not be read', async () => {
   const pins = createPinnedWorkflows();
-  page.answers['GET /api/chat-home/pins'] = LOST;
-  await pins.toggleHomePin({ id: 'wf_a', name: 'A' });
-  assert.deepEqual([page.sent('PUT'), toasts().length], [[], 1]);
+  for (const [answer, said] of [[LOST, 1], [{ status: 500, body: { error: 'down' } }, 2]]) {
+    page.answers['GET /api/chat-home/pins'] = answer;
+    await pins.toggleHomePin({ id: 'wf_a', name: 'A' });
+    assert.deepEqual([page.sent('PUT'), toasts().length], [[], said]);
+  }
   page.answers['GET /api/chat-home/pins'] = { pins: ['wf_b'] };
   page.answers['PUT /api/chat-home/pins'] = ({ body }) => ({ pins: body.pins });
   await pins.toggleHomePin({ id: 'wf_a', name: 'A' });
@@ -132,4 +154,16 @@ test('an unread reply lights the menu row and the header button, and reading it 
   assert.deepEqual(state(), [false, false, 'Ask worca, new reply', 'Chat, new reply']);
   side.paintChatUnread(false);
   assert.deepEqual(state(), [true, true, 'Ask worca', null]);
+});
+
+test('a card that names the run from before a resume shows and answers the question of the run that goes on', async () => {
+  const old = { runId: 'r1', pipelineId: 'p1', status: 'paused' };
+  const going = { runId: 'r2', pipelineId: 'p1', status: 'running', pendingQuestion: { id: 'q1', kind: 'questions', questions: [{ q: 'Which one?' }] } };
+  const { deps, asked } = page.deps({ runs: new Map([['r1', old], ['r2', going]]), CHAT_QPANELS: new Map(), stepPost: async (r) => r.runId });
+  const { chatRunControls: controls } = createRunControls({ deps, chatDeps: {}, latestPipelineRun: (id) => (id === 'p1' ? going : null), pokeAskRuns: () => {} });
+  page.body('<div id="card"><div class="qpanel"></div></div>');
+  const ref = { runId: 'r1', pipelineId: 'p1' };
+  assert.equal(controls.paintQuestion(ref, page.$('#card'))?.id, 'q1');
+  assert.deepEqual(asked.filter((a) => a[0] === 'renderQpanel').map((a) => a[1].runId), ['r2']);
+  assert.equal(await controls.answer(ref, 'q1', { answers: ['this'] }), 'r2');
 });

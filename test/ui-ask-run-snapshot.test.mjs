@@ -61,3 +61,9 @@ test("a null in live keeps the saved row's value, and no live adds nothing", () 
     assert.equal('activity' in run || 'error' in run || 'execEnvWaiting' in run, false, `live ${live}: nothing added`);
   }
 });
+
+test('an interrupted run that does not say whether it can resume still offers Resume', () => {
+  const actions = (over) => { const s = snapshotFromState(STATE({ status: 'interrupted', ...over }), { now: 0 }); return runModel(modelInput(s, s.status, null)).actions; };
+  assert.deepEqual(actions({}), ['resume', 'archive']);
+  assert.deepEqual(actions({ resumable: false }), ['archive']);
+});

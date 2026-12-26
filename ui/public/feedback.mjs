@@ -228,7 +228,6 @@ export function announce(text, doc = globalThis.document) {
   let s = [...r.children].find((c) => c.classList.contains('toasts-sr'));
   if (!s) { s = el(doc, 'span', 'sr-only toasts-sr'); r.prepend(s); }
   s.textContent = text;
-  // Why: A live region stays silent when the same text is set again, so blank it first.
   clearTimeout(s._fbT);
   s._fbT = null;
   if (s._fbLast === text) {
@@ -426,7 +425,6 @@ export function trackDirty(card, { saveBtn = null, marker = 'Unsaved changes' } 
   card.addEventListener('input', paint);
   card.addEventListener('change', paint);
   card.addEventListener('fb-state', paint);
-  // Why: Removing a row fires no input event; without this Save stays disabled and it cannot be saved.
   card.addEventListener('click', () => setTimeout(paint, 0));
   paint();
   return api;

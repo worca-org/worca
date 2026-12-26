@@ -176,7 +176,7 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
         assert.deepEqual([!!discardPrompt(p.doc), isOpen(p.modal)], [alsoElsewhere, alsoElsewhere]);
       }
     } },
-    { name: 'fill() that draws the person\'s own field anew, or lands after a row they added: it asks', run: () => {
+    { name: 'fill() that draws the person\'s own field anew, or lands after a row they added or removed: it asks', run: () => {
       const a = page();
       type(a.window, a.field, 'mine');
       a.g.fill(() => { a.field.outerHTML = '<input class="f" type="text" value="mine">'; });
@@ -184,7 +184,13 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       b.modal.querySelector('.b').addEventListener('click', () => b.modal.querySelector('.card').append(b.doc.createElement('input')));
       b.modal.querySelector('.b').click();
       b.g.fill(() => { b.field.value = 'loaded'; });
-      for (const p of [a, b]) {
+      const c = page();
+      c.modal.querySelector('.card').append(c.doc.createElement('input'));
+      c.g.markClean();
+      c.modal.querySelector('.b').addEventListener('click', () => c.modal.querySelector('input:last-of-type').remove());
+      c.modal.querySelector('.b').click();
+      c.g.fill(() => { c.field.value = 'loaded'; });
+      for (const p of [a, b, c]) {
         pressEscape(p.window);
         assert.ok(discardPrompt(p.doc) && isOpen(p.modal));
       }
@@ -222,6 +228,34 @@ test('Escape: an untouched form closes; a changed one asks — Keep editing keep
       assert.ok(discardPrompt(doc), 'a pressed toggle asks');
     } },
   ]);
+});
+
+test('Discard closes nothing when a request started, or the dialog went away, while the question was up', async () => {
+  for (const meanwhile of ['request', 'gone']) {
+    let busy = false;
+    const { window, doc, modal, field, closes } = page({ busy: () => busy });
+    type(window, field, 'draft');
+    pressEscape(window);
+    if (meanwhile === 'request') busy = true; else modal.classList.add('hidden');
+    discardChanges(doc);
+    await tick();
+    assert.deepEqual([discardPrompt(doc), closes()], [null, 0], meanwhile);
+  }
+});
+
+test('an Escape that closes a dialog or opens the question is used up: the browser does not act on it as well', () => {
+  const { window, doc, modal, field } = page();
+  const escape = () => {
+    const e = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    doc.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  type(window, field, 'draft');
+  assert.deepEqual([escape(), !!discardPrompt(doc)], [true, true], 'it opened the question');
+  keepEditing(doc);
+  type(window, field, '');
+  assert.deepEqual([escape(), isOpen(modal)], [true, false], 'it closed the dialog');
+  assert.equal(escape(), false, 'with nothing open the key is the browser\'s');
 });
 
 test('only the pop-up on top answers; a pop-up hidden by code drops off; re-opening puts it back on top', () => {
@@ -315,6 +349,16 @@ test('a native <dialog> form: its close request runs the same rules and a change
   assert.equal(ev.defaultPrevented, true, 'the browser never closes it on its own');
   assert.ok(dlg.hasAttribute('open'));
   assert.ok(discardPrompt(doc), 'it asks');
+});
+
+test('Discard changes? opens as a modal dialog, so it is above an open native dialog', () => {
+  const { window, doc, field } = page();
+  const shown = [];
+  window.HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); shown.push(this); };
+  type(window, field, 'draft');
+  pressEscape(window);
+  assert.ok(discardPrompt(doc));
+  assert.deepEqual(shown, [discardPrompt(doc)]);
 });
 
 test('Discard changes?: Keep editing is a plain small button, Discard the danger one', () => {

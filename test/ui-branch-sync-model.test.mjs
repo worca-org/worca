@@ -342,6 +342,24 @@ test('chooseSyncRefusal: diverged → origin; forbidden → Cancel only; fetch-f
   assert.equal(w.document.querySelector('.sync-modal'), null);
 });
 
+test('markup in a branch name is shown as text in both sync dialogs', async () => {
+  const w = await dom(ROW);
+  const { chooseSyncRefusal, openSyncDialog } = await import('../ui/public/branch-sync.mjs');
+  const base = '<img/src=x>';
+  const members = [{ projectKey: 'k', base, remote: 'origin', ahead: 1, behind: 2 }];
+  for (const [open, shown] of [
+    [() => chooseSyncRefusal({ code: 'sync-diverged', options: ['origin', 'cancel'], members }), 5],
+    [() => openSyncDialog({ subtitle: `web · ${base}`, sync: block({ base }) }), 2],
+  ]) {
+    const done = open();
+    const dlg = w.document.querySelector('.sync-modal');
+    assert.equal(dlg.textContent.split(base).length - 1, shown);
+    assert.equal(dlg.querySelector('img'), null);
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await done;
+  }
+});
+
 test('syncPrefsModel / syncPrefsPatch: "" follows the instance default (named in the option); a value overrides it', () => {
   const view = { own: { onDiverged: 'fail' }, defaults: { beforeRun: false, onDiverged: 'origin' } };
   const m = syncPrefsModel(view);

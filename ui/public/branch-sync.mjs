@@ -196,8 +196,6 @@ export function syncStageTitle(record, base = '') {
   }
 }
 
-// Why: Branch names and commit subjects come from the remote: set as HTML, one could run a script in this page.
-
 const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 
 const questionSvg = () => strokeSvg(document, 'tab-qa', { size: 17, stroke: 1.8 });

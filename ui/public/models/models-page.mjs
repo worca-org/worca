@@ -253,7 +253,6 @@ export function createModelsView({ host: el, deps }) {
       ]);
       if (!res.status || !pres.status) throw new Error(refusalText(0, null, 'GET'));
       if (seq !== modelsLoadSeq) return modelsLoadNewest.then(() => false);
-      // Why: Runs before the catalogue's error return, else that failure leaves the Providers tab blank.
       mvState.providers = pres.ok ? pres.data : null;
       if (!pres.ok) setProvidersMsg(refusalText(pres.status, pres.data), 'err-inline');
       else setProvidersMsg('');

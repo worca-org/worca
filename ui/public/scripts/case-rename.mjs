@@ -2,7 +2,6 @@ import { CASE_ID_RE, MAX_CASE_NAME } from '../../../src/shared/graph/script-case
 
 export function createCaseRename({ doc, commit }) {
   let open = null;
-  // Why: Some browsers fire blur on a focused box that is removed: the half-typed name would be saved.
   let moving = false;
 
   function begin(row, typed = null) {

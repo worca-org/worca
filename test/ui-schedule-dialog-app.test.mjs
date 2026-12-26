@@ -548,6 +548,24 @@ test('a workspace target with Memory defragment is refused in the dialog and pos
   await cancelDialog();
 });
 
+test('a dialog opened on a workspace offers Memory defragment once it is moved to a project', async () => {
+  box.workspaces = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: ['/a/svc-iam', '/a/web'], exists: [true, true] }];
+  await app.fresh({ level: 'advanced', hash: 'new' });
+  app.recv({ type: 'workspaces-changed' });
+  const seg = (name) => doc().querySelector(`#target-seg button[data-target="${name}"]`);
+  seg('workspace').click();
+  await app.settle(12);
+  type(doc().getElementById('workspaceSelect'), 'wks-alpha-00000001', 'change');
+  await app.settle(12);
+  await openNew();
+  assert.equal(q('#sx-ns-project').value, 'w:wks-alpha-00000001');
+  type(q('#sx-ns-project'), 'p:/a/web', 'change');
+  assert.equal([...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag').disabled, false);
+  await cancelDialog();
+  seg('project').click();
+  await app.settle(6);
+});
+
 test('a Folder project and a workspace of only Folder projects are marked for the dialog: no branch box, no sourceFromPrevious', async () => {
   box.projects = [...PROJECTS, { name: 'plain', path: '/a/plain', exists: true, vcs: 'none' }];
   box.workspaces = [

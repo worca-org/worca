@@ -13,7 +13,6 @@
 .mem-reasons li{margin:4px 0;}
 .mem-actions{margin-top:12px;align-items:center;gap:10px;}
 .mem-health-head .mem-defrag-split{margin-left:auto;}
-/* Why: With one class, .wfv-menu's position:fixed wins and the menu opens below the window. */
 .mem-defrag-menu.btn-split-menu{position:absolute;}
 .mem-model-link{margin:0 0 16px;}
 .mem-defrag svg{display:block;flex:none;}

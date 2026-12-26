@@ -319,6 +319,25 @@ test('choices: a refused first message (429) leaves no thread-stored choice behi
   ctx.panel.destroy();
 });
 
+test('choices: one whose PATCH failed rides the next message, also when it is not the first of the chat', async () => {
+  const state = { previews: [], patches: [], bodies: [], preview: PREVIEW, snap: null };
+  const base = handler(state);
+  const ctx = makePanel({ fetchHandler: (url, opts) => ((opts || {}).method === 'PATCH' ? { ok: false, status: 500, json: async () => ({}) } : base(url, opts)) });
+  const send = async (text) => {
+    ctx.doc.querySelector('textarea.ask-input').value = text;
+    ctx.doc.querySelector('[data-ask-send]').click();
+    await settle(ctx);
+  };
+  ctx.panel.open();
+  await settle(ctx);
+  await send('first');
+  btn(ctx).click(); await settle(ctx);
+  pop(ctx).querySelectorAll('.ask-mcp-row')[1].children[0].click(); await settle(ctx);
+  await send('second');
+  assert.deepEqual(state.bodies.map((b) => b.mcpOff?.sets), [[], ['billing']]);
+  ctx.panel.destroy();
+});
+
 test('choices: toggle PATCHes go one at a time, in order — the stored value is the last choice', async () => {
   const snap = { thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, mcpOff: null },
     messages: [], attachments: [], runLinks: [], worktrees: [], inFlight: null };

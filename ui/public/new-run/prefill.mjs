@@ -26,7 +26,6 @@ export function createPrefill({ host: el, deps, form }) {
     const visit = router.newFormVisit;
     if (!state.projectsLoaded) {
       try { await deps.bootProjects; } catch {}
-      // Why: Else a card opened on a later visit is filled in as this old one and loses its preset picks.
       if (visit !== router.newFormVisit) return;
     }
     const p = newPipelinePrefill;
@@ -35,7 +34,6 @@ export function createPrefill({ host: el, deps, form }) {
     state.askLink = p.askLink && typeof p.askLink.threadId === 'string' && typeof p.askLink.cardId === 'string'
       ? { threadId: p.askLink.threadId, cardId: p.askLink.cardId } : null;
     state.pinWorkflowId = p.pinWorkflow ? p.workflowId : null;
-    // Why: Else a branch that an earlier card asked for stays wanted, and this run starts from it.
     form.wantBranches();
     const targetLoad = form.setRunTarget(p.target === 'workspace' ? 'workspace' : p.target === 'none' ? 'none' : 'project');
     if (p.engine) { state.engineTouched = true; form.setRunEngine(p.engine); }
@@ -67,15 +65,12 @@ export function createPrefill({ host: el, deps, form }) {
       if (idx >= 0) el.projectSelect.selectedIndex = idx + 1;
       else if (p.rerun) el.projectSelect.selectedIndex = 0;
       const configLoad = form.onProjectChanged();
-      // Why: Start can be pressed during the wait below, and would send the wrong source branch.
       form.wantBranches({ branch: p.sourceBranch });
       await configLoad;
     } else {
       if (p.sourceBranch) form.wantBranches({ branch: p.sourceBranch });
       if (p.pinWorkflow) await targetLoad;
     }
-    // Why: A run-defaults answer that lands late would move this run back
-    // to Local, outside the sandbox the card picked.
     if (p.execEnv) { state.execEnvTouched = true; form.setRunExecEnv(p.execEnv); }
     if (p.engine) { state.engineTouched = true; form.setRunEngine(p.engine); }
     put(el.prompt, src === 'prompt' ? (p.prompt || '') : '');
@@ -153,7 +148,6 @@ export function createPrefill({ host: el, deps, form }) {
     if (p.schedule || card) {
       const { sourceFromPrevious: chains, ...pick } = p.schedule || {};
       form.setPendingSchedule(p.schedule ? pick : null);
-      // Why: Without this a card that does not chain would start from the branch of the run before it, not its own.
       if (pick.after && !chains) {
         if (state.runTarget === 'workspace' && el.wsSourcePrevious) el.wsSourcePrevious.dataset.off = '1';
         else if (p.sourceBranch) form.wantBranches({ branch: p.sourceBranch });

@@ -57,7 +57,6 @@ export function createJobsController({ host: el, deps }) {
     }
     if (seq !== jobsLoadSeq) {
       if (rows) repaintJobs();
-      // Why: After a save the newest load is still this one: waiting for its own promise never ends.
       if (jobsNewest.seq > seq) await jobsNewest.done;
       return;
     }

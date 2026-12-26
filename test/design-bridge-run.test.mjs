@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootBridge, overrideByControl, FORM_MEMBERS, SLOT_HERO } from './helpers/design-bridge.mjs';
+import { validFrameMessage } from '../ui/public/design/frame-host.mjs';
 
 const RUN = '<!doctype html><html><head></head><body><section data-section="hero" data-r="1,2,3,4"><div>a</div><div><h1 id="x" data-r="5,6,7,8">Ship   it</h1></div></section><p id="out">o</p></body></html>';
 test('pick on: a click is swallowed and reported, capped', () => {
@@ -191,6 +192,21 @@ test('pick caps a deep path at 512 and never splits a surrogate pair', () => {
   assert.equal(p.path.length, 512);
   assert.ok(p.path.startsWith('[data-section="hero"] > div:nth-of-type(1) > div:nth-of-type(1)'));
   assert.equal(p.text, 'x'.repeat(199));
+});
+test('the longest pick, error and section report that the bridge sends reach the stage whole', () => {
+  const run = bootBridge({ mode: 'run', html: `<!doctype html><html><head></head><body><section data-section="hero">${'<div>'.repeat(90)}<b id="b" data-r="0,1e9,0,0">${'x'.repeat(5000)}</b></section></body></html>` });
+  run.win.F = { play() { throw new Error('m'.repeat(5000)); } };
+  run.send('play');
+  run.send('pick', { on: true });
+  run.doc.getElementById('b').click();
+  const build = bootBridge({ html: SLOT_HERO });
+  build.send('section', { id: 'hero', rev: 1, final: false, html: `<section data-r="0,-1e9,0,0">${'<p>x</p>'.repeat(90)}</section>` });
+  const sent = [...run.of('err'), ...run.of('picked'), ...build.of('applied')];
+  assert.deepEqual(sent.map((m) => m.t), ['err', 'picked', 'applied']);
+  for (const m of sent) {
+    const { ns, v, n, ...whole } = m;
+    assert.deepEqual(validFrameMessage(m, 'n1'), whole, m.t);
+  }
 });
 test('visible: only a slide that is a section, captured, and only in the run doc', () => {
   const DECK = '<!doctype html><html><head></head><body><deck-stage><section data-section="s1"></section><section id="bare"></section></deck-stage></body></html>';

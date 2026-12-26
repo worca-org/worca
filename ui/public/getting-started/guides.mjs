@@ -320,7 +320,6 @@ export function createGuides({ host: el, deps }) {
       }
       if (g.passed.has(h.id)) continue;
       const met = !h.info && typeof h.met === 'function' ? h.met() : null;
-      // Why: Before the way-back rule, or a tour that moved on is sent back to the view it left.
       if (met && (h.skipWhenMet || !gsShowing(h.target))) continue;
       if (lastNav && !lastNav.views.some(onView)) return lastNav;
       if (h.info) return { ...h, next: true };

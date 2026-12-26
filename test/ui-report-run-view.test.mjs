@@ -33,6 +33,10 @@ test('the preview and the download blob are the EXACT payload, pretty-printed (b
         'what the reporter reads is byte-identical to what is copied');
       assert.deepEqual(JSON.parse(text), payload, 'and it round-trips');
     } },
+    { name: 'a very long text in the payload is shown whole', run: () => {
+      const payload = { log: 'line of the log '.repeat(2000) };
+      assert.equal(JSON.parse(previewText(payload)).log, payload.log);
+    } },
     { name: 'reportBlobParts produce valid JSON with a trailing newline', run: () => {
       const [text] = reportBlobParts({ a: 1 });
       assert.equal(text, '{\n  "a": 1\n}\n');

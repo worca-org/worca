@@ -234,7 +234,6 @@ export function createMoveSelect({ doc, project = '', value = null, general = fa
   }
 
   btn.addEventListener('click', () => (pop ? close() : open()));
-  // Why: Firefox clicks a button on Space keyup even after a cancelled keydown: the list would close at once.
   btn.addEventListener('keyup', (e) => { if (e.key === ' ') e.preventDefault(); });
   btn.addEventListener('keydown', (e) => {
     if (e.isComposing) return;

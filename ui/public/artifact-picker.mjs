@@ -135,7 +135,6 @@ export function readInputFile(file, { maxBytes = MAX_INPUT_BYTES, FileReaderImpl
   const name = (file && file.name) || 'file';
   return new Promise((resolve, reject) => {
     if (!file) { reject(new Error(`"${name}" could not be read.`)); return; }
-    // Why: Check the size before the read: a file of some GB read whole can crash the page.
     if (Number(file.size) > maxBytes) { reject(new Error(`"${name}" is larger than 256 KiB.`)); return; }
     const reader = new FileReaderImpl();
     reader.onload = () => resolve({ text: String(reader.result ?? ''), label: name });

@@ -300,6 +300,17 @@ test('createRunPrFields: prefilled from the scope with its source; only a change
   assert.equal(f.body(), undefined);
 });
 
+test('createRunPrFields: a pick stays when the same target is read again', async () => {
+  const w = dom(FORM);
+  const open = w.document.getElementById('prOpen');
+  const f = createRunPrFields({ doc: w.document, getTarget: () => ({ kind: 'project', projectDir: '/p' }), fetchFn: async () => ({ ok: true, json: async () => PROJECT }) });
+  await f.refresh();
+  open.value = 'none';
+  open.dispatchEvent(new w.Event('change'));
+  await f.refresh();
+  assert.deepEqual([open.value, f.body()], ['none', { open: 'none' }]);
+});
+
 test('createRunPrFields: a preset lays its values over the scope (source run) and they are sent; leaving it restores the scope', async () => {
   const w = dom(FORM);
   const d = w.document;

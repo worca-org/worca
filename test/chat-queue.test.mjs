@@ -123,6 +123,36 @@ test('editing in place: Enter saves, Escape does not, an emptied message goes; t
   assert.deepEqual([cards().length, page.document.activeElement], [0, r.input]);
 });
 
+test('a click elsewhere saves the message under edit', () => {
+  const r = rig();
+  r.add('one'); r.add('two');
+  page.click(cards()[1].querySelector('.ask-queue-text'));
+  page.$('.ask-queue-edit').value = 'two, longer';
+  r.input.focus();
+  assert.deepEqual([texts(), page.$('.ask-queue-edit'), page.document.activeElement], [['one', 'two, longer'], null, r.input]);
+});
+
+test('a press on the tick of the message under edit leaves the focus in its field; on another card the press is a plain one', () => {
+  const r = rig();
+  r.add('one'); r.add('two');
+  page.click(cards()[1].querySelector('.ask-queue-pen'));
+  const takesFocus = (card) => card.querySelector('.ask-queue-pen').dispatchEvent(new page.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  assert.deepEqual(cards().map(takesFocus), [true, false]);
+  page.click(cards()[1].querySelector('.ask-queue-pen'));
+  assert.deepEqual([page.$('.ask-queue-edit'), takesFocus(cards()[1])], [null, true]);
+});
+
+test('the first message goes while the second is edited: the field keeps its focus and the half-typed text', async () => {
+  const r = rig(); r.busy.now = false;
+  for (const t of ['one', 'two', 'three']) r.add(t);
+  r.queue.drainQueue();
+  page.click(cards()[1].querySelector('.ask-queue-text'));
+  const field = page.$('.ask-queue-edit'); field.value = 'two, half';
+  r.sends[0].ok(true); await page.settle();
+  assert.deepEqual([page.document.activeElement === field, field.isConnected, field.value, texts()], [true, true, 'two, half', ['two', 'three']]);
+  assert.deepEqual(r.sends.map((s) => s.text), ['one']);
+});
+
 test('× hands the focus to a neighbour; a change typed in a chat that is left is kept there', () => {
   const r = rig();
   for (const t of ['one', 'two', 'three']) r.add(t);

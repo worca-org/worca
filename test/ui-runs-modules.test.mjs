@@ -38,6 +38,24 @@ test('the run store: one record per run, the older parked copy leaves, an acknow
   assert.deepEqual([other.runs.size, other.acknowledged.size, other.helloSeeded], [0, 0, false], 'another store knows none of it');
 });
 
+test('a late frame that brings a replaced run back leaves it ranked below the run that replaced it, and that run drops it again', () => {
+  const s = storeOf();
+  s.upsertRun({ runId: 'old', pipelineId: 'p1', status: 'paused' });
+  s.upsertRun({ runId: 'new', pipelineId: 'p1', status: 'running' });
+  const late = s.upsertRun({ runId: 'old', pipelineId: 'p1', status: 'paused' });
+  assert.ok(late.orderKey < s.runs.get('new').orderKey);
+  s.upsertRun({ runId: 'new' });
+  assert.deepEqual([...s.runs.keys()], ['new']);
+});
+
+test('with browser storage full or blocked, a run is still marked unread when it ends, and the mark still goes', () => {
+  const s = storeOf({ localStorage: { getItem: () => null, setItem: () => { throw new Error('full'); } } });
+  s.markLingering('a');
+  assert.deepEqual([...s.lingering], ['a']);
+  s.acknowledgeRun('a');
+  assert.deepEqual([[...s.lingering], [...s.acknowledged]], [[], ['a']]);
+});
+
 test('dropped with its archived run: parked and ended copies, never one that still works unless any status is asked for', () => {
   const s = storeOf();
   for (const status of ['paused', 'interrupted', 'done', 'stopped', 'error', 'running', 'pausing', 'starting']) s.upsertRun({ runId: status, pipelineId: `p-${status}`, status });
@@ -213,6 +231,14 @@ test('run rows: the items of a list are kept until the list is another array or 
     assert.deepEqual(read(), was, name);
   }
   assert.equal(items.runsHistItems(rows), items.runsHistItems(rows));
+});
+
+test('a run in a group gets the target branch of its own pull request from the group list, never the one of another pull request', () => {
+  const pr = (n, more) => ({ url: `https://github.com/o/r/pull/${n}`, ...more });
+  const items = createRunItems(page.deps({ runsUi: uiOf(), state: {}, schedulesView: { isLoaded: () => false }, latestPipelineRun: () => null,
+    historyCache: { historyAll: [{ id: 'p1', status: 'done', pr: pr(1, { state: 'MERGED' }) }] } }));
+  const baseWith = (listed) => items.runsGroupItem({ id: 'g', groupKind: 'user', title: 'G', members: [{ pipelineId: 'p1', pr: listed }] }).members[0].run.pr.base;
+  assert.deepEqual([baseWith(pr(1, { base: 'main' })), baseWith(pr(2, { base: 'main' }))], ['main', undefined]);
 });
 
 test('several runs at once: what is gone leaves, and a lost answer keeps the ticks', async () => {

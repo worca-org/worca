@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { mountRunGraph } from '../ui/public/graph/run-hosts.mjs';
 import { decorFromState } from '../ui/public/graph/run-decor.mjs';
+import { createRunGraph } from '../ui/public/run-page/run-graph.mjs';
 import { SID, SESSION_STEPPER, groupedRunningState } from './helpers/session-run-state.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -160,6 +161,20 @@ test('v3 — the run page: a header click opens the drawer on the whole session 
   ctx.dispatch({ type: 'log', runId: 'r1', ts: Date.now(), source: 'reviewer', level: 'info', text: 'slice t2 line', nodeId: 'n_review', executionId: 'x:n_review:1:t2' });
   await ctx.settle(2);
   assert.ok([...drawer.querySelectorAll('.log-line')].some((n) => n.textContent.includes('slice t2 line')), 'a slice\'s own line is in the session\'s log');
+});
+
+test('the run page: a session added to a workflow that is already drawn opens its own log on a click', () => {
+  const opened = [];
+  const { paintGraphFor, destroyGraphMounts } = createRunGraph({ deps: { openSessionLog: (_host, decor, sid) => { opened.push(decor.sessions[sid]?.label); } } });
+  const { document, MouseEvent } = trackDom(new JSDOM('<div class="run-flow-wrap"><div class="run-flow"></div></div>')).window;
+  const host = document.querySelector('.run-flow');
+  const paint = (stepper) => paintGraphFor(host, stepper, { ...decorFromState({ ...groupedRunningState(), stepper }, { live: true, now: 0 }), runId: 'r1' }, []);
+  paint({ ...SESSION_STEPPER, graph: { nodes: SESSION_STEPPER.graph.nodes.slice(0, 1), wires: [] } });
+  assert.equal(host.querySelector('.gv-sess-head'), null, 'no session yet');
+  paint(SESSION_STEPPER);
+  host.querySelector('.gv-sess-head').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  assert.deepEqual(opened, ['One session']);
+  destroyGraphMounts(document);
 });
 
 test('v4 — History: the tray header is a tab stop only when the run saved a log (its cards are inert without one)', async () => {

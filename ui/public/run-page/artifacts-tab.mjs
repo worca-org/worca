@@ -67,7 +67,6 @@ export function createArtifactsTab({ openArtifact, downloadArtifact, isDisplayab
   function hydrate(r) {
     const pid = r && r.pipelineId;
     if (!pid) return Promise.resolve(false);
-    // Why: Share the promise: a tab rebuilt during the walk would get false and keep saying it has no files.
     if (r.__artifactsHydrate) return r.__artifactsHydrate;
     const resumeFrom = Number.isSafeInteger(r.__artifactsHydrateFrom) ? r.__artifactsHydrateFrom : 0;
     const base = `/api/runs/${encodeURIComponent(pid)}/artifacts`;
@@ -91,11 +90,9 @@ export function createArtifactsTab({ openArtifact, downloadArtifact, isDisplayab
     r.__artifactsHydrate = readPage(resumeFrom, [], 0)
       .then(({ rows, complete }) => {
         if (!rows) { r.__artifactsHydrate = null; return false; }
-        // Why: Later calls must get false: the same true again would repaint without end and freeze the tab.
         r.__artifactsHydrate = complete ? Promise.resolve(false) : null;
         if (!rows.length) return false;
         if (!Array.isArray(r.artifacts)) r.artifacts = [];
-        // Why: A path can end with several rows' names: count only the closest, or a real file is never listed.
         const delivered = new Set();
         for (const live of r.artifacts) {
           const at = closestIndex(rows, relOf(live));

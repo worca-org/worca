@@ -22,7 +22,6 @@ export async function postSettingsCard(body, opts = {}) {
   }, { busy, done, idleDisabled: () => (gate && dirty ? !dirty.isDirty() : false) });
   if (r.skipped) return r;
   if (r.ok) {
-    // Why: An unreadable answer gives {}: painting it blanks the card, and the next Save stores the blanks.
     if (paint && r.data && Object.keys(r.data).length) await paint(r.data);
     dirty?.markClean();
     notify({ tone: 'ok', title: 'Saved', detail: appliesWhen, key: 'settings-saved' });

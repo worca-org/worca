@@ -223,7 +223,6 @@ function buildWebCard(block, ctx) {
     body(el, kit) {
       kit.summary(host);
       kit.line('ask-mcard-note', card.reason);
-      // Why: A secret can sit at the end of a long URL: show it in full, never shortened, before the person allows it.
       kit.rows([{ label: 'URL', values: [kit.after(card.url || '')] }]);
       kit.outcome({ verb: 'allow', done() {} });
     },
@@ -352,7 +351,6 @@ function rescanChoice({ make }, { id, card }) {
   return box;
 }
 
-// Why: The person approves commands that will run on this computer: show each one in full, never shortened.
 function commandRows(kit, changes, { labelOf, beforeStays }) {
   kit.rows(listOf(changes).map((c) => {
     const both = c.before != null && c.after != null;

@@ -21,7 +21,6 @@ const PR_CTA_LOOK = {
 
 export function paintPrCta(slot, { state = 'none', href = '', onClick = null, cls = '', label: own = '', title = '', tip = '', disabled = false, menu = false, ws = false, quiet = false } = {}) {
   if (!slot) return;
-  // Why: Set before the early return: a repaint keeps the button, which must not act on an older group.
   slot._prClick = onClick;
   const sig = `${state}|${href}|${cls}|${own}|${title}|${tip}|${disabled}|${menu}|${ws}|${quiet}`;
   if (slot.dataset.sig === sig) return;

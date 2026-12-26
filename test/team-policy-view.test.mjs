@@ -333,6 +333,16 @@ test('Catalog tab and editor show a Codex model\'s engine', () => {
   assert.equal(plain.querySelector('.tp-catalog-models .tp-engine'), null);
 });
 
+test('editor: what the form does not show of a catalog entry stays in the published policy', () => {
+  const catalogs = {
+    guardrailSets: [{ id: 'gw', name: 'Gateway', addedLater: { a: 1 } }],
+    models: [{ id: 'acme-codex', label: 'Acme Codex', efforts: ['low'], engine: 'codex', addedLater: [2] }],
+  };
+  const root = renderPolicyEditor({ schema: 1, title: 't', fields: {}, workspaceRuns: {}, catalogs }, { registry: REGISTRY, doc });
+  root.querySelector('.tp-cat-label').value = 'Codex via Acme';
+  assert.deepEqual(docFromEditor(root, { registry: REGISTRY }).catalogs, { ...catalogs, models: [{ ...catalogs.models[0], label: 'Codex via Acme' }] });
+});
+
 test('editor: runs.tagDimensions chips, add row adds a dimension, docFromEditor reads them back', () => {
   const registry = [...REGISTRY, { key: 'runs.tagDimensions', group: 'runs', type: 'tagDimensions', kinds: ['soft'], label: 'Tag dimensions' },
     { key: 'runs.enforceTags', group: 'runs', type: 'bool', kinds: ['soft'], label: 'Require mandatory tags' }];
@@ -374,6 +384,28 @@ test('Setup tab: roles and record controls round-trip through docFromEditor; Awa
   const out = docFromEditor(root, { registry: FIELDS });
   assert.deepEqual(out.fields['models.roles'].value, { claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } });
   assert.deepEqual(out.fields['setup.networkWait'].value, { maxWaitMin: 60 });
+});
+
+test('editor: an edit in a number, text, select or checkbox control of a field that is not set yet is published (list fields and night.criteria are not covered)', async () => {
+  const STILL_LOST = ['night.criteria'];
+  const isList = (row) => !!row.querySelector('.tp-list');
+  const valueFor = (c) => (c.tagName === 'SELECT' ? [...c.options].find((o) => o.value).value : c.type === 'number' ? '1' : 'x');
+  const lost = [];
+  for (const field of FIELDS.filter((f) => !STILL_LOST.includes(f.key))) {
+    const registry = [field];
+    const root = renderPolicyEditor(null, { registry, doc });
+    const row = root.querySelector('.tp-edit-row');
+    if (isList(row)) continue;
+    const controls = [...row.querySelectorAll('.tp-control :is(input, select)')].filter((c) => !c.disabled);
+    for (const c of controls) { if (c.type === 'checkbox') c.checked = true; else c.value = valueFor(c); }
+    for (const c of controls) {
+      row.querySelector('.tp-kind-seg .on')?.classList.remove('on');
+      c.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      if (!docFromEditor(root, { registry }).fields[field.key]) lost.push(`${field.key}: ${c.className}`);
+    }
+  }
+  await new Promise((r) => { setTimeout(r, 0); });
+  assert.deepEqual(lost, []);
 });
 
 test('Setup tab: typing a role or a record sub-key gives the row a kind and is a change (webui-2)', () => {

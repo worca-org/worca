@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { renderExampleEditor, BLANK_EXAMPLE } from '../ui/public/workflows/example-editor.mjs';
+import { exampleFingerprint } from '../src/core/workflow-tests/store.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
@@ -154,6 +155,29 @@ test('a check added while the first file of a new example goes up is not saved y
   assert.equal(ed.value().checks.length, 1);
   land();
   await tick();
+  assert.equal(ed.changed(), true);
+});
+
+test('a check added while Save example is out is not saved yet, so leaving still asks', async () => {
+  let land;
+  const { root, doc, ed } = boot(example(), { over: { save: () => new Promise((r) => { land = () => r({ ok: true }); }) } });
+  click(byText(root, '.wft-acts button', 'Save example'));
+  await tick();
+  click(byText(root, '.wft-sect .wft-line button', 'Edit'));
+  doc.querySelector('#wft-ck-min').value = '10';
+  click(doc.querySelector('.wft-dlg-ok'));
+  await tick();
+  land();
+  await tick();
+  assert.deepEqual([ed.value().checks[0].min, ed.changed()], [10, true]);
+});
+
+test('a file added to a saved example does not save the text typed before it: leaving still asks', async () => {
+  const { root, calls, ed } = boot();
+  input(root.querySelector('#wft-ex-request'), 'Another request');
+  pick(root, [{ name: 'usage.csv' }]);
+  await settle();
+  assert.deepEqual(calls.map((c) => c[0]), ['addFiles']);
   assert.equal(ed.changed(), true);
 });
 
@@ -431,6 +455,33 @@ test('F17: no question when only the name, the note or the tries changed, or not
   await tick(); await tick();
   assert.equal(asked, 0, 'no test running');
   assert.equal(idle.calls.length, 1);
+});
+
+test('saving an example under test asks first exactly when the change gives its tries another fingerprint', async () => {
+  const dialogSave = (t, open, sel, value) => { click(byText(t.root, open, 'Edit')); t.doc.querySelector(sel).value = value; click(t.doc.querySelector('.wft-dlg-ok')); };
+  const changes = {
+    name: (t) => input(t.root.querySelector('#wft-ex-name'), 'Renamed'),
+    note: (t) => input(t.root.querySelector('#wft-ex-note'), 'A new note'),
+    tries: (t) => click(byText(t.root, '.wft-c4 .seg button', '5')),
+    request: (t) => input(t.root.querySelector('#wft-ex-request'), 'Another request'),
+    answers: (t) => dialogSave(t, '.wft-c2 .wft-line button', '#wft-qa-answer', 'CSV only.'),
+    otherwise: (t) => click(byText(t.root, '.wft-c2 .seg button', 'The try counts as failed')),
+    basics: (t) => { t.root.querySelector('#wft-b-help').checked = false; },
+    checks: (t) => dialogSave(t, '.wft-sect .wft-line button', '#wft-ck-min', '10'),
+  };
+  const asked = [];
+  const other = [];
+  for (const [what, change] of Object.entries(changes)) {
+    const t = boot(example(), { testRunning: true, ctx: { runningExampleIds: [4], confirm: async () => { asked.push(what); return false; } } });
+    const was = exampleFingerprint(t.ed.value());
+    change(t);
+    await tick();
+    if (exampleFingerprint(t.ed.value()) !== was) other.push(what);
+    click(byText(t.root, '.wft-acts button', 'Save example'));
+    await tick();
+  }
+  assert.deepEqual(asked, other);
+  assert.deepEqual(asked, ['request', 'answers', 'otherwise', 'basics', 'checks']);
 });
 
 const pick = (root, files) => {

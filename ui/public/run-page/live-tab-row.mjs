@@ -244,7 +244,6 @@ export function createLiveTabRow({ deps }) {
     runPages.appendLiveLine(screen, r);
     const sec = screen.querySelector('.rd-sec[data-sec="logs"]');
     if (!sec) return;
-    // Why: A line is not drawn into a hidden pane: still marked loaded, it would reopen without that line.
     if (sec.hidden) { delete sec.dataset.loaded; return; }
     liveLog.append(sec, r);
   }

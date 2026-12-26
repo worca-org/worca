@@ -10,7 +10,6 @@ export function fieldInputs(doc, fields) {
     inp.type = f.secret ? 'password' : 'text';
     inp.dataset.input = f.key;
     inp.dataset.secret = f.secret ? '1' : '';
-    // Why: A prefilled default is saved with the set, so a later change of the default never reaches it.
     inp.value = '';
     inp.placeholder = f.secret ? '' : (f.default || '');
     inp.autocomplete = 'off';

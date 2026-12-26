@@ -256,11 +256,10 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
     let out = '';
     child.stdout.on('data', (b) => { out += b; });
     child.stderr.on('data', (b) => { out += b; });
-    // Why: Loading the server is slow on a busy machine: timed from the spawn, this limit fails at random.
     assert.ok(await waitFor(() => readFakeCalls(sb.state).length > asked, 60_000), out);
-    const t0 = Date.now();
+    const firstStoreCallAt = Date.now();
     assert.ok(await waitFor(() => out.includes('[worca-ui] listening on'), 30_000), out);
-    assert.ok(Date.now() - t0 < LIMIT * 1.75, `listening after ${Date.now() - t0} ms\n${out}`);
+    assert.ok(Date.now() - firstStoreCallAt < LIMIT * 1.75, `listening ${Date.now() - firstStoreCallAt} ms after the first store call\n${out}`);
     assert.ok(Date.now() - spawnedAt < loadBudget(LIMIT * 2), `listening ${Date.now() - spawnedAt} ms after the spawn\n${out}`);
     assert.match(out, /did not answer in time/);
   } finally { child.kill(); }

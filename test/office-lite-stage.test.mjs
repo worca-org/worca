@@ -7,6 +7,7 @@ import { OfficeLiteError } from '../ui/public/artifacts/office-zip.mjs';
 import { OFFICE_LITE_LIMITS } from '../src/shared/artifact-kinds.mjs';
 import { fixture, manyEntries, respond } from './helpers/office-lite-fixtures.mjs';
 import { officeVendor } from './helpers/office-vendor.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const MD = { marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default };
 const realLoad = async () => MD;
@@ -95,6 +96,16 @@ test('T-S3 the banner says LITE_NOTE and its Download probes the download URL; d
   const err = fail.stage.querySelector('.olp-dl-error');
   assert.equal(err.hidden, false);
   assert.equal(err.textContent, 'Download failed: File not found');
+});
+
+test('the preview clips what it paints, so position:fixed content of a document never covers the app', async () => {
+  const h = fallback('memo.docx', fixture('memo.docx'));
+  await h.load('memo.docx');
+  const style = h.doc.createElement('style');
+  style.textContent = styleRules().filter((r) => r.sel.startsWith('.olp')).map((r) => `${r.sel}{${r.body}}`).join('\n');
+  h.doc.head.append(style);
+  const box = h.stage.querySelector('.olp-docx').closest('.olp');
+  assert.match(h.win.getComputedStyle(box).getPropertyValue('contain'), /\b(?:paint|content|strict)\b/);
 });
 
 test('T-S4 refusals become info with their texts: no .olp, nothing left unrevoked', async () => {

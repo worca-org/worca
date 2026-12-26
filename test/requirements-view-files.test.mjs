@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { stylePart } from './helpers/style-part.mjs';
 import { backdropClick, discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
+import { calendarDaysAgo } from './helpers/calendar-days-ago.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window', 'File']) {
@@ -14,8 +15,6 @@ let answer = true;
 window.confirm = (q) => { asked.push(q); return answer; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
-// Why: Taking off n × 24 hours lands on the wrong day near midnight once the clocks have changed.
-const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
 const { createRequirementsView, sizeText, uploadBatches } = await import('../ui/public/requirements-view.mjs');
 const { UNREACHABLE_DETAIL } = await import('../ui/public/action-errors.mjs');
@@ -1232,7 +1231,7 @@ const madeBrief = (over = {}) => ({
   brief: { id: 3, scopeType: 'project', scopeKey: 'shop-1', status: 'ready', sections: { product: 'A shop.', users: [{ name: 'Buyer', can: 'buys', source: 'glossary.pdf' }],
     terms: [{ term: 'Order', meaning: 'a purchase', source: 'glossary.pdf' }], areas: [{ name: 'Orders', text: 'checkout', status: 'exists', files: [], source: 'glossary.pdf' }] },
   edited: {}, sources: [{ project: 'shop-1', branch: 'main', ref: 'refs/heads/main', sha: '3f9c2a1deadbeef00' }], files: [], seed: null, model: 'claude-opus-5-5',
-  costUsd: 1.42, error: null, madeBy: 'po', madeAt: daysAgo(2), updatedAt: '2026-10-21T10:00:00Z' },
+  costUsd: 1.42, error: null, madeBy: 'po', madeAt: calendarDaysAgo(2), updatedAt: '2026-10-21T10:00:00Z' },
   target: { name: 'shop', branch: 'main', repositories: 1, leftOut: [], slow: [] }, notes: { scopeType: 'project', scopeKey: 'shop-1', body: '', lookAtCode: true },
   estimate: { costUsd: 1.5, model: { id: 'claude-opus-5-5', label: 'Opus 5.5' } }, usedBy: [], staleness: null,
   documents: [doc({ sendWithEveryRun: false })], interview: INTERVIEW, resetPeriod: 'monthly', ...over });

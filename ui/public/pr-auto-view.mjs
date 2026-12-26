@@ -130,7 +130,6 @@ export function createRunPrFields({ doc, getTarget, fetchFn = (url) => fetch(url
     const mine = ++gen;
     const target = getTarget();
     const key = `${target.kind}|${target.projectDir || ''}|${target.workspaceId || ''}`;
-    // Why: A refresh of the same target must keep the person's pick, or a run opens a PR they switched off.
     if (key !== targetKey) { targetKey = key; touched = false; }
     let data = null;
     const known = target.kind === 'workspace' ? target.workspaceId : target.kind === 'project' ? target.projectDir : '';

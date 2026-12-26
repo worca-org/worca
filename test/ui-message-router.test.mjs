@@ -1,6 +1,6 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, {
@@ -12,6 +12,9 @@ const app = useSharedApp({ before, beforeEach, after }, {
     return Promise.resolve({ ok: !!body, status: body ? 200 : 404, json: async () => body || { error: 'not here' } });
   },
 });
+
+let appFetch;
+before(() => { appFetch = app.window.fetch; });
 
 const run = (id) => app.window.__np.getRun(id);
 const send = async (msg) => { app.recv(msg); await app.settle(2); };
@@ -133,4 +136,34 @@ test('a log line repaints the badges only when it brought a new run; the runs th
   assert.equal(quiet, 0, 'a line of a known run moves no badge');
   assert.ok(run(fresh), 'the new run is held');
   assert.ok(paints.length > 0, 'and the badge counts it');
+});
+
+test('a projects-changed frame reads the projects afresh: the app never joins a read asked before the change', async () => {
+  const held = [];
+  await app.fresh({ fetchHandler: (u) => (u.endsWith('/api/projects') ? new Promise((r) => { held.push(r); }) : null) });
+  app.window.fetch = globalThis.fetch = appFetch;
+  const older = appFetch('/api/projects');
+  await app.settle(1);
+  assert.equal(held.length, 1);
+  await send({ type: 'projects-changed' });
+  const reads = held.length;
+  for (const land of held) land({ ok: true, status: 200, json: async () => ({ projects: [] }), clone() { return this; } });
+  await older;
+  assert.ok(reads > 1, 'the frame asked again');
+});
+
+test('each connection asks once for what every open run did so far, a paused run too', async (t) => {
+  const { ws } = app.wsBox;
+  const sent = [];
+  restoreAfter(t, ws, 'send');
+  ws.send = (text) => { sent.push(JSON.parse(text)); };
+  const ids = { running: app.uid('r_'), paused: app.uid('r_') };
+  const asks = () => Object.values(ids).map((runId) => sent.filter((m) => m.type === 'subscribe' && m.runId === runId).length);
+  const listed = () => send({ type: 'hello', runs: Object.entries(ids).map(([status, runId]) => ({ runId, status, title: 'Fix it', projectDir: '/p', kind: 'run' })) });
+  await listed();
+  await listed();
+  assert.deepEqual(asks(), [1, 1], 'a second hello on the same connection asks nothing again');
+  ws.dispatch('open', {});
+  await listed();
+  assert.deepEqual(asks(), [2, 2], 'a new connection asks again: the log has a gap');
 });

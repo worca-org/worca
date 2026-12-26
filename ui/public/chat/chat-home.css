@@ -1,4 +1,3 @@
-/* Why: A stacking context here or on a child puts the tour's ringed control under the tour's scrim. */
 .chat-home{position:relative;}
 .chat-home > *{position:relative;}
 .chat-home-title{margin:0 0 18px;text-align:center;color:var(--ink);font:600 var(--fs-hero)/var(--lh-title) var(--sans);letter-spacing:-.01em;}

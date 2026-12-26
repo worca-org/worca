@@ -333,7 +333,6 @@ export function createHistoryDetail({ host: el, deps }) {
       if (err) { err.hidden = false; err.textContent = `Could not load run: ${e.message}`; }
       return;
     }
-    // Why: An answer for a run that was left would give the open page that run's record: Archive would hit it.
     if (!histDetailState || histDetailState.screen !== screen) return;
     histDetailState.data = data;
 
@@ -369,7 +368,6 @@ export function createHistoryDetail({ host: el, deps }) {
 
     if (ship && ship.id === parsed.id && ship.projectKey === parsed.projectKey) {
       if (rec.target === 'workspace' && hasWsMembers(rec)) {
-        // Why: A member the click did not see stays undefined: read as none, it could get a second pull request.
         const seen = ship.memberPrs && typeof ship.memberPrs === 'object' ? ship.memberPrs : {};
         for (const m of histWsMembers(rec)) {
           if (m.pr === undefined && Object.prototype.hasOwnProperty.call(seen, m.memberKey)) m.pr = seen[m.memberKey];
@@ -382,12 +380,10 @@ export function createHistoryDetail({ host: el, deps }) {
       paintHdPr(screen, rec, data);
       paintHdAfter(screen, rec, data);
       void paintHdSavePreset(screen, data);
-      // Why: The row may have got a pull request since the click: unchecked, the dialog could make a second.
       if (histCanShip(rec)) openShipItModal(rec, data);
     }
   }
 
-  // Why: Rows replace the open record later: a handler's own copy can lack the title, project and work mode.
   function hdCurrentRecord(fallback) {
     return (histDetailState && histDetailState.record) || fallback;
   }

@@ -335,10 +335,9 @@ test('two saves of ONE script at once: no interleaved rename, and the tree is on
   assert.deepEqual(twins.map((r) => r.reason?.code ?? r.status), ['fulfilled', 'DUPLICATE', 'DUPLICATE']);
   assert.equal((await readScript('twin')).source, 'a\n');
   const copies = await Promise.allSettled([duplicateScript('twin', 'copy', 'ui'), duplicateScript('lint', 'copy', 'ui')]);
-  // Why: Each copy reads its script before it queues, so either may win: a fixed winner fails at random.
-  const won = copies.findIndex((r) => r.status === 'fulfilled');
-  assert.equal(copies[1 - won]?.reason?.code, 'DUPLICATE');
-  assert.equal((await readScript('copy')).source, ['a\n', 'x\n'][won]);
+  const eitherMayWin = copies.findIndex((r) => r.status === 'fulfilled');
+  assert.equal(copies[1 - eitherMayWin]?.reason?.code, 'DUPLICATE');
+  assert.equal((await readScript('copy')).source, ['a\n', 'x\n'][eitherMayWin]);
   const cs = await Promise.all([writeCases('lint', mk(1)), writeCases('lint', mk(2))]);
   const stored = (await readScript('lint')).cases.map((c) => c.id);
   assert.ok(cs.some((r) => r.cases.map((c) => c.id).join() === stored.join()), 'the file holds one whole answered list');

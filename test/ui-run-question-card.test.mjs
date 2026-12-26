@@ -91,6 +91,16 @@ test('proposed while the tab does not hold the question: the heading and …, no
   assert.equal(el.querySelector('.qpanel').classList.contains('hidden'), false);
 });
 
+test('a card open while its run is resumed shows the question of the run that goes on, under its new id', () => {
+  const r = rig();
+  const { el } = buildRunQuestionCard(block(), r.ctx, r.controls);
+  r.store.snaps.clear();
+  r.store.snaps.set('uuid-2', { runId: 'uuid-2', pipelineId: '3f9a1c2e', pendingQuestion: PQ });
+  r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: null });
+  r.store.poke('uuid-2');
+  assert.deepEqual([el.querySelector('.qpanel').classList.contains('hidden'), el.querySelector('.chat-run-q-wait').hidden], [false, true]);
+});
+
 test('the panel sits in the chat\'s question body (the red disc of a failed step keys on it); a card with its own head says its title once', () => {
   const r = rig();
   const hosts = [];

@@ -36,7 +36,6 @@ export function renderOptIns({ doc = globalThis.document, include = {} } = {}) {
   return wrap;
 }
 
-// Why: The person approves this text before it is sent: shorten or hide nothing in it.
 export function previewText(payload) {
   if (!payload) return 'Building the report…';
   return JSON.stringify(payload, null, 2);

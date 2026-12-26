@@ -511,6 +511,16 @@ test('setModelUpstream on a new form (Edit a copy): a load moves no address, and
   assert.deepEqual(collectModelEditor(cp).body.upstream.headers, { 'X-Team': 'a' }, 'Copilot draws no headers: the loaded ones are kept');
 });
 
+test('connection: a change of the provider keeps nothing that was stored for the old one: no headers, no key, no address', () => {
+  const ed = renderModelEditor(null, EFFORTS, { doc, providers: PROVIDERS });
+  setModelUpstream(ed, { provider: 'openai', api: 'openai-chat', model: 'gpt-x', baseUrl: 'https://gw/v1', apiKey: '${K}', headers: { 'X-Key': '${K}' }, capabilities: { toolCalls: true } });
+  ed.querySelector('.mv-conn-provider').value = 'copilot';
+  applyConnectionModeIn(ed);
+  ed.querySelector('.mv-conn-model').value = 'gpt-x';
+  const { provider, model, headers, apiKey, baseUrl } = collectConnection(ed).upstream;
+  assert.deepEqual({ provider, model, headers, apiKey, baseUrl }, { provider: 'copilot', model: 'gpt-x', headers: undefined, apiKey: undefined, baseUrl: undefined });
+});
+
 test('connection: OpenRouter\'s address follows a change of the Provider select only — an OpenRouter address is kept, another host\'s never cleared', () => {
   const ed = renderModelEditor(null, EFFORTS, { doc, providers: PROVIDERS, where: 'provider' });
   const sel = ed.querySelector('.mv-conn-provider');

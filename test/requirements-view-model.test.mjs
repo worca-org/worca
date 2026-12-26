@@ -1,8 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { held } from './helpers/fake-host.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { stylePart } from './helpers/style-part.mjs';
 import { clockTime } from '../src/shared/format.mjs';
+import { REQ_ATTACH_LIMITS } from '../src/core/requirements/attachments.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window', 'File']) {
@@ -449,6 +452,11 @@ test('switchConfirm: files are listed when the new harness takes text only and s
   assert.match(sw(claude, gem, [FILES[1]]).message, /spec\.pdf is skipped\./);
   assert.match(sw(claude, gem, [FILES[1], FILES[2]]).message, /spec\.pdf and mockup\.png are skipped\./);
   assert.doesNotMatch(sw(claude, gem, [FILES[0]]).message, /Attached files/);
+});
+
+test('switchConfirm: a text file is called skipped from the first byte over what the server sends as text', () => {
+  const skipped = (bytes) => /big\.txt is skipped/.test(sw({ engine: 'claude', model: 'claude-sonnet-5-5' }, { engine: 'gemini', model: 'gem-flash' }, [{ ...FILES[3], bytes }]).message);
+  assert.deepEqual([skipped(REQ_ATTACH_LIMITS.inlineBytes), skipped(REQ_ATTACH_LIMITS.inlineBytes + 1)], [false, true]);
 });
 
 test('switchConfirm: Codex to Claude with nothing lost asks only about the company; Claude to Claude and Codex to Codex ask nothing', () => {
@@ -959,6 +967,26 @@ test('cost button: a button that opens "Cost of this feature" with the table, th
   await settle();
   assert.equal(dialogEl(), null, 'Escape closes it');
   assert.equal(document.activeElement, chip, 'and the focus goes back to the button');
+});
+
+test('the model and the cost dialog, slow to load, do not open over another dialog or on another feature', async () => {
+  const model = { ui: 'model-btn', url: 'GET /api/requirements/models', body: CATALOG9, title: 'Model for this feature' };
+  const cost = { ui: 'cost-btn', url: 'GET /api/requirements/4/costs', body: COSTS(), title: 'Cost of this feature' };
+  const row = (slow, other, name, moveOn, open) => ({ name: `${slow.title}: ${name}`, run: async () => {
+    const [late, land] = held(slow.body);
+    const { host, view } = await openFeature({ extra: { [other.url]: other.body, [slow.url]: late, 'GET /api/requirements/5': { feature: F9({ seq: 5, id: 'FEAT-5' }), turns: [] } } });
+    host.querySelector(`[data-ui="${slow.ui}"]`).click();
+    await moveOn(host, view);
+    await settle();
+    land();
+    await settle();
+    assert.deepEqual([...document.querySelectorAll('.req-dlg-wrap h2')].map(text), open);
+    view.destroy();
+  } });
+  await checkRows([[model, cost], [cost, model]].flatMap(([slow, other]) => [
+    row(slow, other, 'another dialog came first', (host) => host.querySelector(`[data-ui="${other.ui}"]`).click(), [other.title]),
+    row(slow, other, 'another feature is shown', (host, view) => view.show('feature/5'), []),
+  ]));
 });
 
 test('costSentence: billed only, estimated only, unknown only, weekly, with no limit', () => {

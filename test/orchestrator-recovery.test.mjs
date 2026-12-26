@@ -38,8 +38,7 @@ function authOnceProducer() {
   };
 }
 
-// Why: An answer given inside the question event is dropped, and the run then waits for ever.
-function answerWith(getOrch, recoveryDecision) {
+function answerOnceTheEventIsOver(getOrch, recoveryDecision) {
   return ({ id, kind, questions }) => {
     queueMicrotask(() => {
       const orch = getOrch();
@@ -61,7 +60,7 @@ test('interactive: recoverable error -> Retry re-runs the node, run completes', 
     projectDir: dir, prompt: 'demo', auto: false, claude: { mock: true },
     runners: { producer: authOnceProducer(), verifier: okVerifier },
   });
-  orch.on('question', answerWith(() => orch, 'retry'));
+  orch.on('question', answerOnceTheEventIsOver(() => orch, 'retry'));
   const res = await orch.run();
   assert.equal(res.status, 'done');
 });
@@ -74,7 +73,7 @@ test('interactive: recoverable error -> Pause parks the run as paused (reason er
     projectDir: dir, prompt: 'demo', auto: false, claude: { mock: true },
     runners: { producer: authOnceProducer(), verifier: okVerifier },
   });
-  orch.on('question', answerWith(() => orch, 'pause'));
+  orch.on('question', answerOnceTheEventIsOver(() => orch, 'pause'));
   orch.on('log', (l) => logs.push(l));
   const res = await orch.run();
   assert.equal(res.status, 'paused', JSON.stringify(res));
@@ -100,7 +99,7 @@ test("interactive: the legacy { decision: 'abort' } answer still means Pause", a
     projectDir: dir, prompt: 'demo', auto: false, claude: { mock: true },
     runners: { producer: authOnceProducer(), verifier: okVerifier },
   });
-  orch.on('question', answerWith(() => orch, 'abort'));
+  orch.on('question', answerOnceTheEventIsOver(() => orch, 'abort'));
   const res = await orch.run();
   assert.equal(res.status, 'paused');
   assert.equal(res.reason, 'error');
@@ -449,7 +448,7 @@ test('auto-limit-resume: a non-limit pause drops both autoLimitResumes and limit
     runners: { producer: authOnceProducer(), verifier: okVerifier },
     resume: saved, autoLimitResume: true,
   });
-  orch2.on('question', answerWith(() => orch2, 'pause'));
+  orch2.on('question', answerOnceTheEventIsOver(() => orch2, 'pause'));
   const res = await orch2.resume();
   assert.equal(res.status, 'paused', JSON.stringify(res));
   assert.equal(res.reason, 'error');

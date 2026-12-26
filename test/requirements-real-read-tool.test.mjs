@@ -36,10 +36,10 @@ test('mock mode is refused first; the dry run lists the probe and six reads, cal
   assert.match(out.at(-1), /^Dry run: nothing was sent\. Add --yes to read for real \(this costs money; hard cap \$1\.00\)\.$/);
 });
 
-test('a real run refuses a sandbox folder the read deny rules cover (the copies would be refused by a rule, not the guard)', async () => {
+test('a sandbox folder the read deny rules cover is refused, in a dry run already (the copies would be refused by a rule, not the guard)', async () => {
   const out = [];
-  // Why: With --yes, a check that missed would call the real model here, which costs money.
-  assert.equal(await main(['--sandbox', join(homedir(), 'AppData', 'Local', 'Temp')], { log: (l) => out.push(l), env: {} }), 2);
+  const dryRun = ['--sandbox', join(homedir(), 'AppData', 'Local', 'Temp')];
+  assert.equal(await main(dryRun, { log: (l) => out.push(l), env: {} }), 2);
   assert.match(out.join('\n'), /read deny rules refuse \(Read\(~\/AppData\/\*\*\)\); pass --sandbox <dir> elsewhere/);
 });
 

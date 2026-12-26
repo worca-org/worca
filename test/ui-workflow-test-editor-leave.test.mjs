@@ -176,6 +176,13 @@ const withCriterion = { ...example, criteria: [{ id: 'k_1', text: 'Names a metri
 const CRITERION = { [`GET ${B}/examples/1`]: { status: 200, body: { example: withCriterion } },
   [`GET ${B}/examples/1/criteria`]: { status: 200, body: { trust: { k_1: { state: 'confirm', n: 0, agree: 0, decides: true } } } } };
 const nameField = (h) => h.root.querySelector('#wft-ex-name');
+const ok = (body) => ({ status: 200, body });
+const testOf = (id, run = {}) => ok({ run: { id, kind: 'once', status: 'done', exampleIds: [1], tries: 1, ...run }, title: `Test ${id}`, done: 1, total: 1, costUsd: 0, rows: [] });
+const STOPPED = testOf(9, { status: 'stopped', stopReason: 'changed' });
+const TRY_ONCE = `POST ${B}/examples/1/try-once`;
+const roundOf = (id, criterion, answers, round = {}) => ok({ round: { id, criterionId: 'k_1', status: 'ready', ...round }, exampleName: 'Bulk invoice export', criterion,
+  source: { label: 'From a real result' }, cards: answers.map((answer, i) => ({ judgementId: 20 + i, card: i, planted: i ? 'number removed' : null, excerpt: 'x', met: i === 0, reason: 'r', answer })),
+  left: answers.filter((a) => a === null).length, auto: { same: { n: 4, of: 4 }, padding: { n: 4, of: 4 }, proof: { n: 4, of: 4 } }, costUsd: 0.1, canUse: false });
 
 test('an answer that comes once another page is open leaves the editor there: Delete of an example, past runs added, Test a version', async () => {
   const pastRuns = [{ pipelineId: 'p1', title: 'An old run', at: '2026-10-10T10:00:00.000Z' }];
@@ -251,16 +258,13 @@ test('an example opened again while "Save and stop" still stops the test opens a
 test('"Use these words": the example opened at once has the new words, and its next Save keeps them', async () => {
   let disk = { ...withCriterion };
   const NEW = 'Names a metric with a number';
-  const round = { round: { id: 7, criterionId: 'k_1', status: 'ready' }, exampleName: 'Bulk invoice export', criterion: 'Names a metric', source: { label: 'From a real result' },
-    cards: [0, 1, 2, 3].map((i) => ({ judgementId: 20 + i, card: i, planted: i ? 'number removed' : null, excerpt: 'x', met: i === 0, reason: 'r', answer: i === 3 ? null : true })),
-    left: 1, auto: { same: { n: 4, of: 4 }, padding: { n: 4, of: 4 }, proof: { n: 4, of: 4 } }, costUsd: 0.1, canUse: false };
   const [slow, release] = held();
   let first = true;
   const { h, ctl } = await openEditor({ more: { ...CRITERION,
     [`GET ${B}/examples/1`]: () => ({ status: 200, body: { example: structuredClone(disk) } }),
     [`PUT ${B}/examples/1`]: async (body) => { if (first) { first = false; await slow(); } disk = { ...disk, ...body }; return { status: 200, body: { example: disk } }; },
-    [`GET ${B}/examples/1/checker/7`]: { status: 200, body: round },
-    [`POST ${B}/examples/1/checker/7/answers`]: { status: 200, body: { ...round, left: 0, cards: round.cards.map((c) => ({ ...c, answer: c.answer ?? false })) } },
+    [`GET ${B}/examples/1/checker/7`]: roundOf(7, 'Names a metric', [true, true, true, null]),
+    [`POST ${B}/examples/1/checker/7/answers`]: roundOf(7, 'Names a metric', [true, true, true, false]),
     [`POST ${B}/examples/1/checker/7/reword`]: { status: 200, body: { text: NEW } } } });
   ctl.route('wf_a', 'tests/1/checker/7', true);
   await settle();
@@ -446,7 +450,7 @@ test('the results toast\'s Open over an example with unsaved changes asks first'
   }
 });
 
-test('a late answer never closes a Tests dialog with typed text: Confirm 4 results and Delete on the page, Save with the person on a run page', async () => {
+test('a late answer never closes a Tests dialog with typed text: Confirm 4 results and Delete on the page, Save and Start a new test with the person on a run page', async () => {
   let view = 'workflows';
   const start = async (more, press, opts = {}) => {
     view = 'workflows';
@@ -494,6 +498,19 @@ test('a late answer never closes a Tests dialog with typed text: Confirm 4 resul
   saved();
   await settle();
   assert.equal(onRun(), '7', 'Save, with the dialog on a run page');
+
+  const [begin, begun] = slowly({ run: { id: 31 } }, 201);
+  const four = await start({ ...pastRun, [`GET ${B}/runs/9`]: STOPPED, [TRY_ONCE]: begin }, () => {}, { list: true, runPageShows: () => true });
+  four.ctl.route('wf_a', 'tests/run/9', true);
+  await settle();
+  button(four.h, 'Start a new test').click();
+  view = 'running';
+  useRun(four.ctl);
+  await settle();
+  const fromRun = typeNote(four.h);
+  begun();
+  await settle();
+  assert.equal(fromRun(), '7', 'Start a new test, with the dialog on a run page');
 });
 
 test('Save example and Try your draft once now: what is typed before the answer stays, on the page and in a dialog', async () => {
@@ -531,4 +548,115 @@ test('Save example and Try your draft once now: what is typed before the answer 
     await settle();
     assert.equal(nameField(h3), null, `${label}: nothing typed since, the next page comes`);
   }
+});
+
+test('a test that starts, or a list that is read, once an example is open leaves that example and what was typed in it', async () => {
+  const { NO_SOURCE_TEXT } = await import('../src/shared/workflow-tests/criteria-text.mjs');
+  const side = (use, short) => ({ use, label: short, short, want: 3, reusable: 0, reusableAt: null, perTryUsd: 0.5, savesUsd: 0 });
+  const run31 = slowly.bind(null, { run: { id: 31 } }, 201);
+  const cases = {
+    'Start a new test': { at: 'tests/run/9', waits: TRY_ONCE, late: run31(), more: { [`GET ${B}/runs/9`]: STOPPED }, press: ['Start a new test'] },
+    'Check the checker': { at: 'tests/1/checker/7', waits: TRY_ONCE, late: run31(), press: ['Try again', 'Try your draft once now'],
+      more: { [`GET ${B}/examples/1/checker/7`]: roundOf(7, 'Names a metric', [], { status: 'failed', detail: 'Try again.' }), [`POST ${B}/examples/1/checker`]: { status: 422, body: { error: NO_SOURCE_TEXT } } } },
+    'Test a version': { at: 'tests', waits: `POST ${B}/runs`, late: run31(), press: ['Test a version', 'Start 6 tries'],
+      more: { [`GET ${B}/plan?a=1&b=draft&examples=1&tries=3&connectors=pretend`]: ok({ a: side(1, 'v1'), b: side('draft', 'v2 draft'), examples: 1, tries: 3, perTryMs: 1000 }) } },
+    'the list': { at: 'tests', waits: `GET ${B}`, late: slowly(overview), press: [] },
+  };
+  for (const [name, { at, waits, late: [answer, release], more = {}, press }] of Object.entries(cases)) {
+    let asked = 0;
+    const { h, ctl } = await openEditor({ list: true, api: { versionsRead: async () => ({ ok: true, overview: { versions: [{ versionNo: 1 }] } }) },
+      more: { ...more, [waits]: () => ((asked += 1) === 1 ? answer() : ok(overview)) } });
+    if (at !== 'tests') ctl.route('wf_a', at, true);
+    await settle();
+    for (const label of press) { [...h.w.document.querySelectorAll('button')].find((b) => b.textContent.trim() === label).click(); await settle(); }
+    assert.equal(asked, 1, `${name}: its answer is out`);
+    ctl.route('wf_a', 'tests/1', true);
+    await settle();
+    type(h, '#wft-ex-name', NAME);
+    release();
+    await settle();
+    assert.deepEqual([nameField(h)?.value, h.w.location.hash], [NAME, '#workflows/wf_a/tests/1'], name);
+  }
+});
+
+test('a test opened after another one keeps its page when the first one is read last', async () => {
+  const [first, read] = held(testOf(3));
+  const { h, ctl } = await openEditor({ list: true, more: { [`GET ${B}/runs/3`]: first, [`GET ${B}/runs/5`]: testOf(5) } });
+  for (const id of [3, 5]) { ctl.route('wf_a', `tests/run/${id}`, true); await settle(); }
+  read();
+  await settle();
+  assert.equal(h.root.querySelector('.wft-title').textContent, 'Test 5');
+});
+
+test('an answer that broke off says that tests are not available, on the list and on the page of a test', async () => {
+  const cut = { status: 200, get body() { throw new SyntaxError('Unexpected end of JSON input'); } };
+  for (const [sub, key] of [['tests', `GET ${B}`], ['tests/run/3', `GET ${B}/runs/3`]]) {
+    const { h, ctl } = await openEditor({ list: true, more: { [key]: cut } });
+    if (sub !== 'tests') ctl.route('wf_a', sub, true);
+    await settle();
+    assert.match(h.root.textContent, /Tests are not available/, sub);
+  }
+});
+
+test('an answer to a round, and its clearer words, that come once another round or an example is open change nothing there', async () => {
+  const at = (id) => `${B}/examples/1/checker/${id}`;
+  const answered = roundOf(7, 'First', [true, true, true, false]);
+  for (const late of ['answers', 'reword']) for (const next of ['tests/1/checker/8', 'tests/1']) {
+    const [slow, release] = held(late === 'answers' ? answered : ok({ text: 'Clearer words' }));
+    const { h, ctl } = await openEditor({ more: { [`GET ${at(7)}`]: roundOf(7, 'First', [true, true, true, null]), [`GET ${at(8)}`]: roundOf(8, 'Second', [true, true, true, false]),
+      [`POST ${at(7)}/answers`]: answered, [`POST ${at(7)}/${late}`]: slow } });
+    ctl.route('wf_a', 'tests/1/checker/7', true);
+    await settle();
+    h.root.querySelector('button.wft-cc-wrong').click();
+    await settle();
+    ctl.route('wf_a', next, true);
+    await settle();
+    if (next === 'tests/1') type(h, '#wft-ex-name', NAME);
+    const shown = () => [h.root.querySelector('.wft-cc-crit')?.textContent, h.root.querySelector('.wft-cc-words')?.textContent, nameField(h)?.value];
+    const before = shown();
+    assert.ok(before.includes(next === 'tests/1' ? NAME : 'Second'));
+    release();
+    await settle();
+    assert.deepEqual(shown(), before, `${late}, ${next}`);
+    await ctl.refresh();
+    assert.deepEqual(shown(), before, `${late}, ${next}, painted again`);
+  }
+});
+
+test('two answers to one round whose replies land in the wrong order: the page keeps the newer one', async () => {
+  const [first, older] = held(roundOf(7, 'Names a metric', [true, true, null, null]));
+  const [second, newer] = held(roundOf(7, 'Names a metric', [true, true, true, null]));
+  const replies = [first, second];
+  const { h, ctl } = await openEditor({ more: { [`GET ${B}/examples/1/checker/7`]: roundOf(7, 'Names a metric', [true, null, null, null]),
+    [`POST ${B}/examples/1/checker/7/answers`]: () => replies.shift()() } });
+  for (const card of [0, 1]) {
+    ctl.route('wf_a', 'tests/1/checker/7', true);
+    await settle();
+    h.root.querySelectorAll('button.wft-cc-right')[card].click();
+    await settle();
+  }
+  newer();
+  await settle();
+  older();
+  await settle();
+  assert.equal(h.root.querySelector('.qcount').textContent, '1 of 4 left');
+});
+
+test('an upload that ends once another example is open leaves the address and the next Save with that other example', async () => {
+  const [post, uploaded] = slowly({ example: { ...example, files: [{ name: 'notes.md', size: 2 }] } });
+  const report = ok({ example: { ...example, id: 7, name: 'Weekly report' } });
+  const { h, ctl } = await openEditor({ more: { [`POST ${B}/examples/1/files`]: post, [`GET ${B}/examples/7`]: report, [`PUT ${B}/examples/7`]: report } });
+  const picker = h.root.querySelector('#wft-ex-file');
+  Object.defineProperty(picker, 'files', { configurable: true, value: [{ name: 'notes.md', size: 2, arrayBuffer: async () => new ArrayBuffer(2) }] });
+  picker.dispatchEvent(new h.w.Event('change'));
+  await settle();
+  ctl.route('wf_a', 'tests/7', true);
+  await settle();
+  uploaded();
+  await settle();
+  await ctl.refresh();
+  assert.equal(h.w.location.hash, '#workflows/wf_a/tests/7');
+  button(h, 'Save example').click();
+  await settle();
+  assert.deepEqual(h.calls.filter((c) => c.startsWith('PUT')), [`PUT ${B}/examples/7`]);
 });

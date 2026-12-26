@@ -114,7 +114,6 @@ export function createMentions({ host: el, deps }) {
       item.type = 'button';
       item.className = 'mention-item' + (i === mention.sel ? ' sel' : '');
       item.textContent = name;
-      // Why: By the time of a click, the textarea has lost focus and its blur has closed this list: no pick.
       item.addEventListener('mousedown', (e) => {
         e.preventDefault();
         applyMention(name);
@@ -166,7 +165,6 @@ export function createMentions({ host: el, deps }) {
     ta.addEventListener('click', () => refreshMentionPopup(ta));
     ta.addEventListener('blur', () => { if (mention.ta === ta) closeMentionPopup(); deps.newRunHash.get(ta)?.close(); });
     ta.addEventListener('keydown', (e) => {
-      // Why: An input method's Enter only confirms the typed text: handled here, it would insert a mention.
       if (e.isComposing) return;
       if (deps.newRunHash.get(ta)?.handleKey(e)) return;
       if (mentionPopup.hidden || mention.ta !== ta) return;

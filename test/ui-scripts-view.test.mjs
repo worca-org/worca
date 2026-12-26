@@ -125,6 +125,13 @@ test('buildScriptCard: badges, chips, port line, case chip, three actions, and t
   ]);
 });
 
+test('what a plugin wrote as the name, origin and description of its script shows as text, never as markup', () => {
+  const markup = '<img src=x onerror=alert(1)>';
+  const card = buildScriptCard({ ...SCRIPTS[2], displayName: markup, description: markup, origin: `plugin:${markup}`, portSummary: markup }, { doc });
+  assert.equal(card.querySelector('img'), null);
+  assert.deepEqual(['name', 'desc', 'origin', 'ports'].map((part) => card.querySelector(`.script-${part}`).textContent), [markup, markup, markup, markup]);
+});
+
 test('renderScriptsList: the topbar, registry order, and the filter over key/name/runtime/origin', () => {
   const pane = renderScriptsList(SCRIPTS, { doc, runtimes: RUNTIMES });
   assert.equal(pane.querySelector('h1'), null, 'the top bar names the page');
@@ -169,7 +176,7 @@ test('the controller: typing in the filter repaints without a refetch and keeps 
   ctl.destroy();
 });
 
-test('the controller: New script, Open and Duplicate (stepping past a taken copy key)', async () => {
+test('the controller: New script, Open and Duplicate (stepping past a taken copy key, in whatever case it is written)', async () => {
   await checkRows([
     { name: 'the controller: New script, Open and Duplicate', run: async () => {
       const { host, ctl, nav, api, msgEl } = mountCtl();
@@ -184,15 +191,15 @@ test('the controller: New script, Open and Duplicate (stepping past a taken copy
       assert.equal(msgEl.textContent, 'Duplicated as "shellCopy".');
       ctl.destroy();
     } },
-    { name: 'the controller: Duplicate steps past a taken copy key', run: async () => {
-      const taken = [...SCRIPTS, { key: 'shellCopy', displayName: 'Copy', origin: 'user', runtime: 'shell', params: [], portSummary: '', caseCount: 0 }];
+    ...['shellCopy', 'SHELLcopy'].map((key) => ({ name: `the controller: Duplicate steps past the taken copy key ${key}`, run: async () => {
+      const taken = [...SCRIPTS, { key, displayName: 'Copy', origin: 'user', runtime: 'shell', params: [], portSummary: '', caseCount: 0 }];
       const { host, ctl, api } = mountCtl({}, { list: async () => ok({ scripts: taken }) });
       await ctl.route('');
       host.querySelector('.script-card[data-script-key="shell"] .script-duplicate').click();
       await tick(); await tick();
       assert.deepEqual(api.calls.filter((c) => c[0] === 'duplicate'), [['duplicate', 'shell', 'shellCopy2']]);
       ctl.destroy();
-    } },
+    } })),
   ]);
 });
 
@@ -379,7 +386,7 @@ test('the controller: while another script loads, Save, Delete and Duplicate act
       await opening;
       ctl.destroy();
     } },
-    { name: 'a second Save of a new script is not undone by its page, read before it', run: async () => {
+    ...[true, false].map((types) => ({ name: `a second Save of a new script is not undone by its page, read before it: ${types ? 'text' : 'nothing'} typed since`, run: async () => {
       let disk = null;
       const reads = [];
       const store = async (...asked) => { disk = asked.at(-1); return ok({ meta: disk.meta }); };
@@ -393,17 +400,18 @@ test('the controller: while another script loads, Save, Delete and Duplicate act
       host.querySelector('.script-save').click();
       await settle();
       ctl.onChanged();
-      typeIn(host, 'meta:displayName', 'Typed after');
+      const name = types ? 'Typed after' : 'Fresh';
+      if (types) typeIn(host, 'meta:displayName', name);
       for (const answer of reads) answer();
       await settle();
-      const shown = (name) => host.querySelector(`[data-field="${name}"]`).value;
-      assert.deepEqual([shown('meta:description'), shown('meta:displayName'), shown('script:source')], ['second save', 'Typed after', '// typed\n']);
-      assert.equal(ctl.isDirty(), true, 'what is typed since is not saved yet');
+      const shown = (field) => host.querySelector(`[data-field="${field}"]`).value;
+      assert.deepEqual([shown('meta:description'), shown('meta:displayName'), shown('script:source')], ['second save', name, '// typed\n']);
+      assert.equal(ctl.isDirty(), types, 'what is typed since is not saved yet');
       host.querySelector('.script-save').click();
       await settle();
-      assert.deepEqual([disk.meta.displayName, disk.meta.description, ctl.isDirty()], ['Typed after', 'second save', false]);
+      assert.deepEqual([disk.meta.displayName, disk.meta.description, ctl.isDirty()], [name, 'second save', false]);
       ctl.destroy();
-    } },
+    } })),
     { name: 'the runtime picker, while the test cases of a new script are written', run: async () => {
       const [late, release] = held(ok({ cases: [] }));
       const { host, nav, ctl } = mountCtl({}, { writeCases: late });

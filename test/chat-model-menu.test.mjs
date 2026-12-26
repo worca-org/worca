@@ -85,6 +85,14 @@ test('a pick is the browser’s, the engine’s and the open chat’s; a chat’
   assert.deepEqual(r.st.picker, { model: OPUS.id, effort: 'medium' }, 'a chat with no model of its own takes the browser’s');
 });
 
+test('a browser that cannot store the pick still shows it, closes the menu and saves it to the open chat', async () => {
+  page.answers['GET /api/ask/models'] = CATALOG; page.answers['PATCH /api/ask/threads/ask_1'] = { thread: {} };
+  const r = rig({ st: { threadId: 'ask_1' }, ctx: { storage: { getItem: () => null, setItem() { throw new Error('QuotaExceededError'); } } } });
+  await r.open(); r.press('.ask-model-item', 'Opus');
+  await page.settle();
+  assert.deepEqual([page.$('#l').textContent, r.st.popover, page.sent('PATCH')], ['Opus 5.5', null, [['/api/ask/threads/ask_1', { model: OPUS.id, effort: 'medium' }]]]);
+});
+
 test('models that land after their menu closed do not paint it; the effort list repaints only when they changed it', async () => {
   const waiting = []; page.answers['GET /api/ask/models'] = () => new Promise((ok) => { waiting.push(ok); });
   const r = rig();

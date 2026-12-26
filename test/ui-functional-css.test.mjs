@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
 import { checkRows } from './helpers/rows.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -116,6 +117,12 @@ test('[hidden] beats the author display rule on every element app.js hides by at
   ]);
 });
 
+test('no rule puts an animation on the page itself (:root, html, body): every frame would restyle all of it', () => {
+  const animated = styleRules().filter((r) => /(?:^|[;\s])animation(?:-name)?\s*:(?!\s*none)/.test(r.body)).flatMap((r) => splitTop(r.sel, ','));
+  assert.ok(animated.length > 50, `${animated.length} animated selectors`);
+  assert.deepEqual(animated.filter((s) => /^(?::root|html|body)(?![\w-])(?!.*::)/.test(subject(s))), []);
+});
+
 test('the tag input placeholder is readable on the grey field (ink-2)', () => {
   const r = flat.find((x) => sels(x).includes('.tag-input-text::placeholder'));
   assert.ok(r, 'a .tag-input-text::placeholder rule exists');
@@ -177,6 +184,35 @@ function winning(el, prop) {
   hits.sort((x, y) => (x.imp - y.imp) || cmp(x.spec, y.spec) || (x.i - y.i));
   return { value: hits.at(-1)?.r.style.getPropertyValue(prop), by: hits.at(-1)?.r.selectorText };
 }
+
+test('the Defragment menu opens at its button, not at a place in the window', () => {
+  document.body.innerHTML = '<div class="btn-split"><div class="menu wfv-menu btn-split-menu mem-defrag-menu"></div></div>';
+  const { value, by } = winning(document.querySelector('.mem-defrag-menu'), 'position');
+  assert.equal(value, 'absolute', `won by "${by}"`);
+  document.body.innerHTML = '';
+});
+
+test('the code editor: the text field and the coloured copy below it share font, spacing and box, so the caret sits on the text a person sees', () => {
+  const props = ['font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'word-spacing', 'white-space', 'tab-size', 'text-indent', 'text-transform',
+    'padding-left', 'padding-top', 'margin-left', 'margin-top', 'border-left-width', 'border-top-width'];
+  for (const [around, more] of [['', ''], ['', 'ro has-gutter'], ['code-editor-modal-card', 'has-gutter']]) {
+    document.body.innerHTML = `<div class="${around}"><div class="code-editor ${more}"><div class="code-editor-body">`
+      + '<pre class="code-editor-hl"></pre><textarea class="code-editor-ta mono"></textarea></div></div></div>';
+    const [copy, field] = ['pre', 'textarea'].map((tag) => {
+      const style = document.defaultView.getComputedStyle(document.querySelector(tag));
+      return Object.fromEntries(props.map((p) => [p, style.getPropertyValue(p)]));
+    });
+    assert.deepEqual(copy, field, `${around} ${more}`);
+  }
+  document.body.innerHTML = '';
+});
+
+test('a file mention in the prompt changes its colour and nothing else, so the text stays below the caret', () => {
+  document.body.innerHTML = '<div class="ta-hl"><div class="ta-hl-back"><span></span><span class="mention-ok"></span></div></div>';
+  const [plain, mention] = [...document.querySelectorAll('span')].map((el) => document.defaultView.getComputedStyle(el));
+  assert.deepEqual([...mention].filter((p) => mention.getPropertyValue(p) !== plain.getPropertyValue(p)), ['color']);
+  document.body.innerHTML = '';
+});
 
 test('run page bar: every .rd-bar-end button is one height, font size and padding on both bars (weight: the primary 600, the rest 500); â‹¯ is a bordered square', () => {
   const icon = (kind, extra = '') => `<button class="btn btn-sm btn-quiet btn-icon tool-icon${kind ? '' : ' tool-icon-overview'}"${kind ? ` data-tool-kind="${kind}"` : ''}${extra}></button>`;
@@ -290,6 +326,23 @@ test('run page restyle 10 (C6): the header group: one row that gives way with "â
   const square = q('[data-k="icon"]');
   assert.equal(w(square, 'width'), '32px');
   assert.equal(w(square, 'padding-left'), '0px', `an icon button keeps its square (by "${winning(square, 'padding-left').by}")`);
+  document.body.innerHTML = '';
+});
+
+test('run page and saved run: an open menu or cost panel of the header lies over the tabs, and the bar with its buttons over the panel', () => {
+  const layer = (sel) => { const el = document.querySelector(sel); return winning(el, 'position').value === undefined ? 0 : Number(winning(el, 'z-index').value ?? 0); };
+  const split = '<div class="btn-split"><div class="menu btn-split-menu"></div></div>';
+  for (const k of ['rd', 'hd']) {
+    const draw = (inBar, inHeader) => { document.body.innerHTML = `<div class="${k}"><div class="${k}-bar">${inBar}</div><section class="${k}-details">`
+      + `<header class="${k}-header">${inHeader}</header><div class="${k}-tabs"></div></section></div>`; };
+    draw(split, '');
+    assert.ok(layer(`.${k}-bar`) > layer(`.${k}-tabs`), `${k}: a menu of the bar`);
+    draw('', split);
+    assert.ok(layer(`.${k}-header`) > layer(`.${k}-tabs`), `${k}: a menu of the header`);
+    draw('', '<div class="cost-pop"></div>');
+    assert.ok(layer(`.${k}-header`) > layer(`.${k}-tabs`), `${k}: the cost panel`);
+    assert.ok(layer(`.${k}-bar`) > layer(`.${k}-header`), `${k}: the bar over the cost panel`);
+  }
   document.body.innerHTML = '';
 });
 

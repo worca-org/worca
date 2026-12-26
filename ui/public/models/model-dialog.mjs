@@ -29,7 +29,6 @@ function prefillModelEditor(editor, pre) {
   if (efforts.size) {
     for (const cb of editor.querySelectorAll('.mv-effort-cb')) cb.checked = efforts.has(cb.value);
   }
-  // Why: A global entry hides the plugin's price, so a copy saved without it is priced by the CLI.
   setModelCost(editor, pre.cost || null);
   if (pre.upstream) {
     const { apiKey, ...rest } = pre.upstream;
@@ -71,7 +70,6 @@ async function copyModelEnvValue(btn) {
   }
 }
 
-// Why: Show and Hide must skip a value the person typed over, or the key they typed is lost.
 async function toggleModelEnvReveal(btn, fill) {
   const editor = btn.closest('.mv-editor');
   const id = editor && (editor.dataset.id || editor.dataset.copyFrom);
@@ -101,7 +99,6 @@ async function toggleModelEnvReveal(btn, fill) {
         const v = row.querySelector('.mv-env-val');
         const key = row.dataset.key;
         if (!v || !(key in data.env)) continue;
-        // Why: Without this, Show values replaces a key the person just typed with the stored one.
         if (v.value !== v.dataset.original) continue;
         v.dataset.masked = v.dataset.original;
         v.value = data.env[key];
@@ -379,7 +376,6 @@ export function createModelDialog({ host: el, deps }) {
     if (!t || !el.modelEditorModal.contains(t)) return;
     const c = t.classList;
     if (c.contains('mv-cancel') || c.contains('mvx-cancel') || c.contains('mdl-close')) { modelEditorGuard?.cancel(); return; }
-    // Why: While a Save is out no button may change the screen: its refusal would land on a form nobody sees.
     if (modelDialogBusy()) return;
     if (c.contains('mdl-next')) addStep1Next(t.closest('.mdl-add'));
     else if (c.contains('mv-back')) modelDialogBack();

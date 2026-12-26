@@ -380,9 +380,14 @@ test('secrets: scrubbed after the 202; a failed network apply stays on Network a
         await h.connect('openai');
         await h.type('access.openai.baseUrl', 'https://llm.acme.example/v1');
         await h.type('access.openai.apiKey', 'sk-secret');
+        await h.connect('anthropic');
+        await h.type('access.anthropic.apiKey', 'an-secret');
         await h.goTo('review');
         await h.click('.sg-primary');
         assert.equal(h.applies()[0].body.access.openai.apiKey, 'sk-secret');
+        assert.equal(h.applies()[0].body.access.anthropic.apiKey, 'an-secret');
+        const { openaiKey, anthropicKey } = h.state().answers.access;
+        assert.deepEqual([openaiKey, anthropicKey], ['', ''], 'the page keeps no key');
         h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', done: true, ok: false, retry: 'copilot-signin' });
         await h.settle();
         await h.click('.sg-retry');
@@ -390,7 +395,22 @@ test('secrets: scrubbed after the 202; a failed network apply stays on Network a
         const again = h.applies()[1].body;
         assert.equal(again.fromStep, 'copilot-signin');
         assert.equal(again.network, undefined);
-        assert.equal(again.access?.openai?.apiKey, undefined);
+        assert.doesNotMatch(JSON.stringify(again), /secret/);
+      } finally { h.close(); }
+    } },
+    { name: 'the final Apply: the password scrubbed after the 202; a Retry from a step the login does not cover posts without the login', run: async () => {
+      const h = await open({ entry: 'fix', step: 'network', proxy: PROXY_ON, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
+      try {
+        await h.type('network.login.password', 'pw-1');
+        await h.click('.sg-test');
+        await h.goTo('review');
+        await h.click('.sg-primary');
+        assert.equal(h.applies()[0].body.network.login.password, 'pw-1');
+        assert.equal(h.state().answers.network.password, '', 'the page keeps no password');
+        h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', done: true, ok: false, retry: 'copilot-signin' });
+        await h.settle();
+        await h.click('.sg-retry');
+        assert.deepEqual(h.applies()[1].body, { fromStep: 'copilot-signin' });
       } finally { h.close(); }
     } },
     { name: 'a network Retry from a step the login does not cover posts the kept body without the login', run: async () => {

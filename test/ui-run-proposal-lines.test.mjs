@@ -587,6 +587,7 @@ function switchApi(rec) {
     const method = (opts.method || 'GET').toUpperCase();
     const path = url.split('?')[0];
     if (path === '/api/run-defaults') return json({ engine: { value: 'claude' }, execEnv: { value: 'local' }, pr: { open: { value: 'draft' } }, chatSourceBranch: { mode: 'current', needs: [] } });
+    if (path === '/api/branches') return json({ branches: ['dev', 'main'], current: 'dev' });
     if (path === '/api/run' && method === 'POST') { (rec.runs ||= []).push(JSON.parse(opts.body)); return held('runAnswer'); }
     if (path === '/api/run-sequences' && method === 'POST') { (rec.seqs ||= []).push(JSON.parse(opts.body)); return held('seqAnswer'); }
     if (/\/cards\/card_/.test(url) && method === 'POST') { (rec.cardBodies ||= []).push(JSON.parse(opts.body)); return held('cardAnswer'); }
@@ -876,5 +877,19 @@ test('Start across a chat switch: the requirements and every attachment come fro
   assert.deepEqual(rec.runs[0].requirements, [{ seq: 7 }]);
   assert.equal(rec.runs[0].askThreadId, TID);
   assert.equal(rec.runs[0].extras.length, 2);
+  ctx.panel.destroy();
+});
+
+test('a branch picked on a proposal is still picked after a chat switch, and Start sends it', async () => {
+  const rec = {};
+  const ctx = await openSwitch(rec);
+  click(q(ctx, '.rpc-pick-branch'));
+  await settle();
+  click(q(ctx, '.rpc-tree-leaf[data-name="main"]'));
+  await away(ctx);
+  assert.equal(q(ctx, '.rpc-pick-branch').textContent, 'main');
+  q(ctx, '.rpc-start').click();
+  await settle();
+  assert.deepEqual(rec.runs.map((r) => r.sourceBranch), ['main']);
   ctx.panel.destroy();
 });

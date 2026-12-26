@@ -529,6 +529,23 @@ test('a rejected profile Remove is reported inside the Settings modal', async ()
   assert.equal(doc.getElementById('plugins-msg').textContent, '', 'nothing posted behind the modal');
 });
 
+test('a profile switch answered No leaves the list on the profile whose form shows: Save writes to that one', async () => {
+  const { window } = await boot({ '/api/plugins/jira/config': () => json({ sources: [{ id: 'jira', multiProfile: true, profile: 'a', profiles: ['a', 'b'],
+    schema: [{ key: 'url', type: 'text', label: 'URL' }], values: {} }], channels: [] }) });
+  const doc = window.document;
+  openSettings(doc, 'jira');
+  const sel = await waitFor(() => modalOpen(doc, 'plugin-modal') && doc.querySelector('.pl-profile-sel'), 'the settings modal');
+  const field = doc.querySelector('#plugin-modal-body input[data-key="url"]');
+  field.value = 'https://typed.example';
+  field.dispatchEvent(new window.Event('input', { bubbles: true }));
+  sel.value = 'b';
+  sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => modalOpen(doc, 'confirm-modal'), 'the question');
+  doc.getElementById('confirm-cancel').click();
+  await waitFor(() => !modalOpen(doc, 'confirm-modal'), 'the answer');
+  assert.deepEqual([doc.querySelector('.pl-profile-sel').value, field.isConnected, field.value], ['a', true, 'https://typed.example']);
+});
+
 test('plugin settings read while the person typed in a dialog opened since do not open over it', async () => {
   let release;
   const { window } = await boot({ '/api/plugins/jira/config': () => new Promise((r) => { release = () => r({ ok: true, status: 200,

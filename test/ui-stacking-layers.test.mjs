@@ -151,3 +151,14 @@ test('a dark tick and dash have the colour --on-ink has in the dark, a light one
   }
   assert.equal(seen, 6, 'the tick and the dash of the light, the chosen dark and the system dark rule');
 });
+
+test('the Projects list and an open project page have no transform once they stand still, so the tour can lift a control over its scrim', () => {
+  const css = RULES.filter((r) => !r.media && r.sel.includes('.proj-s')).map((r) => `${r.sel}{${r.body}}`).join('\n');
+  const { window } = new JSDOM(`<style>${css}</style><div class="proj-shell"><div class="proj-screen proj-screen-list"></div><div class="proj-screen proj-screen-detail"></div></div>`);
+  const [shell, list, detail] = ['.proj-shell', '.proj-screen-list', '.proj-screen-detail'].map((sel) => window.document.querySelector(sel));
+  const transforms = () => [list, detail].map((n) => window.getComputedStyle(n).transform);
+  assert.deepEqual(transforms(), ['none', 'translateX(100%)']);
+  shell.classList.add('detail-open');
+  assert.deepEqual(transforms(), ['translateX(-100%)', 'none']);
+  window.close();
+});

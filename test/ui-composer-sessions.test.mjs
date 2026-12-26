@@ -60,7 +60,7 @@ test('deleting a member prunes a lone session; the error chip counts a V27 sessi
   assert.equal(sidOf(c, 'n_agent'), undefined);
 });
 
-test('a header drag moves every member by the same snapped offset as ONE undo entry', async () => {
+test('a header drag moves every member by the same snapped offset as ONE undo entry, and Undo puts them all back', async () => {
   const s = await open({ template: loopFixture() });
   const { c, win } = s;
   c.sessions.join('n_agent', 'n_rev');
@@ -80,6 +80,8 @@ test('a header drag moves every member by the same snapped offset as ONE undo en
   assert.equal(c.template().nodes.find((n) => n.id === 'n_agent').x, x0 + 44, '44 = 4 snaps of 11');
   assert.equal(c.template().nodes.find((n) => n.id === 'n_rev').x, xr + 44);
   assert.equal(c.undoDepth(), depth + 1);
+  c.undo();
+  assert.deepEqual(['n_agent', 'n_rev'].map((id) => c.template().nodes.find((n) => n.id === id).x), [x0, xr]);
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -291,6 +293,17 @@ test('no toast hook: the injected notify says it', async () => {
   key(doc, 'Delete');
   assert.deepEqual(seen, [{ tone: 'info', title: 'Session removed. The steps stay.' }]);
   assert.equal(sidOf(c, 'n_agent'), undefined);
+});
+
+test('a session of more than ten steps is refused a split: trying every subset would freeze the page', async () => {
+  const t = chain();
+  const ids = Array.from({ length: 11 }, (_, i) => `n_s${i}`);
+  t.nodes = ids.map((id, i) => ({ id, kind: 'agent', key: 'planner', x: 320 * i, y: 80, config: { session: 's_aaaaaaaa' } }));
+  t.wires = [];
+  const { c } = await open({ template: t });
+  const depth = c.undoDepth();
+  assert.deepEqual(c.sessions.split('s_aaaaaaaa'), { ok: false, reason: 'too many steps to split' });
+  assert.equal(c.undoDepth(), depth);
 });
 
 test('split prefers the earliest first step between two equally long runs', async () => {

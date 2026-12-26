@@ -248,7 +248,6 @@ export function copilotHostMove(saved, answers) {
 function answersFrom(saved, detect, entry, step) {
   const s = saved.settings || {}; const p = saved.proxy?.settings || {}; const pv = saved.providers || {};
   let host = ''; let port = '';
-  // Why: A hand-written proxy address may not parse, and a throw here leaves the guide loading forever.
   if (p.upstream) { try { const u = new URL(p.upstream); host = u.hostname; port = u.port || '80'; } catch {} }
   let mode = p.enabled === true ? 'proxy' : 'direct'; let found = null;
   if (entry === 'first' && !p.enabled) {
@@ -314,7 +313,6 @@ export function buildApplyBody(saved, answers) {
   } else if (a.copilot) {
     const savedType = pv.copilot?.accountType || 'individual';
     const moves = copilotAnswerHost(a) !== copilotBlockHost(pv.copilot);
-    // Why: Answers kept from before another tab saved a tenant would replace it, even when it is signed out.
     const account = moves && (cpSaved || a.copilotConnected || savedType === GHE_COM_ACCOUNT_TYPE) ? {} : {
       ...(a.copilotAccount !== savedType ? { accountType: a.copilotAccount } : {}),
       ...(moves && a.copilotAccount === GHE_COM_ACCOUNT_TYPE ? { enterpriseHost: normalizeGheHost(a.copilotHost) || a.copilotHost.trim() } : {}),

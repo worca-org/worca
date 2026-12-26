@@ -78,7 +78,6 @@ export function rememberEnginePick(storage, engine, pick) {
   if (!ASK_CHAT_ENGINES.includes(engine) || !pick || typeof pick.model !== 'string' || !pick.model || typeof pick.effort !== 'string') return;
   const all = readEnginePicks(storage);
   all[engine] = { model: pick.model, effort: pick.effort };
-  // Why: setItem throws when browser storage is full or blocked, and then a model pick stops halfway.
   try { storage.setItem(ENGINE_PICKS_KEY, JSON.stringify(all)); } catch {}
 }
 export function engineLead(models, last, def) {

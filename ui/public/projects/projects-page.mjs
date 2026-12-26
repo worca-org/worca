@@ -138,7 +138,6 @@ export function createProjectsView({ host: el, deps }) {
     if (view === 'projects') routeProjectDetail(param, { instant: true });
   }
 
-  // Why: No load token here: it would cancel an entry still loading, and the linked page would not open.
   async function refreshProjectsPage() {
     await loadProjects();
     if (router.currentShownView !== 'projects') return;

@@ -35,10 +35,10 @@ const factOf = (panel, label) => {
   const dt = [...panel.querySelectorAll('.wf-facts dt')].find((n) => n.textContent === label);
   return dt ? dt.nextElementSibling.textContent : null;
 };
-async function openWf(ctx) {
+async function openWf(ctx, proposal) {
   helloRun(ctx, { runId: RUN_ID, stepper: DECIDING });
   ctx.go(`running/${RUN_ID}`); await settle(ctx.window);
-  ask(ctx); await settle(ctx.window);
+  ask(ctx, proposal); await settle(ctx.window);
   return panelOf(ctx);
 }
 
@@ -57,6 +57,14 @@ test('Accept posts the §5.4 payload with only the changed tunables and the edit
   assert.deepEqual(ctx.answers.at(-1), { runId: RUN_ID, id: 'auto-1', payload: { decision: 'accept', name: 'Theme switch', nodes: { [p.order[1]]: { model: 'claude-opus-5-5', effort: 'max' } } } });
   assert.equal(panel.querySelector('.wf-accept').disabled, true, 'busy while the answer is in flight');
   assert.equal(panel.querySelector('select').disabled, true, 'selects are disabled too (A25)');
+});
+
+test('a step with a model but no effort reads default, and default cannot be chosen again', async () => {
+  const p = proposalFor(); p.nodes[p.order[0]].effort = '';
+  const panel = await openWf(await boot(), p);
+  const effort = panel.querySelector(`.qtune tr[data-node-id="${p.order[0]}"] select[aria-label^="Effort"]`);
+  assert.equal(effort.selectedOptions[0].textContent, 'default');
+  assert.deepEqual([...effort.options].filter((o) => !o.disabled).map((o) => o.value), ['low', 'medium', 'high']);
 });
 
 test('B1: a model change posts its effort even when that effort equals the base\'s (the resolver would otherwise drop it)', async () => {

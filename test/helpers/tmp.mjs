@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,8 @@ export function tmpDir(prefix) {
   }
   return dir;
 }
+
+export const rmEvenIfStillWrittenTo = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 
 export function respelledTmpDir(prefix) {
   const disk = join(realpathSync.native(tmpDir(prefix)), 'Worca Cafe\u0301');

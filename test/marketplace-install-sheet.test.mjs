@@ -139,6 +139,17 @@ test('Install: one POST with the snapshot pin, busy while it runs (Escape held),
   assert.deepEqual([page.calls, calls.some(([m]) => m === 'invalidate')], [[['load', null]], true]);
 });
 
+test('the second click of a double click on a tile, landing on Install, installs nothing', async () => {
+  const { window, doc, sheet, calls } = world({ routes: { 'POST /api/plugins/install': ok({}) } });
+  sheet.open(SLACK);
+  const clicked = async (detail) => {
+    act(doc, 'install').dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+    await settle();
+    return posts(calls, '/api/plugins/install').length;
+  };
+  assert.deepEqual([await clicked(2), await clicked(1)], [0, 1]);
+});
+
 test('Install failures stay inside the sheet', async () => {
   const run = async (answer, { marketplaces = MKTS } = {}) => {
     const w = world({ page: fakePage({ marketplaces }), routes: { 'POST /api/plugins/install': () => answer } });

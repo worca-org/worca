@@ -158,6 +158,21 @@ test('a refused focus says so: the server\'s text and Show this design (asks aga
   assert.equal(studio.attached.length, 0);
 });
 
+test('a refusal that comes once another tab is on screen leaves what that tab has drawn', async () => {
+  const doc = page();
+  let refuse;
+  const kind = createDesignKind({ doc, studioFor: () => fakeStudio(A), onFocus: () => new Promise((r) => { refuse = r; }) });
+  const host = doc.getElementById('h');
+  const tab = tabOf('tab_2', { designId: B, title: 'Deck' });
+  kind.mount(tab, host);
+  await flush();
+  kind.unmount(tab);
+  host.textContent = 'the files of the run';
+  refuse({ ok: false, error: 'Wait for the reply to finish.' });
+  await flush();
+  assert.equal(host.textContent, 'the files of the run');
+});
+
 test('pick: the studio\'s own tab, else an unstamped one, else fresh; null with no studio', () => {
   const doc = page();
   let current = fakeStudio(A);

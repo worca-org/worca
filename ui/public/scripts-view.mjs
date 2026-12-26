@@ -59,7 +59,6 @@ function caseDotState(caseCount, states) {
   return 'ran';
 }
 
-// Why: A plugin writes the name and description: set as HTML, they could run script in this page.
 export function buildScriptCard(s, { doc = globalThis.document, runtimes = {}, caseState = new Map() } = {}) {
   const card = h(doc, 'section', 'card script-card');
   card.dataset.scriptKey = s.key || '';
@@ -134,7 +133,6 @@ export function scriptPayload(data) {
 }
 
 export function nextCopyKey(key, list) {
-  // Why: The store refuses a key that differs only in case: an exact match here answers 409 every time.
   const taken = new Set((list || []).map((s) => String((s && s.key) || '').toLowerCase()));
   for (let i = 1; ; i += 1) {
     const candidate = i === 1 ? `${key}Copy` : `${key}Copy${i}`;
@@ -219,7 +217,6 @@ export function createScriptsController({
     st.verdict = verdict || (!st.isNew && meta.runtime !== 'shell' && Boolean(meta.verdict));
   }
 
-  // Why: A repaint loses a default typed here, so it is read first; an unchanged one must keep following the code.
   function syncRowsFromDom() {
     if (!st.root || !st.rows) return;
     for (const r of st.rows.params) {
@@ -347,7 +344,6 @@ export function createScriptsController({
 
   function isDirty() {
     if (!st.root || st.mode === 'list') return false;
-    // Why: Without this the runtime picker counts as clean: leaving it drops the draft without asking.
     if (!onWorkspace()) return st.stepDirty;
     try { return JSON.stringify(collectScriptDraft(st.root)) !== st.baseline; } catch { return false; }
   }
@@ -378,8 +374,6 @@ export function createScriptsController({
     const tree = renderBench(st.data, { doc, projects: st.projects, caseState: st.caseState, highlight, unsaved: st.isNew });
     slot.replaceChildren(tree);
     st.bench = createBenchController({
-      // Why: The bench writes saved test cases into this object: put another one into
-      // st.data while it is mounted, and the next case save drops them.
       root: tree, data: st.data, api, doc, ws, confirm, renderMarkdown, highlight, modal,
       onCaseState: (key, caseId, state) => {
         if (!caseId) return;
@@ -405,7 +399,6 @@ export function createScriptsController({
       command: rt === 'shell' ? (commandText(base.meta.command) || SHELL_COMMAND_TEMPLATE) : null,
       ...(wasDefaultLook ? { color: d.color, icon: iconSvgOf(d.icon) } : {}),
     };
-    // Why: Only an untouched template may be replaced: a written program would be lost with the old runtime.
     if (untouched) base.source = SCRIPT_TEMPLATES[rt] || '';
     base.sourceWin32 = '';
     st.data = base;
@@ -437,7 +430,6 @@ export function createScriptsController({
         st.data = null; st.savedMeta = null; st.keyTouched = false; st.stepDirty = false; st.runtime = 'node'; st.baseline = ''; st.created = ''; st.pendingCases = [];
       }
       if (parsed.step === 1) {
-        // Why: The draft lives in the page's fields: without this copy, the runtime picker throws it away.
         if (onWorkspace()) { st.stepDirty = isDirty(); st.data = snapshot(); }
         st.step = 1;
         paintRuntimeStep();
@@ -576,14 +568,12 @@ export function createScriptsController({
       }
       if (!here()) return;
       if (parseScriptsParam(st.param).mode === 'new') navigate(scriptRoute(key));
-      // Why: Its page was read before this Save: without a new read it shows the old text and saves it back.
       else if (target) await route(st.param);
       return;
     }
     if (!here()) { flash(`Saved "${key}".`, 'ok'); return; }
     const warnings = Array.isArray(r.data.warnings) ? r.data.warnings : [];
     st.baseline = JSON.stringify(draft);
-    // Why: With the old saved file kept here, the next edit brings back ports that this Save removed.
     st.savedMeta = { ...st.savedMeta, ...draft.meta };
     st.removed = new Set();
     syncDirty();
@@ -618,13 +608,11 @@ export function createScriptsController({
     const snap = snapshot();
     if (next.mode === 'file' && !snap.source) snap.source = SCRIPT_TEMPLATES[snap.meta.runtime] || '';
     if (next.tab === 'win32' && !snap.sourceWin32) snap.sourceWin32 = SCRIPT_WIN32_TEMPLATE;
-    // Why: The test bench stores its cases in this object: with a new one here, a later save drops cases.
     Object.assign(st.data, snap);
     if (next.mode) st.srcMode = next.mode;
     if (next.tab) st.srcTab = next.tab;
     syncRowsFromDom();
     repaintEditor();
-    // Why: The program on screen changed: without a new read, Save stores the ports of the other one.
     refreshInterface();
   }
 

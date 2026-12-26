@@ -53,7 +53,6 @@ export function openPickerShell({ doc, anchor, mode = 'down', title, className =
     if (a?.contains(e.target)) {
       if (!toggle) return;
       close();
-      // Why: The click after this press would open the picker again, so its own button could never close it.
       a.addEventListener('click', swallow, { capture: true, once: true });
       return;
     }

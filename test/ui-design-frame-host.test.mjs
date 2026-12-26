@@ -7,7 +7,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function rig({ refuse = 0, hold = false } = {}) {
+function rig({ refuse = 0, hold = false, answer = () => {} } = {}) {
   const clock = fakeClock();
   const dom = new JSDOM('<!doctype html><html><body><div class="frame-box"></div></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
@@ -27,7 +27,7 @@ function rig({ refuse = 0, hold = false } = {}) {
       if (hold) return new Promise((resolve) => held.push((base) => resolve({ ...token, base })));
       return token;
     },
-    onMessage: (m) => msgs.push(m), onSwap: (s) => swaps.push(s), onLost: (l) => lost.push(l),
+    onMessage: (m) => { msgs.push(m); answer(m, host); }, onSwap: (s) => swaps.push(s), onLost: (l) => lost.push(l),
   });
   const patched = new WeakSet();
   const frames = () => [...mount.querySelectorAll('iframe')].map((f) => {
@@ -484,4 +484,26 @@ test('a current doc that fails with nothing waiting reloads the mode asked for l
   assert.equal(held.length, 3, 'the retry mints');
   held[2]('/design-preview/TOK'); held[1]('/design-preview/TOK'); await second; await tick();
   assert.deepEqual([modes(frames()), host.pendingMode()], [['build', 'run'], 'run']);
+});
+
+test('what the stage sends in answer to a message that waited lands after what it sent before', async () => {
+  const { host, frames, nonce, fire, posted } = rig({ answer: (m, h) => { if (m.t === 'visible') h.send('scroll', { y: 1 }); } });
+  await host.load('build');
+  const f = frames()[0];
+  loadEvent(f); fire(f, env(nonce(f), 'ready', { mode: 'build', vw: 1, vh: 1, dpr: 1 }));
+  host.send('hello', {});
+  fire(f, env(nonce(f), 'visible', { id: 'hero' }));
+  fire(f, env(nonce(f), 'loaded', { mode: 'build' }));
+  assert.deepEqual(posted.map(([m]) => m.t), ['hello', 'scroll']);
+});
+test('what the stage sends in answer to a ready waits for that page\'s loaded report, at the first ready and after a self-reload', async () => {
+  const { host, frames, nonce, fire, posted } = rig({ answer: (m, h) => { if (m.t === 'ready') h.send('hello', {}); } });
+  await host.load('run');
+  const f = frames()[0];
+  for (const [at, before, after] of [['the first ready', 0, 1], ['a self-reload', 1, 2]]) {
+    loadEvent(f); fire(f, env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }));
+    assert.equal(posted.length, before, `${at}: not sent to a page that may be another one`);
+    fire(f, env(nonce(f), 'loaded', { mode: 'run' }));
+    assert.equal(posted.length, after, `${at}: not lost`);
+  }
 });

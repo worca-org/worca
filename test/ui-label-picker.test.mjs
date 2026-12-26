@@ -122,6 +122,19 @@ test('openPickerShell: one popover per document; closeLabelPickerFor closes a ta
   assert.equal(doc.activeElement, a, 'an outside press on a plain target returns focus');
 });
 
+test('the button that opened a toggling picker closes it with one click and opens it again with the next', () => {
+  const { window } = new JSDOM('<!doctype html><button id="a">Tags</button>');
+  const doc = window.document;
+  const a = doc.getElementById('a');
+  a.addEventListener('click', () => openPickerShell({ doc, anchor: a, title: 'Tags', toggle: true }));
+  const press = () => {
+    a.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+    a.click();
+    return doc.querySelectorAll('.label-picker').length;
+  };
+  assert.deepEqual([press(), press(), press()], [1, 0, 1]);
+});
+
 test('labelRow: counts are optional', () => {
   const { window } = new JSDOM('<!doctype html>');
   const doc = window.document;

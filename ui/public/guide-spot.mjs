@@ -122,10 +122,8 @@ export function createGuideSpot({
     const centre = rect.left + rect.width / 2;
     const left = Math.max(8, Math.min(centre - box.width / 2, Math.max(8, vw - box.width - 8)));
     const gap = 14;
-    // Why: With the balloon off screen, Next and Skip are gone and the scrim swallows all other clicks.
     const fitsBelow = vh > 0 && rect.bottom + gap >= 8 && rect.bottom + gap + box.height <= vh - 8;
     const fitsAbove = rect.top - gap - box.height >= 8 && rect.top - gap <= vh - 8;
-    // Why: A control taller than the window would put the balloon, with Skip and Next, off screen.
     const pinned = vh > 0 && !fitsBelow && !fitsAbove;
     const above = !pinned && !fitsBelow && fitsAbove;
     balloon.classList.toggle('above', above);

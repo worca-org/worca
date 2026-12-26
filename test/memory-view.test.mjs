@@ -7,7 +7,7 @@ import {
   renderMemoryHistory, MEMORY_NAME_HELP, parseSnapshotId, memorySource, patchRunRefs,
   MEMORY_TEAM_SUB, teamStateBadge, renderMemoryViews, renderTeamCard, renderTeamNotes, renderSeedReview,
   collectSeedDecisions, seedSummary, seedableCount, renderTeamAvailableLine, TEAM_AVAILABLE_TEXT,
-  NO_HOST_HINT,
+  NO_HOST_HINT, renderProposals, renderClashCompare,
 } from '../ui/public/memory-view.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -408,4 +408,23 @@ test('a held file (written in a sandbox) is badged in the list, and its editor a
   assert.equal(plain.querySelector('.mem-held-hint'), null);
   assert.deepEqual(memorySource('sandbox:run-a'), { kind: 'run', ref: 'run-a' });
   assert.deepEqual(parseSnapshotId('20261021-100000-sandbox-run-a').source, { kind: 'run', ref: 'run-a' });
+});
+
+test('what a sandboxed run or a teammate wrote is shown as text everywhere on the page, never as markup', () => {
+  const evil = '<img src=x onerror=1>';
+  const note = { name: evil, text: `${evil}\nmine`, description: evil, hash: 'h', author: evil, reason: evil, error: evil, findings: [{ label: evil }],
+    team: { name: evil, author: evil, text: `${evil}\ntheirs`, hash: 't' } };
+  const link = { runInfo: () => ({ title: evil, href: '#x' }) };
+  const parts = {
+    proposals: renderProposals([{ id: 'p', kind: 'write', name: evil, runId: 'r1', agentKey: evil, text: evil, current: evil }], { doc, ...link }),
+    'Mine | Team': renderClashCompare(note, { doc }),
+    'team notes': renderTeamNotes({ notes: ['shared', 'blocked', 'pending'].map((state) => ({ ...note, state, team: true })) }, { doc }),
+    'sharing review': renderSeedReview({ fetchError: evil, notes: [{ ...note, state: 'local', team: null }, { ...note, state: 'held' }, { ...note, state: 'blocked', blocked: { reason: evil } }] }, { doc }),
+    files: renderFileList([{ name: evil, description: evil, source: 'run:r1', bytes: 1 }], { doc, ...link }),
+    history: renderMemoryHistory([{ id: '20261017-100000-run-r1', files: [] }], { doc, ...link }),
+  };
+  for (const [part, el] of Object.entries(parts)) {
+    assert.equal(el.querySelector('img'), null, part);
+    assert.ok(el.textContent.includes(evil), `${part}: the words are there`);
+  }
 });

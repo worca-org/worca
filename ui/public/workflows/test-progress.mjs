@@ -149,7 +149,6 @@ export function renderTestProgress(root, p, actions, { doc, dateText = (s) => s,
   const focusKey = hadFocus && active.dataset ? active.dataset.focusKey || null : null;
   const page0 = root.querySelector('.wft-progress');
   const oldCap = root.querySelector('#wft-pg-cap');
-  // Why: Without the run check, a cost limit typed for one test would be used for the next one.
   const keepCap = page0 && page0.dataset.runId === String(p.run.id) && oldCap && oldCap.value !== oldCap.defaultValue ? oldCap.value : null;
   const live = root.querySelector('.wft-pg-live') || el(doc, 'p', 'sr-only wft-pg-live');
   live.setAttribute('aria-live', 'polite');
@@ -195,7 +194,6 @@ export function renderTestProgress(root, p, actions, { doc, dateText = (s) => s,
         BUSY.delete(root);
         const now = keyed(root, key);
         const last = LAST.get(root);
-        // Why: No button here means another page took the root: a repaint would wipe the text typed there.
         if (now && key === STOP_KEY && last && last.p.run.id === mine.runId) {
           renderTestProgress(root, last.p, last.actions, last.ctx);
           return;
@@ -323,7 +321,6 @@ export function renderTestProgress(root, p, actions, { doc, dateText = (s) => s,
       TICK.delete(root);
       if (page.isConnected && root.contains(page)) renderTestProgress(root, p, actions, { doc, dateText, mock });
     }, TICK_MS);
-    // Why: Node waits for a live timer: without unref, a test process that paints this page never ends.
     if (t && typeof t.unref === 'function') t.unref();
     TICK.set(root, t);
   }

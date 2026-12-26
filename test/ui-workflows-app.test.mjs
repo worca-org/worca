@@ -5,6 +5,7 @@ import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
 import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
+import { applyFlags } from '../ui/public/flags.mjs';
 
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', domain: 'coding', color: 'violet', order: 1, metaVersion: 2, fanOut: true, asksQuestions: true,
@@ -366,6 +367,18 @@ test('#workflows/scripts/new mounts the Scripts controller in the sheet; its own
   assert.equal(doc.getElementById('wfv-sheet').hidden, true);
 });
 
+test('a script\'s own text shows as text in the editor, never as markup, when its language has no colours', async () => {
+  const source = '<img src=x onerror="alert(1)">';
+  const { window: w } = await boot({ fetchHandler: (url, init) => (/\/api\/scripts\/gitDiff$/.test(url) && (init.method || 'GET') === 'GET'
+    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ meta: GITDIFF, source, sourceWin32: '', sourcePath: '/x/gitDiff', sourceTruncated: false, cases: [], userCases: [], casesWritable: true }) }) : null) });
+  await go(w, 'workflows/scripts/gitDiff');
+  await tick(20);
+  const editor = w.document.querySelector('#scripts-host .code-editor');
+  assert.equal(editor.querySelector('textarea').value, source);
+  assert.equal(editor.querySelector('img'), null);
+  assert.ok(editor.querySelector('pre').textContent.includes(source));
+});
+
 test('Back returns to the page the user came from; leaving suspends the canvas keyboard', async () => {
   const { window: w } = await boot();
   await go(w, 'runs');
@@ -378,6 +391,17 @@ test('Back returns to the page the user came from; leaving suspends the canvas k
   c.select({ kind: 'node', id: n.id });
   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
   assert.equal(c.template().nodes.length, 2, 'no graph edit from another view');
+});
+
+test('leaving Workflows with a sheet open leaves the canvas deaf: Delete on another page removes no step', async () => {
+  const { window: w } = await boot();
+  await go(w, 'workflows/agents/new');
+  const c = w.__gv().c;
+  const step = c.spawn({ key: 'planner' });
+  await go(w, 'runs');
+  c.select({ kind: 'node', id: step.id });
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+  assert.ok(c.template().nodes.some((n) => n.id === step.id));
 });
 
 test('leaving the view closes an open save dialog: a modal left open in the hidden view would keep every other page inert', async () => {
@@ -833,6 +857,19 @@ test('drag-free add: a Library "+" spawns the agent on the canvas and selects it
   assert.deepEqual(c.selection(), { kind: 'node', id: c.template().nodes.at(-1).id });
 });
 
+test('Export… in the Workflows menu, on a saved workflow with unsaved edits, asks to save first: the export reads the saved copy', async () => {
+  const { window: w } = await boot();
+  await go(w, 'workflows/wf_g');
+  await tick(4);
+  const doc = w.document;
+  w.__gv().c.spawn({ key: 'planner' });
+  doc.getElementById('wfv-wf-menu').click();
+  [...doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent === 'Export…').click();
+  await tick();
+  assert.equal(doc.getElementById('export-modal').classList.contains('hidden'), true, 'no export yet');
+  assert.ok(doc.querySelector('#wfv-dialog-host dialog[open]'), 'the Save dialog');
+});
+
 const EXPORT_BODY = { created: ['/h/.claude/skills/graph-one/SKILL.md'], updated: [], noop: [], skipped: [], conflicts: [], warnings: [], orphans: [],
   written: ['/h/.claude/skills/graph-one/SKILL.md'] };
 const exportReply = () => Promise.resolve({ ok: true, status: 200, json: async () => EXPORT_BODY });
@@ -926,6 +963,73 @@ test('Export…: a backdrop click never closes it; while a Preview or an Export 
       assert.equal(modal.classList.contains('hidden'), true);
     } },
   ]);
+});
+
+async function openMarketExport() {
+  const posts = [];
+  const { win, doc } = await openExport({ fetchHandler: (url) => {
+    if (url.includes('/api/marketplaces/publish-targets')) return okJson({ targets: [{ id: 'team', name: 'Team', repo: 'o/m', ref: null }], skipped: [] });
+    return url.endsWith('/export') ? new Promise((r) => { posts.push(() => r({ ok: false, status: 500, json: async () => ({ error: 'the push was refused' }) })); }) : null;
+  } });
+  pickFormat(win, doc, 'plugin');
+  const dest = (d) => doc.querySelector(`#export-plugin-dest .seg-btn[data-pdest="${d}"]`).click();
+  dest('marketplace');
+  await tick(3);
+  doc.getElementById('export-apply-btn').click();
+  assert.equal(posts.length, 1, 'the export is out');
+  return { doc, posts, dest, answer: () => { posts[0](); return tick(3); } };
+}
+
+test('Export… to a marketplace: a second press on Create PR or Preview while the export is out sends nothing', async () => {
+  const { doc, posts, answer } = await openMarketExport();
+  const buttons = ['export-apply-btn', 'export-plan-btn'].map((id) => doc.getElementById(id));
+  for (const b of buttons) b.click();
+  assert.deepEqual([posts.length, buttons.map((b) => b.disabled)], [1, [true, true]]);
+  await answer();
+  assert.deepEqual(buttons.map((b) => b.disabled), [false, false], 'the answer gives them back');
+});
+
+test('Export…: Local folder picked while a marketplace export is out: the plugin name can be typed again once it answers', async () => {
+  const { doc, dest, answer } = await openMarketExport();
+  const name = doc.getElementById('export-plugin-name');
+  assert.equal(name.disabled, true);
+  dest('folder');
+  await answer();
+  assert.equal(name.disabled, false);
+});
+
+test('Export… writes what its dry run checked, also when a field changes while the dry run is out', async () => {
+  const posts = [];
+  let checked;
+  const { win, doc } = await openExport({ fetchHandler: (url, init) => {
+    if (!url.endsWith('/export')) return null;
+    posts.push(JSON.parse(init.body));
+    return posts.length === 1 ? new Promise((r) => { checked = () => r(exportReply()); }) : exportReply();
+  } });
+  pickFormat(win, doc, 'skill');
+  doc.getElementById('export-apply-btn').click();
+  const slug = doc.getElementById('export-slug');
+  slug.value = 'another-name';
+  slug.dispatchEvent(new win.Event('input', { bubbles: true }));
+  checked();
+  await tick(4);
+  const [{ dryRun, ...asked }, ...writes] = posts;
+  assert.deepEqual([dryRun, writes], [true, [{ ...asked, resolutions: {} }]]);
+});
+
+test('Export…: a file that changed after the dry run and was left unwritten is said, never shown as exported', async (t) => {
+  restoreAfter(t, globalThis, 'CSS');
+  globalThis.CSS = { escape: (s) => s.replace(/["\\]/g, '\\$&') };
+  let posts = 0;
+  const left = { path: EXPORT_BODY.written[0], reason: 'changed on disk', options: ['overwrite', 'skip'] };
+  const { win, doc } = await openExport({ fetchHandler: (url) => (url.endsWith('/export')
+    ? ((posts += 1) === 1 ? exportReply() : okJson({ ...EXPORT_BODY, written: [], conflicts: [left] })) : null) });
+  pickFormat(win, doc, 'skill');
+  doc.getElementById('export-apply-btn').click();
+  await tick(4);
+  assert.equal(doc.getElementById('export-done').classList.contains('hidden'), true);
+  assert.match(doc.getElementById('export-msg').textContent, /were left unwritten/);
+  assert.match(doc.getElementById('export-plan').textContent, /conflict.*SKILL\.md.*changed on disk/);
 });
 
 test('MAJ-17 (ported): a refused workflow delete toasts the server error and keeps the row; a successful one toasts and refreshes', async () => {
@@ -1042,6 +1146,19 @@ test('opening the workflow that is open already: its row leaves the example alon
   assert.equal(asks(), true);
   await answer(true);
   assert.deepEqual([asks(), doc.getElementById('wfv-tests').hidden, w.location.hash], [false, true, '#workflows']);
+});
+
+test('the page switch asks before it leaves an example with unsaved changes: Cancel keeps the page and the text, Discard shows the canvas', async () => {
+  const { w, doc, asks, answer, shows } = await typedExample();
+  const page = doc.getElementById('wfv-tests');
+  for (const discard of [false, true]) {
+    clickEl(w, doc.querySelector('#wfv-pages [data-page="canvas"]'));
+    await tick(4);
+    assert.equal(asks(), true);
+    await answer(discard);
+    assert.equal(page.hidden, discard);
+    if (!discard) assert.deepEqual(shows(), ['Typed by hand', 'wf_g']);
+  }
 });
 
 test('closing the Library hands focus to its toggle, never <body>', async () => {
@@ -2066,6 +2183,43 @@ test('Ask\'s graph card: Open in Workflows opens the graph on the canvas as a NE
   assert.equal(c.isDirty(), true, 'unsaved');
 });
 
+test('Ask\'s graph card over a canvas with unsaved edits asks first; Cancel keeps the canvas', async () => {
+  const { window: w } = await boot();
+  await go(w, 'workflows');
+  const c = w.__gv().c;
+  c.spawn({ key: 'planner' });
+  const kept = c.serialize();
+  const opening = w.__wfv.openBuildFromAsk({ name: 'Bug fix', domain: 'coding', wires: [], nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }] });
+  await tick(8);
+  assert.equal(w.document.getElementById('confirm-modal').classList.contains('hidden'), false, 'it asks');
+  w.document.getElementById('confirm-cancel').click();
+  await opening;
+  assert.deepEqual(c.serialize(), kept);
+});
+
+test('the workflow chat keeps its pinned project or workspace when the list cannot be read', async () => {
+  const lists = { '/api/projects': { projects: [{ key: 'svc-1', name: 'svc', path: '/a/svc', exists: true }] },
+    '/api/workspaces': { workspaces: [{ id: 'wks-team-0000abcd', name: 'Team', projectKeys: [], projectPaths: [] }] } };
+  let down = false;
+  const { window: w } = await boot({ fetchHandler: (url) => (lists[url]
+    ? Promise.resolve({ ok: !down, status: down ? 500 : 200, json: async () => (down ? { error: 'no answer' } : lists[url]) }) : null) });
+  await go(w, 'workflows');
+  const scope = w.document.getElementById('wfc-scope');
+  const press = async () => { scope.click(); await tick(6); };
+  const pick = async (label) => { await press(); [...w.document.querySelectorAll('.wfv-menu .wfv-menu-item')].find((b) => b.querySelector('.wfv-menu-l').textContent === label).click(); };
+  const kept = [];
+  for (const label of ['svc', 'Team']) {
+    down = false;
+    await pick(label);
+    down = true;
+    await press();
+    kept.push(scope.textContent);
+    await press();
+  }
+  await pick('No project');
+  assert.deepEqual(kept, ['svc', 'Team']);
+});
+
 test('Projects, any way U9: the composer dock\'s scope menu lists the workspaces app.js reads', async () => {
   const { window: w } = await boot({ workspaces: [{ id: 'wks-team-0000abcd', name: 'Team', projectKeys: [], projectPaths: [] }] });
   await go(w, 'workflows');
@@ -2279,7 +2433,7 @@ test('Save version on an edited canvas saves it first; an edit made while that s
 const okJson = (v, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => v });
 const ctrlZ = (w, target, shiftKey = false) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: shiftKey ? 'Z' : 'z', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
 
-test('Versions page: ⌘Z and ⇧⌘Z never reach the hidden canvas; back on Canvas they undo again', async () => {
+async function undoStaysOffTheHiddenCanvas(shown) {
   const { window: w } = await bootVersions();
   await go(w, 'workflows/wf_g');
   await tick(4);
@@ -2288,18 +2442,20 @@ test('Versions page: ⌘Z and ⇧⌘Z never reach the hidden canvas; back on Can
   gv.select({ kind: 'node', id: 'n_end' });
   doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
   assert.equal(gv.template().nodes.length, 1, 'an edit to undo');
-  clickEl(w, doc.querySelector('#wfv-pages [data-page="versions"]'));
+  clickEl(w, doc.querySelector(`#wfv-pages [data-page="${shown}"]`));
   await tick(4);
-  const page = doc.getElementById('wfv-versions');
+  const page = doc.getElementById(`wfv-${shown}`);
   ctrlZ(w, page);
   ctrlZ(w, doc.body);
-  assert.equal(gv.template().nodes.length, 1, 'no undo while the Versions page is shown');
+  assert.equal(gv.template().nodes.length, 1, 'no undo while the page is shown');
   ctrlZ(w, page, true);
   assert.equal(gv.template().nodes.length, 1, 'no redo either');
   clickEl(w, doc.querySelector('#wfv-pages [data-page="canvas"]'));
   ctrlZ(w, doc.body);
   assert.equal(gv.template().nodes.length, 2, 'the canvas undoes again');
-});
+}
+test('Versions page: ⌘Z and ⇧⌘Z never reach the hidden canvas; back on Canvas they undo again', () => undoStaysOffTheHiddenCanvas('versions'));
+test('Tests page: ⌘Z and ⇧⌘Z never reach the hidden canvas; back on Canvas they undo again', () => undoStaysOffTheHiddenCanvas('tests'));
 
 test('Versions page: the version table, and Use for new runs asks first, then switches', async () => {
   const used = { ...VERSIONS_OVERVIEW, liveVersionNo: 2, versions: VERSIONS_OVERVIEW.versions.map((v) => ({ ...v, inUse: v.versionNo === 2 })) };
@@ -2509,6 +2665,37 @@ test('another workflow opened while the Versions page shows: the page drops the 
   release();
   await tick(4);
   assert.equal(page.querySelectorAll('.wfv-vt-row').length, 2);
+});
+
+test('two workflows opened one after the other: the versions of the first, answered last, change neither the page nor its status line', async () => {
+  const late = [];
+  const { window: w } = await bootVersions({ workflows: [DEFAULT_ROW, V2_ROW, { ...V2_ROW, id: 'wf_h', name: 'Graph two' }],
+    versions: (url) => (url.includes('/wf_h/') ? okJson({ ...VERSIONS_OVERVIEW, workflowId: 'wf_h', name: 'Graph two', liveVersionNo: 2 })
+      : new Promise((r) => { late.push(() => r({ ok: true, status: 200, json: async () => VERSIONS_OVERVIEW })); })) });
+  await go(w, 'workflows/wf_g');
+  const doc = w.document;
+  clickEl(w, doc.querySelector('#wfv-pages [data-page="versions"]'));
+  w.__gv().c.loadTemplate({ ...V2_ROW, id: 'wf_h', name: 'Graph two' });
+  await tick(4);
+  const shown = () => [doc.querySelectorAll('#wfv-versions .wfv-vt-row').length, doc.getElementById('wfv-vstatus').textContent];
+  const second = shown();
+  assert.equal(second[0], 2);
+  assert.ok(late.length, 'the first one is still being read');
+  for (const land of late) land();
+  await tick(4);
+  assert.deepEqual(shown(), second);
+});
+
+test('Workflow tests switched off while the Versions page shows: the canvas comes back, and it takes clicks and keys again', async () => {
+  const { window: w } = await bootVersions();
+  await go(w, 'workflows/wf_g');
+  const doc = w.document;
+  clickEl(w, doc.querySelector('#wfv-pages [data-page="versions"]'));
+  await tick(4);
+  const canvas = doc.getElementById('wfv-canvas');
+  assert.equal(canvas.hasAttribute('inert'), true);
+  applyFlags({ workflowTests: false }, doc);
+  assert.equal(canvas.hasAttribute('inert'), false);
 });
 
 test('a restore answered after another workflow opened: the toast names the workflow it restored into', async () => {
@@ -2815,6 +3002,20 @@ test('Tests page (Task 10): the Tests tab shows #wfv-tests over the canvas, read
   assert.equal(here.defaultPrevented, true, '⌘Z never reaches the hidden canvas from the Tests page');
   clickEl(w, doc.querySelector('#wfv-pages [data-page="canvas"]'));
   assert.equal(page.hidden, true);
+});
+
+test('Tests page: opening it clears the canvas selection, so Delete there removes no card of the hidden canvas', async () => {
+  const { window: w } = await bootTests();
+  await go(w, 'workflows/wf_g');
+  await tick(4);
+  const doc = w.document;
+  const gv = w.__gv().c;
+  gv.select({ kind: 'node', id: 'n_end' });
+  clickEl(w, doc.querySelector('#wfv-pages [data-page="tests"]'));
+  await tick(4);
+  doc.activeElement.blur();
+  doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+  assert.equal(gv.template().nodes.length, 2);
 });
 
 test('Tests page (Task 10): #workflows/<id>/tests opens the workflow on its Tests page', async () => {

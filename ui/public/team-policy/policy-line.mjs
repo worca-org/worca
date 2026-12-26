@@ -110,7 +110,6 @@ export function createPolicyLine({ host: el, deps }) {
     const skills = valid && data.skills && Array.isArray(data.skills.mounted) && Array.isArray(data.skills.skipped) ? data.skills : null;
     if (valid) {
       const known = new Set([...data.copies, ...data.skipped].map((m) => `${m.setId}|${m.serverId}`));
-      // Why: A skill missing from `known` loses its opt-out: a skill the person unticked would run again.
       for (const s of skills ? skills.mounted : []) known.add(`${s.setId}|${s.id}`);
       for (const s of skills ? skills.skipped : []) known.add(`${s.setId}|${s.skillId}`);
       state.mcpOptOut = state.mcpOptOut.filter((k) => known.has(k));

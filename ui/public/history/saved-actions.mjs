@@ -123,7 +123,6 @@ export async function scheduleResumeAt({ pipelineId, title, projectDir = null, w
     : { scheduledFor: res.scheduledFor, ifMissed: res.ifMissed, ...(res.ifMissed === 'run' && res.graceMin != null ? { graceMin: res.graceMin } : {}) };
   const { data, failed } = await postResumeTicket({
     pipelineId, ...when,
-    // Why: Naming the saved engine would move every step of a run with several engines onto it.
     ...(res.engine && res.engine !== saved ? { engine: res.engine } : {}),
   });
   if (btn) btn.disabled = false;

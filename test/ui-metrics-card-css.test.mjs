@@ -31,3 +31,10 @@ test('the summary text (the host) breaks anywhere and can shrink', () => {
 test('the declined stub breaks a long host anywhere', () => {
   assert.match(body('.ask-card-stub'), /(?:^|;)overflow-wrap:anywhere;/);
 });
+
+test('a command that waits for approval is never clamped, clipped or kept on one line', () => {
+  const rules = RULES.filter((x) => /\.ask-acard-cmd(?![-\w])/.test(x.sel));
+  assert.ok(rules.length >= 2);
+  for (const { sel, body: b } of rules) assert.doesNotMatch(b, /line-clamp|(?:^|[;\s])(?:max-height|height|overflow(?:-[xy])?|text-overflow|clip-path)\s*:|white-space:\s*(?:nowrap|pre)\s*(?:;|$)/, sel);
+  assert.match(body('.ask-acard-cmd'), /(?:^|;)overflow-wrap:anywhere;/);
+});

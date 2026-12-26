@@ -92,6 +92,12 @@ test('enable dialog: record here shows attribution; delegate mode shows the targ
   assert.ok(none.querySelector('input[name="tm-where"][value="delegate"]').disabled || /No project records locally yet/.test(none.textContent));
 });
 
+test('a project that points at another one can only get a new target: recording here is neither picked nor offered', () => {
+  const here = (mode) => renderEnableDialogBody({ project: { name: 'console' }, origin: 'o', candidates: [{ slug: 'acme/gateway', label: 'acme/gateway' }], mode, change: true }, { doc })
+    .querySelector('input[name="tm-where"][value="here"]');
+  for (const mode of ['here', 'delegate']) assert.deepEqual([here(mode).disabled, here(mode).checked], [true, false], mode);
+});
+
 test('metrics home picker (wizard step / Change sheet): enabled radios, Enable now…, disabled no-origin row, single enabled pre-selected', () => {
   const members = [
     { path: '/p/gateway', key: 'gateway-1', slug: 'acme/gateway', hasOrigin: true, enabled: true, recordsLocally: true, enabledAt: '2026-08-12T00:00:00Z', workspaceRuns: 54 },

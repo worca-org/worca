@@ -373,6 +373,14 @@ test('the View menu: Show and Group by narrow and regroup the list, the chip res
   ]);
 });
 
+test('a choice in the View menu filters the list also when the browser storage is full', async (t) => {
+  const { window, doc } = await boot();
+  go(window, 'runs'); await settle(window);
+  t.mock.method(window.Storage.prototype, 'setItem', () => { throw new Error('QuotaExceededError'); });
+  await pickView(window, doc, 'Finished');
+  assert.equal(doc.querySelector('#runs-view-chip .runs-view-chip-t').textContent, 'Finished · 2 of 2 runs');
+});
+
 test('Show = Archived fetches the archived feed only when picked, and lists its rows', async () => {
   const { window, doc } = await boot();
   go(window, 'runs'); await settle(window);
@@ -1461,6 +1469,17 @@ test('openRunsSelected (Statistics › Cost "Tag N runs"): routes to #runs with 
   assert.equal(doc.querySelector('#toasts .toast .tt').textContent, 'Selected 2 of 3 runs');
 });
 
+test('openRunsSelected with a run in a folded section unfolds it: a ticked run is always seen', async () => {
+  const { window, doc } = await boot({ hash: 'runs', groupBy: 'Project' });
+  const head = () => doc.querySelector(`#runs-list .runs-sec-head[data-section-key="project:${KEY}"]`);
+  click(window, head()); await settle(window);
+  assert.equal(rowEl(doc, '[data-pipeline-id="aaaa0001"]'), null, 'folded');
+  window.__np.openRunsSelected(['aaaa0001']);
+  await settle(window, 8);
+  assert.deepEqual([doc.getElementById('runs-bulk-n').textContent, head().getAttribute('aria-expanded')], ['1 selected', 'true']);
+  assert.equal(itemOf(doc, '[data-pipeline-id="aaaa0001"]').querySelector('.runs-check').checked, true);
+});
+
 const FAILING = { url: 'https://github.com/acme/web/pull/821', number: 821, state: 'OPEN', mergeable: 'MERGEABLE',
   checks: { state: 'failing', total: 12, failed: 3, pending: 0 } };
 const ROLLOUT = { id: 'g_000000000002', kind: 'user', title: 'Complete Design Language Rollout', projectKey: null,
@@ -1652,6 +1671,17 @@ test('run 3: on a phone (slide layout) the group pane is full screen with Back, 
     back.click(); await settle(window, 6);
     assert.equal(window.location.hash, '#runs', `${id}: Back returns to the list`);
   }
+});
+test('run 3: on a phone Back from a group puts the keyboard on the row of that group', async (t) => {
+  const { window, doc, recv } = await boot({ runGroups: [RUN_GROUP], history: [], hash: 'runs' });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live' })] }); await settle(window);
+  const { focus } = window.HTMLElement.prototype;
+  t.after(() => { window.HTMLElement.prototype.focus = focus; });
+  window.HTMLElement.prototype.focus = function (o) { if (!this.closest('[inert]')) focus.call(this, o); };
+  doc.getElementById('runs-shell').dataset.layout = 'slide';
+  go(window, `group/${RUN_GROUP.id}`); await settle(window, 6);
+  doc.querySelector('#group-detail .gpage-back').click(); await settle(window, 6);
+  assert.equal(doc.activeElement.closest('.runs-item')?.dataset.rowKey, `chain:${RUN_GROUP.id}`);
 });
 test('slice 2: side by side (split) the group Back shows the list, with the group pane closed', async () => {
   const { window, doc } = await boot({ runGroups: [RUN_GROUP], history: [] });

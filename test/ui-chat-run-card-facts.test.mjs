@@ -380,6 +380,61 @@ test('a held run that ends: Finishing while its teardown runs, then Done once a 
   r.facts.destroy();
 });
 
+test('a run resumed while its read is out: the read of the old ending is never drawn as the new one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const reads = [61000, 189000].map((elapsedMs) => heldAnswer(readBody(stoppedState({ elapsedMs }))));
+  const r = rig({ snaps: [held(helloCopy('stopped'))], answers: { [RUN_URL]: (n) => reads[n - 1].p } });
+  const f = follow({ liveId: 'r1', ended: true });
+  r.facts.want([f]);
+  r.runStore.byRun.delete('r1');
+  r.runStore.byRun.set('r2', held(helloCopy('stopped'), { runId: 'r2' }));
+  r.facts.cardOf(f);
+  reads[0].release();
+  await flush();
+  assert.equal(r.facts.cardOf(f), null, 'nothing to draw until the new ending is read');
+  reads[1].release();
+  await flush();
+  assert.equal(r.facts.cardOf(f).clock.ms, 189000);
+  r.facts.destroy();
+});
+
+test('a run resumed and stopped once more shows the steps and the files of the new ending', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const read = (task) => { const s = stoppedState(); s.steps.at(-2).status = task; return readBody(s); };
+  const r = rig({ snaps: [held(helloCopy('stopped'))], answers: { [RUN_URL]: (n) => read(n === 1 ? 'stopped' : 'done'),
+    [`/api/runs/${P}/artifacts`]: (n) => json(200, { artifacts: [{ relPath: `out/ending-${n}.md` }], truncated: false }) } });
+  const f = follow({ liveId: 'r1', ended: true });
+  const shown = async () => {
+    for (let i = 0; i < 2; i++) { r.facts.cardOf(f); await flush(30); }
+    const c = r.facts.cardOf(f);
+    return [c.line.steps.find((s) => s.id === 'n_implementer').tasks.done, c.file.name];
+  };
+  r.facts.want([f]);
+  assert.deepEqual(await shown(), [1, 'ending-1.md']);
+  r.runStore.byRun.delete('r1');
+  r.runStore.byRun.set('r2', held(helloCopy('stopped'), { runId: 'r2' }));
+  assert.deepEqual(await shown(), [2, 'ending-2.md']);
+  r.facts.destroy();
+});
+
+test('a card that knows its run by the live id only goes from Finishing to Done, also when the run is saved later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  for (const savedLater of [false, true]) {
+    const r = rig({ snaps: [held(moment(7), savedLater ? { pipelineId: null } : {})], answers: { [RUN_URL]: (n) => readBody(doneState({ branch: DROPPED }), { finishing: n === 1 }) } });
+    const f = follow({ run: null, liveId: 'r1', ended: true });
+    r.facts.want([f]);
+    r.runStore.byRun.set('r1', held(moment(7)));
+    r.runStore.poke('r1', 'run-created');
+    r.facts.cardOf(f);
+    await flush();
+    assert.equal(r.facts.cardOf(f).word, 'Finishing');
+    t.mock.timers.tick(2000);
+    await flush();
+    assert.equal(r.facts.cardOf(f).word, 'Done');
+    r.facts.destroy();
+  }
+});
+
 test('a read that never stops saying finishing is read again every 2 s, while the run is wanted', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const r = rig({ snaps: [held(moment(7))], answers: { [RUN_URL]: () => readBody(doneState(), { finishing: true }) } });

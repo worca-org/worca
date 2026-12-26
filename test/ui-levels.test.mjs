@@ -308,6 +308,10 @@ test('the run status line shows at every level on both run screens (its host is 
   }
 });
 
+test('the running actions with their Stop show at every level', () => {
+  assert.equal(minLevelFor(shell().getElementById('side-actions')), 'simple');
+});
+
 test('a detail screen never opens on a tab the mode hides', () => {
   const open = (level) => {
     app.document.documentElement.dataset.level = level;
@@ -404,6 +408,20 @@ test('mode dialog: a settings read that answers while a pick is saving never und
   assert.equal(currentLevel(doc), 'advanced');
   ctl.confirm('expert');
   assert.equal(currentLevel(doc), 'expert', 'once the save answered, a value from elsewhere applies again');
+});
+
+test('two quick mode picks whose saves answer in the wrong order end on the later pick, also when the earlier save failed', async () => {
+  const doc = new JSDOM(html).window.document;
+  for (const late of [{ ok: true, level: 'simple' }, { ok: false, error: 'disk full' }]) {
+    const answer = {};
+    const ctl = createLevelController({ doc, save: (level) => new Promise((r) => { answer[level] = r; }) });
+    const picks = [ctl.choose('simple'), ctl.choose('advanced')];
+    answer.advanced({ ok: true, level: 'advanced' });
+    await picks[1];
+    answer.simple(late);
+    await picks[0];
+    assert.deepEqual([currentLevel(doc), doc.getElementById('modeSettingsName').textContent, doc.getElementById('mode-msg').textContent], ['advanced', 'Advanced', '']);
+  }
 });
 
 test('choose resolves true for a saved mode and false for a refused, failed or invalid one (the suggestion acks only on true)', async () => {

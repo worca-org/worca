@@ -97,7 +97,6 @@ export function createLiveLog({ buildBar, buildSwitch, appendLogRec, trimLogDom,
     paintSessionChip(r, root);
     fillFilterSelect(selCycle, 'all cycles', facets.cycles, r.logFilter.cycle, (c) => `cycle ${c}`);
     root._logFacetKeys = facetKeys(facets);
-    // Why: Without this the pane stays filtered by a value that its dropdown no longer shows.
     const effective = { ...readLogFilterFrom(root), search: r.logFilter.search };
     if (effective.source !== r.logFilter.source
       || effective.level !== r.logFilter.level
@@ -199,7 +198,6 @@ export function createLiveLog({ buildBar, buildSwitch, appendLogRec, trimLogDom,
     repaint(sec, r);
     paintFilters(r, sec);
 
-    // Why: Built again on each tab visit: bound twice, Copy runs twice and the scroll switch flips back.
     if (sec.dataset.wired !== '1') {
       sec.dataset.wired = '1';
       wireControls(sec, r);

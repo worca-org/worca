@@ -36,7 +36,6 @@ export function createPageContext({ deps, page }) {
     if (p.workspace) ctx.workspaceId = p.projectKey.slice('workspaces/'.length);
     else ctx.projectKey = p.projectKey;
     ctx.runPage = runPagePart(screen, mode);
-    // Why: Hidden tabs keep their nodes: without :not([hidden]) the chat is told of a file no longer on screen.
     const diffSec = screen?.querySelector('.hd-sec[data-sec="diff"]:not([hidden])');
     const selected = diffSec?.querySelector('.hd-diff-file.active');
     if (selected && selected.dataset.path) {

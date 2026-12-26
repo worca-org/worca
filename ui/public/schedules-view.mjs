@@ -110,7 +110,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
         const names = waiting.slice(0, 4).map((x) => `“${x.title || 'Scheduled run'}”`).join(', ');
         note = `\n\n${names}${waiting.length > 4 ? ` and ${waiting.length - 4} more` : ''} ${waiting.length === 1 ? 'waits' : 'wait'} for this run and will be marked missed.`;
       }
-    // Why: A failed read here must not stop the cancel: the run would still start.
     } catch {}
     return !!(await deps.confirmModal({ title: 'Cancel scheduled run', message: `Cancel “${t.title || 'this run'}”?\nIt will not start. Nothing has run yet, so there is nothing to clean up.${note}`, confirmLabel: 'Cancel run' }));
   }
@@ -622,7 +621,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
       if (Number.isFinite(since)) node.textContent = runningWords(since, now);
     }
   }
-  // Why: Under Node a live interval keeps a test process open for ever: start it on a paint, unref it.
   function ensureTimer() {
     if (timer || destroyed || !shown()) return;
     timer = setInterval(tick, TICK_MS);
@@ -660,7 +658,6 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     for (;;) {
       const want = startsWanted();
       const got = await readStarts(want);
-      // Why: Load more may want more rows while a read is out: without a new read the list is cut short.
       if (got.length >= want && want < startsWanted()) continue;
       data.starts = got;
       data.startsEnd = got.length < want;

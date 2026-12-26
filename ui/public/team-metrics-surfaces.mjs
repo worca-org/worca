@@ -156,7 +156,6 @@ export function renderEnableDialogBody({ project, origin, candidates = [], mode 
 
   const where = h(doc, 'div', 'field');
   where.append(h(doc, 'label', null, 'Where to record'));
-  // Why: On a change, "Here" would only join the old branch: the dialog closes and runs stay unrecorded.
   where.append(radioCard(doc, { name: 'tm-where', value: 'here', checked: mode === 'here' && !change, disabled: change, title: 'Here, on this repository',
     body: ['Creates an orphan branch ', { code: 'worca-metrics' }, ' on origin holding only ', { code: '.worca-metrics/' }, '. Every finished run (done, failed or stopped) is pushed there as one file, by every teammate whose Worca sees the branch.'] }));
   const delegateCard = radioCard(doc, { name: 'tm-where', value: 'delegate', checked: mode === 'delegate', disabled: candidates.length === 0,

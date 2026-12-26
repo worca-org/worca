@@ -60,7 +60,6 @@ export function createPrEligible({ deps }) {
   }
   function histCanShip(p) {
     if (!p) return false;
-    // Why: An unknown member PR counts as none: the dialog would tick that repo and could open a second PR.
     if (p.target === 'workspace' && hasWsMembers(p)) return !wsPrPending(p) && histPrEligible(p);
     const live = p.pr && typeof p.pr === 'object' ? String(p.pr.state || '').toUpperCase() : '';
     return live !== 'OPEN' && live !== 'MERGED' && histPrEligible(p);
@@ -75,7 +74,6 @@ export function createPrEligible({ deps }) {
     if (!btn || record.target === 'workspace' || !record.sourceBranch || !record.mergeBack || record.mergeBack.merged !== true) return true;
     btn.hidden = false;
     paintPushBtn(btn, record, record.push || null);
-    // Why: Each repaint binds again: with addEventListener one click would push once per repaint.
     btn.onclick = () => pushSourceFlow(btn, record);
     return true;
   }

@@ -1046,6 +1046,18 @@ test('Ask draft cards (D12): an older proposed card of a re-drafted key is repla
   assert.deepEqual(r.cardPosts, [['card_0000c031', { state: 'saved', card: { savedKey: 'lintIt' } }]], 'the older card is never recorded saved');
 });
 
+test('a newer draft in a later answer leaves only Decline on the draft of the answer before', async () => {
+  const ctx = await openComposerCards([{ kind: 'card', id: 'card_0000c040', state: 'proposed', card: SCRIPT_DRAFT('v1 BUGGY') }]);
+  const next = 'askm_00000009';
+  for (const f of [
+    ...stampFrames([{ type: 'ask-done', status: 'done' }], { threadId: TID, messageId: MID, seqStart: 3 }),
+    ...stampFrames([{ type: 'ask-start', userMessageId: 'askm_u0000009', model: 'm', effort: 'high', startedAt: 't' },
+      { type: 'ask-card', block: { kind: 'card', id: 'card_0000c041', state: 'proposed', card: SCRIPT_DRAFT('v2 FIXED') } }, { type: 'ask-done', status: 'done' }], { threadId: TID, messageId: next }),
+  ]) { ctx.panel.pushServerFrame(f); ctx.flush(); }
+  await ticks(ctx); ctx.flush();
+  assert.deepEqual(['card_0000c040', 'card_0000c041'].map((id) => actionLabels(draftEl(ctx, id))), [['Decline'], ['Edit…', 'Decline', 'Save script']]);
+});
+
 test('Ask draft cards (D12): a re-draft that lands AFTER its key was saved from an older card is no saved card — no "✓ Saved", no sweep record, and a graph Save saves it as itself (and is refused)', async () => {
   const written = [];
   const r = {};

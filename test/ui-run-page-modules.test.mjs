@@ -7,6 +7,11 @@ import { createDetailTabs, reselectHiddenDetailTabs } from '../ui/public/run-pag
 import { createLimitPanel } from '../ui/public/run-page/limit-panel.mjs';
 import { createLiveTabs } from '../ui/public/run-page/live-tabs.mjs';
 import { createTaskTab, taskSubWord } from '../ui/public/run-page/task-tab.mjs';
+import { createOpenArtifact } from '../ui/public/run-page/open-artifact.mjs';
+import { createAwayAnswers } from '../ui/public/run-page/away-answers.mjs';
+import { createPrStatus } from '../ui/public/run-page/pr-status.mjs';
+import { paintPrCta } from '../ui/public/run-page/pr-button.mjs';
+import { parseLogRecs } from '../ui/public/run-page/saved-log.mjs';
 import { openTypedForm } from './helpers/popups.mjs';
 import { createPresets } from '../ui/public/run-presets/presets.mjs';
 import { createRunToPreset, paintRerunOf } from '../ui/public/run-presets/run-to-preset.mjs';
@@ -311,6 +316,17 @@ test('Memory of a running run: only a changed list is drawn again, and the focus
   assert.deepEqual(task.rdMemoryRows({ ...run, memory: null, _rdData: { data: { memory: run.memory } } }), [], 'an empty list of a run that goes is the truth');
 });
 
+test('Memory of a running run: a focused note with a quote in its name keeps the focus when the list is drawn again', () => {
+  const { task, sec } = taskRig();
+  const change = (kind, name) => ({ agentKey: 'planner', nodeId: 'n1', [kind]: [{ scope: 'project', name }] });
+  const run = { ...RUN(), memory: { changes: [change('added', 'the "old" way')] } };
+  task.buildRdMemory(sec, { run });
+  $('.rmem-row').focus();
+  sec.__update({ run: { ...run, memory: { changes: [...run.memory.changes, change('deleted', 'two')] } } });
+  assert.equal(page.document.querySelectorAll('.rmem-row').length, 2);
+  assert.equal(page.document.activeElement, $('.rmem-row'));
+});
+
 const PRESET = (id, over = {}) => ({ id, name: `Preset ${id}`, scope: { kind: 'global' }, setup: { workflowId: 'wf_default', engine: 'claude', ...over } });
 function presetsRig({ state = {}, known = {} } = {}) {
   page.body('<select id="projects"><option></option><option></option></select><button id="btn"></button><button id="update"></button><button id="clear"></button><span id="chip" hidden></span><div id="broken"></div><div id="notes"></div><textarea id="prompt"></textarea><input type="checkbox" id="mock"><div id="msg"></div>');
@@ -393,6 +409,17 @@ test('a preset that waits for the list of projects gives way to a rerun, and a p
     projects.resolve(); await picked;
     assert.equal(rig.state.preset, null);
   }
+});
+
+test('an earlier run with no recorded setup leaves the project picked next its own engine, workflow and guardrails', async () => {
+  const form = { engine: 'claude', workflowId: 'wf_default', guardrailsId: 'permissive' };
+  const own = { engine: 'codex', workflowId: 'wf_own', guardrailsId: 'normal' };
+  const { presets, state } = presetsRig({ state: form, known: { setRunEngine: (v) => { state.engine = v; },
+    loadWorkflowsInto: async (v) => { state.workflowId = v; }, loadGuardrailsInto: async (v) => { state.guardrailsId = v; } } });
+  page.answers['POST /api/pipelines/p1/rerun/check'] = { broken: [] };
+  await presets.applyRerun({ runId: 'p1', setup: null, broken: [] }, 0);
+  await presets.reapplyPresetAfter(Promise.resolve().then(() => { Object.assign(state, own); }));
+  assert.deepEqual(Object.fromEntries(Object.keys(own).map((k) => [k, state[k]])), own);
 });
 
 test('Save as preset refused while the person typed in a dialog opened since: said in a toast, not asked again over it', async () => {
@@ -660,4 +687,130 @@ test('Run again on a run: offered with a saved record, dead while the run goes; 
     { name: 'live here', run: () => { const { use } = saveRig({ runs: new Map([['r', { pipelineId: 'p1', status: 'running' }], ['s', { pipelineId: 'p2', status: 'done' }]]) }); assert.deepEqual([use.runLiveHere('p1'), use.runLiveHere('p2')], [true, false]); } },
     { name: 'the run it came from', run: () => { saveRig(); paintRerunOf($('#of'), null); assert.equal($('#of').textContent, ''); paintRerunOf(null, null); } },
   ]);
+});
+
+const ARTIFACTS = '/api/runs/p1/artifacts';
+const file = (relPath) => ({ kind: 'deck', relPath, nodeId: 'build', stepKey: 'build#1', cycle: 1 });
+function artifactsRig(run) {
+  const { buildRdArtifacts } = createOpenArtifact(page.deps());
+  return () => {
+    const sec = page.document.createElement('section');
+    page.document.body.replaceChildren(sec);
+    buildRdArtifacts(sec, { run });
+    return () => [...sec.querySelectorAll('.afb-name')].map((n) => n.textContent);
+  };
+}
+
+test('Artifacts of a running run: a tab opened again while its files are still read shows them, from the one read', async () => {
+  const [answer, land] = held({ artifacts: [file('plan.html')], truncated: false });
+  page.answers[`GET ${ARTIFACTS}`] = answer;
+  const open = artifactsRig({ id: 'r1', pipelineId: 'p1', artifacts: [] });
+  open();
+  const shown = open();
+  land();
+  await page.settle();
+  assert.deepEqual(shown(), ['plan.html']);
+  assert.equal(reads(ARTIFACTS), 1);
+});
+
+test('Artifacts of a running run: files that were read are drawn once, not again and again', async () => {
+  let asked = 0;
+  const run = { id: 'r1', artifacts: [], get pipelineId() { asked += 1; return asked > 50 ? '' : 'p1'; } };
+  page.answers[`GET ${ARTIFACTS}`] = { artifacts: [file('plan.html')], truncated: false };
+  const shown = artifactsRig(run)();
+  await page.settle();
+  assert.deepEqual(shown(), ['plan.html']);
+  assert.ok(asked < 50, `painted again and again: ${asked} times`);
+});
+
+test('Artifacts of a running run: a file announced live hides no other file of the same name', async () => {
+  const run = { id: 'r1', pipelineId: 'p1', artifacts: [{ kind: 'deck', path: '/abs/run/deck/index.html' }] };
+  page.answers[`GET ${ARTIFACTS}`] = { artifacts: [file('index.html'), file('deck/index.html')], truncated: false };
+  const shown = artifactsRig(run)();
+  await page.settle();
+  assert.deepEqual(run.artifacts.map((a) => a.relPath || a.path), ['/abs/run/deck/index.html', 'index.html']);
+  assert.deepEqual(shown(), ['index.html', 'index.html']);
+});
+
+test('Away mode of a running run: a project whose settings cannot be read leaves the pill empty and is not painted again and again', async () => {
+  const { paintRdAwayPill } = createAwayAnswers(page.deps({ state: {} }));
+  const pill = page.document.createElement('span');
+  let paints = 0;
+  const screen = { querySelector: () => { paints += 1; return paints > 50 ? null : pill; } };
+  page.answers['GET /api/away-mode'] = { status: 500, body: { error: 'down' } };
+  paintRdAwayPill(screen, { projectDir: '/one', status: 'running' });
+  await page.settle();
+  assert.deepEqual([paints, pill.textContent, reads('/api/away-mode')], [1, '', 1]);
+});
+
+test('Away mode: the first of two refreshes answers last and does not bring the old state back', async () => {
+  const state = {};
+  const menu = [];
+  const { refreshAwayBodies } = createAwayAnswers(page.deps({ state, rdOpenRun: () => null, paintAwayMenuRow: () => { menu.push(state.awayMode.toggle); } }));
+  const body = (toggle) => ({ config: {}, toggle });
+  const [older, landOlder] = held(body('off'));
+  const answers = [older, () => body('on')];
+  page.answers['GET /api/away-mode'] = () => answers.shift()();
+  const first = refreshAwayBodies();
+  await refreshAwayBodies();
+  landOlder();
+  await first;
+  assert.deepEqual([state.awayMode.toggle, menu], ['on', ['on']]);
+});
+
+const PR_SCOPE = { projectKey: 'one-1', id: 'p1' };
+const CHECKS = '/api/pr/checks';
+function prRig() {
+  page.body('<div class="head"><span class="rd-pr-feed" hidden></span></div>');
+  const prs = createPrStatus(page.deps({ historyDetail: {} }));
+  const open = () => prs.headPrStatus($('.head'), PR_SCOPE, () => {});
+  const words = () => prs.prStatusCache.values().next().value?.status?.label;
+  return { prs, open, words };
+}
+
+test('the pull request of a run: a change announced while its status is read is read once more, and the newer one shows', async () => {
+  const { prs, open, words } = prRig();
+  const [older, land] = held({ status: { label: 'Review required' } });
+  const answers = [older, () => ({ status: { label: 'Ready to merge' } })];
+  page.answers[`GET ${CHECKS}`] = () => answers.shift()();
+  open();
+  prs.refreshRdPrStatus(PR_SCOPE.projectKey, PR_SCOPE.id);
+  land();
+  await page.settle();
+  assert.deepEqual([words(), reads(CHECKS)], ['Ready to merge', 2]);
+});
+
+test('the pull request of a run: running checks are read again after a while, only while the head of the page shows', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const landed = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+  const { open } = prRig();
+  let visible = page.document.body;
+  Object.defineProperty($('.head'), 'offsetParent', { get: () => visible });
+  page.answers[`GET ${CHECKS}`] = { checks: { state: 'pending' } };
+  open();
+  await landed();
+  t.mock.timers.tick(60_000);
+  await landed();
+  assert.equal(reads(CHECKS), 2);
+  visible = null;
+  t.mock.timers.tick(60_000);
+  await landed();
+  assert.equal(reads(CHECKS), 2, 'nobody looks at it');
+});
+
+test('Create PR painted again for other runs keeps its button, which then acts on those runs', () => {
+  page.body('<div id="slot"></div>');
+  const acted = [];
+  const paint = (runs) => paintPrCta($('#slot'), { state: 'create', onClick: () => acted.push(runs) });
+  paint('runs 1 and 2');
+  const button = $('#slot button');
+  paint('runs 1 to 3');
+  assert.equal($('#slot button'), button);
+  page.click(button);
+  assert.deepEqual(acted, ['runs 1 to 3']);
+});
+
+test('a saved log with a line cut in the middle still gives every other line', () => {
+  const line = (text) => JSON.stringify({ source: 'planner', level: 'info', text });
+  assert.deepEqual(parseLogRecs([line('one'), line('two').slice(0, 20), line('three')].join('\n')).map((r) => r.text), ['one', 'three']);
 });

@@ -93,7 +93,6 @@ export function createFormSchedule({ host: el, deps, form }) {
       el.newSchedBadge.textContent = 'Scheduled';
       el.newSchedText.textContent = scheduleWhenText(pendingSchedule);
     }
-    // Why: A switch turned off for an earlier pick would start the next run from the wrong branch.
     if (el.wsSourcePrevious) delete el.wsSourcePrevious.dataset.off;
     form.syncPreviousBranchEverywhere();
   }
@@ -150,7 +149,6 @@ export function createFormSchedule({ host: el, deps, form }) {
     const workflows = await listWorkflowsApi();
     const auto = 'Auto, Worca picks';
     if (workflows === null) return [{ id: AUTO_WORKFLOW_ID, label: auto, disabled: false }, { id: DEFAULT_WORKFLOW_ID, label: DEFAULT_WORKFLOW_NAME, disabled: false }];
-    // Why: The dialog can switch its target later: a workflow disabled here would stay so for a project.
     return form.workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want, workspace: false })
       .map((w) => ({ id: w.id, label: capabilitiesOf(w.id).decidesTopology ? auto : w.label, disabled: w.disabled,
         ...(capabilitiesOf(w.id).takesMemoryScope ? { memoryScope: true } : {}) }));
@@ -233,7 +231,6 @@ export function createFormSchedule({ host: el, deps, form }) {
       r = await res.json();
     } catch { form.setFormMsg('That run was not found.', 'err'); return; }
     if (r.kind === 'ticket' && ENDED_TICKET[r.status]) { form.setFormMsg(`‘${r.title || 'That run'}’ ${ENDED_TICKET[r.status]}. Nothing to wait for.`, 'err'); return; }
-    // Why: If that run's branch is gone, the branch of an earlier chat card would stay the source branch.
     form.wantBranches();
     if (r.workspaceId) {
       await form.ensureWorkspaceOptions();
@@ -247,7 +244,6 @@ export function createFormSchedule({ host: el, deps, form }) {
       if (idx < 0) { form.setFormMsg('That run’s project is not registered.', 'err'); return; }
       form.setRunTarget('project');
       el.projectSelect.selectedIndex = idx + 1;
-      // Why: Awaited, a Start pressed while the setup still loads would run at once, not after that run.
       void form.onProjectChanged();
     } else { form.setFormMsg('That run’s project is not registered.', 'err'); return; }
     setPendingSchedule({ after: { kind: r.kind, id: r.id, title: r.title || null, branchGone: !!r.branchGone }, afterPolicy: endedBadly(r) ? 'any' : 'done' });

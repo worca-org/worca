@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import { createToolPanel } from '../ui/public/tool-panel.mjs';
 import { createToolRegistry } from '../ui/public/tool-kinds.mjs';
 import { createTabModel, viewKey, BLOCKED, TOOLS_KEY } from '../ui/public/tool-tabs.mjs';
+import { fakeClock } from './helpers/design-clock.mjs';
 import { readFileSync } from 'node:fs';
 
 const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -604,6 +605,21 @@ test('a starting run keeps the panel as the person left it when its pipeline id 
   }
 });
 
+test('an open panel offers its tools soon after a starting run got its id, though nothing announces it; also when it was closed and opened again', async () => {
+  for (const again of [false, true]) {
+    const b = boot({ ctx: OS_PENDING });
+    const clock = fakeClock();
+    Object.assign(b.win, { setTimeout: clock.set, clearTimeout: clock.clear });
+    await b.panel.open();
+    if (again) { b.panel.hide(); clock.tick(5000); await b.panel.open(); }
+    clock.tick(5000);
+    assert.equal(b.icon('files').disabled, true);
+    b.env.ctx = { ...OS_PENDING, pipelineId: 'cccc3333' };
+    clock.tick(5000);
+    assert.equal(b.icon('files').disabled, false, again ? 'opened again' : 'left open');
+  }
+});
+
 test('a project page keeps its own state across a reload; a starting run of that project never takes it', async () => {
   const storage = memStore();
   const p = boot({ ctx: OS_PROJECT, storage });
@@ -663,6 +679,17 @@ test('an assistant\'s tab arriving while the panel is open: no dot (the strip is
   await b.panel.pullMirror();
   await tick();
   assert.equal(b.icon('terminal').classList.contains('has-dot'), false);
+});
+
+test('a terminal tab the assistant opens in a chat beside the open panel starts nothing until the person picks it', async () => {
+  const { b, serve } = markRig();
+  b.icon('files').click();
+  await tick();
+  serve([{ id: 'tab_srv6', kind: 'terminal' }]);
+  await b.panel.pullChat('ask_0000aaaa');
+  await tick();
+  assert.ok(b.doc.querySelector('.tool-tab-item[data-tab-id="tab_srv6"]'));
+  assert.equal(b.log.some(([e, id]) => e === 'mount' && id === 'tab_srv6'), false);
 });
 
 test('open_tab on a tab the chat already has, panel closed: it stays closed and the tab\'s kind gets the dot', async () => {

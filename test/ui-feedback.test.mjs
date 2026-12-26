@@ -1,7 +1,7 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { notify, dismissSubject, projectSubject, chatSubject, toastLift, placeToasts, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, TOAST_MAX, controlSnapshot }
+import { announce, notify, dismissSubject, projectSubject, chatSubject, toastLift, placeToasts, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, TOAST_MAX, controlSnapshot }
   from '../ui/public/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -502,6 +502,32 @@ test('placement falls back to a timer without requestAnimationFrame', (t) => {
 test('splitMessage: short head becomes the title', () => {
   assert.deepEqual(splitMessage('Install failed: 401 bad token'), { title: 'Install failed', detail: '401 bad token' });
   assert.deepEqual(splitMessage('Deleted.'), { title: 'Deleted.', detail: '' });
+});
+
+test('announce: the same words said twice in a row go blank in between, or a screen reader stays silent', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { document: doc } = fresh();
+  const said = () => doc.querySelector('.toasts-sr').textContent;
+  announce('Copied', doc);
+  assert.equal(said(), 'Copied');
+  announce('Copied', doc);
+  assert.equal(said(), '');
+  t.mock.timers.tick(50);
+  assert.equal(said(), 'Copied');
+});
+
+test('trackDirty: a click that takes a row out of the card enables Save', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { document: doc } = fresh();
+  doc.body.insertAdjacentHTML('beforeend', '<section class="card"><p><input value="1"><button id="x">Remove</button></p><button id="s">Save</button></section>');
+  const save = doc.getElementById('s');
+  trackDirty(doc.querySelector('.card'), { saveBtn: save });
+  const remove = doc.getElementById('x');
+  remove.addEventListener('click', () => remove.parentElement.remove());
+  assert.equal(save.disabled, true);
+  remove.click();
+  t.mock.timers.tick(1);
+  assert.equal(save.disabled, false);
 });
 
 test('controlSnapshot: every control value or check, minus [data-dirty-ignore], buttons and file inputs', () => {

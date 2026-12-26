@@ -499,12 +499,24 @@ test('Delete group… confirms the server total (archived included), not the loa
   assert.equal(asked.message, '“Release prep” and its 3 chats (1 archived) are removed. This cannot be undone.');
 });
 
+const groupMenu = (col, doc, label) => {
+  col.querySelector(`.runs-item[data-row-key="cgroup:${GID}"] .runs-more`).click();
+  [...doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === label).click();
+};
+
+test('Undo after Archive group brings back only the chats it archived, never one that was archived before', async () => {
+  const { col, doc, rec, ctx } = await bootOn({ list: GROUPED, groups: [{ id: GID, name: 'Release prep', count: 1, total: 2 }],
+    onGroupCall: (m, url) => (url.endsWith('/archive') ? { threadIds: ['ask_00000003'] } : undefined) });
+  groupMenu(col, doc, 'Archive group');
+  await ticks(ctx, 8);
+  doc.querySelector('.toast .toast-act').click();
+  await ticks(ctx, 8);
+  assert.deepEqual(rec.groupCalls, [['POST', `/api/ask/groups/${GID}/archive`, { archived: true }]]);
+  assert.deepEqual(rec.patches, [['/api/ask/threads/ask_00000003', { archived: false }]]);
+});
+
 test('Archive group and Delete group… tell the tool panel (issue 1064): onChatsClosed gets the ids the server changed', async () => {
   const closed = [];
-  const groupMenu = (col, doc, label) => {
-    col.querySelector(`.runs-item[data-row-key="cgroup:${GID}"] .runs-more`).click();
-    [...doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === label).click();
-  };
   const a = await bootOn({ list: GROUPED, groups: [{ id: GID, name: 'Release prep', count: 2, total: 2 }], deps: { onChatsClosed: (ids) => closed.push(ids) },
     onGroupCall: (m, url) => (m === 'POST' && url.endsWith('/archive') ? { threadIds: ['ask_00000003'] } : undefined) });
   groupMenu(a.col, a.doc, 'Archive group');

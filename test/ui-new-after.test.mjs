@@ -204,6 +204,17 @@ test('#new/after/w1: a workspace predecessor shows the switch, disables the memb
   assert.equal(doc.getElementById('ws-source-previous').classList.contains('on'), false, 'the 202 drops the pick');
 });
 
+test('"Branch off the run before it" turned off for one pick is on again for the next', async () => {
+  const { window } = await boot('#new/after/w1');
+  const on = () => window.document.getElementById('ws-source-previous').classList.contains('on');
+  await tick(30);
+  window.document.getElementById('ws-source-previous').click();
+  assert.equal(on(), false);
+  window.location.hash = '#new/after/w4';
+  await tick(40);
+  assert.deepEqual([window.document.getElementById('new-sched-text').textContent, on()], ['Starts when ‘Mixed run’ finishes', true]);
+});
+
 test('the previous-run option survives a branch rebuild for another project', async () => {
   const { window } = await boot('#new/after/p1');
   const doc = window.document;
